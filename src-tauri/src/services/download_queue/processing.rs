@@ -1913,8 +1913,11 @@ pub fn process_queue(
                                 save_queue_to_disk(&app_clone, &queue_clone).await;
 
                                 // Emit error guidance to the activity log
-                                let error_category = classify_error_for_installed_gamdl(&error_msg);
-                                let guidance = process::error_guidance(error_category);
+                                let error_category = classify_error_for_installed_gamdl(
+                                    &error_msg,
+                                    wrapper_url_for_logging.is_some(),
+                                );
+                                let guidance = guidance_for_installed_gamdl(error_category);
                                 emit_download_log(&app_clone, &dl_id, &format!("💡 {guidance}"));
 
                                 let _ = app_clone.emit(
@@ -5768,8 +5771,21 @@ pub fn process_queue(
                     // === Error path ===
                     // Classify the error to determine the appropriate retry strategy.
                     // process::classify_error() returns "codec", "network", or "unknown".
-                    let error_category = classify_error_for_installed_gamdl(&error_msg);
+                    let error_category = classify_error_for_installed_gamdl(
+                        &error_msg,
+                        wrapper_url_for_logging.is_some(),
+                    );
                     log::error!("Download {dl_id} failed ({error_category}): {error_msg}");
+                    // GAMDL 4.1 treats an argument that is not a web link as the
+                    // name of a file of links. MeedyaDL never sends one, so this
+                    // is MeedyaDL's fault, and the person should hear that.
+                    if process::is_gamdl_url_file_error(&error_msg) {
+                        emit_download_log(
+                            &app_clone,
+                            &dl_id,
+                            "GAMDL could not read the link it was given. This is a fault in MeedyaDL, not in the music — please report it from Settings > Advanced > Error Reporting.",
+                        );
+                    }
 
                     // Verbose: full error message + classification details
                     emit_verbose_download_log(
@@ -6372,7 +6388,7 @@ pub fn process_queue(
                         }
 
                         // Emit error guidance to the activity log
-                        let guidance = process::error_guidance(error_category);
+                        let guidance = guidance_for_installed_gamdl(error_category);
                         emit_download_log(&app_clone, &dl_id, &format!("💡 {guidance}"));
 
                         let _ = app_clone.emit(
@@ -7113,13 +7129,22 @@ pub(crate) fn write_spotify_manifest_best_effort(
     );
 }
 
+/// The advice for an error kind, naming the one wrapper version the
+/// installed GAMDL needs when the kind is a wrapper problem and that
+/// version is known.
+fn guidance_for_installed_gamdl(category: &str) -> String {
+    let required = crate::services::gamdl_capabilities::detected_wrapper_era()
+        .and_then(crate::services::gamdl_capabilities::required_wrapper_version);
+    process::error_guidance_for_wrapper(category, required.as_deref())
+}
+
 /// Sorts a download error into a kind (see `process::classify_error`).
 ///
 /// GAMDL 4.x puts the song title in front of its error (`Login: Network
 /// request failed`), so for 4.x only the error's own words are read —
 /// otherwise a title could decide which retry runs (review round 5).
 /// 3.x messages are read exactly as before.
-fn classify_error_for_installed_gamdl(error_msg: &str) -> &'static str {
+fn classify_error_for_installed_gamdl(error_msg: &str, use_wrapper: bool) -> &'static str {
     if crate::services::gamdl_capabilities::detected_cli_generation()
         == crate::services::gamdl_capabilities::GamdlCliGeneration::V4
     {
@@ -7134,6 +7159,24 @@ fn classify_error_for_installed_gamdl(error_msg: &str) -> &'static str {
         // must not be read as a codec problem (which retries each format).
         if process::is_gamdl_v4_drm_setup_error(core) {
             return "unknown";
+        }
+        // A failure to start talking to Apple Music or the wrapper, with the
+        // wrapper on: GAMDL 4 hides the real cause, so say "the wrapper did
+        // not answer as expected" rather than "content removed".
+        if let Some(category) =
+            process::classify_gamdl_v4_session_failure(error_msg, core, use_wrapper)
+        {
+            return category;
+        }
+        // The wrapper's own messages carry words ("login", "auth") that the
+        // general sorting would read as a cookie problem, and they must be
+        // read on the whole message, not just the part after a title.
+        if process::is_wrapper_version_mismatch_error(error_msg)
+            || process::is_wrapper_sign_in_error(error_msg)
+            || process::is_wrapper_unexpected_answer_error(error_msg)
+            || process::is_gamdl_url_file_error(error_msg)
+        {
+            return process::classify_error(error_msg);
         }
         process::classify_error(core)
     } else {
