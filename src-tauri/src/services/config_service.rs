@@ -1808,9 +1808,12 @@ fn ini_advanced_section(lines: &mut Vec<String>, settings: &AppSettings) {
             // GAMDL ≥ v3.6 — wrapper-v2 single endpoint (#853).
             // Replaces wrapper_account_url + wrapper_m3u8_ip +
             // wrapper_decrypt_ip with a single HTTP URL.
+            // An empty setting means "automatic" (never write an empty address).
+            let wrapper_url_in_use =
+                crate::utils::wrapper_address::effective_wrapper_url_now(&settings.wrapper_url);
             lines.push(format!(
                 "wrapper_url = {}",
-                sanitize_ini_value(&settings.wrapper_url)
+                sanitize_ini_value(&wrapper_url_in_use)
             ));
             // GAMDL ≥ v3.8.2 — wrapper-v2 decryption moved off the
             // HTTP `wrapper_url` endpoint onto its own native TCP
@@ -1824,7 +1827,7 @@ fn ini_advanced_section(lines: &mut Vec<String>, settings: &AppSettings) {
                 if let Some((host, port)) = crate::utils::wrapper_address::split_decrypt_address(
                     &crate::utils::wrapper_address::effective_decrypt_address(
                         &settings.wrapper_decrypt_ip,
-                        &settings.wrapper_url,
+                        &wrapper_url_in_use,
                         &settings.wrapper_account_url,
                         true,
                     ),

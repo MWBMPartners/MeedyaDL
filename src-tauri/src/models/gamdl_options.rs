@@ -966,11 +966,25 @@ impl GamdlOptions {
     /// example a retry without the wrapper).
     fn effective_decrypt_address(&self, newer_wrapper: bool) -> Option<String> {
         let typed = self.wrapper_decrypt_ip.as_deref()?;
+        // Work from the address actually in use (an empty setting means
+        // "automatic"), not the raw stored text.
+        let url_in_use = self.effective_wrapper_url().unwrap_or_default();
         Some(crate::utils::wrapper_address::effective_decrypt_address(
             typed,
-            self.wrapper_url.as_deref().unwrap_or(""),
+            &url_in_use,
             self.wrapper_account_url.as_deref().unwrap_or(""),
             newer_wrapper,
+        ))
+    }
+
+    /// The wrapper web address to send, with an empty setting turned into
+    /// the standard address for the installed GAMDL (port 8080 on GAMDL 4.1
+    /// and newer, port 80 before). `None` when no address is set at all.
+    /// A typed address is always sent exactly as typed (trimmed).
+    fn effective_wrapper_url(&self) -> Option<String> {
+        let stored = self.wrapper_url.as_deref()?;
+        Some(crate::utils::wrapper_address::effective_wrapper_url_now(
+            stored,
         ))
     }
 
@@ -1157,9 +1171,9 @@ impl GamdlOptions {
         // CLI parser. (Imports hoisted to fn top.)
         if supports(GamdlFeature::WrapperUrl) {
             // GAMDL ≥ 3.6 — wrapper-v2 single endpoint.
-            if let Some(ref url) = self.wrapper_url {
+            if let Some(url) = self.effective_wrapper_url() {
                 args.push("--wrapper-url".to_string());
-                args.push(url.clone());
+                args.push(url);
             }
             // GAMDL ≥ 3.8.2 — wrapper-v2 decryption moved off the HTTP
             // `--wrapper-url` endpoint (`POST /decrypt`) onto its own
@@ -1642,6 +1656,7 @@ impl GamdlOptions {
     /// tag names are translated and filtered, not forwarded.
     #[must_use]
     pub fn to_cli_args_v4(&self) -> Vec<String> {
+        use crate::services::gamdl_capabilities::{supports, GamdlFeature};
         let mut args: Vec<String> = Vec::new();
         /// Adds a flag and its value as two separate arguments, in that order.
         fn push(args: &mut Vec<String>, flag: &str, value: String) {
@@ -1653,10 +1668,19 @@ impl GamdlOptions {
         // Always say which method, so 4.0 never opens its wizard.
         if self.use_wrapper == Some(true) {
             push(&mut args, "--auth-mode", "wrapper".to_string());
-            if let Some(ref url) = self.wrapper_url {
-                push(&mut args, "--wrapper-url", url.clone());
+            if let Some(url) = self.effective_wrapper_url() {
+                push(&mut args, "--wrapper-url", url);
             }
-            if let Some(addr) = self.effective_decrypt_address(true) {
+            // GAMDL 4.1 and newer (Wrapper v2 1.0.0) has no separate
+            // decryption address: its options were removed, and sending
+            // them stops the whole run with "No such option". They are
+            // sent only on 3.8.2 to 4.0.x.
+            let decrypt_address = if supports(GamdlFeature::WrapperDecryptHostPort) {
+                self.effective_decrypt_address(true)
+            } else {
+                None
+            };
+            if let Some(addr) = decrypt_address {
                 if let Some((host, port)) =
                     crate::utils::wrapper_address::split_decrypt_address(&addr)
                 {
@@ -2313,6 +2337,9 @@ mod tests {
 
     #[test]
     fn v4_blank_decrypt_address_names_the_wrapper_url_host() {
+        let _lock = crate::services::gamdl_capabilities::capability_cache_test_lock();
+        use crate::services::gamdl_capabilities::set_detected_version;
+        set_detected_version(Some("4.0.2".to_string()));
         let options = GamdlOptions {
             use_wrapper: Some(true),
             wrapper_url: Some("http://192.168.1.20:80".to_string()),
@@ -2320,12 +2347,94 @@ mod tests {
             ..Default::default()
         };
         let args = options.to_cli_args_v4();
+        set_detected_version(None);
         let at = args
             .iter()
             .position(|a| a == "--wrapper-decrypt-host")
             .unwrap();
         assert_eq!(args[at + 1], "192.168.1.20");
         assert_eq!(args[at + 3], "10020");
+    }
+
+    fn v4_wrapper_options(url: &str, decrypt: &str) -> GamdlOptions {
+        GamdlOptions {
+            use_wrapper: Some(true),
+            wrapper_url: Some(url.to_string()),
+            wrapper_decrypt_ip: Some(decrypt.to_string()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn v4_1_never_sends_decrypt_options() {
+        let _lock = crate::services::gamdl_capabilities::capability_cache_test_lock();
+        use crate::services::gamdl_capabilities::set_detected_version;
+        for v in ["4.1.0", "4.1.1"] {
+            set_detected_version(Some(v.to_string()));
+            let args =
+                v4_wrapper_options("http://192.168.1.20:8080", "10.0.0.9:10020").to_cli_args_v4();
+            set_detected_version(None);
+            assert!(!args.contains(&"--wrapper-decrypt-host".to_string()), "{v}");
+            assert!(!args.contains(&"--wrapper-decrypt-port".to_string()), "{v}");
+            let at = args.iter().position(|a| a == "--wrapper-url").unwrap();
+            assert_eq!(args[at + 1], "http://192.168.1.20:8080");
+        }
+    }
+
+    #[test]
+    fn v4_0_2_still_sends_decrypt_options() {
+        let _lock = crate::services::gamdl_capabilities::capability_cache_test_lock();
+        use crate::services::gamdl_capabilities::set_detected_version;
+        set_detected_version(Some("4.0.2".to_string()));
+        let args = v4_wrapper_options("http://192.168.1.20", "10.0.0.9:10020").to_cli_args_v4();
+        set_detected_version(None);
+        let at = args
+            .iter()
+            .position(|a| a == "--wrapper-decrypt-host")
+            .unwrap();
+        assert_eq!(args[at + 1], "10.0.0.9");
+        assert_eq!(args[at + 3], "10020");
+    }
+
+    #[test]
+    fn v4_1_wrapper_url_blank_becomes_8080() {
+        let _lock = crate::services::gamdl_capabilities::capability_cache_test_lock();
+        use crate::services::gamdl_capabilities::set_detected_version;
+        set_detected_version(Some("4.1.1".to_string()));
+        let args = v4_wrapper_options("", "").to_cli_args_v4();
+        set_detected_version(None);
+        let at = args.iter().position(|a| a == "--wrapper-url").unwrap();
+        assert_eq!(args[at + 1], "http://127.0.0.1:8080");
+    }
+
+    #[test]
+    fn v4_0_wrapper_url_blank_becomes_port_80() {
+        let _lock = crate::services::gamdl_capabilities::capability_cache_test_lock();
+        use crate::services::gamdl_capabilities::set_detected_version;
+        set_detected_version(Some("4.0.2".to_string()));
+        let args = v4_wrapper_options("", "").to_cli_args_v4();
+        set_detected_version(None);
+        let at = args.iter().position(|a| a == "--wrapper-url").unwrap();
+        assert_eq!(args[at + 1], "http://127.0.0.1");
+        // The blank decryption address follows the address in use.
+        let at = args
+            .iter()
+            .position(|a| a == "--wrapper-decrypt-host")
+            .unwrap();
+        assert_eq!(args[at + 1], "127.0.0.1");
+    }
+
+    #[test]
+    fn typed_wrapper_url_is_sent_as_typed_on_every_version() {
+        let _lock = crate::services::gamdl_capabilities::capability_cache_test_lock();
+        use crate::services::gamdl_capabilities::set_detected_version;
+        for v in ["3.9.1", "4.0.2", "4.1.1"] {
+            set_detected_version(Some(v.to_string()));
+            let args = v4_wrapper_options("http://127.0.0.1", "").to_cli_args_v4();
+            set_detected_version(None);
+            let at = args.iter().position(|a| a == "--wrapper-url").unwrap();
+            assert_eq!(args[at + 1], "http://127.0.0.1", "{v}");
+        }
     }
 
     #[test]

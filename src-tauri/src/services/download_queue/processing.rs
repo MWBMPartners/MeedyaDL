@@ -226,6 +226,10 @@ pub fn process_queue(
                 use crate::services::gamdl_capabilities::{supports, GamdlFeature};
                 let use_wrapper_v2 = settings.use_wrapper && supports(GamdlFeature::WrapperUrl);
                 let use_wrapper_v1 = settings.use_wrapper && !supports(GamdlFeature::WrapperUrl);
+                // An empty "Wrapper URL" setting means automatic: the
+                // standard address for the installed GAMDL.
+                let wrapper_url_in_use =
+                    crate::utils::wrapper_address::effective_wrapper_url_now(&settings.wrapper_url);
 
                 // -- wrapper-v1 (GAMDL ≤ 3.5.x) --
                 let wrapper_future = if use_wrapper_v1 {
@@ -259,7 +263,7 @@ pub fn process_queue(
                 // same probe now also applies to wrapper-v2 on 3.8.2+.
                 let decrypt_address = crate::utils::wrapper_address::effective_decrypt_address(
                     &settings.wrapper_decrypt_ip,
-                    &settings.wrapper_url,
+                    &wrapper_url_in_use,
                     &settings.wrapper_account_url,
                     use_wrapper_v2,
                 );
@@ -279,7 +283,7 @@ pub fn process_queue(
                 let wrapper_v2_health_future = if use_wrapper_v2 {
                     Some(
                         crate::services::health_check_service::check_wrapper_v2_health(
-                            &settings.wrapper_url,
+                            &wrapper_url_in_use,
                         ),
                     )
                 } else {
@@ -288,7 +292,7 @@ pub fn process_queue(
                 let wrapper_v2_auth_future = if use_wrapper_v2 {
                     Some(
                         crate::services::health_check_service::check_wrapper_v2_auth(
-                            &settings.wrapper_url,
+                            &wrapper_url_in_use,
                         ),
                     )
                 } else {

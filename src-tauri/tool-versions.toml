@@ -778,6 +778,17 @@ recommended_version = "3.9.1"
 linux-armv7 = "3.8.1"
 windows-aarch64 = "3.8.5"
 
+# The EXACT wrapper version each Wrapper v2 era needs. GAMDL compares the
+# wrapper's reported version for an exact match, so a different wrapper
+# version (older or newer) is refused by GAMDL itself. Read by
+# `gamdl_capabilities::required_wrapper_version`; the same values are
+# compiled in as a fallback. GAMDL 3.6 - 3.8.1 need 0.0.1; 3.8.2 - 4.0.x
+# need 0.0.2; 4.1.0 and newer need 1.0.0 (no separate decryption port).
+[gamdl.wrapper_requirements]
+v2_http = "0.0.1"
+v2_socket = "0.0.2"
+v2_session = "1.0.0"
+
 # Votify is installed via pip (mirrors the GAMDL pattern). Same support-
 # window contract: the running MeedyaDL build only "knows about" releases
 # within `[minimum_version, maximum_tested_version]`. Consumed by

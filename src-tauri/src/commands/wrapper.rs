@@ -26,9 +26,12 @@ use tauri::AppHandle;
 /// Falls back to defaults on any load error — the subsequent HTTP call
 /// then surfaces an unreachable-wrapper message rather than panicking.
 fn resolve_wrapper_url(app: &AppHandle) -> String {
-    config_service::load_settings(app)
+    let stored = config_service::load_settings(app)
         .unwrap_or_default()
-        .wrapper_url
+        .wrapper_url;
+    // An empty setting means "automatic" (the standard address for the
+    // installed GAMDL).
+    crate::utils::wrapper_address::effective_wrapper_url_now(&stored)
 }
 
 /// Signs the wrapper-v2 daemon in to Apple with an Apple ID + password
