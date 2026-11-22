@@ -837,8 +837,8 @@ pub struct GamdlOptions {
     pub wrapper_account_url: Option<String>,
     /// Decryption server address (`host:port`), emitted on wrapper-v1
     /// releases as the combined `--wrapper-decrypt-ip` flag. On
-    /// wrapper-v2 GAMDL >= 3.8.2 (`GamdlFeature::WrapperDecryptHostPort`)
-    /// this same value is reused and split at the last `:` into the
+    /// wrapper-v2 GAMDL 3.8.2 to 4.0.x (`GamdlFeature::WrapperDecryptHostPort`;
+    /// GAMDL 4.1 removed these options) this same value is reused and split at the last `:` into the
     /// separate `--wrapper-decrypt-host` / `--wrapper-decrypt-port`
     /// flags — no dedicated settings field needed.
     pub wrapper_decrypt_ip: Option<String>,
@@ -2425,6 +2425,25 @@ mod tests {
     }
 
     #[test]
+    fn blank_decrypt_address_follows_a_typed_wrapper_url_host() {
+        // A typed, non-default host must reach the automatic decryption
+        // address; the default host cannot tell this apart from the
+        // fallback, this one can.
+        let _lock = crate::services::gamdl_capabilities::capability_cache_test_lock();
+        use crate::services::gamdl_capabilities::set_detected_version;
+        for v in ["3.9.1", "4.0.2"] {
+            set_detected_version(Some(v.to_string()));
+            let args = v4_wrapper_options("http://192.168.7.9:8080", "").to_cli_args_v4();
+            set_detected_version(None);
+            let at = args
+                .iter()
+                .position(|a| a == "--wrapper-decrypt-host")
+                .unwrap_or_else(|| panic!("{v}: no decrypt host"));
+            assert_eq!(args[at + 1], "192.168.7.9", "{v}");
+        }
+    }
+
+    #[test]
     fn typed_wrapper_url_is_sent_as_typed_on_every_version() {
         let _lock = crate::services::gamdl_capabilities::capability_cache_test_lock();
         use crate::services::gamdl_capabilities::set_detected_version;
@@ -3212,7 +3231,11 @@ mod gamdl_v4_args_tests {
 
     #[test]
     fn renamed_options_carry_their_values() {
+        // The decryption options are sent only on 4.0.x, so say so.
+        let _lock = crate::services::gamdl_capabilities::capability_cache_test_lock();
+        crate::services::gamdl_capabilities::set_detected_version(Some("4.0.2".to_string()));
         let args = everything().to_cli_args_v4();
+        crate::services::gamdl_capabilities::set_detected_version(None);
         assert_eq!(value_of(&args, "--output-dir"), Some("/Music"));
         assert_eq!(value_of(&args, "--max-height"), Some("2160"));
         assert_eq!(value_of(&args, "--music-video-container"), Some("mp4"));
@@ -3238,7 +3261,10 @@ mod gamdl_v4_args_tests {
 
     #[test]
     fn codec_lists_use_four_point_zero_names_only() {
+        let _lock = crate::services::gamdl_capabilities::capability_cache_test_lock();
+        crate::services::gamdl_capabilities::set_detected_version(Some("4.0.2".to_string()));
         let args = everything().to_cli_args_v4();
+        crate::services::gamdl_capabilities::set_detected_version(None);
         assert_eq!(
             value_of(&args, "--song-codec-priority"),
             Some("alac,atmos,aac-web,aac-he-web")

@@ -654,7 +654,7 @@ pub struct WrapperV2Me {
     /// GAMDL 3.8.2 hard-requires `0.0.2` — an exact-match check on this
     /// field at CLI startup, aborting the process on any mismatch.
     /// [`check_wrapper_v2_auth`] enforces a preflight warning ahead of
-    /// that failure once the detected GAMDL release is 3.8.2+
+    /// that failure once the detected GAMDL release is 3.8.2 to 4.0.x
     /// (`GamdlFeature::WrapperDecryptHostPort`).
     #[serde(default)]
     pub version: Option<String>,
@@ -793,7 +793,7 @@ pub async fn check_wrapper_v2_auth(wrapper_url: &str) -> Option<PreflightWarning
                 me.auth.state
             );
 
-            // GAMDL 3.8.2 exact-matches wrapper-v2's `version` field at
+            // GAMDL 3.8.2 to 4.0.x exact-match wrapper-v2's `version` field at
             // CLI startup and aborts the process on any mismatch (it
             // hard-requires 0.0.2, the release that added the native
             // TCP decrypt host/port pair). Warn ahead of that failure
@@ -818,7 +818,7 @@ pub async fn check_wrapper_v2_auth(wrapper_url: &str) -> Option<PreflightWarning
 
             if me.auth.state == "authenticated" {
                 // Authenticated, but FairPlay decrypt may still be
-                // un-initialised. On GAMDL 3.8.2+ a non-web-codec download
+                // un-initialised. On GAMDL 3.8.2 to 4.0.x a non-web-codec download
                 // would then fail mid-flight with `wrapper-v2: decrypt
                 // unavailable (503)` (#319) — the daemon is reachable and
                 // signed in, just not ready to decrypt. Surface that as a

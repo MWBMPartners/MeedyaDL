@@ -778,12 +778,14 @@ recommended_version = "3.9.1"
 linux-armv7 = "3.8.1"
 windows-aarch64 = "3.8.5"
 
-# The EXACT wrapper version each Wrapper v2 era needs. GAMDL compares the
-# wrapper's reported version for an exact match, so a different wrapper
-# version (older or newer) is refused by GAMDL itself. Read by
-# `gamdl_capabilities::required_wrapper_version`; the same values are
-# compiled in as a fallback. GAMDL 3.6 - 3.8.1 need 0.0.1; 3.8.2 - 4.0.x
-# need 0.0.2; 4.1.0 and newer need 1.0.0 (no separate decryption port).
+# The wrapper version each Wrapper v2 era is paired with. Only GAMDL 3.8.2
+# and later check the wrapper's reported version themselves (checked in the
+# source: 3.6 and 3.8.1 have no such check, it first appears in 3.8.2), so
+# for 3.6 - 3.8.1 the value means "the wrapper this era works with", not a
+# version GAMDL enforces. Read by `gamdl_capabilities::required_wrapper_version`;
+# the same values are compiled in as a fallback. GAMDL 3.6 - 3.8.1 pair with
+# 0.0.1; 3.8.2 - 4.0.x with 0.0.2; 4.1.0 and newer with 1.0.0 (no separate
+# decryption port).
 [gamdl.wrapper_requirements]
 v2_http = "0.0.1"
 v2_socket = "0.0.2"

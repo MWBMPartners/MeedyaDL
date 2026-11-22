@@ -268,7 +268,8 @@ pub fn process_queue(
                 // bundled into the single HTTP endpoint — but GAMDL 3.8.2
                 // (`GamdlFeature::WrapperDecryptHostPort`) split decryption
                 // back out onto its own native TCP host/port pair, so the
-                // same probe now also applies to wrapper-v2 on 3.8.2+.
+                // same probe now also applies to wrapper-v2 on 3.8.2 to 4.0.x (4.1 removed the
+                // decryption options, so there is nothing to probe).
                 let decrypt_address = crate::utils::wrapper_address::effective_decrypt_address(
                     &settings.wrapper_decrypt_ip,
                     &wrapper_url_in_use,
@@ -396,7 +397,7 @@ pub fn process_queue(
                     // Decrypt probe runs on every wrapper-v1 download
                     // regardless of GAMDL version — the decrypt flag exists
                     // in every supported wrapper-v1 release (#743) — and,
-                    // from GAMDL 3.8.2+, on wrapper-v2 too now that
+                    // from GAMDL 3.8.2 to 4.0.x, on wrapper-v2 too now that
                     // decryption was split back out onto its own native TCP
                     // host/port (`GamdlFeature::WrapperDecryptHostPort`),
                     // closing the same #743 bug class (silently falling

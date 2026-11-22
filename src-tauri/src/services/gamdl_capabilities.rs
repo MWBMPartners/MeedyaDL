@@ -125,7 +125,9 @@ struct GamdlSupportToml {
 }
 
 /// The `[gamdl.wrapper_requirements]` table (see [`required_wrapper_version`]).
+// A misspelt key must fail loudly, not quietly fall back to the built-in value.
 #[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct WrapperRequirementsToml {
     v2_http: Option<String>,
     v2_socket: Option<String>,
@@ -172,6 +174,16 @@ pub struct WrapperRequirements {
     pub v2_session: String,
 }
 
+/// Turns the parsed `[gamdl.wrapper_requirements]` table into the final
+/// values, using the built-in fallback for any key the file leaves out.
+fn wrapper_requirements_from(t: &WrapperRequirementsToml) -> WrapperRequirements {
+    WrapperRequirements {
+        v2_http: t.v2_http.clone().unwrap_or_else(|| "0.0.1".to_string()),
+        v2_socket: t.v2_socket.clone().unwrap_or_else(|| "0.0.2".to_string()),
+        v2_session: t.v2_session.clone().unwrap_or_else(|| "1.0.0".to_string()),
+    }
+}
+
 /// Parses the embedded `tool-versions.toml` once and caches the
 /// result. A parse error is a programmer error — the TOML ships in
 /// our repo and is covered by the `support_window_parses` test — so
@@ -185,23 +197,7 @@ static SUPPORT_WINDOW: LazyLock<GamdlSupportWindow> = LazyLock::new(|| {
         maximum_tested: parsed.gamdl.maximum_tested_version,
         recommended: parsed.gamdl.recommended_version,
         platform_ceilings: parsed.gamdl.platform_ceilings,
-        wrapper_requirements: WrapperRequirements {
-            v2_http: parsed
-                .gamdl
-                .wrapper_requirements
-                .v2_http
-                .unwrap_or_else(|| "0.0.1".to_string()),
-            v2_socket: parsed
-                .gamdl
-                .wrapper_requirements
-                .v2_socket
-                .unwrap_or_else(|| "0.0.2".to_string()),
-            v2_session: parsed
-                .gamdl
-                .wrapper_requirements
-                .v2_session
-                .unwrap_or_else(|| "1.0.0".to_string()),
-        },
+        wrapper_requirements: wrapper_requirements_from(&parsed.gamdl.wrapper_requirements),
     }
 });
 
@@ -1619,8 +1615,10 @@ pub fn detected_wrapper_era() -> Option<WrapperEra> {
     detected_version().and_then(|v| wrapper_era_of(&v))
 }
 
-/// The exact Wrapper v2 version an era needs (GAMDL checks for an exact
-/// match). `None` for the original wrapper, which reports no such version.
+/// The Wrapper v2 version an era is paired with. Only GAMDL 3.8.2 and
+/// later enforce it (GAMDL 3.6 to 3.8.1 never compare versions), so do not
+/// warn about a wrapper on the older eras on the strength of this alone.
+/// `None` for the original wrapper, which reports no such version.
 #[must_use]
 pub fn required_wrapper_version(era: WrapperEra) -> Option<String> {
     let req = &support_window().wrapper_requirements;
@@ -3601,15 +3599,51 @@ mod tests {
     /// parses and holds the three exact versions.
     #[test]
     fn wrapper_requirements_table_parses() {
+        // The shipped file, read straight from the parsed toml.
+        let shipped: ToolVersionsToml = toml::from_str(TOOL_VERSIONS_TOML).unwrap();
+        let t = &shipped.gamdl.wrapper_requirements;
+        assert_eq!(t.v2_http.as_deref(), Some("0.0.1"));
+        assert_eq!(t.v2_socket.as_deref(), Some("0.0.2"));
+        assert_eq!(t.v2_session.as_deref(), Some("1.0.0"));
         let req = &support_window().wrapper_requirements;
         assert_eq!(req.v2_http, "0.0.1");
         assert_eq!(req.v2_socket, "0.0.2");
         assert_eq!(req.v2_session, "1.0.0");
-        let parsed: ToolVersionsToml = toml::from_str(TOOL_VERSIONS_TOML).unwrap();
+
+        // Different values through the same parser prove the file is read.
+        let custom: ToolVersionsToml = toml::from_str(
+            r#"[gamdl]
+minimum_version = "3.0"
+maximum_tested_version = "3.9.1"
+recommended_version = "3.9.1"
+[gamdl.wrapper_requirements]
+v2_http = "7.7.1"
+v2_socket = "7.7.2"
+v2_session = "7.7.3"
+"#,
+        )
+        .unwrap();
+        let got = wrapper_requirements_from(&custom.gamdl.wrapper_requirements);
         assert_eq!(
-            parsed.gamdl.wrapper_requirements.v2_session.as_deref(),
-            Some("1.0.0")
+            (
+                got.v2_http.as_str(),
+                got.v2_socket.as_str(),
+                got.v2_session.as_str()
+            ),
+            ("7.7.1", "7.7.2", "7.7.3")
         );
+
+        // A misspelt key is refused, not silently replaced by a fallback.
+        let misspelt = toml::from_str::<ToolVersionsToml>(
+            r#"[gamdl]
+minimum_version = "3.0"
+maximum_tested_version = "3.9.1"
+recommended_version = "3.9.1"
+[gamdl.wrapper_requirements]
+v2_htp = "0.0.1"
+"#,
+        );
+        assert!(misspelt.is_err());
     }
 
     /// `AssetsApiUnlocksLossyCodecs` requires GAMDL v3.8 — the release
