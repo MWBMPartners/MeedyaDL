@@ -225,14 +225,23 @@ pub fn process_queue(
                 // verification via /me.
                 use crate::services::gamdl_capabilities::{supports, GamdlFeature};
                 let use_wrapper_v2 = settings.use_wrapper && supports(GamdlFeature::WrapperUrl);
-                let use_wrapper_v1 = settings.use_wrapper && !supports(GamdlFeature::WrapperUrl);
+                // Which checks apply is decided from the wrapper era of the
+                // installed GAMDL (see `checks_for_era`); the 1.0.0 era
+                // (GAMDL 4.1+) has its own `/info` and `/session` checks and
+                // never probes a decryption port.
+                let era_checks = crate::services::health_check_service::checks_for_era(
+                    settings.use_wrapper,
+                    crate::services::gamdl_capabilities::detected_wrapper_era(),
+                    supports(GamdlFeature::WrapperM3u8Ip),
+                    supports(GamdlFeature::WrapperDecryptHostPort),
+                );
                 // An empty "Wrapper URL" setting means automatic: the
                 // standard address for the installed GAMDL.
                 let wrapper_url_in_use =
                     crate::utils::wrapper_address::effective_wrapper_url_now(&settings.wrapper_url);
 
                 // -- wrapper-v1 (GAMDL ≤ 3.5.x) --
-                let wrapper_future = if use_wrapper_v1 {
+                let wrapper_future = if era_checks.v1_account {
                     Some(crate::services::health_check_service::check_wrapper_health(
                         &settings.wrapper_account_url,
                     ))
@@ -243,8 +252,7 @@ pub fn process_queue(
                 // when `--use-wrapper` is set. Skip the probe on older
                 // releases (flag is ignored there) and on v3.6+ (replaced by
                 // wrapper-v2 single endpoint).
-                let wrapper_m3u8_future = if use_wrapper_v1 && supports(GamdlFeature::WrapperM3u8Ip)
-                {
+                let wrapper_m3u8_future = if era_checks.v1_m3u8 {
                     Some(
                         crate::services::health_check_service::check_wrapper_m3u8_health(
                             &settings.wrapper_m3u8_ip,
@@ -267,9 +275,7 @@ pub fn process_queue(
                     &settings.wrapper_account_url,
                     use_wrapper_v2,
                 );
-                let wrapper_decrypt_future = if use_wrapper_v1
-                    || (use_wrapper_v2 && supports(GamdlFeature::WrapperDecryptHostPort))
-                {
+                let wrapper_decrypt_future = if era_checks.decrypt_probe {
                     Some(
                         crate::services::health_check_service::check_wrapper_decrypt_health(
                             &decrypt_address,
@@ -280,7 +286,7 @@ pub fn process_queue(
                 };
 
                 // -- wrapper-v2 (GAMDL ≥ 3.6, #853) --
-                let wrapper_v2_health_future = if use_wrapper_v2 {
+                let wrapper_v2_health_future = if era_checks.v2_health {
                     Some(
                         crate::services::health_check_service::check_wrapper_v2_health(
                             &wrapper_url_in_use,
@@ -289,12 +295,20 @@ pub fn process_queue(
                 } else {
                     None
                 };
-                let wrapper_v2_auth_future = if use_wrapper_v2 {
-                    Some(
-                        crate::services::health_check_service::check_wrapper_v2_auth(
-                            &wrapper_url_in_use,
-                        ),
-                    )
+                let wrapper_v2_auth_future = if era_checks.v2_me_auth || era_checks.v2_session {
+                    // One future for both: the older `/me` sign-in check, or
+                    // (Wrapper v2 1.0.0, GAMDL 4.1+) the `/info` then
+                    // `/session` check. Both are reported under the same
+                    // check name, so the screen needs no new case.
+                    let me_auth = era_checks.v2_me_auth;
+                    let url = wrapper_url_in_use.clone();
+                    Some(async move {
+                        if me_auth {
+                            crate::services::health_check_service::check_wrapper_v2_auth(&url).await
+                        } else {
+                            crate::services::health_check_service::check_wrapper_session(&url).await
+                        }
+                    })
                 } else {
                     None
                 };
@@ -366,7 +380,7 @@ pub fn process_queue(
                     if !settings.use_wrapper {
                         v.push((PreflightCheck::Cookies, cookie_warning));
                     }
-                    if use_wrapper_v1 {
+                    if era_checks.v1_account {
                         v.push((PreflightCheck::Wrapper, wrapper_warning));
                         // Only checked when GAMDL supports it; when the
                         // capability gate returned `None` above, this entry
@@ -374,7 +388,7 @@ pub fn process_queue(
                         // event so any stale toast is dismissed.
                         v.push((PreflightCheck::WrapperM3u8, wrapper_m3u8_warning));
                     }
-                    if use_wrapper_v2 {
+                    if era_checks.v2_health {
                         // wrapper-v2 single-endpoint preflights (#853).
                         v.push((PreflightCheck::WrapperV2Health, wrapper_v2_health_warning));
                         v.push((PreflightCheck::WrapperV2Auth, wrapper_v2_auth_warning));
@@ -393,9 +407,7 @@ pub fn process_queue(
                     // matches the `wrapper_decrypt_future` gate above
                     // exactly and avoids moving `wrapper_decrypt_warning`
                     // from two branches.
-                    if use_wrapper_v1
-                        || (use_wrapper_v2 && supports(GamdlFeature::WrapperDecryptHostPort))
-                    {
+                    if era_checks.decrypt_probe {
                         v.push((PreflightCheck::WrapperDecrypt, wrapper_decrypt_warning));
                     }
                     // Always check output path (applies to all auth modes)
