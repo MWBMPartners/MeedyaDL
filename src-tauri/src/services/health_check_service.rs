@@ -1529,6 +1529,315 @@ pub async fn wrapper_v2_logout(wrapper_url: &str) -> Result<(), String> {
     }
 }
 
+// ------------------------------------------------------------
+// Wrapper v2 1.0.0 sign-in (GAMDL 4.1 and newer)
+// ------------------------------------------------------------
+//
+// The 1.0.0 wrapper replaced `/login`, `/login/2fa` and `DELETE /login`
+// with `/session/login`, `/session/challenge` and `/session/close`. A
+// sign-in that needs a two-factor code answers HTTP 202; a wrong password
+// is HTTP 502 with the error code `authentication_failed`, so the code in
+// the body is what counts, never the status alone. The Apple password and
+// the six-digit code are held only for one request, are never logged and
+// never appear in any message built here.
+
+/// Which half of the sign-in a reply belongs to (the words differ).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionStep {
+    /// The Apple ID and password.
+    Login,
+    /// The six-digit two-factor code.
+    Code,
+}
+
+/// Reads the `error.code` out of a 1.0.0 wrapper's error body.
+fn session_error_code(body: &serde_json::Value) -> Option<&str> {
+    body.get("error")
+        .and_then(|e| e.get("code"))
+        .and_then(|c| c.as_str())
+}
+
+/// Turns one 1.0.0 sign-in reply (HTTP status plus body) into a result the
+/// Settings screen can show. Pure: no password or code ever reaches it, and
+/// the message is built only from fixed words.
+#[must_use]
+pub fn map_session_reply(
+    status: u16,
+    body: &serde_json::Value,
+    step: SessionStep,
+) -> WrapperV2LoginResult {
+    let error = |m: &str| WrapperV2LoginResult {
+        status: "error".into(),
+        message: Some(m.to_string()),
+    };
+    let failed = |m: &str| WrapperV2LoginResult {
+        status: "failed".into(),
+        message: Some(m.to_string()),
+    };
+    match status {
+        200 => WrapperV2LoginResult {
+            status: "authenticated".into(),
+            message: None,
+        },
+        202 => {
+            if body.get("kind").and_then(|k| k.as_str()) == Some("two_factor") {
+                WrapperV2LoginResult {
+                    status: "awaiting_2fa".into(),
+                    message: Some(
+                        "Apple needs a verification code. Enter the 6-digit code sent to your \
+                         trusted device."
+                            .into(),
+                    ),
+                }
+            } else {
+                error(
+                    "Apple asked for a kind of check that MeedyaDL cannot complete. Sign in \
+                     another way, or try again later.",
+                )
+            }
+        }
+        _ => match session_error_code(body) {
+            Some("authentication_failed") => match step {
+                SessionStep::Login => failed(
+                    "Apple did not accept the Apple ID or password. Check them and try again. \
+                     An app-specific password works best.",
+                ),
+                SessionStep::Code => failed(
+                    "Apple did not accept that code. Check it and try again, or start the \
+                     sign-in again for a fresh code.",
+                ),
+            },
+            Some("invalid_auth_code") => failed("The code must be exactly 6 digits."),
+            Some("challenge_expired")
+            | Some("no_pending_challenge")
+            | Some("invalid_challenge") => error(
+                "The code was not accepted in time, or the sign-in is no longer waiting \
+                     for one. Start the sign-in again.",
+            ),
+            Some("already_authenticated") => error("The wrapper is already signed in."),
+            Some("worker_busy") => error(
+                "The wrapper is busy right now (a download may be using it). Try again in a \
+                 few seconds.",
+            ),
+            _ if status == 503 => error(
+                "The wrapper is not ready yet. Wait a few seconds after starting it, then \
+                 try again.",
+            ),
+            _ if status == 409 => error(
+                "The wrapper is in the middle of something else. Wait a moment and try again.",
+            ),
+            _ => error(&format!(
+                "The wrapper gave an answer MeedyaDL did not expect (HTTP {status})."
+            )),
+        },
+    }
+}
+
+/// Sends one request to a `/session` route and returns the HTTP status and
+/// JSON body (an empty or unreadable body becomes `null`). `Err` carries a
+/// plain sentence with the address cleaned; the request body (which may hold
+/// the password or code) is never part of any message.
+async fn session_request(
+    wrapper_url: &str,
+    method: reqwest::Method,
+    path: &str,
+    body: Option<serde_json::Value>,
+    timeout_secs: u64,
+) -> Result<(u16, serde_json::Value), String> {
+    let url = format!("{}{}", wrapper_url.trim_end_matches('/'), path);
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(timeout_secs))
+        .build()
+        .map_err(|_| "MeedyaDL could not start a web request.".to_string())?;
+    let mut request = client.request(method, &url);
+    if let Some(b) = body {
+        request = request.json(&b);
+    }
+    let resp = request.send().await.map_err(|err| {
+        if err.is_timeout() {
+            format!(
+                "The wrapper did not answer within {timeout_secs} seconds. Is it running and \
+                 reachable?"
+            )
+        } else {
+            format!(
+                "Could not reach the wrapper: {}",
+                http_error_for_message(err)
+            )
+        }
+    })?;
+    let status = resp.status().as_u16();
+    let value = resp
+        .json::<serde_json::Value>()
+        .await
+        .unwrap_or(serde_json::Value::Null);
+    Ok((status, value))
+}
+
+/// Signs a Wrapper v2 1.0.0 in with an Apple ID and password
+/// (`POST /session/login`). HTTP 202 means a two-factor code is needed.
+pub async fn wrapper_session_login(
+    wrapper_url: &str,
+    username: &str,
+    password: &str,
+) -> WrapperV2LoginResult {
+    match session_request(
+        wrapper_url,
+        reqwest::Method::POST,
+        "/session/login",
+        Some(serde_json::json!({ "username": username, "password": password })),
+        60,
+    )
+    .await
+    {
+        Ok((status, body)) => map_session_reply(status, &body, SessionStep::Login),
+        Err(message) => WrapperV2LoginResult {
+            status: "error".into(),
+            message: Some(message),
+        },
+    }
+}
+
+/// Finds the sign-in that is waiting for a code (`GET /session/challenge`)
+/// and returns its identifier. The identifier is never logged or returned
+/// to the page.
+async fn pending_challenge_id(wrapper_url: &str) -> Result<Option<String>, String> {
+    let (status, body) = session_request(
+        wrapper_url,
+        reqwest::Method::GET,
+        "/session/challenge",
+        None,
+        10,
+    )
+    .await?;
+    if (200..300).contains(&status) {
+        Ok(body
+            .get("challenge_id")
+            .and_then(|v| v.as_str())
+            .map(str::to_string))
+    } else if status == 404 {
+        Ok(None)
+    } else {
+        Err(map_session_reply(status, &body, SessionStep::Code)
+            .message
+            .unwrap_or_else(|| "The wrapper could not be asked about the sign-in.".into()))
+    }
+}
+
+/// Sends the six-digit code for the waiting sign-in
+/// (`POST /session/challenge`). The code must be exactly six digits; an
+/// empty code cancels the waiting sign-in.
+async fn session_answer_challenge(wrapper_url: &str, code: &str) -> WrapperV2LoginResult {
+    let id = match pending_challenge_id(wrapper_url).await {
+        Ok(Some(id)) => id,
+        Ok(None) => {
+            return WrapperV2LoginResult {
+                status: "error".into(),
+                message: Some(
+                    "The sign-in is no longer waiting for a code. Start the sign-in again.".into(),
+                ),
+            };
+        }
+        Err(message) => {
+            return WrapperV2LoginResult {
+                status: "error".into(),
+                message: Some(message),
+            };
+        }
+    };
+    match session_request(
+        wrapper_url,
+        reqwest::Method::POST,
+        "/session/challenge",
+        Some(serde_json::json!({ "challenge_id": id, "code": code })),
+        60,
+    )
+    .await
+    {
+        Ok((status, body)) => map_session_reply(status, &body, SessionStep::Code),
+        Err(message) => WrapperV2LoginResult {
+            status: "error".into(),
+            message: Some(message),
+        },
+    }
+}
+
+/// Submits the two-factor code to a Wrapper v2 1.0.0. Anything that is not
+/// exactly six digits is refused here without asking the wrapper.
+pub async fn wrapper_session_submit_code(wrapper_url: &str, code: &str) -> WrapperV2LoginResult {
+    if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
+        return WrapperV2LoginResult {
+            status: "failed".into(),
+            message: Some("The code must be exactly 6 digits.".into()),
+        };
+    }
+    session_answer_challenge(wrapper_url, code).await
+}
+
+/// Cancels a sign-in that is waiting for a code. A wrapper with nothing
+/// waiting is fine; every outcome is quiet because this runs when the box
+/// is closed.
+pub async fn wrapper_session_cancel_code(wrapper_url: &str) {
+    if let Ok(Some(_)) = pending_challenge_id(wrapper_url).await {
+        let _ = session_answer_challenge(wrapper_url, "").await;
+    }
+}
+
+/// Signs a Wrapper v2 1.0.0 out (`POST /session/close`).
+pub async fn wrapper_session_close(wrapper_url: &str) -> Result<(), String> {
+    let (status, body) = session_request(
+        wrapper_url,
+        reqwest::Method::POST,
+        "/session/close",
+        None,
+        10,
+    )
+    .await?;
+    if (200..300).contains(&status) {
+        Ok(())
+    } else {
+        Err(map_session_reply(status, &body, SessionStep::Login)
+            .message
+            .unwrap_or_else(|| "The wrapper could not sign out.".into()))
+    }
+}
+
+/// The 1.0.0 wrapper's sign-in state for the Settings screen: one of
+/// `authenticated`, `logged_out`, `busy` or `other`. A signed-out wrapper is
+/// asked once to restore its saved sign-in first (maintainer decision D6).
+pub async fn wrapper_session_state(wrapper_url: &str) -> Result<String, String> {
+    let safe_url = crate::services::download_queue::redact_url_query(wrapper_url);
+    let base = wrapper_url.trim_end_matches('/');
+    let client = wrapper_check_client()
+        .ok_or_else(|| "MeedyaDL could not start a web request.".to_string())?;
+    let word = |s: WrapperSessionState| match s {
+        WrapperSessionState::Authenticated => "authenticated",
+        WrapperSessionState::LoggedOut => "logged_out",
+        WrapperSessionState::Other => "other",
+    };
+    let unreachable = |why: String| {
+        format!("Could not ask the wrapper at {safe_url} whether it is signed in: {why}.")
+    };
+    let mut state = match read_wrapper_session(&client, base).await {
+        SessionReply::Busy => return Ok("busy".into()),
+        SessionReply::Failed(why) => return Err(unreachable(why)),
+        SessionReply::State(s) => s,
+    };
+    if state == WrapperSessionState::LoggedOut {
+        if let Ok(resp) = client.post(format!("{base}/session/restore")).send().await {
+            if resp.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE {
+                return Ok("busy".into());
+            }
+        }
+        state = match read_wrapper_session(&client, base).await {
+            SessionReply::Busy => return Ok("busy".into()),
+            SessionReply::Failed(why) => return Err(unreachable(why)),
+            SessionReply::State(s) => s,
+        };
+    }
+    Ok(word(state).into())
+}
+
 // ============================================================
 // Output Path Writability Check
 // ============================================================
@@ -2444,5 +2753,272 @@ mod tests {
             &mut hits,
         );
         assert!(hits.is_empty(), "the credentials route is used: {hits:?}");
+    }
+
+    // ----------------------------------------------------------
+    // Wrapper v2 1.0.0 sign-in
+    // ----------------------------------------------------------
+
+    fn err_body(code: &str) -> serde_json::Value {
+        serde_json::json!({"error":{"code":code,"retryable":false,"restart_required":false}})
+    }
+
+    #[test]
+    fn session_replies_map_to_plain_results() {
+        use SessionStep::{Code, Login};
+        let ok = map_session_reply(200, &serde_json::json!({"state":"authenticated"}), Login);
+        assert_eq!(ok.status, "authenticated");
+
+        let challenge =
+            serde_json::json!({"status":"challenge","kind":"two_factor","challenge_id":"abc"});
+        let wait = map_session_reply(202, &challenge, Login);
+        assert_eq!(wait.status, "awaiting_2fa");
+        assert!(!wait.message.unwrap().contains("abc"));
+
+        let other_kind = serde_json::json!({"kind":"something_else","challenge_id":"abc"});
+        assert_eq!(map_session_reply(202, &other_kind, Login).status, "error");
+
+        let bad_password = map_session_reply(502, &err_body("authentication_failed"), Login);
+        assert_eq!(bad_password.status, "failed");
+        assert!(bad_password
+            .message
+            .unwrap()
+            .contains("Apple ID or password"));
+        let bad_code = map_session_reply(502, &err_body("authentication_failed"), Code);
+        assert_eq!(bad_code.status, "failed");
+        assert!(bad_code.message.unwrap().contains("code"));
+
+        assert_eq!(
+            map_session_reply(400, &err_body("invalid_auth_code"), Code).status,
+            "failed"
+        );
+        for code in [
+            "challenge_expired",
+            "no_pending_challenge",
+            "invalid_challenge",
+        ] {
+            let r = map_session_reply(503, &err_body(code), Code);
+            assert_eq!(r.status, "error");
+            assert!(r.message.unwrap().contains("Start the sign-in again"));
+        }
+        assert!(
+            map_session_reply(409, &err_body("already_authenticated"), Login)
+                .message
+                .unwrap()
+                .contains("already signed in")
+        );
+        let busy = map_session_reply(503, &err_body("worker_busy"), Login);
+        assert!(busy.message.unwrap().contains("busy"));
+        let starting = map_session_reply(503, &err_body("worker_unavailable"), Login);
+        assert!(starting.message.unwrap().contains("not ready"));
+        // Unknown code, and a body that is not JSON at all.
+        assert_eq!(
+            map_session_reply(502, &err_body("odd_thing"), Login).status,
+            "error"
+        );
+        assert_eq!(
+            map_session_reply(500, &serde_json::Value::Null, Login).status,
+            "error"
+        );
+    }
+
+    #[tokio::test]
+    async fn session_login_needing_a_code_then_the_code_signs_in() {
+        let port = a_routed_server(vec![
+            (
+                "POST /session/login",
+                "202 Accepted",
+                r#"{"status":"challenge","kind":"two_factor","challenge_id":"cid-1"}"#.into(),
+            ),
+            (
+                "GET /session/challenge",
+                "202 Accepted",
+                r#"{"status":"challenge","kind":"two_factor","challenge_id":"cid-1"}"#.into(),
+            ),
+            (
+                "POST /session/challenge",
+                "200 OK",
+                r#"{"state":"authenticated"}"#.into(),
+            ),
+        ])
+        .await;
+        let url = format!("http://127.0.0.1:{port}");
+        let first = wrapper_session_login(&url, "me@example.com", "pw-1").await;
+        assert_eq!(first.status, "awaiting_2fa");
+        let second = wrapper_session_submit_code(&url, "123456").await;
+        assert_eq!(second.status, "authenticated");
+    }
+
+    #[tokio::test]
+    async fn a_code_that_is_not_six_digits_never_reaches_the_wrapper() {
+        let url = format!("http://127.0.0.1:{}", a_closed_port().await);
+        for bad in ["", "12345", "1234567", "12345a", "١٢٣٤٥٦"] {
+            let r = wrapper_session_submit_code(&url, bad).await;
+            assert_eq!(r.status, "failed", "`{bad}`");
+            assert!(r.message.unwrap().contains("6 digits"));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_wrong_password_is_a_plain_failure_not_a_status_code() {
+        let port = a_routed_server(vec![(
+            "POST /session/login",
+            "502 Bad Gateway",
+            err_body("authentication_failed").to_string(),
+        )])
+        .await;
+        let r = wrapper_session_login(&format!("http://127.0.0.1:{port}"), "me@example.com", "pw")
+            .await;
+        assert_eq!(r.status, "failed");
+    }
+
+    #[tokio::test]
+    async fn a_busy_wrapper_is_said_plainly_at_sign_in() {
+        let port = a_routed_server(vec![(
+            "POST /session/login",
+            "503 Service Unavailable",
+            err_body("worker_busy").to_string(),
+        )])
+        .await;
+        let r = wrapper_session_login(&format!("http://127.0.0.1:{port}"), "a@b.c", "pw").await;
+        assert_eq!(r.status, "error");
+        assert!(r.message.unwrap().contains("busy"));
+    }
+
+    #[tokio::test]
+    async fn cancel_with_nothing_waiting_is_quiet_and_sign_out_works() {
+        let port = a_routed_server(vec![
+            (
+                "GET /session/challenge",
+                "404 Not Found",
+                err_body("no_pending_challenge").to_string(),
+            ),
+            (
+                "POST /session/close",
+                "200 OK",
+                r#"{"state":"logged_out"}"#.into(),
+            ),
+        ])
+        .await;
+        let url = format!("http://127.0.0.1:{port}");
+        wrapper_session_cancel_code(&url).await;
+        assert!(wrapper_session_close(&url).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn sign_out_busy_and_state_words() {
+        let port = a_routed_server(vec![
+            (
+                "POST /session/close",
+                "503 Service Unavailable",
+                err_body("worker_busy").to_string(),
+            ),
+            (
+                "GET /session",
+                "200 OK",
+                r#"{"state":"authenticated"}"#.into(),
+            ),
+        ])
+        .await;
+        let url = format!("http://127.0.0.1:{port}");
+        assert!(wrapper_session_close(&url)
+            .await
+            .unwrap_err()
+            .contains("busy"));
+        assert_eq!(wrapper_session_state(&url).await.unwrap(), "authenticated");
+
+        let busy = a_routed_server(vec![(
+            "GET /session",
+            "503 Service Unavailable",
+            String::new(),
+        )])
+        .await;
+        assert_eq!(
+            wrapper_session_state(&format!("http://127.0.0.1:{busy}"))
+                .await
+                .unwrap(),
+            "busy"
+        );
+    }
+
+    #[tokio::test]
+    async fn signed_out_state_asks_for_a_restore_then_reads_again() {
+        // The stand-in always says signed out, so the answer stays
+        // `logged_out`; the restore route is one it has no entry for (404),
+        // which must be tolerated.
+        let port = a_routed_server(vec![(
+            "GET /session",
+            "200 OK",
+            r#"{"state":"logged_out"}"#.into(),
+        )])
+        .await;
+        assert_eq!(
+            wrapper_session_state(&format!("http://127.0.0.1:{port}"))
+                .await
+                .unwrap(),
+            "logged_out"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_password_or_code_never_appears_in_any_returned_text() {
+        const PASSWORD: &str = "hunter2-PASSWORD-xyz";
+        const CODE: &str = "987654";
+        let url_with_secrets = address_with_a_token(a_closed_port().await);
+        let mut texts: Vec<String> = Vec::new();
+
+        // Unreachable wrapper (the address itself carries secrets too).
+        let r = wrapper_session_login(&url_with_secrets, "me@example.com", PASSWORD).await;
+        texts.extend(r.message);
+        let r = wrapper_session_submit_code(&url_with_secrets, CODE).await;
+        texts.extend(r.message);
+        texts.extend(wrapper_session_close(&url_with_secrets).await.err());
+        texts.extend(wrapper_session_state(&url_with_secrets).await.err());
+
+        // Wrappers that answer with every kind of error, some of which
+        // (hostile or buggy) echo the password back in their own body.
+        for (status, body) in [
+            (
+                "502 Bad Gateway",
+                err_body("authentication_failed").to_string(),
+            ),
+            (
+                "503 Service Unavailable",
+                err_body("worker_busy").to_string(),
+            ),
+            (
+                "500 Internal Server Error",
+                format!("{{\"echo\":\"{PASSWORD} {CODE}\"}}"),
+            ),
+            (
+                "502 Bad Gateway",
+                format!("{{\"error\":{{\"code\":\"{PASSWORD}\"}}}}"),
+            ),
+        ] {
+            let port = a_server_answering(status, &body).await;
+            let url = format!("http://127.0.0.1:{port}");
+            texts.extend(
+                wrapper_session_login(&url, "me@example.com", PASSWORD)
+                    .await
+                    .message,
+            );
+            texts.extend(wrapper_session_submit_code(&url, CODE).await.message);
+            texts.extend(wrapper_session_close(&url).await.err());
+        }
+        assert!(!texts.is_empty());
+        for t in &texts {
+            assert!(!t.contains(PASSWORD), "password leaked: {t}");
+            assert!(!t.contains(CODE), "code leaked: {t}");
+            for secret in SECRETS {
+                assert!(!t.contains(secret), "`{secret}` leaked: {t}");
+            }
+        }
+        // And the code that does not reach the log: the function bodies
+        // contain no logging macro at all.
+        let source = include_str!("health_check_service.rs");
+        let start = source.find("pub async fn wrapper_session_login").unwrap();
+        let end = source.find("// Output Path Writability Check").unwrap();
+        let block = &source[start..end];
+        assert!(!block.contains("log::") && !block.contains("emit_app_log"));
     }
 }

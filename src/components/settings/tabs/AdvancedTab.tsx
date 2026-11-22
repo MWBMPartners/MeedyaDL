@@ -153,6 +153,7 @@ import {
   testWrapperConnection,
   wrapperSignIn,
   wrapperSubmit2fa,
+  wrapperCancel2fa,
   wrapperSignOut,
   wrapperAuthStatus,
   storeCredential,
@@ -1932,7 +1933,7 @@ function WrapperSignInSection() {
 
   /** 'checking' while the initial/refresh probe is in flight. */
   const [status, setStatus] = useState<
-    'checking' | 'authenticated' | 'not_signed_in' | 'unreachable'
+    'checking' | 'authenticated' | 'not_signed_in' | 'unreachable' | 'busy'
   >('checking');
   const [modalOpen, setModalOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -1947,7 +1948,9 @@ function WrapperSignInSection() {
     setStatus('checking');
     try {
       const state = await wrapperAuthStatus();
-      setStatus(state === 'authenticated' ? 'authenticated' : 'not_signed_in');
+      setStatus(
+        state === 'authenticated' ? 'authenticated' : state === 'busy' ? 'busy' : 'not_signed_in'
+      );
     } catch {
       setStatus('unreachable');
     }
@@ -1980,7 +1983,9 @@ function WrapperSignInSection() {
         ? 'Signed in'
         : status === 'unreachable'
           ? 'Wrapper unreachable'
-          : 'Not signed in';
+          : status === 'busy'
+            ? 'Wrapper busy (a download may be using it)'
+            : 'Not signed in';
 
   const statusClass =
     status === 'authenticated'
@@ -2070,6 +2075,11 @@ function WrapperSignInModal({ open, onClose, onSignedIn }: WrapperSignInModalPro
    * successful sign-in.
    */
   const handleClose = useCallback(() => {
+    // Closing while the wrapper waits for a code tells it to stop waiting
+    // (newer wrapper only; older ones ignore it). Failure is not worth showing.
+    if (step === 'awaiting_2fa') {
+      void wrapperCancel2fa().catch(() => undefined);
+    }
     setStep('credentials');
     setUsername('');
     setPassword('');
@@ -2078,7 +2088,7 @@ function WrapperSignInModal({ open, onClose, onSignedIn }: WrapperSignInModalPro
     setErrorMessage(null);
     setSubmitting(false);
     onClose();
-  }, [onClose]);
+  }, [onClose, step]);
 
   /** Applies a `WrapperV2LoginResult` from either the sign-in or the 2FA step. */
   const handleResult = (result: WrapperV2LoginResult) => {

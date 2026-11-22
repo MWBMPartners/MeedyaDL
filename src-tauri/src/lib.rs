@@ -1374,6 +1374,7 @@ pub fn run() {
             // Wrapper-v2 interactive sign-in (#1029)
             commands::wrapper::wrapper_sign_in,
             commands::wrapper::wrapper_submit_2fa,
+            commands::wrapper::wrapper_cancel_2fa,
             commands::wrapper::wrapper_sign_out,
             commands::wrapper::wrapper_auth_status,
         ]);

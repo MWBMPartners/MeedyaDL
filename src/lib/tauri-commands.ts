@@ -1874,6 +1874,20 @@ export function wrapperSubmit2fa(code: string): Promise<import('@/types').Wrappe
 }
 
 /**
+ * Cancels a sign-in that is waiting for a verification code, so the
+ * wrapper stops waiting. Only the newer wrapper (GAMDL 4.1 and newer)
+ * needs this; on older ones it does nothing. Never rejects in practice.
+ *
+ * Rust handler: `wrapper_cancel_2fa()` in `src-tauri/src/commands/wrapper.rs`
+ *
+ * Called by: AdvancedTab "Sign in to wrapper" modal, when it is closed
+ * while it is waiting for a code
+ */
+export function wrapperCancel2fa(): Promise<void> {
+  return invoke<void>('wrapper_cancel_2fa');
+}
+
+/**
  * Signs out of the wrapper-v2 daemon, clearing its persisted Apple ID session.
  *
  * Rust handler: `wrapper_sign_out()` in `src-tauri/src/commands/wrapper.rs`
@@ -1898,7 +1912,8 @@ export function wrapperSignOut(): Promise<void> {
  * Called by: AdvancedTab wrapper-v2 status line
  *
  * @returns Promise resolving to one of `logged_out | in_progress |
- *   awaiting_2fa | authenticated | failed`
+ *   awaiting_2fa | authenticated | failed`, or (newer wrapper only)
+ *   `busy | other`
  */
 export function wrapperAuthStatus(): Promise<string> {
   return invoke<string>('wrapper_auth_status');

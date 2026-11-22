@@ -59,11 +59,23 @@ pub async fn wrapper_sign_in(
     // unless the resolved host is loopback or a private/LAN address.
     if !wrapper_host_is_local_or_private(&url).await {
         return Err(format!(
-            "Refusing to send credentials to a non-local wrapper URL ({url}). Set the wrapper to a local/LAN address in Settings."
+            "Refusing to send credentials to a non-local wrapper URL ({}). Set the wrapper to a local/LAN address in Settings.",
+            crate::services::download_queue::redact_url_query(&url)
         ));
     }
 
+    if uses_session_api() {
+        return Ok(health_check_service::wrapper_session_login(&url, &username, &password).await);
+    }
     Ok(health_check_service::wrapper_v2_login(&url, &username, &password).await)
+}
+
+/// True when the installed GAMDL (4.1 and newer) pairs with Wrapper v2
+/// 1.0.0, which signs in through the `/session` routes. Every other era
+/// keeps the original `/login` routes exactly as before.
+fn uses_session_api() -> bool {
+    crate::services::gamdl_capabilities::detected_wrapper_era()
+        == Some(crate::services::gamdl_capabilities::WrapperEra::V2Session)
 }
 
 /// Classifies whether a wrapper URL's host is safe to send Apple
@@ -144,13 +156,30 @@ pub async fn wrapper_submit_2fa(
 ) -> Result<WrapperV2LoginResult, String> {
     crate::utils::rate_limiter::check_rate_limit("wrapper_submit_2fa", 10, 60)?;
     let url = resolve_wrapper_url(&app);
+    if uses_session_api() {
+        return Ok(health_check_service::wrapper_session_submit_code(&url, code.trim()).await);
+    }
     Ok(health_check_service::wrapper_v2_submit_2fa(&url, &code).await)
+}
+
+/// Cancels a sign-in that is waiting for a verification code (Wrapper v2
+/// 1.0.0 only; nothing to do on older wrappers). Always succeeds quietly.
+#[tauri::command]
+pub async fn wrapper_cancel_2fa(app: AppHandle) -> Result<(), String> {
+    if uses_session_api() {
+        let url = resolve_wrapper_url(&app);
+        health_check_service::wrapper_session_cancel_code(&url).await;
+    }
+    Ok(())
 }
 
 /// Clears the wrapper-v2 session (`DELETE /login`).
 #[tauri::command]
 pub async fn wrapper_sign_out(app: AppHandle) -> Result<(), String> {
     let url = resolve_wrapper_url(&app);
+    if uses_session_api() {
+        return health_check_service::wrapper_session_close(&url).await;
+    }
     health_check_service::wrapper_v2_logout(&url).await
 }
 
@@ -161,6 +190,9 @@ pub async fn wrapper_sign_out(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub async fn wrapper_auth_status(app: AppHandle) -> Result<String, String> {
     let url = resolve_wrapper_url(&app);
+    if uses_session_api() {
+        return health_check_service::wrapper_session_state(&url).await;
+    }
     let me = health_check_service::fetch_wrapper_v2_me(&url).await?;
     Ok(me.auth.state)
 }
