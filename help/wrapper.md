@@ -34,7 +34,7 @@ If you are happy with the standard lossy AAC quality, skip the wrapper. If you d
    | 3.8.2 to 4.0.2 | wrapper-v2, version 0.0.2 |
    | 4.1 and newer (a GAMDL 4 trial) | wrapper-v2, version 1.0.0 |
 
-   **The version must match.** A wrapper-v2 of the wrong version is refused. Wrapper-v2 comes in separate versions that do not work with each other's GAMDL, so when you change one, change the other at the same time. Under **Settings > Advanced > Wrapper**, MeedyaDL shows which version your GAMDL needs.
+   **The version must match.** A wrapper-v2 of the wrong version may be refused (GAMDL 3.8.2 and newer do refuse it). Wrapper-v2 comes in separate versions that do not work with each other's GAMDL, so when you change one, change the other at the same time. Under **Settings > Advanced > Wrapper**, MeedyaDL shows which version your GAMDL needs.
 
    On Windows and macOS, wrapper-v2 needs Docker. On a Mac you can use Docker Desktop or [OrbStack](https://orbstack.dev/). On Linux it can run directly. Which of these you use is up to you; MeedyaDL only needs the wrapper's address.
 2. In MeedyaDL, open **Settings > Advanced > Wrapper**.
@@ -86,7 +86,7 @@ GAMDL and the newer wrapper must be on matching versions:
 - **GAMDL 3.8.2 to 4.0.2** works with wrapper-v2 version 0.0.2.
 - **GAMDL 4.1 and newer** works with wrapper-v2 version 1.0.0.
 
-If they do not match, downloads that use the wrapper stop. MeedyaDL's check before each download names the problem in plain words, and may say *"GAMDL and the wrapper-v2 daemon must be upgraded together"*. Update whichever one is behind.
+If they do not match, downloads that use the wrapper may stop. With GAMDL 3.8.2 and newer, MeedyaDL's check before each download notices a wrong wrapper version and tells you, in plain words, which version your GAMDL needs. With GAMDL 3.6 to 3.8.1 it cannot tell, so check the list above yourself. Update whichever one is behind.
 
 **Before a GAMDL update that changes the wrapper you need.** If you use the wrapper and an update (for example GAMDL 4.0.2 to 4.1.1) needs a different wrapper version, the **Updates** page says so under the update and asks you to confirm before it installs. It is a warning, not a block, because you may be updating the wrapper the same day. Downloads that do not use the wrapper are not affected.
 
