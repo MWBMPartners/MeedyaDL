@@ -350,10 +350,10 @@ fn migrate_settings(settings: &mut AppSettings) {
         settings.settings_version = 13;
     }
 
-    // v13 -> v14: the "Wrapper URL" becomes AUTOMATIC when empty (#1458).
+    // v13 -> v14: the "Wrapper URL" becomes AUTOMATIC when empty (#1459).
     //
     // NOTE: this step follows the maintainer's RECOMMENDED answer to
-    // decision D2 of issue #1458, which is still awaiting confirmation. If
+    // decision D2 of issue #1459, which is still awaiting confirmation. If
     // the answer changes, remove this block and lower
     // `CURRENT_SETTINGS_VERSION` (see `default_wrapper_url`).
     //
@@ -3099,7 +3099,7 @@ mod tests {
     }
 
     // ----------------------------------------------------------
-    // migrate_settings: v13 → v14 automatic Wrapper URL (#1458, decision D2
+    // migrate_settings: v13 → v14 automatic Wrapper URL (#1459, decision D2
     // recommended answer, awaiting confirmation)
     // ----------------------------------------------------------
 

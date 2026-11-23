@@ -13,7 +13,7 @@ import { effectiveWrapperUrl, type WrapperEraName } from './wrapperUrl';
  * fields is shown at a time, so the button must test the one that is
  * shown, and be usable exactly when that one has an address in it.
  *
- * An empty "Wrapper URL" means automatic (#1458), so the newer wrapper's
+ * An empty "Wrapper URL" means automatic (#1459), so the newer wrapper's
  * button tests the address that will actually be used.
  *
  * Kept as a small plain function so the rule can be tested on its own.

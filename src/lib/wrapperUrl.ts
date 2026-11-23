@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 MeedyaSuite
 // Licensed under the MIT License. See LICENSE file in the project root.
 /**
- * @file The Wrapper URL shown as automatic (#1458).
+ * @file The Wrapper URL shown as automatic (#1459).
  *
  * An empty stored "Wrapper URL" means AUTOMATIC: the app works the address
  * out when it needs it, from the wrapper that goes with the installed GAMDL.
@@ -11,7 +11,7 @@
  * both are tested against the same cases.
  *
  * This follows the maintainer's recommended answer to decision D2 of issue
- * #1458, which is awaiting confirmation. To revert, make the default
+ * #1459, which is awaiting confirmation. To revert, make the default
  * `http://127.0.0.1` again and drop this helper's automatic branch.
  */
 

@@ -719,7 +719,7 @@ minimum_version = "3.0"
 #   * 4.1.0 differs from 4.1.1 only in the wrapper address GAMDL uses when
 #     it is not told one (port 80 versus 8080). MeedyaDL always tells it,
 #     so 4.1.0 is NOT on the refused list (recorded as the recommended
-#     answer to decision D1; the maintainer's answer is awaited, #1458).
+#     answer to decision D1; the maintainer's answer is awaited, #1459).
 maximum_tested_version = "3.9.1"
 # What the installer will resolve to when run with no override. Always
 # within `[minimum_version, maximum_tested_version]`.

@@ -210,7 +210,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   wrapper_account_url: 'http://127.0.0.1:30020', // wrapper-v1 account URL (GAMDL <= 3.5.x)
   wrapper_m3u8_ip: '127.0.0.1:20020', // wrapper-v1 m3u8 address (GAMDL 3.1–3.5.x)
   wrapper_decrypt_ip: '', // wrapper decryption address; empty = automatic, worked out from the wrapper address (#743, #1433)
-  wrapper_url: '', // wrapper-v2 web address; empty = automatic, by GAMDL version (#853, #1458)
+  wrapper_url: '', // wrapper-v2 web address; empty = automatic, by GAMDL version (#853, #1459)
   drm_backend: 'widevine', // Which method GAMDL uses to unlock Apple Music tracks; built-in, needs no setup (#1189, GAMDL >= 3.9 adds 'playready')
   prd_path: '', // PlayReady device file (.prd) path; only used when drm_backend is 'playready'
   truncate: null, // Max filename length in characters; null = no truncation

@@ -31,8 +31,8 @@ If you are happy with the standard lossy AAC quality, skip the wrapper. If you d
    |---|---|
    | 3.0 to 3.5 | [wrapper-v1](https://github.com/WorldObservationLog/wrapper) |
    | 3.6 to 3.8.1 | [wrapper-v2](https://github.com/glomatico/wrapper-v2), version 0.0.1 |
-   | 3.8.2 to 4.0.2 | [wrapper-v2](https://github.com/glomatico/wrapper-v2), version 0.0.2 |
-   | 4.1 and newer (a GAMDL 4 trial) | [wrapper-v2](https://github.com/glomatico/wrapper-v2), version 1.0.0 |
+   | 3.8.2 to 4.0.2 | wrapper-v2, version 0.0.2 |
+   | 4.1 and newer (a GAMDL 4 trial) | wrapper-v2, version 1.0.0 |
 
    **The version must match.** A wrapper-v2 of the wrong version is refused. Wrapper-v2 comes in separate versions that do not work with each other's GAMDL, so when you change one, change the other at the same time. Under **Settings > Advanced > Wrapper**, MeedyaDL shows which version your GAMDL needs.
 
@@ -40,7 +40,7 @@ If you are happy with the standard lossy AAC quality, skip the wrapper. If you d
 2. In MeedyaDL, open **Settings > Advanced > Wrapper**.
 3. Turn on **Use Wrapper**.
 4. Check the address fields (see the next section). The defaults are right if the wrapper runs on this computer with its default settings.
-5. With the newer wrapper (GAMDL 3.6 and newer), press **Sign in to wrapper** and sign in with your Apple ID. MeedyaDL does not store your password. If Apple asks for a verification code, a second box appears: type the 6-digit code sent to your trusted device. Next to the button you will see **Signed in**, **Not signed in**, **Waiting for a verification code**, **Wrapper busy (a download may be using it)** or **Wrapper unreachable**.
+5. With the newer wrapper (GAMDL 3.6 and newer), press **Sign in to wrapper** and sign in with your Apple ID. MeedyaDL does not store your password. If Apple asks for a verification code, a second box appears: type the 6-digit code sent to your trusted device. Next to the button you will see **Signed in**, **Not signed in right now** (a wrapper that saved a sign-in may use it again at the next download), **Waiting for a verification code**, **Wrapper busy (a download may be using it)** or **Wrapper unreachable**.
 
 > **Why signing in matters:** with the newer wrapper, a download started while you are signed out would wait for a sign-in that never comes. MeedyaDL checks before each download and shows a yellow message telling you to sign in first.
 

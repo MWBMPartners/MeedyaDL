@@ -10,7 +10,7 @@
  * decryption field on 3.8.2 to 4.0.x; and, for GAMDL 4.1 and newer, a
  * single address with the automatic address in grey, no decryption field
  * even if the capability flag were wrong, a line naming the wrapper
- * version, and Test Connection working with an empty box (#1458).
+ * version, and Test Connection working with an empty box (#1459).
  *
  * @see src/components/settings/tabs/AdvancedTab.tsx
  */
