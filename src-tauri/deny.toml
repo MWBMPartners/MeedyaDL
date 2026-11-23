@@ -141,6 +141,13 @@ ignore = [
     # cookies. Not reachable from the network or from anything we download.
     # Remove this entry when #1413 (replace or update rookie) lands.
     "RUSTSEC-2026-0459", # libsqlite3-sys 0.28 via rookie -> rusqlite 0.31 -- local-only, see #1413
+    # RUSTSEC-2026-0543 -- chrono is no longer maintained. This is a
+    # maintenance notice, not a flaw in chrono, and there is no newer
+    # release to move to. chrono is used only to write and read dates in
+    # MeedyaDL's own files. It has already been replaced by `time` on the
+    # alpha channel (#1449; a later move to `jiff` is #1450), so this
+    # entry goes away when that change reaches this channel.
+    "RUSTSEC-2026-0543", # chrono -- unmaintained, replaced on alpha by `time` (#1449)
 ]
 
 # ============================================================
