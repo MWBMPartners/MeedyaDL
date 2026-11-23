@@ -1457,7 +1457,20 @@ async fn check_gamdl_update(app: &AppHandle) -> Result<ComponentUpdate, String> 
                     let eras_differ = gamdl_capabilities::wrapper_era_of(c)
                         != gamdl_capabilities::wrapper_era_of(l);
                     let reported = if eras_differ {
-                        read_local_wrapper_version(&st.wrapper_account_url).await
+                        let addresses = wrapper_addresses_to_try(
+                            &st.wrapper_url,
+                            &st.wrapper_account_url,
+                            gamdl_capabilities::wrapper_era_of(c),
+                            gamdl_capabilities::wrapper_era_of(l),
+                        );
+                        let mut found = None;
+                        for address in addresses {
+                            found = read_local_wrapper_version(&address).await;
+                            if found.is_some() {
+                                break;
+                            }
+                        }
+                        found
                     } else {
                         None
                     };
@@ -1493,6 +1506,35 @@ async fn check_gamdl_update(app: &AppHandle) -> Result<ComponentUpdate, String> 
         manual_update_command: None,
         wrapper_note,
     })
+}
+
+/// The addresses to ask for the wrapper's version, in order (finding 1 of
+/// the whole-branch review). Pure.
+///
+/// GAMDL 3.6 and newer use the "Wrapper URL" setting; only the original
+/// wrapper (GAMDL before 3.6) uses the older account address. When the
+/// Wrapper URL box is empty ("automatic"), the standard address for the
+/// installed GAMDL's era is tried first, then the standard address for the
+/// era the update would move to (the person may already have moved the
+/// wrapper), without repeating one.
+fn wrapper_addresses_to_try(
+    wrapper_url: &str,
+    wrapper_account_url: &str,
+    installed: Option<gamdl_capabilities::WrapperEra>,
+    target: Option<gamdl_capabilities::WrapperEra>,
+) -> Vec<String> {
+    use crate::utils::wrapper_address::effective_wrapper_url;
+    if installed == Some(gamdl_capabilities::WrapperEra::V1) {
+        return vec![wrapper_account_url.to_string()];
+    }
+    let mut out = vec![effective_wrapper_url(wrapper_url, installed)];
+    if wrapper_url.trim().is_empty() {
+        let other = effective_wrapper_url(wrapper_url, target);
+        if !out.contains(&other) {
+            out.push(other);
+        }
+    }
+    out
 }
 
 /// How a wrapper era is named in a sentence a person reads.
@@ -3110,6 +3152,47 @@ async fn check_pip_engine_update(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Finding 1: the wrapper's version is read from the address the
+    /// installed GAMDL's era really uses, and an empty box also tries the
+    /// target era's standard address.
+    #[test]
+    fn wrapper_version_is_read_from_the_address_the_era_uses() {
+        use gamdl_capabilities::WrapperEra::*;
+        // Original wrapper: the account address.
+        assert_eq!(
+            wrapper_addresses_to_try("", "http://127.0.0.1:30020", Some(V1), Some(V2Socket)),
+            vec!["http://127.0.0.1:30020".to_string()]
+        );
+        // Newer eras use the Wrapper URL, never the account address.
+        assert_eq!(
+            wrapper_addresses_to_try(
+                "http://10.0.0.5:9",
+                "http://127.0.0.1:30020",
+                Some(V2Socket),
+                Some(V2Session)
+            ),
+            vec!["http://10.0.0.5:9".to_string()]
+        );
+        // Empty box: installed era's standard first, then the target's.
+        assert_eq!(
+            wrapper_addresses_to_try(
+                "",
+                "http://127.0.0.1:30020",
+                Some(V2Socket),
+                Some(V2Session)
+            ),
+            vec![
+                "http://127.0.0.1".to_string(),
+                "http://127.0.0.1:8080".to_string()
+            ]
+        );
+        // Same standard address: not repeated.
+        assert_eq!(
+            wrapper_addresses_to_try("", "x", Some(V2Socket), Some(V2Http)),
+            vec!["http://127.0.0.1".to_string()]
+        );
+    }
 
     /// One test per era pair that matters (decision D3): the warning names
     /// the wrapper the new GAMDL needs, says wrapper downloads stop, and

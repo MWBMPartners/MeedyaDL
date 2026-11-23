@@ -8304,4 +8304,9 @@ fn the_wrapper_address_named_in_the_log_is_the_one_in_use() {
         processing::wrapper_url_for_log(&options, false).as_deref(),
         Some("http://127.0.0.1:30020")
     );
+    // The choice follows "does this GAMDL use the Wrapper URL" (3.6 and
+    // newer), not "is it GAMDL 4": the same options, asked per era.
+    let uses =
+        |v: &str| crate::services::gamdl_capabilities::GamdlFeature::WrapperUrl.is_available_on(v);
+    assert!(uses("3.9.1") && uses("3.6") && !uses("3.5.2"));
 }

@@ -970,8 +970,9 @@ pub fn process_queue(
         // download_options will be moved into the spawn, so extract this before.
         let wrapper_url_for_logging = wrapper_url_for_log(
             &download_options,
-            crate::services::gamdl_capabilities::detected_cli_generation()
-                == crate::services::gamdl_capabilities::GamdlCliGeneration::V4,
+            crate::services::gamdl_capabilities::supports(
+                crate::services::gamdl_capabilities::GamdlFeature::WrapperUrl,
+            ),
         );
 
         // Log wrapper URL at download start for troubleshooting connectivity.
@@ -7129,15 +7130,18 @@ pub(crate) fn write_spotify_manifest_best_effort(
     );
 }
 
-/// The wrapper address to name in the activity log: on GAMDL 4.x the
-/// Wrapper URL actually in use (an empty setting means the standard
-/// address), on older releases the account address, as before. `None` when
-/// the wrapper is off.
-pub(super) fn wrapper_url_for_log(options: &GamdlOptions, is_gamdl_4: bool) -> Option<String> {
+/// The wrapper address to name in the activity log: on GAMDL 3.6 and newer
+/// (`GamdlFeature::WrapperUrl`) the Wrapper URL actually in use (an empty
+/// setting means the standard address), on older releases the account
+/// address, as before. `None` when the wrapper is off.
+pub(super) fn wrapper_url_for_log(
+    options: &GamdlOptions,
+    uses_wrapper_url: bool,
+) -> Option<String> {
     if options.use_wrapper != Some(true) {
         return None;
     }
-    if is_gamdl_4 {
+    if uses_wrapper_url {
         Some(crate::utils::wrapper_address::effective_wrapper_url_now(
             options.wrapper_url.as_deref().unwrap_or(""),
         ))

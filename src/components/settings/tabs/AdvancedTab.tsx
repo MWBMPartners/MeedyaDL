@@ -2019,7 +2019,7 @@ function WrapperSignInSection() {
             ? 'Wrapper busy (a download may be using it)'
             : status === 'awaiting_code'
               ? 'Waiting for a verification code'
-              : 'Not signed in';
+              : 'Not signed in right now. If the wrapper saved a sign-in, it may use it at the next download.';
 
   const statusClass =
     status === 'authenticated'
@@ -2067,9 +2067,11 @@ function WrapperSignInSection() {
       <WrapperSignInModal
         open={modalOpen}
         startAtCode={codeOnly}
-        onClose={() => {
+        onClose={(pendingCancel) => {
           setModalOpen(false);
-          refreshStatus();
+          // Wait for a cancel that is on its way, so the status line is read
+          // after the wrapper has stopped waiting, not before.
+          void Promise.resolve(pendingCancel).finally(() => refreshStatus());
         }}
         onSignedIn={refreshStatus}
       />
@@ -2097,8 +2099,12 @@ interface WrapperSignInModalProps {
   open: boolean;
   /** Open straight at the verification-code step (a sign-in is already waiting for its code). */
   startAtCode?: boolean;
-  /** Invoked when the modal should close (Cancel, Escape, backdrop, X, or success). */
-  onClose: () => void;
+  /**
+   * Invoked when the modal should close (Cancel, Escape, backdrop, X, or success).
+   * When closing also cancels a sign-in that is waiting for its code, the cancel
+   * request is passed so the caller can refresh its status after it finishes.
+   */
+  onClose: (pendingCancel?: Promise<unknown>) => void;
   /** Invoked after a successful sign-in so the parent can refresh its status line. */
   onSignedIn: () => void;
 }
@@ -2179,9 +2185,8 @@ function WrapperSignInModal({
   const handleClose = useCallback(() => {
     // Closing while the wrapper waits for a code tells it to stop waiting
     // (newer wrapper only; older ones ignore it). Failure is not worth showing.
-    if (step === 'awaiting_2fa') {
-      void wrapperCancel2fa().catch(() => undefined);
-    }
+    const pendingCancel =
+      step === 'awaiting_2fa' ? wrapperCancel2fa().catch(() => undefined) : undefined;
     closedRef.current = true;
     setStep('credentials');
     setUsername('');
@@ -2190,7 +2195,7 @@ function WrapperSignInModal({
     setInfoMessage(null);
     setErrorMessage(null);
     setSubmitting(false);
-    onClose();
+    onClose(pendingCancel);
   }, [onClose, step]);
 
   /** Applies a `WrapperV2LoginResult` from either the sign-in or the 2FA step. */
@@ -2301,6 +2306,9 @@ function WrapperSignInModal({
             </p>
           </div>
           {errorMessage && <InlineError {...errorMessage} />}
+          <p className="text-xs text-content-tertiary">
+            Closing this box cancels the sign-in that is waiting for the code.
+          </p>
           <div className="flex justify-end gap-2 pt-1">
             <Button variant="ghost" size="sm" type="button" onClick={handleClose}>
               Cancel

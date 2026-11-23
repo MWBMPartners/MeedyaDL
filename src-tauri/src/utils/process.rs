@@ -1567,6 +1567,11 @@ pub fn classify_error(error_message: &str) -> &'static str {
 
 /// What to do when GAMDL and the wrapper are not a matching pair, without
 /// knowing which GAMDL is installed.
+///
+/// The versions are typed out here in words; the one table is
+/// `[gamdl.wrapper_requirements]` in `tool-versions.toml`, and a test
+/// (`pairing_advice_names_every_version_in_the_era_table`) fails if this
+/// text and the table disagree.
 const WRAPPER_PAIRING_ADVICE: &str = "GAMDL and the wrapper must be versions that go together. GAMDL 4.1 and newer needs Wrapper v2 1.0.0; GAMDL 3.8.2 to 4.0.2 needs Wrapper v2 0.0.2; GAMDL 3.6 to 3.8.1 needs Wrapper v2 0.0.1. Update the wrapper, or change GAMDL to the version that goes with it, so they match.";
 
 /// Like [`error_guidance`], but for the wrapper problems it names the one
@@ -2045,6 +2050,19 @@ pub fn redact_cli_args(args: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pairing_advice_names_every_version_in_the_era_table() {
+        use crate::services::gamdl_capabilities::{required_wrapper_version, WrapperEra::*};
+        for era in [V2Http, V2Socket, V2Session] {
+            let v = required_wrapper_version(era).unwrap();
+            assert!(WRAPPER_PAIRING_ADVICE.contains(&v), "advice lacks {v}");
+            assert!(
+                error_guidance("wrapper_session_failed").contains(&v),
+                "session advice lacks {v}"
+            );
+        }
+    }
 
     /// #1419: MeedyaDL's own folder refusal is a settings problem, sorted as
     /// "io" (never retried, never a format fallback) even when the folder

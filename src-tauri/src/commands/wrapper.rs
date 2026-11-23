@@ -77,8 +77,10 @@ pub async fn wrapper_sign_in(
 /// 1.0.0, which signs in through the `/session` routes. Every other era
 /// keeps the original `/login` routes exactly as before.
 fn uses_session_api() -> bool {
-    crate::services::gamdl_capabilities::detected_wrapper_era()
-        == Some(crate::services::gamdl_capabilities::WrapperEra::V2Session)
+    // The one decision, taken from the capability (GAMDL 4.1.0 and newer).
+    crate::services::gamdl_capabilities::supports(
+        crate::services::gamdl_capabilities::GamdlFeature::WrapperSessionApi,
+    )
 }
 
 /// Classifies whether a wrapper URL's host is safe to send Apple
@@ -195,7 +197,7 @@ pub async fn wrapper_sign_out(app: AppHandle) -> Result<(), String> {
 /// `GET /me`, one of `logged_out | in_progress | awaiting_2fa |
 /// authenticated | failed`. Wrapper v2 1.0.0: `GET /session`, one of
 /// `authenticated | logged_out | awaiting_code | busy | other`; that read never asks the
-/// wrapper to restore a saved sign-in (decision D6, issue #1458). Errors when
+/// wrapper to restore a saved sign-in (decision D6, issue #1459). Errors when
 /// the daemon is unreachable.
 #[tauri::command]
 pub async fn wrapper_auth_status(app: AppHandle) -> Result<String, String> {

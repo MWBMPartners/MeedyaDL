@@ -811,11 +811,17 @@ pub async fn check_wrapper_v2_auth(wrapper_url: &str) -> Option<PreflightWarning
                 crate::services::gamdl_capabilities::GamdlFeature::WrapperDecryptHostPort,
             ) {
                 if let Some(ref version) = me.version {
-                    if version != "0.0.2" {
+                    // The version comes from the one era table, never typed here.
+                    let required = crate::services::gamdl_capabilities::required_wrapper_version(
+                        crate::services::gamdl_capabilities::detected_wrapper_era()
+                            .unwrap_or(crate::services::gamdl_capabilities::WrapperEra::V2Socket),
+                    )
+                    .unwrap_or_else(|| "0.0.2".to_string());
+                    if *version != required {
                         return Some(PreflightWarning {
                             check: PreflightCheck::WrapperV2Auth,
                             message: format!(
-                                "Wrapper-v2 daemon at {safe_url} reports version {version}, but the detected GAMDL release requires wrapper-v2 0.0.2 (native TCP decrypt, added alongside GAMDL 3.8.2). GAMDL exact-matches this version at CLI startup and will abort — upgrade the wrapper-v2 daemon to 0.0.2."
+                                "Wrapper-v2 daemon at {safe_url} reports version {version}, but the detected GAMDL release requires wrapper-v2 {required}. GAMDL exact-matches this version at CLI startup and will abort — move the wrapper-v2 daemon to {required}, or change GAMDL to the version that goes with it."
                             ),
                         });
                     }
@@ -1289,7 +1295,7 @@ async fn read_wrapper_session(client: &reqwest::Client, base: &str) -> SessionRe
 ///
 /// **This is the only place MeedyaDL may ask the wrapper to restore a
 /// sign-in.** Whether MeedyaDL should do that at all is decision D6, still
-/// awaiting the maintainer's answer (issue #1458); until it is answered the
+/// awaiting the maintainer's answer (issue #1459); until it is answered the
 /// restore is confined here, and the Settings status check
 /// ([`wrapper_session_state`]) is read-only so it can never undo a
 /// sign-out.
@@ -1973,7 +1979,7 @@ pub async fn wrapper_session_close(wrapper_url: &str) -> Result<(), String> {
 /// **Read-only on purpose.** It never asks the wrapper to restore a saved
 /// sign-in, because the Settings screen reads it straight after "Sign out"
 /// and a restore would undo that. Only the pre-download check
-/// ([`check_wrapper_session`]) may restore (decision D6, issue #1458).
+/// ([`check_wrapper_session`]) may restore (decision D6, issue #1459).
 pub async fn wrapper_session_state(wrapper_url: &str) -> Result<String, String> {
     let safe_url = crate::services::download_queue::redact_url_query(wrapper_url);
     let base = wrapper_url.trim_end_matches('/');
