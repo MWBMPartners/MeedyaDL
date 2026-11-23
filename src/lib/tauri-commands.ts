@@ -90,6 +90,7 @@ import type {
  * file-level invariant documentation — see `src/types/feature-flags.ts`.
  */
 import type { FeatureFlagsSnapshot } from '@/types/feature-flags';
+import type { WrapperEraName } from '@/lib/wrapperUrl';
 
 // ============================================================
 // System Commands
@@ -639,6 +640,14 @@ export interface GamdlCapabilities {
   /** The installed GAMDL 4 saves one shared album picture when asked
    * (4.0.2 and newer), so "Save Cover Art" works as it does with GAMDL 3. */
   gamdl_four_saves_album_cover: boolean;
+  /**
+   * Which wrapper the installed GAMDL works with: `v1` (3.0 to 3.5.x),
+   * `v2_http` (3.6 to 3.8.1), `v2_socket` (3.8.2 to 4.0.x) or `v2_session`
+   * (4.1 and newer). `null` until the GAMDL version is known.
+   */
+  wrapper_era: WrapperEraName | null;
+  /** The Wrapper v2 version that goes with this GAMDL (for example "1.0.0"), or `null`. */
+  required_wrapper_version: string | null;
 }
 /**
  * Wrapper for the `get_gamdl_capabilities` command.

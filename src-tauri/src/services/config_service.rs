@@ -350,6 +350,27 @@ fn migrate_settings(settings: &mut AppSettings) {
         settings.settings_version = 13;
     }
 
+    // v13 -> v14: the "Wrapper URL" becomes AUTOMATIC when empty (#1458).
+    //
+    // NOTE: this step follows the maintainer's RECOMMENDED answer to
+    // decision D2 of issue #1458, which is still awaiting confirmation. If
+    // the answer changes, remove this block and lower
+    // `CURRENT_SETTINGS_VERSION` (see `default_wrapper_url`).
+    //
+    // The old default `http://127.0.0.1` (port 80, a trailing `/` allowed)
+    // was what every untouched install stored. It is right for GAMDL 3.6 to
+    // 4.0.x but wrong for 4.1 and newer (port 8080), and the automatic
+    // value gives the same address on the older GAMDL versions, so
+    // clearing it changes nothing there. Any other value (including
+    // `http://127.0.0.1:80`) was typed by the person and is kept.
+    if settings.settings_version == 13 {
+        let url = settings.wrapper_url.trim();
+        if url == "http://127.0.0.1" || url == "http://127.0.0.1/" {
+            settings.wrapper_url = String::new();
+        }
+        settings.settings_version = 14;
+    }
+
     if old_version != settings.settings_version {
         log::info!(
             "Migrated settings from v{old_version} to v{}",
@@ -3075,6 +3096,59 @@ mod tests {
         };
         migrate_settings(&mut s);
         assert_eq!(s.wrapper_decrypt_ip, "192.168.1.50:10020");
+    }
+
+    // ----------------------------------------------------------
+    // migrate_settings: v13 → v14 automatic Wrapper URL (#1458, decision D2
+    // recommended answer, awaiting confirmation)
+    // ----------------------------------------------------------
+
+    fn v13_with_url(url: &str) -> AppSettings {
+        AppSettings {
+            settings_version: 13,
+            wrapper_url: url.to_string(),
+            ..default_settings()
+        }
+    }
+
+    #[test]
+    fn migrate_v13_to_v14_clears_the_old_default_wrapper_url() {
+        for old in [
+            "http://127.0.0.1",
+            "http://127.0.0.1/",
+            "  http://127.0.0.1  ",
+        ] {
+            let mut s = v13_with_url(old);
+            migrate_settings(&mut s);
+            assert_eq!(s.settings_version, CURRENT_SETTINGS_VERSION, "{old:?}");
+            assert_eq!(s.wrapper_url, "", "{old:?}");
+        }
+    }
+
+    #[test]
+    fn migrate_v13_to_v14_keeps_a_typed_wrapper_url() {
+        for typed in [
+            "http://127.0.0.1:8080",
+            "http://192.168.1.5",
+            "http://127.0.0.1:80",
+        ] {
+            let mut s = v13_with_url(typed);
+            migrate_settings(&mut s);
+            assert_eq!(s.wrapper_url, typed);
+            assert_eq!(s.settings_version, CURRENT_SETTINGS_VERSION);
+        }
+    }
+
+    #[test]
+    fn migrate_at_v14_changes_nothing_and_a_fresh_default_is_empty() {
+        let mut s = AppSettings {
+            settings_version: 14,
+            wrapper_url: "http://127.0.0.1".to_string(),
+            ..default_settings()
+        };
+        migrate_settings(&mut s);
+        assert_eq!(s.wrapper_url, "http://127.0.0.1");
+        assert_eq!(default_settings().wrapper_url, "");
     }
 
     #[test]

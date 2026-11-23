@@ -1794,16 +1794,15 @@ pub struct AppSettings {
     #[serde(default = "default_wrapper_decrypt_ip")]
     pub wrapper_decrypt_ip: String,
 
-    /// Wrapper-v2 HTTP base URL (#853). Used when `use_wrapper` is
-    /// `true` AND the detected GAMDL release is ≥ 3.6. Replaces the
-    /// three wrapper-v1 socket addresses above with a single REST
-    /// endpoint exposing `/health`, `/me`, `/playback`, `/decrypt`,
-    /// `/login`, `/login/2fa`, `DELETE /login` per the
-    /// [wrapper-v2 spec](https://github.com/glomatico/wrapper-v2).
+    /// The wrapper's web address (#853). Used when `use_wrapper` is `true`
+    /// AND the detected GAMDL release is 3.6 or newer. Replaces the three
+    /// wrapper-v1 socket addresses above with a single address.
     ///
-    /// Default: `"http://127.0.0.1"` (matches upstream GAMDL v3.6's
-    /// default and the wrapper-v2 `compose.yaml`'s `${HTTP_PORT:-80}:80`
-    /// port mapping — i.e. the implicit `:80` after the host).
+    /// Default: empty, meaning AUTOMATIC (#1458): `http://127.0.0.1` (port
+    /// 80) for GAMDL 3.6 to 4.0.x and `http://127.0.0.1:8080` for GAMDL 4.1
+    /// and newer (see `utils::wrapper_address::effective_wrapper_url`).
+    /// This follows the recommended answer to decision D2 of issue #1458,
+    /// awaiting confirmation.
     ///
     /// MeedyaDL emits exactly one of v1 (three URLs) or v2 (this one
     /// URL) per CLI invocation, gated on `GamdlFeature::WrapperUrl`.
@@ -2269,14 +2268,21 @@ fn default_wrapper_m3u8_ip() -> String {
     "127.0.0.1:20020".to_string()
 }
 
-/// Default wrapper-v2 HTTP base URL (#853).
+/// Default wrapper-v2 HTTP base URL: empty, meaning AUTOMATIC (#853, #1458).
 ///
-/// Matches upstream GAMDL v3.6's `WrapperApi.create(base_url=
-/// "http://127.0.0.1")` default and the [wrapper-v2](https://github.com/glomatico/wrapper-v2)
-/// `compose.yaml` port mapping `${HTTP_PORT:-80}:80` (i.e. the implicit
-/// `:80` after `127.0.0.1`).
+/// An empty box means "use the standard address for the wrapper that goes
+/// with the installed GAMDL": `http://127.0.0.1` (port 80) for GAMDL 3.6 to
+/// 4.0.x, and `http://127.0.0.1:8080` for GAMDL 4.1 and newer, whose Wrapper
+/// v2 1.0.0 is published on port 8080. The work is done in
+/// `utils::wrapper_address::effective_wrapper_url`; the page has a matching
+/// helper for the placeholder (`src/lib/wrapperUrl.ts`).
+///
+/// This default follows the maintainer's RECOMMENDED answer to decision D2
+/// of issue #1458, which is awaiting confirmation. To revert it, restore
+/// `"http://127.0.0.1"` here, drop the v13 to v14 step in
+/// `config_service::migrate_settings`, and set the version back to 13.
 fn default_wrapper_url() -> String {
-    "http://127.0.0.1".to_string()
+    String::new()
 }
 
 /// Default wrapper decryption service address: empty, meaning automatic.
@@ -2293,7 +2299,7 @@ fn default_wrapper_decrypt_ip() -> String {
 
 /// Current settings schema version.
 /// Increment this when making backwards-incompatible changes to AppSettings.
-pub const CURRENT_SETTINGS_VERSION: u32 = 13;
+pub const CURRENT_SETTINGS_VERSION: u32 = 14;
 
 impl Default for AppSettings {
     /// Creates default settings that match the project brief requirements.

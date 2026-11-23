@@ -466,7 +466,8 @@ export interface GamdlOptions {
   wrapper_m3u8_ip?: string;
   /**
    * Wrapper-v2 HTTP base URL used by GAMDL >= 3.6 (#853). Single endpoint
-   * replacing the three v1 sockets above. Default: `http://127.0.0.1`.
+   * replacing the three v1 sockets above. Default: empty, meaning automatic
+   * (port 80 for GAMDL 3.6 to 4.0.x, port 8080 for 4.1 and newer, #1458).
    * See https://github.com/glomatico/wrapper-v2 for the daemon spec.
    */
   wrapper_url?: string;
@@ -830,8 +831,8 @@ export interface AppSettings {
    * Wrapper-v2 HTTP base URL used by GAMDL >= 3.6 (#853). Single
    * endpoint replacing the three v1 sockets above when the detected
    * GAMDL release is on the new wrapper-v2 dispatch path. Default:
-   * `"http://127.0.0.1"` (port 80 implied — matches the wrapper-v2
-   * compose.yaml's `${HTTP_PORT:-80}:80` mapping).
+   * empty, meaning automatic: `http://127.0.0.1` (port 80) for GAMDL 3.6
+   * to 4.0.x and `http://127.0.0.1:8080` for 4.1 and newer (#1458).
    */
   wrapper_url: string;
   /**

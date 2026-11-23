@@ -132,6 +132,7 @@ import {
 } from '@/components/common';
 import { deriveWrapperDecryptAddress } from '@/lib/wrapperDecryptAddress';
 import { wrapperTestAddress } from '@/lib/wrapperTestAddress';
+import { effectiveWrapperUrl } from '@/lib/wrapperUrl';
 import { GamdlFourNote } from '@/components/settings/GamdlFourNote';
 
 // TypeScript union types for download and remux mode values.
@@ -404,6 +405,8 @@ export function AdvancedTab() {
     play_ready_drm: false,
     gamdl_v4: false,
     gamdl_four_saves_album_cover: false,
+    wrapper_era: null,
+    required_wrapper_version: null,
   });
   /**
    * Whether the very first `getGamdlCapabilities()` call (below) has
@@ -468,7 +471,8 @@ export function AdvancedTab() {
   const testAddress = wrapperTestAddress(
     gamdlCaps.wrapper_v2,
     wrapperAccountUrl.value,
-    wrapperUrl.value
+    wrapperUrl.value,
+    gamdlCaps.wrapper_era
   );
 
   // Reset test result when the tested address changes
@@ -926,10 +930,10 @@ export function AdvancedTab() {
               <>
                 <Input
                   label="Wrapper URL"
-                  description="Base URL of your locally-running wrapper-v2 daemon (default http://127.0.0.1, port 80 implied). See Help > Wrapper for the Docker setup walkthrough — wrapper-v2 needs Docker on macOS/Windows."
+                  description="The web address of your wrapper. Leave this blank to use the standard address for the wrapper that goes with your GAMDL version (shown in grey). Type your own if your wrapper runs on another computer or another port. See Help > Wrapper for the Docker setup walkthrough."
                   value={wrapperUrl.value}
                   onChange={(e) => wrapperUrl.set(e.target.value)}
-                  placeholder="http://127.0.0.1"
+                  placeholder={`Automatic: ${effectiveWrapperUrl('', gamdlCaps.wrapper_era)}`}
                 />
                 {shouldShowSecurityHint(wrapperUrlClass) && (
                   <WrapperUrlSecurityHint kind={wrapperUrlClass} />
