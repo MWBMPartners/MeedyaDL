@@ -171,7 +171,9 @@ version_flag = "version"
 #   * v3.6+          — wrapper-v2 (glomatico/wrapper-v2): single HTTP daemon
 #     (`--wrapper-url`), gated by `GamdlFeature::WrapperUrl` (>= 3.6).
 # Both wrapper generations remain fully supported; the Settings UI renders
-# the correct fields for whichever GAMDL is installed. Dropping v2 removes
+# the correct fields for whichever GAMDL is installed. (GAMDL 4.x, opt-in
+# and untested, uses wrapper-v2 too: 4.0.x needs Wrapper v2 0.0.2, 4.1.0
+# and newer need Wrapper v2 1.0.0 — see `[gamdl.wrapper_requirements]`.) Dropping v2 removes
 # the pre-3.0 `--fetch-extra-tags` era from the SUPPORTED set (the
 # `FetchExtraTags` capability gate now never returns true inside the window
 # — harmless, it just goes inert; a follow-up may remove the dead plumbing).
@@ -700,6 +702,24 @@ minimum_version = "3.0"
 #     answer, but running `pip install "gamdl==3.9.1"` on one of those
 #     machines is still worth doing before this reaches a stable
 #     release.
+#
+# GAMDL 4.1.0 + 4.1.1 audit (2026-11-22, `.github/audits/gamdl-v4.1.0-v4.1.1-audit.md`)
+# — NO CHANGE to the numbers here. GAMDL 4.x stays an opt-in, untested
+# upgrade; making it routine is issue #1438, so this ceiling and the
+# recommended version below stay 3.9.1.
+#   * 4.1.x needs Wrapper v2 1.0.0 EXACTLY and removed the two decryption
+#     options (`--wrapper-decrypt-host`/`--wrapper-decrypt-port`), so
+#     MeedyaDL stopped sending them from 4.1.0 (`WrapperSessionApi`).
+#   * Wheels, checked live against PyPI: 4.1.0 and 4.1.1 publish the same
+#     six files as 4.0.2 (macOS universal2, Linux x86_64, Linux aarch64,
+#     Windows amd64, Windows arm64, plus the source package). There is no
+#     Linux ARMv7 wheel, so that platform stays held by its ceiling below.
+#     Windows ARM64 stays held at 3.8.5: the Python requirements are
+#     identical to 4.0.2, so nothing lifts the `cryptography` limit.
+#   * 4.1.0 differs from 4.1.1 only in the wrapper address GAMDL uses when
+#     it is not told one (port 80 versus 8080). MeedyaDL always tells it,
+#     so 4.1.0 is NOT on the refused list (recorded as the recommended
+#     answer to decision D1; the maintainer's answer is awaited, #1458).
 maximum_tested_version = "3.9.1"
 # What the installer will resolve to when run with no override. Always
 # within `[minimum_version, maximum_tested_version]`.
@@ -756,7 +776,7 @@ recommended_version = "3.9.1"
 # with a compiled Rust `ammuxer` extension shipped as `cp310-abi3`
 # wheels for macOS universal2, Windows x64/ARM64, and Linux
 # x86_64/aarch64 — but NOT Linux ARMv7 (32-bit ARM has no published
-# wheel through at least 3.9.1; see the 3.8.2 / 3.8.3+3.8.4 / 3.8.5
+# wheel through at least 4.1.1; see the 3.8.2 / 3.8.3+3.8.4 / 3.8.5
 # audits above, all independently re-verified live against PyPI).
 # ARMv7's sdist-only path would need a Rust toolchain MeedyaDL's managed
 # Python environment doesn't ship, so 3.8.1 (the last pure-Python
