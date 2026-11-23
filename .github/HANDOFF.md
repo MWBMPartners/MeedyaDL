@@ -1,9 +1,9 @@
 # MeedyaDL — Session Handoff
 
-**Last updated:** 2026-11-18 — see ★★★★★★ LATEST below
+**Last updated:** 2026-11-23 — see ★★★★★★★ LATEST below
 **Working branch: `work-in-progress`.** This is the branch to continue the next round of development from (maintainer, 13 Oct). It will probably change once it has been merged; until then, start here. It was made from `alpha` at v1.13.0-alpha.79 and combines the two unfinished branches that existed on 13 Oct — `feature/bcp47-language-policy` and `feature/polish-pass` — at the maintainer's request, so there is one work-in-progress branch. **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
 
-**Channel versions:** `main` **1.10.14** (released and published 2 Nov from #1402, `4a3901dd`) · `alpha` **1.13.0-alpha.91** · `beta` **1.9.4-beta.23** · `release-candidate` **1.0.0-rc.50** — read from each branch's `package.json` on 18 Nov.
+**Channel versions:** `main` **1.10.14** (released and published 2 Nov from #1402, `4a3901dd`) · `alpha` **1.13.0-alpha.91** · `beta` **1.9.4-beta.24** · `release-candidate` **1.0.0-rc.51** — read from each branch's `package.json` on 23 Nov.
 
 (This line goes stale faster than it looks, and nothing checks it. A push to `alpha` cuts the next version by itself, so the commit that updates this line will often tag the next version moments later — leaving it wrong the instant it was written. It has been wrong twice already: once saying alpha.65 when the writing commit had just produced .66, and once carrying a beta number a release behind. **Re-read each number from that branch's own `package.json` rather than trusting what is written here.**)
 
@@ -11,7 +11,30 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ---
 
-## ★★★★★★ LATEST — 2026-11-18: PR #1420 merged, v1.13.0-alpha.91 released — START HERE
+## ★★★★★★★ LATEST — 2026-11-23: Dependabot updates merged into beta, release-candidate and main
+
+Everything from the 18 Nov section still stands. What changed on 23 Nov (maintainer's instruction: combine each pair of Dependabot PRs into one PR per branch, merge, close the old ones, watch the follow-on runs):
+
+| # | Branch | Combined PR | Replaces | Merged as | Release |
+|---|---|---|---|---|---|
+| 1 | `beta` | #1478 | #1471, #1474 | `302f0125` | **v1.9.4-beta.24** published (pre-release, 20 files, all six platform builds green) |
+| 2 | `release-candidate` | #1479 | #1472, #1473 | `4039d6d8` | **v1.0.0-rc.51** published (pre-release, 20 files, all six platform builds green) |
+| 3 | `main` | #1480 | #1475, #1476 | `46138acc` | none — merging to `main` only updates the pending release PR; CI green, Release Please, changelog and channel security audit green |
+
+(The request named `release-candidate` for #1475 and #1476, but both were opened against `main`; the maintainer confirmed `main`.)
+
+**Beyond the Dependabot bumps (all three PRs):** the Rust security audit (cargo-deny) was already red on `main`, `beta` and `release-candidate` because three advisories were published after the last green run. Fixed in each PR: `cookie` 0.18.2 → 0.18.3 (RUSTSEC-2026-0594) and `url` 2.5.8 → 2.5.9 (RUSTSEC-2026-0592), lock files only; and RUSTSEC-2026-0543 (`chrono` unmaintained, no newer release) listed in `deny.toml` as an accepted notice with the reason. **The chrono entry goes away when #1449 (alpha) reaches each branch** — remove it then. Note `alpha` itself still has `cookie` 0.18.2 and `url` 2.5.8 in its lock file (checked 23 Nov), so alpha will fail the same audit on its next run until updated: **do that first thing** (`cargo update -p cookie --precise 0.18.3 -p url --precise 2.5.9` in `src-tauri/`, then check `deny.toml` for chrono).
+
+**For the maintainer by hand:**
+- **CodeQL is red on every PR to `main`** with "Code Security must be enabled for this repository to use code scanning" (a repository setting; it worked on 17 Nov, was failing by 23 Nov). #1480 was merged with it red, at the maintainer's go-ahead. Switch Code Security / code scanning back on in the repository settings.
+- Delete the leftover Dependabot branches (this session's push of a delete is refused, HTTP 403): `dependabot/cargo/src-tauri/beta/...`, `dependabot/npm_and_yarn/beta/...`, `dependabot/npm_and_yarn/main/...` (the others were removed by GitHub itself).
+- The `beta` and `release-candidate` update files (`latest.json`) list six platforms and no Linux `.deb`/`.rpm` entries, and the ARMv7 packages lack signature files. That is how those branches' older release pipeline has always behaved (rc.50 and beta.23 are the same); it is fixed on `alpha` and arrives with the next promotion. Not caused by this work.
+
+**Check next session:** whether the stable release PR (Release Please) on `main` now lists the dependency updates and is sensible; the maintainer decides when to merge it.
+
+---
+
+## ★★★★★★ Previous — 2026-11-18: PR #1420 merged, v1.13.0-alpha.91 released (still the right place to start; the 23 Nov section below only adds the channel updates)
 
 **In one line:** the whole body of work is in `alpha` and out as the **v1.13.0-alpha.91** pre-release; nothing is unmerged, half-built or waiting on CI. The next session starts a fresh piece of work from the queue below.
 
