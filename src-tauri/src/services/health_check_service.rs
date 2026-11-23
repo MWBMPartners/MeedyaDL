@@ -479,6 +479,7 @@ pub(crate) fn http_error_for_message(err: reqwest::Error) -> String {
 pub async fn check_wrapper_health(wrapper_url: &str) -> Option<PreflightWarning> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(5))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .ok()?;
 
@@ -702,6 +703,7 @@ pub async fn check_wrapper_v2_health(wrapper_url: &str) -> Option<PreflightWarni
     let url = format!("{}/health", wrapper_url.trim_end_matches('/'));
     let client = match reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(3))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
     {
         Ok(c) => c,
@@ -731,7 +733,7 @@ pub async fn check_wrapper_v2_health(wrapper_url: &str) -> Option<PreflightWarni
             check: PreflightCheck::WrapperV2Health,
             message: format!(
                 "Wrapper-v2 daemon at {safe_url} unreachable — {}. \
-                 The GAMDL you have downloads through Wrapper v2, so it must be running.",
+                 Downloads are set to use the wrapper, so it must be running.",
                 http_error_for_message(err)
             ),
         }),
@@ -753,6 +755,7 @@ pub async fn fetch_wrapper_v2_me(wrapper_url: &str) -> Result<WrapperV2Me, Strin
     let safe_url = crate::services::download_queue::redact_url_query(&url);
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(5))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
     let resp = client
@@ -763,9 +766,12 @@ pub async fn fetch_wrapper_v2_me(wrapper_url: &str) -> Result<WrapperV2Me, Strin
     if !resp.status().is_success() {
         return Err(format!("GET {safe_url} returned HTTP {}", resp.status()));
     }
-    resp.json::<WrapperV2Me>()
-        .await
-        .map_err(|e| format!("Failed to parse /me JSON: {}", http_error_for_message(e)))
+    match read_limited_json(resp).await {
+        ReplyBody::Json(v) => serde_json::from_value::<WrapperV2Me>(v)
+            .map_err(|_| "Failed to parse /me JSON: unexpected reply".to_string()),
+        ReplyBody::TooLarge => Err("The wrapper's /me reply was too large to read".to_string()),
+        ReplyBody::Unreadable => Err("Failed to parse /me JSON: unreadable reply".to_string()),
+    }
 }
 
 /// Wrapper-v2 auth-state preflight (#853).
@@ -1080,6 +1086,11 @@ pub enum WrapperInfoFetch {
 /// restart it may sign itself back in before it answers.
 const WRAPPER_CHECK_SECS: u64 = 15;
 
+/// The longest the whole sign-in check may take, however many requests it
+/// makes (each has its own shorter limit). A person starting a download
+/// should never wait much longer than this.
+const WRAPPER_CHECK_TOTAL_SECS: u64 = 20;
+
 /// The most a wrapper's reply may hold before MeedyaDL refuses to read it
 /// (64 KiB; a real answer is a few hundred bytes).
 const MAX_WRAPPER_REPLY_BYTES: usize = 64 * 1024;
@@ -1289,6 +1300,27 @@ async fn read_wrapper_session(client: &reqwest::Client, base: &str) -> SessionRe
 /// names the address with its query string and any name and password
 /// removed.
 pub async fn check_wrapper_session(wrapper_url: &str) -> Option<PreflightWarning> {
+    match tokio::time::timeout(
+        std::time::Duration::from_secs(WRAPPER_CHECK_TOTAL_SECS),
+        check_wrapper_session_steps(wrapper_url),
+    )
+    .await
+    {
+        Ok(outcome) => outcome,
+        Err(_) => Some(PreflightWarning {
+            check: PreflightCheck::WrapperV2Auth,
+            message: format!(
+                "The wrapper at {} is taking a long time to answer, so MeedyaDL could not \
+                 check whether it is signed in. The download will go ahead; if it fails, \
+                 check the wrapper in Settings > Advanced > Wrapper.",
+                crate::services::download_queue::redact_url_query(wrapper_url)
+            ),
+        }),
+    }
+}
+
+/// The steps of [`check_wrapper_session`], without the overall time limit.
+async fn check_wrapper_session_steps(wrapper_url: &str) -> Option<PreflightWarning> {
     let safe_url = crate::services::download_queue::redact_url_query(wrapper_url);
     let required = crate::services::gamdl_capabilities::required_wrapper_version(
         crate::services::gamdl_capabilities::WrapperEra::V2Session,
@@ -1935,7 +1967,8 @@ pub async fn wrapper_session_close(wrapper_url: &str) -> Result<(), String> {
 }
 
 /// The 1.0.0 wrapper's sign-in state for the Settings screen: one of
-/// `authenticated`, `logged_out`, `busy` or `other`.
+/// `authenticated`, `logged_out`, `awaiting_code` (busy, and a sign-in is
+/// waiting for its code), `busy` or `other`.
 ///
 /// **Read-only on purpose.** It never asks the wrapper to restore a saved
 /// sign-in, because the Settings screen reads it straight after "Sign out"
@@ -1947,7 +1980,10 @@ pub async fn wrapper_session_state(wrapper_url: &str) -> Result<String, String> 
     let client = wrapper_check_client()
         .ok_or_else(|| "MeedyaDL could not start a web request.".to_string())?;
     match read_wrapper_session(&client, base).await {
-        SessionReply::Busy => Ok("busy".into()),
+        SessionReply::Busy => match pending_challenge_id(wrapper_url).await {
+            Ok(Some(_)) => Ok("awaiting_code".into()),
+            _ => Ok("busy".into()),
+        },
         SessionReply::Failed(why) => Err(format!(
             "Could not ask the wrapper at {safe_url} whether it is signed in: {why}."
         )),
@@ -2979,6 +3015,103 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_oversized_reply_with_no_stated_length_is_still_refused() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        // The reply has no Content-Length: it is sent until the connection
+        // closes, so only the running count while reading can stop it.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let _ = socket.read(&mut buf).await;
+                    let _ = socket
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"pad\":\"")
+                        .await;
+                    let chunk = vec![b'x'; 8192];
+                    for _ in 0..16 {
+                        if socket.write_all(&chunk).await.is_err() {
+                            return;
+                        }
+                    }
+                    let _ = socket.write_all(b"\"}").await;
+                    let _ = socket.shutdown().await;
+                });
+            }
+        });
+        let url = format!("http://127.0.0.1:{port}");
+        assert!(matches!(
+            fetch_wrapper_info(&url).await,
+            WrapperInfoFetch::TooLarge
+        ));
+        let err = fetch_wrapper_v2_me(&url).await.unwrap_err();
+        assert!(err.contains("too large"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn the_older_wrapper_requests_never_follow_a_redirect() {
+        let (port_b, seen_b) = a_scripted_server(|_, _| {
+            (
+                "200 OK".into(),
+                vec![],
+                r#"{"auth":{"state":"logged_out"}}"#.into(),
+            )
+        })
+        .await;
+        let target = format!("http://127.0.0.1:{port_b}/elsewhere");
+        let (port_a, seen_a) = a_scripted_server(move |_, _| {
+            (
+                "307 Temporary Redirect".into(),
+                vec![format!("Location: {target}")],
+                String::new(),
+            )
+        })
+        .await;
+        let url = format!("http://127.0.0.1:{port_a}");
+        // The 0.0.x sign-in requests carry the Apple password.
+        let login = wrapper_v2_login(&url, "me@example.com", "pw-secret").await;
+        assert_eq!(login.status, "error");
+        let code = wrapper_v2_submit_2fa(&url, "123456").await;
+        assert_eq!(code.status, "error");
+        // The three old-era checks.
+        let _ = check_wrapper_health(&url).await;
+        let _ = check_wrapper_v2_health(&url).await;
+        assert!(fetch_wrapper_v2_me(&url).await.is_err());
+        assert!(!seen_a.lock().unwrap().is_empty());
+        assert!(
+            seen_b.lock().unwrap().is_empty(),
+            "a redirect target received a request: {:?}",
+            seen_b.lock().unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn the_session_check_as_a_whole_has_a_time_limit_and_a_calm_message() {
+        // The wrapper accepts the connection and never answers.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((socket, _)) = listener.accept().await {
+                held.push(socket);
+            }
+        });
+        let url = format!("http://127.0.0.1:{port}");
+        let started = std::time::Instant::now();
+        let warning = check_wrapper_session(&url)
+            .await
+            .expect("a silent wrapper must give a message");
+        assert!(started.elapsed().as_secs() <= WRAPPER_CHECK_TOTAL_SECS + 2);
+        assert!(
+            warning.message.contains("taking a long time")
+                || warning.message.contains("did not answer"),
+            "{}",
+            warning.message
+        );
+    }
+
+    #[tokio::test]
     async fn a_busy_restore_is_silent() {
         let port = a_routed_server(vec![
             ("GET /info", "200 OK", good_info().to_string()),
@@ -3318,6 +3451,25 @@ mod tests {
                 .await
                 .unwrap(),
             "busy"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_busy_wrapper_with_a_waiting_code_is_reported_as_awaiting_a_code() {
+        let port = a_routed_server(vec![
+            ("GET /session", "503 Service Unavailable", String::new()),
+            (
+                "GET /session/challenge",
+                "202 Accepted",
+                r#"{"status":"challenge","kind":"two_factor","challenge_id":"cid-9"}"#.into(),
+            ),
+        ])
+        .await;
+        assert_eq!(
+            wrapper_session_state(&format!("http://127.0.0.1:{port}"))
+                .await
+                .unwrap(),
+            "awaiting_code"
         );
     }
 

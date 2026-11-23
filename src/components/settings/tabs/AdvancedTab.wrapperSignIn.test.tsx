@@ -234,6 +234,56 @@ describe('Wrapper sign-in box -- verification code', () => {
   });
 });
 
+describe('Wrapper sign-in box -- a sign-in already waiting for its code', () => {
+  it('offers Enter code and Cancel sign-in, and cancel ends the wait', async () => {
+    vi.mocked(wrapperAuthStatus).mockResolvedValue('awaiting_code');
+    await act(async () => {
+      render(<AdvancedTab />);
+    });
+    fireEvent.click(screen.getByText('Wrapper'));
+    expect(await screen.findByText('Waiting for a verification code')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Sign in to wrapper' })).toBeNull();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel sign-in' }));
+    });
+    expect(wrapperCancel2fa).toHaveBeenCalledTimes(1);
+  });
+
+  it('Enter code opens the box straight at the code step', async () => {
+    vi.mocked(wrapperAuthStatus).mockResolvedValue('awaiting_code');
+    await act(async () => {
+      render(<AdvancedTab />);
+    });
+    fireEvent.click(screen.getByText('Wrapper'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Enter code' }));
+    const box = (await screen.findByLabelText('Verification Code')) as HTMLInputElement;
+    fireEvent.change(box, { target: { value: '654321' } });
+    vi.mocked(wrapperSubmit2fa).mockResolvedValueOnce({ status: 'authenticated', message: null });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
+    });
+    expect(wrapperSubmit2fa).toHaveBeenCalledWith('654321');
+  });
+
+  it('cancels a code request that arrives after Settings was left', async () => {
+    const view = await openSignInBox();
+    let answer!: (r: WrapperV2LoginResult) => void;
+    vi.mocked(wrapperSignIn).mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve as typeof answer;
+      }) as ReturnType<typeof wrapperSignIn>
+    );
+    await submitCredentials();
+    view.unmount();
+    expect(wrapperCancel2fa).not.toHaveBeenCalled();
+    await act(async () => {
+      answer(NEEDS_CODE);
+    });
+    expect(wrapperCancel2fa).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('Wrapper sign-out', () => {
   it('says the wrapper keeps its saved sign-in and may use it again', async () => {
     vi.mocked(wrapperAuthStatus).mockResolvedValue('authenticated');

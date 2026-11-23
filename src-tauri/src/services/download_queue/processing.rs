@@ -968,11 +968,11 @@ pub fn process_queue(
 
         // Capture wrapper URL for logging inside the tokio::spawn block.
         // download_options will be moved into the spawn, so extract this before.
-        let wrapper_url_for_logging = if download_options.use_wrapper == Some(true) {
-            download_options.wrapper_account_url.clone()
-        } else {
-            None
-        };
+        let wrapper_url_for_logging = wrapper_url_for_log(
+            &download_options,
+            crate::services::gamdl_capabilities::detected_cli_generation()
+                == crate::services::gamdl_capabilities::GamdlCliGeneration::V4,
+        );
 
         // Log wrapper URL at download start for troubleshooting connectivity.
         // Redact query parameters to avoid leaking authentication tokens
@@ -7129,6 +7129,23 @@ pub(crate) fn write_spotify_manifest_best_effort(
     );
 }
 
+/// The wrapper address to name in the activity log: on GAMDL 4.x the
+/// Wrapper URL actually in use (an empty setting means the standard
+/// address), on older releases the account address, as before. `None` when
+/// the wrapper is off.
+pub(super) fn wrapper_url_for_log(options: &GamdlOptions, is_gamdl_4: bool) -> Option<String> {
+    if options.use_wrapper != Some(true) {
+        return None;
+    }
+    if is_gamdl_4 {
+        Some(crate::utils::wrapper_address::effective_wrapper_url_now(
+            options.wrapper_url.as_deref().unwrap_or(""),
+        ))
+    } else {
+        options.wrapper_account_url.clone()
+    }
+}
+
 /// The advice for an error kind, naming the one wrapper version the
 /// installed GAMDL needs when the kind is a wrapper problem and that
 /// version is known.
@@ -7145,9 +7162,22 @@ fn guidance_for_installed_gamdl(category: &str) -> String {
 /// otherwise a title could decide which retry runs (review round 5).
 /// 3.x messages are read exactly as before.
 fn classify_error_for_installed_gamdl(error_msg: &str, use_wrapper: bool) -> &'static str {
-    if crate::services::gamdl_capabilities::detected_cli_generation()
-        == crate::services::gamdl_capabilities::GamdlCliGeneration::V4
-    {
+    classify_error_for_generation(
+        error_msg,
+        use_wrapper,
+        crate::services::gamdl_capabilities::detected_cli_generation()
+            == crate::services::gamdl_capabilities::GamdlCliGeneration::V4,
+    )
+}
+
+/// The sorting itself, with the facts passed in so it can be tested without
+/// a GAMDL installed.
+pub(super) fn classify_error_for_generation(
+    error_msg: &str,
+    use_wrapper: bool,
+    is_gamdl_4: bool,
+) -> &'static str {
+    if is_gamdl_4 {
         // MeedyaDL's own folder refusal (#1419) is sorted on the whole
         // message: trimming it to a GAMDL 4 error "core" could cut away the
         // marker if the folder's name happened to contain GAMDL error text.
@@ -7167,16 +7197,6 @@ fn classify_error_for_installed_gamdl(error_msg: &str, use_wrapper: bool) -> &'s
             process::classify_gamdl_v4_session_failure(error_msg, core, use_wrapper)
         {
             return category;
-        }
-        // The wrapper's own messages carry words ("login", "auth") that the
-        // general sorting would read as a cookie problem, and they must be
-        // read on the whole message, not just the part after a title.
-        if process::is_wrapper_version_mismatch_error(error_msg)
-            || process::is_wrapper_sign_in_error(error_msg)
-            || process::is_wrapper_unexpected_answer_error(error_msg)
-            || process::is_gamdl_url_file_error(error_msg)
-        {
-            return process::classify_error(error_msg);
         }
         process::classify_error(core)
     } else {

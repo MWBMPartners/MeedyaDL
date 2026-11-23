@@ -194,7 +194,7 @@ pub async fn wrapper_sign_out(app: AppHandle) -> Result<(), String> {
 /// in / not signed in" indicator without a full preflight. Wrapper 0.0.x:
 /// `GET /me`, one of `logged_out | in_progress | awaiting_2fa |
 /// authenticated | failed`. Wrapper v2 1.0.0: `GET /session`, one of
-/// `authenticated | logged_out | busy | other`; that read never asks the
+/// `authenticated | logged_out | awaiting_code | busy | other`; that read never asks the
 /// wrapper to restore a saved sign-in (decision D6, issue #1458). Errors when
 /// the daemon is unreachable.
 #[tauri::command]

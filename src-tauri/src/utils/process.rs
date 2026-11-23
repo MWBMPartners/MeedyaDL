@@ -1824,11 +1824,24 @@ pub fn classify_gamdl_v4_session_failure(
         || core.starts_with("Unexpected Apple Music or wrapper API response")
     {
         Some("wrapper_session_failed")
-    } else if core.starts_with("Authentication failed") {
+    } else if core.starts_with("Authentication failed") || is_credentials_prompt_refused(message) {
         Some("wrapper_sign_in_needed")
     } else {
         None
     }
+}
+
+/// GAMDL 4.x's real signed-out line. With the wrapper on and nothing saved,
+/// GAMDL asks for the Apple ID (then the password, then the code) at a
+/// prompt (`cli/session.py`); MeedyaDL runs it with no keyboard, so
+/// `cli/prompts.py` refuses with "<what it asked for> requires an
+/// interactive terminal". Only the three sign-in prompts count.
+fn is_credentials_prompt_refused(message: &str) -> bool {
+    let trimmed = message.trim_end();
+    trimmed.ends_with("requires an interactive terminal")
+        && ["Apple ID:", "Password:", "Two-factor authentication code:"]
+            .iter()
+            .any(|p| trimmed.contains(&format!("{p} requires an interactive terminal")))
 }
 
 /// The one exact prefix every backend message about a known,
@@ -3047,6 +3060,20 @@ mod tests {
                 "Session: Authentication failed (check cookies or wrapper login)",
                 "wrapper_sign_in_needed",
             ),
+            // The real signed-out line on 4.0.2 and 4.1.1 (no keyboard to
+            // answer GAMDL's sign-in prompt).
+            (
+                "Session: Apple ID: requires an interactive terminal",
+                "wrapper_sign_in_needed",
+            ),
+            (
+                "Session: Password: requires an interactive terminal",
+                "wrapper_sign_in_needed",
+            ),
+            (
+                "Session: Two-factor authentication code: requires an interactive terminal",
+                "wrapper_sign_in_needed",
+            ),
         ];
         for (message, expected) in cases {
             let core = gamdl_v4_error_core(message);
@@ -3068,6 +3095,8 @@ mod tests {
             "Some Song: Apple Music or wrapper request failed (HTTP 404)",
             "Session: Network request failed",
             "Session: Media is unavailable in this storefront",
+            // Other prompts are not the sign-in.
+            "Session: Stream selection requires an interactive terminal",
         ] {
             let core = gamdl_v4_error_core(message);
             assert_eq!(

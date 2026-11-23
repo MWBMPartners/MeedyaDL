@@ -1941,9 +1941,11 @@ function WrapperSignInSection() {
 
   /** 'checking' while the initial/refresh probe is in flight. */
   const [status, setStatus] = useState<
-    'checking' | 'authenticated' | 'not_signed_in' | 'unreachable' | 'busy'
+    'checking' | 'authenticated' | 'not_signed_in' | 'unreachable' | 'busy' | 'awaiting_code'
   >('checking');
   const [modalOpen, setModalOpen] = useState(false);
+  /** True when the box was opened to answer a sign-in that is already waiting. */
+  const [codeOnly, setCodeOnly] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
   /**
@@ -1957,7 +1959,13 @@ function WrapperSignInSection() {
     try {
       const state = await wrapperAuthStatus();
       setStatus(
-        state === 'authenticated' ? 'authenticated' : state === 'busy' ? 'busy' : 'not_signed_in'
+        state === 'authenticated'
+          ? 'authenticated'
+          : state === 'busy'
+            ? 'busy'
+            : state === 'awaiting_code'
+              ? 'awaiting_code'
+              : 'not_signed_in'
       );
     } catch {
       setStatus('unreachable');
@@ -1987,6 +1995,19 @@ function WrapperSignInSection() {
     }
   };
 
+  const handleCancelWaiting = async () => {
+    try {
+      await wrapperCancel2fa();
+    } catch (err) {
+      showError(
+        'MeedyaDL could not cancel the waiting sign-in. Check that the wrapper is running, then try again.',
+        err
+      );
+    } finally {
+      refreshStatus();
+    }
+  };
+
   const statusLabel =
     status === 'checking'
       ? 'Checking…'
@@ -1996,7 +2017,9 @@ function WrapperSignInSection() {
           ? 'Wrapper unreachable'
           : status === 'busy'
             ? 'Wrapper busy (a download may be using it)'
-            : 'Not signed in';
+            : status === 'awaiting_code'
+              ? 'Waiting for a verification code'
+              : 'Not signed in';
 
   const statusClass =
     status === 'authenticated'
@@ -2007,9 +2030,34 @@ function WrapperSignInSection() {
 
   return (
     <div className="flex items-center gap-2 flex-wrap">
-      <Button variant="secondary" size="sm" onClick={() => setModalOpen(true)}>
-        Sign in to wrapper
-      </Button>
+      {status === 'awaiting_code' ? (
+        <>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              setCodeOnly(true);
+              setModalOpen(true);
+            }}
+          >
+            Enter code
+          </Button>
+          <Button variant="ghost" size="sm" onClick={handleCancelWaiting}>
+            Cancel sign-in
+          </Button>
+        </>
+      ) : (
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => {
+            setCodeOnly(false);
+            setModalOpen(true);
+          }}
+        >
+          Sign in to wrapper
+        </Button>
+      )}
       <span className={`text-xs ${statusClass}`}>{statusLabel}</span>
       {status === 'authenticated' && (
         <Button variant="ghost" size="sm" onClick={handleSignOut} disabled={signingOut}>
@@ -2018,7 +2066,11 @@ function WrapperSignInSection() {
       )}
       <WrapperSignInModal
         open={modalOpen}
-        onClose={() => setModalOpen(false)}
+        startAtCode={codeOnly}
+        onClose={() => {
+          setModalOpen(false);
+          refreshStatus();
+        }}
         onSignedIn={refreshStatus}
       />
     </div>
@@ -2043,6 +2095,8 @@ function WrapperSignInSection() {
 interface WrapperSignInModalProps {
   /** Controls visibility of the modal. */
   open: boolean;
+  /** Open straight at the verification-code step (a sign-in is already waiting for its code). */
+  startAtCode?: boolean;
   /** Invoked when the modal should close (Cancel, Escape, backdrop, X, or success). */
   onClose: () => void;
   /** Invoked after a successful sign-in so the parent can refresh its status line. */
@@ -2055,7 +2109,12 @@ interface WrapperSignInModalProps {
  * and then `onClose` after a successful sign-in; see the file-level comment
  * above for how credentials are kept out of storage.
  */
-function WrapperSignInModal({ open, onClose, onSignedIn }: WrapperSignInModalProps) {
+function WrapperSignInModal({
+  open,
+  startAtCode = false,
+  onClose,
+  onSignedIn,
+}: WrapperSignInModalProps) {
   const addToast = useUiStore((s) => s.addToast);
 
   /** Which half of the two-step flow is showing. */
@@ -2083,12 +2142,22 @@ function WrapperSignInModal({ open, onClose, onSignedIn }: WrapperSignInModalPro
    */
   const closedRef = useRef(false);
   useEffect(() => {
-    if (open) closedRef.current = false;
-  }, [open]);
+    if (open) {
+      closedRef.current = false;
+      if (startAtCode) {
+        setStep('awaiting_2fa');
+        setCode('');
+        setInfoMessage('Enter the 6-digit verification code sent to your trusted device.');
+      }
+    }
+  }, [open, startAtCode]);
 
   /** Leaving Settings while the wrapper waits for a code cancels the wait. */
   useEffect(() => {
     return () => {
+      // A sign-in request still on its way when Settings is left would
+      // otherwise come back asking for a code nobody can type.
+      closedRef.current = true;
       if (stepRef.current === 'awaiting_2fa') {
         void wrapperCancel2fa().catch(() => undefined);
       }
