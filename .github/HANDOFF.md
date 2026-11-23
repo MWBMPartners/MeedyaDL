@@ -11,7 +11,45 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ---
 
-## ★★★★★★★ LATEST — 2026-11-23: Dependabot updates merged into beta, release-candidate and main
+## ★★★★★★★ LATEST — 2026-11-23: GAMDL 4.1 and Wrapper v2 1.0.0 — START HERE
+
+**In one line:** GAMDL 4.1.0 and 4.1.1 support is built and committed locally on `work-in-progress` (branch from `alpha` at `36f9f515`, nothing pushed, no PR), but it has had no real-machine test and no full-branch review.
+
+**Branch / HEAD:** `work-in-progress`; the commits are listed below and the documentation commits follow them. Uncommitted and left alone on purpose: `src-tauri/gen/schemas/macOS-schema.json`.
+
+**Why it was needed:** GAMDL 4.1 works only with Wrapper v2 1.0.0 and removed the two decryption options. Before the first commit, every wrapper download on 4.1 would have failed at once, and the update check already offers 4.1.1 to a 4.0.2 user. One table of "which wrapper goes with which GAMDL" now drives everything (see the wrapper eras in `DEV_NOTES.md` and the audit `.github/audits/gamdl-v4.1.0-v4.1.1-audit.md`).
+
+### Built (commits, oldest first)
+`823f4e88` stop sending removed options · `76bc3cfb` + `b66f9fb8` pre-download check for 1.0.0 · `c0cb3b32` Settings sign-in for 1.0.0 (6-digit code) · `db834f13` wrapper problems no longer reported as removed content · `022aa687` review fixes · `f672a4f9` warning before a GAMDL update that needs a different wrapper · `ca3e8562` empty Wrapper URL means automatic, settings v14 · `5b876d35` Settings show the matching Wrapper section · `d48a872c` audit · `87c40de5` smoke-test script can run 4.x · `0e98708c` review fixes · then the documentation sweep (help, README, SECURITY, DEV_NOTES, Project_Plan, CLAUDE.md, memory, this file).
+
+### Not verified (state this plainly)
+- Nothing was run against a real Wrapper v2 1.0.0 or a real GAMDL 4.1 download (#1460). The smoke-test script was extended but not run against a real wrapper (#1461).
+- Documents describe the code as read; the unit tests pass but no independent full-branch review has run on the final state.
+- **Known open finding from the whole-branch Codex review, not fixed:** the update check reads the wrapper's version from `wrapper_account_url` (`update_checker.rs`, near line 1460), but GAMDL 3.6 and newer use `wrapper_url`, so the update warning can say it could not read a running wrapper or show the wrong version. Needs a fix and a test before the PR.
+- Other follow-ups: #1465 (explicit version picker has no wrapper warning), #1466 (unreachable category, notification line, extra copies after a terminal failure).
+
+### Waiting on the maintainer
+Decisions D1 to D7 are in **#1459** (not yet in `docs/decisions/`; record each when answered). The code already follows the recommended answers: D1 4.1.0 not refused; **D2 implemented as recommended in `ca3e8562` (blank Wrapper URL = automatic, settings v14) and easy to revert** (steps in the comment on `default_wrapper_url`); D3 warn and ask; D6 restoring the wrapper's saved sign-in is confined to the pre-download check. D4, D5 (Docker image sharing and tags) and D7 (upstream suggestion to GAMDL) are not code. Code comments cite D2 as "#1458", which is wrong: #1458 is the "reported as content removed" bug; the decisions issue is #1459.
+
+### Open issues
+#1456 parent · #1457 removed-options bug · #1458 wrong-category bug · #1459 decisions · #1460 real-machine test · #1461 smoke-test script · #1462 watch wrapper-v2 releases · #1465 · #1466. (#1463 and #1464 are unrelated advisory tidy-ups.)
+
+### Outside PR #1455 (zyl71, removes two advisory ignores in `deny.toml`)
+Verdict: **accept into `main` only**, after approving the workflow runs and seeing the Cargo deny step pass. It must **not** be applied on `alpha` or `work-in-progress`, where it would turn CI red (the advisories still apply there). Reasons: the two ignored advisories are already patched in `main`'s lock file only; `alpha` still carries the older library that needs them. The tidy-ups we do ourselves are #1463 and #1464.
+
+### What to do next
+1. Fix the update-check address finding above, then a full-branch review on Opus plus `codex review --base alpha` until a round is clean.
+2. Docker proposal (plan Step 13): a local-only branch proposal for a Wrapper v2 1.0.0 line in the private Docker repo; nothing pushed; D4 and D5 shape it.
+3. Real-machine test (#1460) when the maintainer has a 1.0.0 wrapper.
+4. The single consolidated PR to `alpha` only when the maintainer says so; record D1 to D7 answers in `docs/decisions/` first.
+
+---
+
+## ★★★★★★ Previous — 2026-11-18: PR #1420 merged, v1.13.0-alpha.91 released (the queue in it still applies)
+
+---
+
+## Previous — 2026-11-23: Dependabot updates merged into beta, release-candidate and main
 
 Everything from the 18 Nov section still stands. What changed on 23 Nov (maintainer's instruction: combine each pair of Dependabot PRs into one PR per branch, merge, close the old ones, watch the follow-on runs):
 
