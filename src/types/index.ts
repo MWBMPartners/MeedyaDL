@@ -2225,6 +2225,12 @@ export interface ComponentUpdate {
    * network/parse error (never a false alarm on a transient failure).
    */
   no_compatible_wheel: boolean;
+  /**
+   * Plain-English warning, set only for the GAMDL row when the person uses
+   * the wrapper and this update would move them to a GAMDL that needs a
+   * different wrapper version. The update is never blocked.
+   */
+  wrapper_note?: string | null;
   /** Release notes or description of the update, or null */
   description: string | null;
   /** URL to the release page (GitHub releases, PyPI, etc.), or null */

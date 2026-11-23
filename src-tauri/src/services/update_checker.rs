@@ -214,6 +214,13 @@ pub struct ComponentUpdate {
     /// `None` when the component is not package-manager-owned.
     #[serde(default)]
     pub manual_update_command: Option<String>,
+    /// Plain-English warning shown on a GAMDL row when the person uses
+    /// the wrapper and this update would move them to a GAMDL that needs
+    /// a different wrapper version (for example 4.0.2 to 4.1.1). `None`
+    /// for everyone else, including everyone who does not use the wrapper.
+    /// Only a warning: the update is never blocked (decision D3).
+    #[serde(default)]
+    pub wrapper_note: Option<String>,
 }
 
 /// Combined update status for all components.
@@ -1438,6 +1445,30 @@ async fn check_gamdl_update(app: &AppHandle) -> Result<ComponentUpdate, String> 
         latest.as_deref(),
     );
 
+    // Wrapper warning (decision D3): only for people who use the wrapper,
+    // and only when this update moves them to a GAMDL that needs a
+    // different wrapper. The wrapper's own version is read only when it
+    // can be done quickly on this computer; it never holds up the check.
+    let wrapper_note = match (&current, &latest) {
+        (Some(c), Some(l)) if update_available => {
+            let settings = crate::services::config_service::load_settings(app).ok();
+            match settings {
+                Some(st) if st.use_wrapper => {
+                    let eras_differ = gamdl_capabilities::wrapper_era_of(c)
+                        != gamdl_capabilities::wrapper_era_of(l);
+                    let reported = if eras_differ {
+                        read_local_wrapper_version(&st.wrapper_account_url).await
+                    } else {
+                        None
+                    };
+                    wrapper_note_for(Some(c), l, true, reported.as_deref())
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+
     Ok(ComponentUpdate {
         name: "GAMDL".to_string(),
         current_version: current,
@@ -1460,7 +1491,90 @@ async fn check_gamdl_update(app: &AppHandle) -> Result<ComponentUpdate, String> 
         // GAMDL is a managed-venv pip package, never system-PM-owned.
         managed_by: None,
         manual_update_command: None,
+        wrapper_note,
     })
+}
+
+/// How a wrapper era is named in a sentence a person reads.
+fn wrapper_name_for_era(era: gamdl_capabilities::WrapperEra) -> String {
+    match gamdl_capabilities::required_wrapper_version(era) {
+        Some(v) => format!("Wrapper v2 {v}"),
+        None => "the original Wrapper (the older kind)".to_string(),
+    }
+}
+
+/// The warning for a GAMDL update that would change which wrapper is
+/// needed (decision D3). Pure.
+///
+/// - `installed`: the GAMDL version in use now (`None` = not installed).
+/// - `target`: the GAMDL version the update or install would give.
+/// - `use_wrapper`: whether the person has the wrapper switched on.
+/// - `reported`: the version the person's wrapper reports, if it could be
+///   read; `None` is said honestly as "could not read".
+///
+/// Returns `None` (no warning) when the wrapper is off, when either GAMDL
+/// version is unreadable or missing, when both need the same wrapper, or
+/// when the wrapper already reports the version the target needs.
+#[must_use]
+pub fn wrapper_note_for(
+    installed: Option<&str>,
+    target: &str,
+    use_wrapper: bool,
+    reported: Option<&str>,
+) -> Option<String> {
+    if !use_wrapper {
+        return None;
+    }
+    let from = gamdl_capabilities::wrapper_era_of(installed?)?;
+    let to = gamdl_capabilities::wrapper_era_of(target)?;
+    if from == to {
+        return None;
+    }
+    if let (Some(r), Some(need)) = (reported, gamdl_capabilities::required_wrapper_version(to)) {
+        if r == need {
+            return None;
+        }
+    }
+    let needs = wrapper_name_for_era(to);
+    let seen = match reported {
+        Some(r) => format!("Your wrapper reports version {r}."),
+        None => "MeedyaDL could not read your wrapper's version just now, so it cannot tell \
+                 whether it matches."
+            .to_string(),
+    };
+    Some(format!(
+        "GAMDL {target} needs {needs}. {seen} Downloads that use the wrapper will stop until \
+         the wrapper is updated to match, so update both at the same time. Downloads that do \
+         not use the wrapper are not affected."
+    ))
+}
+
+/// Reads the version a wrapper reports, but only when it is on this
+/// computer and answers within two seconds, so it can never slow the
+/// update check. `None` when it cannot be read quickly.
+async fn read_local_wrapper_version(wrapper_url: &str) -> Option<String> {
+    let host = reqwest::Url::parse(wrapper_url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_ascii_lowercase))?;
+    if !matches!(host.as_str(), "127.0.0.1" | "localhost" | "[::1]" | "::1") {
+        return None;
+    }
+    let read = async {
+        use crate::services::health_check_service as hc;
+        if let hc::WrapperInfoFetch::Answer(v) = hc::fetch_wrapper_info(wrapper_url).await {
+            if let Some(ver) = v.get("version").and_then(|x| x.as_str()) {
+                return Some(ver.to_string());
+            }
+        }
+        hc::fetch_wrapper_v2_me(wrapper_url)
+            .await
+            .ok()
+            .and_then(|m| m.version)
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(2), read)
+        .await
+        .ok()
+        .flatten()
 }
 
 /// Checks for app self-updates by querying GitHub Releases.
@@ -1574,6 +1688,7 @@ async fn check_app_update(
                 tool_id: None,
                 managed_by: None,
                 manual_update_command: None,
+                wrapper_note: None,
             });
         }
         return Err(format!("GitHub API returned HTTP {}", response.status()));
@@ -1621,6 +1736,7 @@ async fn check_app_update(
                 tool_id: None,
                 managed_by: None,
                 manual_update_command: None,
+                wrapper_note: None,
             });
         };
         release
@@ -1765,6 +1881,7 @@ fn parse_release_from_response(
         // The MeedyaDL app itself is never system-package-manager-owned.
         managed_by: None,
         manual_update_command: None,
+        wrapper_note: None,
     }
 }
 
@@ -2007,6 +2124,7 @@ async fn check_github_tool_update(
         tool_id: Some(tool_id.to_string()),
         managed_by,
         manual_update_command,
+        wrapper_note: None,
     })
 }
 
@@ -2167,6 +2285,7 @@ fn pm_owned_update_skip(
         tool_id: Some(tool_id.to_string()),
         managed_by,
         manual_update_command,
+        wrapper_note: None,
     }
 }
 
@@ -2241,6 +2360,7 @@ fn not_checkable_update(
         tool_id: Some(tool_id.to_string()),
         managed_by,
         manual_update_command,
+        wrapper_note: None,
     }
 }
 
@@ -2402,6 +2522,7 @@ async fn check_mirror_only_tool_update(
         tool_id: Some(tool_id.to_string()),
         managed_by,
         manual_update_command,
+        wrapper_note: None,
     })
 }
 
@@ -2504,6 +2625,7 @@ async fn check_mp4box_update(app: &AppHandle) -> Result<ComponentUpdate, String>
                 tool_id: Some("mp4box".to_string()),
                 managed_by,
                 manual_update_command,
+                wrapper_note: None,
             })
         }
         Some(Mp4boxOrigin::Mirror) => {
@@ -2687,6 +2809,7 @@ async fn check_ffmpeg_update(app: &AppHandle) -> Result<ComponentUpdate, String>
         tool_id: Some("ffmpeg".to_string()),
         managed_by,
         manual_update_command,
+        wrapper_note: None,
     })
 }
 
@@ -2782,6 +2905,7 @@ async fn check_python_update(app: &AppHandle) -> Result<ComponentUpdate, String>
         // system interpreter #1017); its update path is not a PM upgrade.
         managed_by: None,
         manual_update_command: None,
+        wrapper_note: None,
     })
 }
 
@@ -2913,6 +3037,7 @@ async fn check_votify_update(app: &AppHandle) -> Result<ComponentUpdate, String>
         // votify is a managed-venv pip engine, never system-PM-owned.
         managed_by: None,
         manual_update_command: None,
+        wrapper_note: None,
     })
 }
 
@@ -2974,6 +3099,7 @@ async fn check_pip_engine_update(
         // pip engines live in the managed venv, never system-PM-owned.
         managed_by: None,
         manual_update_command: None,
+        wrapper_note: None,
     })
 }
 
@@ -2984,6 +3110,66 @@ async fn check_pip_engine_update(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One test per era pair that matters (decision D3): the warning names
+    /// the wrapper the new GAMDL needs, says wrapper downloads stop, and
+    /// is honest when the wrapper's own version could not be read.
+    #[test]
+    fn wrapper_note_covers_every_era_change() {
+        // 4.0.2 (Wrapper v2 0.0.2) -> 4.1.1 (Wrapper v2 1.0.0).
+        let n = wrapper_note_for(Some("4.0.2"), "4.1.1", true, Some("0.0.2")).unwrap();
+        assert!(n.contains("GAMDL 4.1.1 needs Wrapper v2 1.0.0"), "{n}");
+        assert!(n.contains("Your wrapper reports version 0.0.2."), "{n}");
+        assert!(n.contains("stop"), "{n}");
+        // 3.9.1 -> 4.1.1 (a different era too).
+        assert!(wrapper_note_for(Some("3.9.1"), "4.1.1", true, None).is_some());
+        // Going back down: 4.1.1 -> 4.0.2 needs Wrapper v2 0.0.2.
+        let down = wrapper_note_for(Some("4.1.1"), "4.0.2", true, Some("1.0.0")).unwrap();
+        assert!(down.contains("needs Wrapper v2 0.0.2"), "{down}");
+        // Older wrapper eras.
+        let old = wrapper_note_for(Some("3.5.2"), "3.6", true, None).unwrap();
+        assert!(old.contains("Wrapper v2 0.0.1"), "{old}");
+        let v1 = wrapper_note_for(Some("3.9.1"), "3.5.2", true, None).unwrap();
+        assert!(v1.contains("original Wrapper"), "{v1}");
+    }
+
+    /// Same era, wrapper off, unreadable or missing versions: no warning.
+    #[test]
+    fn wrapper_note_is_absent_when_nothing_changes_or_is_unknown() {
+        assert_eq!(wrapper_note_for(Some("4.0.1"), "4.0.2", true, None), None);
+        assert_eq!(wrapper_note_for(Some("4.1.0"), "4.1.1", true, None), None);
+        assert_eq!(wrapper_note_for(Some("4.0.2"), "4.1.1", false, None), None);
+        assert_eq!(wrapper_note_for(None, "4.1.1", true, None), None);
+        assert_eq!(wrapper_note_for(Some("garbage"), "4.1.1", true, None), None);
+        assert_eq!(
+            wrapper_note_for(Some("4.0.2"), "4.1.1rc1", true, None),
+            None
+        );
+        // Wrapper already at the version the target needs: nothing to warn about.
+        assert_eq!(
+            wrapper_note_for(Some("4.0.2"), "4.1.1", true, Some("1.0.0")),
+            None
+        );
+    }
+
+    /// An unread wrapper version is said plainly, never guessed.
+    #[test]
+    fn wrapper_note_admits_an_unread_wrapper_version() {
+        let n = wrapper_note_for(Some("4.0.2"), "4.1.1", true, None).unwrap();
+        assert!(n.contains("could not read your wrapper's version"), "{n}");
+        assert!(!n.contains("reports version"), "{n}");
+    }
+
+    /// The old JSON without the new field still loads.
+    #[test]
+    fn component_update_loads_without_wrapper_note() {
+        let json = r#"{"name":"GAMDL","current_version":null,"latest_version":null,
+            "update_available":false,"is_compatible":true,"description":null,
+            "release_url":null,"release_body":null,"is_prerelease":false,
+            "tag_name":null,"pip_package":null,"tool_id":null}"#;
+        let c: ComponentUpdate = serde_json::from_str(json).unwrap();
+        assert_eq!(c.wrapper_note, None);
+    }
 
     /// Without developer access, the Spotify engine (votify) is never
     /// checked for updates -- otherwise, once the setup wizard stopped
