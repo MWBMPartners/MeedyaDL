@@ -944,7 +944,7 @@ export function AdvancedTab() {
                 )}
                 {/* Interactive sign-in (#1029) -- wrapper-v2 only; wrapper-v1
                     has no equivalent HTTP login endpoint. */}
-                <WrapperSignInSection />
+                <WrapperSignInSection era={gamdlCaps.wrapper_era} />
                 {gamdlCaps.wrapper_decrypt_host_port && gamdlCaps.wrapper_era !== 'v2_session' && (
                   <WrapperDecryptField
                     stored={wrapperDecryptIp.value}
@@ -1936,7 +1936,7 @@ function DiagnosticBundleSection() {
  * The status is refreshed on mount and after every sign-in / sign-out
  * so the readout never goes stale without a manual page reload.
  */
-function WrapperSignInSection() {
+function WrapperSignInSection({ era }: { era: GamdlCapabilities['wrapper_era'] }) {
   const addToast = useUiStore((s) => s.addToast);
 
   /** 'checking' while the initial/refresh probe is in flight. */
@@ -2065,6 +2065,7 @@ function WrapperSignInSection() {
         </Button>
       )}
       <WrapperSignInModal
+        era={era}
         open={modalOpen}
         startAtCode={codeOnly}
         onClose={(pendingCancel) => {
@@ -2099,6 +2100,8 @@ interface WrapperSignInModalProps {
   open: boolean;
   /** Open straight at the verification-code step (a sign-in is already waiting for its code). */
   startAtCode?: boolean;
+  /** Which wrapper era is in use; only the newest one can cancel a waiting sign-in. */
+  era: GamdlCapabilities['wrapper_era'];
   /**
    * Invoked when the modal should close (Cancel, Escape, backdrop, X, or success).
    * When closing also cancels a sign-in that is waiting for its code, the cancel
@@ -2118,6 +2121,7 @@ interface WrapperSignInModalProps {
 function WrapperSignInModal({
   open,
   startAtCode = false,
+  era,
   onClose,
   onSignedIn,
 }: WrapperSignInModalProps) {
@@ -2306,9 +2310,6 @@ function WrapperSignInModal({
             </p>
           </div>
           {errorMessage && <InlineError {...errorMessage} />}
-          <p className="text-xs text-content-tertiary">
-            Closing this box cancels the sign-in that is waiting for the code.
-          </p>
           <div className="flex justify-end gap-2 pt-1">
             <Button variant="ghost" size="sm" type="button" onClick={handleClose}>
               Cancel
@@ -2340,6 +2341,11 @@ function WrapperSignInModal({
             placeholder="123456"
             required
           />
+          {era === 'v2_session' && (
+            <p className="text-xs text-content-tertiary">
+              Closing this box cancels the sign-in that is waiting for the code.
+            </p>
+          )}
           {errorMessage && <InlineError {...errorMessage} />}
           <div className="flex justify-end gap-2 pt-1">
             <Button variant="ghost" size="sm" type="button" onClick={handleClose}>

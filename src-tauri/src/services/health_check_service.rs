@@ -821,7 +821,7 @@ pub async fn check_wrapper_v2_auth(wrapper_url: &str) -> Option<PreflightWarning
                         return Some(PreflightWarning {
                             check: PreflightCheck::WrapperV2Auth,
                             message: format!(
-                                "Wrapper-v2 daemon at {safe_url} reports version {version}, but the detected GAMDL release requires wrapper-v2 {required}. GAMDL exact-matches this version at CLI startup and will abort — move the wrapper-v2 daemon to {required}, or change GAMDL to the version that goes with it."
+                                "The wrapper at {safe_url} is version {version}, but your GAMDL works only with wrapper version {required}. Downloads that use the wrapper will stop. Update the wrapper to {required}, or change GAMDL to the version that goes with {version}."
                             ),
                         });
                     }

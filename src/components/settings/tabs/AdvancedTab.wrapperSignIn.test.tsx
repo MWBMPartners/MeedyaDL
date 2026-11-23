@@ -284,6 +284,35 @@ describe('Wrapper sign-in box -- a sign-in already waiting for its code', () => 
   });
 });
 
+describe('Wrapper sign-in box -- closing note', () => {
+  const NOTE = /Closing this box cancels the sign-in/;
+
+  it('shows the note only at the code step, and only with the newest wrapper', async () => {
+    vi.mocked(getGamdlCapabilities).mockResolvedValue({
+      ...ALL_CAPS_FALSE,
+      wrapper_v2: true,
+      wrapper_era: 'v2_session',
+    });
+    await openSignInBox();
+    expect(screen.queryByText(NOTE)).toBeNull();
+    vi.mocked(wrapperSignIn).mockResolvedValueOnce(NEEDS_CODE);
+    await submitCredentials();
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+  });
+
+  it('never shows the note with an older wrapper', async () => {
+    vi.mocked(getGamdlCapabilities).mockResolvedValue({
+      ...ALL_CAPS_FALSE,
+      wrapper_v2: true,
+      wrapper_era: 'v2_socket',
+    });
+    await openSignInBox();
+    vi.mocked(wrapperSignIn).mockResolvedValueOnce(NEEDS_CODE);
+    await submitCredentials();
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+});
+
 describe('Wrapper sign-out', () => {
   it('says the wrapper keeps its saved sign-in and may use it again', async () => {
     vi.mocked(wrapperAuthStatus).mockResolvedValue('authenticated');
