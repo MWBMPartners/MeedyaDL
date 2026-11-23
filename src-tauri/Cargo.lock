@@ -3466,7 +3466,7 @@ dependencies = [
 
 [[package]]
 name = "meedyadl"
-version = "1.9.4-beta.23"
+version = "1.9.4-beta.24"
 dependencies = [
  "arboard",
  "base64 0.22.1",
