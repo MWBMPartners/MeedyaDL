@@ -30,15 +30,23 @@ If you are happy with the standard lossy AAC quality, skip the wrapper. If you d
    | Your GAMDL version | Wrapper to use |
    |---|---|
    | 3.0 to 3.5 | [wrapper-v1](https://github.com/WorldObservationLog/wrapper) |
-   | 3.6 and newer | [wrapper-v2](https://github.com/glomatico/wrapper-v2) |
+   | 3.6 to 3.8.1 | [wrapper-v2](https://github.com/glomatico/wrapper-v2), version 0.0.1 |
+   | 3.8.2 to 4.0.2 | [wrapper-v2](https://github.com/glomatico/wrapper-v2), version 0.0.2 |
+   | 4.1 and newer (a GAMDL 4 trial) | [wrapper-v2](https://github.com/glomatico/wrapper-v2), version 1.0.0 |
 
-   On Windows and macOS, wrapper-v2 needs Docker. On a Mac you can use Docker Desktop or [OrbStack](https://orbstack.dev/). On Linux it can run directly.
+   **The version must match.** A wrapper-v2 of the wrong version is refused. Wrapper-v2 comes in separate versions that do not work with each other's GAMDL, so when you change one, change the other at the same time. Under **Settings > Advanced > Wrapper**, MeedyaDL shows which version your GAMDL needs.
+
+   On Windows and macOS, wrapper-v2 needs Docker. On a Mac you can use Docker Desktop or [OrbStack](https://orbstack.dev/). On Linux it can run directly. Which of these you use is up to you; MeedyaDL only needs the wrapper's address.
 2. In MeedyaDL, open **Settings > Advanced > Wrapper**.
 3. Turn on **Use Wrapper**.
 4. Check the address fields (see the next section). The defaults are right if the wrapper runs on this computer with its default settings.
-5. With the newer wrapper (GAMDL 3.6 and newer), press **Sign in to wrapper** and sign in with your Apple ID. MeedyaDL does not store your password. Next to the button you will see **Signed in**, **Not signed in** or **Wrapper unreachable**.
+5. With the newer wrapper (GAMDL 3.6 and newer), press **Sign in to wrapper** and sign in with your Apple ID. MeedyaDL does not store your password. If Apple asks for a verification code, a second box appears: type the 6-digit code sent to your trusted device. Next to the button you will see **Signed in**, **Not signed in**, **Waiting for a verification code**, **Wrapper busy (a download may be using it)** or **Wrapper unreachable**.
 
 > **Why signing in matters:** with the newer wrapper, a download started while you are signed out would wait for a sign-in that never comes. MeedyaDL checks before each download and shows a yellow message telling you to sign in first.
+
+> **Signing out may not stick.** The wrapper keeps the sign-in it saved. After **Sign out**, it may sign itself back in at the next download. MeedyaDL says so when you sign out. To remove the saved sign-in for good, do it in the wrapper itself.
+
+> **A busy wrapper.** The newer wrapper does one job at a time. While a download is using it, **Wrapper busy** can show instead of the sign-in state. Wait for the download to finish, then check again.
 
 ### The address fields
 
@@ -46,12 +54,14 @@ Which fields you see depends on your GAMDL version. On GAMDL 3.0 the m3u8 field 
 
 | GAMDL version | Field | Default |
 |---|---|---|
-| 3.6 and newer | **Wrapper URL** | `http://127.0.0.1` |
+| 3.6 and newer | **Wrapper URL** | blank, which means automatic: `http://127.0.0.1` for GAMDL up to 4.0.2, and `http://127.0.0.1:8080` for GAMDL 4.1 and newer |
 | 3.0 to 3.5 | **Wrapper Account URL** | `http://127.0.0.1:30020` |
 | 3.1 to 3.5 | **Wrapper m3u8 Address** | `127.0.0.1:20020` |
 | 3.0 to 3.5 | **Wrapper Decryption Address** | blank (worked out from the Wrapper Account URL, `127.0.0.1:10020` for a local wrapper) |
 
 `127.0.0.1` means "this computer". If your wrapper runs on another computer, put that computer's address in its place.
+
+**Automatic Wrapper URL.** Leave **Wrapper URL** blank and MeedyaDL uses the usual address for the wrapper that goes with your GAMDL version (shown in grey in the box). If you update GAMDL and the wrapper together, you change nothing. If you typed your own address, MeedyaDL keeps it, even when it is the old one. If you run a version 1.0.0 wrapper on port 80, type `http://127.0.0.1:80` yourself. The **Wrapper Decryption Address** is not used with GAMDL 4.1 and newer, so it is hidden there.
 
 <details>
 <summary>More detail: which GAMDL version to pick</summary>
@@ -73,11 +83,14 @@ The older wrapper will not be supported for ever. A later MeedyaDL release may r
 GAMDL and the newer wrapper must be on matching versions:
 
 - **GAMDL 3.6 to 3.8.1** works with wrapper-v2 version 0.0.1.
-- **GAMDL 3.8.2 and newer** works with wrapper-v2 version 0.0.2.
+- **GAMDL 3.8.2 to 4.0.2** works with wrapper-v2 version 0.0.2.
+- **GAMDL 4.1 and newer** works with wrapper-v2 version 1.0.0.
 
-If they do not match, MeedyaDL says *"GAMDL and the wrapper-v2 daemon must be upgraded together"*. Update whichever one is behind.
+If they do not match, downloads that use the wrapper stop. MeedyaDL's check before each download names the problem in plain words, and may say *"GAMDL and the wrapper-v2 daemon must be upgraded together"*. Update whichever one is behind.
 
-On GAMDL 3.8.2 and newer, Settings also shows a **Wrapper Decryption Address**. Leave it blank and MeedyaDL works it out from the Wrapper URL: the same computer, with the standard port `10020` (for example, a Wrapper URL of `http://192.168.1.20` gives `192.168.1.20:10020`, and a local wrapper gives `127.0.0.1:10020`). The blank field shows the address it will use. Type your own only if your wrapper listens on a different address or port. To go back to the automatic value, press **Use the address from the Wrapper URL**. If you reach the wrapper's decryption through a tunnel on your own computer, type `127.0.0.1:10020` yourself, because a blank field follows the Wrapper URL's address.
+**Before a GAMDL update that changes the wrapper you need.** If you use the wrapper and an update (for example GAMDL 4.0.2 to 4.1.1) needs a different wrapper version, the **Updates** page says so under the update and asks you to confirm before it installs. It is a warning, not a block, because you may be updating the wrapper the same day. Downloads that do not use the wrapper are not affected.
+
+On GAMDL 3.8.2 to 4.0.2, Settings also shows a **Wrapper Decryption Address**. Leave it blank and MeedyaDL works it out from the Wrapper URL: the same computer, with the standard port `10020` (for example, a Wrapper URL of `http://192.168.1.20` gives `192.168.1.20:10020`, and a local wrapper gives `127.0.0.1:10020`). The blank field shows the address it will use. Type your own only if your wrapper listens on a different address or port. To go back to the automatic value, press **Use the address from the Wrapper URL**. If you reach the wrapper's decryption through a tunnel on your own computer, type `127.0.0.1:10020` yourself, because a blank field follows the Wrapper URL's address.
 
 </details>
 
@@ -134,7 +147,7 @@ The test only talks to addresses on your own computer or your own network. Any o
 
 **"Wrapper ... unreachable", or every download shows a yellow message.**
 
-1. Check the address. Wrapper on this computer: `http://127.0.0.1`, or `http://127.0.0.1:30020` for the older one. Wrapper on another computer: use that computer's network address, never `127.0.0.1`.
+1. Check the address. Wrapper on this computer: `http://127.0.0.1` (or `http://127.0.0.1:8080` for a version 1.0.0 wrapper), or `http://127.0.0.1:30020` for the older one. Wrapper on another computer: use that computer's network address, never `127.0.0.1`.
 2. Check the wrapper is running. If you use Docker, run `docker ps` and look for it. If it is missing, start it again with `docker compose up -d`. `docker logs <container>` shows its recent messages.
 3. From the computer running MeedyaDL, run `curl -v <address>`. Any answer at all means the wrapper is reachable. "Connection refused" means nothing is listening. "Timed out" means a network or firewall problem. "Could not resolve host" means the name is wrong.
 
@@ -143,6 +156,10 @@ The test only talks to addresses on your own computer or your own network. Any o
 **It says unreachable on a Mac even though Docker shows it running.** Docker on a Mac sometimes does not reconnect cleanly after a restart. Try `http://localhost` instead. Or run `docker compose down` and then `docker compose up -d`.
 
 **It works from the same computer but not from MeedyaDL on another one.** Usually a firewall on the wrapper's computer is blocking connections from other computers. Test from a third computer on the network. If that also fails, the wrapper is only listening on its own computer, or the firewall is blocking it.
+
+**The check before a download says the wrapper is the wrong version, or is not answering.** Compare the version Settings says your GAMDL needs with the wrapper you are running, and update whichever is behind. If it says nothing is answering at the address, check the address and the port: a version 1.0.0 wrapper usually listens on port 8080, older ones on port 80. If you typed `http://127.0.0.1` in the Wrapper URL box earlier, clear the box so MeedyaDL picks the right port itself.
+
+**The check says the wrapper is not signed in.** Press **Sign in to wrapper**. With GAMDL 4.1 and newer the wrapper may sign itself back in from its saved sign-in; if the message stays, sign in again by hand.
 
 **Downloads stall for a long time with "Companion: downloading aac ...".** Your GAMDL version needs the wrapper for that format, and the wrapper is not set up. Either finish setting it up, or choose a companion mode that does not need it.
 
@@ -175,7 +192,7 @@ After fixing it, press **Test Connection** again.
 | Needs | A cookies file | A separate program running |
 | Best for | Most people | People who want lossless ALAC, or older GAMDL users who want Atmos |
 
-On the Settings screen you may see a note that the wrapper only has ready-made programs for Linux x86_64. On other computers, run it on another machine or in Docker and point MeedyaDL at it.
+On the Settings screen you may see a note that the wrapper runs directly only on Linux computers (x86_64 or ARM64). On other computers, run it on another machine or in Docker and point MeedyaDL at it.
 
 ---
 
@@ -193,10 +210,10 @@ To do that automatically, turn on **Auto-Retry without Wrapper** in **Settings >
 |---|---|---|---|
 | Use Wrapper | Settings > Advanced > Wrapper | Off | All |
 | Auto-Retry without Wrapper | Settings > Advanced > Wrapper | Off | All |
-| Wrapper URL | Settings > Advanced > Wrapper | `http://127.0.0.1` | 3.6 and newer |
+| Wrapper URL | Settings > Advanced > Wrapper | Blank (automatic: port 80 up to GAMDL 4.0.2, port 8080 from 4.1) | 3.6 and newer |
 | Wrapper Account URL | Settings > Advanced > Wrapper | `http://127.0.0.1:30020` | 3.0 to 3.5 |
 | Wrapper m3u8 Address | Settings > Advanced > Wrapper | `127.0.0.1:20020` | 3.1 to 3.5 |
-| Wrapper Decryption Address | Settings > Advanced > Wrapper | Blank (worked out from the Wrapper URL, `127.0.0.1:10020` for a local wrapper) | 3.0 to 3.5, and 3.8.2 and newer |
+| Wrapper Decryption Address | Settings > Advanced > Wrapper | Blank (worked out from the Wrapper URL, `127.0.0.1:10020` for a local wrapper) | 3.0 to 3.5, and 3.8.2 to 4.0.2 (hidden from 4.1) |
 
 See also [Settings](settings.md) and [Troubleshooting](troubleshooting.md).
 

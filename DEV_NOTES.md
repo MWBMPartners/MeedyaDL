@@ -1337,7 +1337,7 @@ MeedyaDL/
 
 │           ├── text.rs         #    Shortening text at a whole character, so a cut never lands mid-character and stops the app
 
-│           ├── wrapper_address.rs #    Works out the wrapper's decryption address when it is left blank (#1433)
+│           ├── wrapper_address.rs #    Works out the wrapper's address and decryption address when left blank (#1433, #1459)
 
 │           └── version.rs      #    The one rule for "is this an unfinished build" (before 1.0, or any -alpha/-beta/-rc suffix)
 
@@ -2657,7 +2657,7 @@ GAMDL 4.x is a rewrite (no `python -m gamdl`, a `rip` command, renamed options, 
 
 ## Settings File Version
 
-`CURRENT_SETTINGS_VERSION` in `src-tauri/src/models/settings.rs` is **13**. `migrate_settings()` in `config_service.rs` runs the steps in order on load. Version 13 made a blank `wrapper_decrypt_ip` mean "work it out from the wrapper address" (`utils/wrapper_address.rs`). Version 12 added the notification settings (`native_notification_when`, `native_notification_scope`, per-event switches). Keep this number in step with the constant.
+`CURRENT_SETTINGS_VERSION` in `src-tauri/src/models/settings.rs` is **14**. `migrate_settings()` in `config_service.rs` runs the steps in order on load. Version 14 made an empty `wrapper_url` mean automatic (`utils::wrapper_address::effective_wrapper_url`: `http://127.0.0.1` up to GAMDL 4.0.x, `http://127.0.0.1:8080` from 4.1) and empties the old untouched default; it follows the recommended answer to decision D2 of #1459 and is easy to revert (the steps are in the comment on `default_wrapper_url`). Version 13 made a blank `wrapper_decrypt_ip` mean "work it out from the wrapper address" (`utils/wrapper_address.rs`). Version 12 added the notification settings (`native_notification_when`, `native_notification_scope`, per-event switches). Keep this number in step with the constant.
 
 ---
 
@@ -2699,6 +2699,26 @@ A second gotcha: GAMDL 3.6 added an InquirerPy interactive credential prompt in 
 ### Backwards compatibility
 
 MeedyaDL still supports every release in the 3.0 – 3.5.x window. The emission gates are runtime — they read from the in-memory version cache populated by the dependency probe — so a single MeedyaDL build serves both wrapper-v1 and wrapper-v2 users without behaviour drift. Settings file forward-compat: v6 adds `wrapper_url` non-destructively; downgrading the GAMDL install just re-shows the v1 UI without losing the v1 socket addresses.
+
+### Wrapper eras (GAMDL 4.1, #1456)
+
+One table drives everything wrapper-related (`WrapperEra` in `services/gamdl_capabilities.rs`; the version numbers are in `[gamdl.wrapper_requirements]` of `tool-versions.toml`):
+
+| GAMDL | Wrapper it needs | MeedyaDL sends | Sign-in routes | Check before a download |
+| --- | --- | --- | --- | --- |
+| 3.0 – 3.5.x | wrapper v1 | account, decryption and (3.1+) playlist addresses | none | three probes |
+| 3.6 – 3.8.1 | Wrapper v2 0.0.1 | `--wrapper-url` | `/login`, `/login/2fa` | `/health`, `/me` |
+| 3.8.2 – 4.0.x | Wrapper v2 0.0.2, exactly | `--wrapper-url` plus decryption host and port | `/login`, `/login/2fa` | `/health`, `/me` (version), decryption port |
+| 4.1.0+ | Wrapper v2 1.0.0, exactly | `--wrapper-url` only | `/session/login`, `/session/challenge` | `/health`, `/info`, `/session` |
+
+What the code really does for 4.1 (read from the commits `823f4e88` to `0e98708c`, not run against a real wrapper):
+
+- `GamdlFeature::WrapperSessionApi` (>= 4.1.0) stops the removed `--wrapper-decrypt-host/port` options being sent; `WrapperDecryptHostPort` now means 3.8.2 to 4.0.x only.
+- The check before a download reads `/info` and `/session` and says which of version, address or sign-in is wrong. A failed run whose short message looks like a wrapper problem is sorted as one (naming the single wrapper version the installed GAMDL needs) instead of "content may have been removed", because GAMDL 4.1 hides the real wrapper message when tracebacks are off (MeedyaDL always turns them off). Known gaps are in #1466.
+- Sign-in from Settings uses the `/session` routes and a 6-digit code; a wrong password comes back as HTTP 502 with a code, so the body is read, not the status. MeedyaDL never reads the wrapper's saved-credentials route. Sign out may not stick (the wrapper keeps its saved sign-in).
+- The update check adds a `wrapper_note` for people who use the wrapper when an update changes the wrapper they need; the Upgrade button (`GamdlUpgradeButton.tsx`) asks first. The explicit version picker in Settings > Tools has no such warning yet (#1465).
+- An empty Wrapper URL is automatic (settings v14, above). Decision records D1 to D7 are in #1459 and not yet in `docs/decisions/`.
+- The smoke-test script (`scripts/smoke-tests/gamdl_live_smoke.py`) can run GAMDL 4.x; it has not been run against a real wrapper (#1460, #1461).
 
 ### Adding the next GAMDL major (v3.7+ / v4.0)
 
