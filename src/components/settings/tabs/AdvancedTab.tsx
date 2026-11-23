@@ -132,7 +132,7 @@ import {
 } from '@/components/common';
 import { deriveWrapperDecryptAddress } from '@/lib/wrapperDecryptAddress';
 import { wrapperTestAddress } from '@/lib/wrapperTestAddress';
-import { effectiveWrapperUrl } from '@/lib/wrapperUrl';
+import { effectiveWrapperUrl, type WrapperEraName } from '@/lib/wrapperUrl';
 import { GamdlFourNote } from '@/components/settings/GamdlFourNote';
 
 // TypeScript union types for download and remux mode values.
@@ -903,9 +903,9 @@ export function AdvancedTab() {
       >
         {!supportsWrapper && (
           <p className="text-xs text-content-tertiary bg-surface-secondary rounded-platform p-2">
-            The Wrapper service only provides native binaries for Linux x86_64. On this platform you
-            would need to run Wrapper remotely (e.g. on a Linux server or via Docker) and point the
-            URL below to it. See Help &gt; Wrapper for details.
+            The wrapper runs directly on Linux computers (x86_64 or ARM64). On this computer you
+            would run it in Docker, or on another computer, and enter its address below. See Help
+            &gt; Wrapper for details.
           </p>
         )}
 
@@ -935,13 +935,17 @@ export function AdvancedTab() {
                   onChange={(e) => wrapperUrl.set(e.target.value)}
                   placeholder={`Automatic: ${effectiveWrapperUrl('', gamdlCaps.wrapper_era)}`}
                 />
+                <WrapperVersionNote
+                  era={gamdlCaps.wrapper_era}
+                  requiredVersion={gamdlCaps.required_wrapper_version}
+                />
                 {shouldShowSecurityHint(wrapperUrlClass) && (
-                  <WrapperUrlSecurityHint kind={wrapperUrlClass} />
+                  <WrapperUrlSecurityHint kind={wrapperUrlClass} era={gamdlCaps.wrapper_era} />
                 )}
                 {/* Interactive sign-in (#1029) -- wrapper-v2 only; wrapper-v1
                     has no equivalent HTTP login endpoint. */}
                 <WrapperSignInSection />
-                {gamdlCaps.wrapper_decrypt_host_port && (
+                {gamdlCaps.wrapper_decrypt_host_port && gamdlCaps.wrapper_era !== 'v2_session' && (
                   <WrapperDecryptField
                     stored={wrapperDecryptIp.value}
                     onChange={wrapperDecryptIp.set}
@@ -2281,6 +2285,32 @@ function WrapperSignInModal({ open, onClose, onSignedIn }: WrapperSignInModalPro
 }
 
 /**
+ * Says which wrapper version goes with the installed GAMDL, in plain words.
+ * Shown for the newer wrapper (GAMDL 3.6 and later). GAMDL 3.8.2 and later
+ * check the version themselves and refuse a different one; GAMDL 3.6 to
+ * 3.8.1 do not check, so the wording there is only a recommendation.
+ * Renders nothing when the version is not known yet.
+ */
+function WrapperVersionNote({
+  era,
+  requiredVersion,
+}: {
+  era: WrapperEraName | null;
+  requiredVersion: string | null;
+}) {
+  if (!era || era === 'v1' || !requiredVersion) return null;
+  const text =
+    era === 'v2_http'
+      ? `Your GAMDL version is meant for Wrapper v2 ${requiredVersion}.`
+      : `Your GAMDL version works only with Wrapper v2 ${requiredVersion}. A wrapper with a different version will be refused.`;
+  return (
+    <p className="text-xs text-content-tertiary" data-testid="wrapper-version-note">
+      {text}
+    </p>
+  );
+}
+
+/**
  * Inline security hint shown below the Wrapper URL input when the
  * user has configured a non-loopback host (#891 follow-up).
  *
@@ -2298,7 +2328,13 @@ function WrapperSignInModal({ open, onClose, onSignedIn }: WrapperSignInModalPro
  * Renders nothing for `loopback` and `invalid` — those cases are
  * handled by `shouldShowSecurityHint` returning `false`.
  */
-function WrapperUrlSecurityHint({ kind }: { kind: WrapperUrlClass }) {
+function WrapperUrlSecurityHint({
+  kind,
+  era,
+}: {
+  kind: WrapperUrlClass;
+  era?: WrapperEraName | null;
+}) {
   const isPublic = kind === 'public';
   const wrapperClasses = isPublic
     ? 'mt-2 p-3 rounded-platform border border-status-error/40 bg-status-error/5 text-xs text-status-error-text'
@@ -2316,9 +2352,14 @@ function WrapperUrlSecurityHint({ kind }: { kind: WrapperUrlClass }) {
       ? 'Wrapper is on your LAN (private IP range).'
       : 'Wrapper URL uses a DNS name — could be LAN or internet.';
 
-  const body = isPublic
-    ? 'Wrapper-v2 has no network-layer authentication, so exposing it on a public IP makes your Apple Music account usable by anyone who can reach the URL. Did you mean a LAN address (e.g. http://192.168.x.x)?'
-    : 'Wrapper-v2 has no network-layer authentication, so every device on the same network can use it for FairPlay decryption against your Apple Music account. This is fine on a trusted home network; be cautious on shared networks (coffee shop, dorm, work). See Help → Wrapper for mitigations.';
+  const newWrapper = era === 'v2_session';
+  const body = newWrapper
+    ? isPublic
+      ? 'Anyone who can reach this address can use the Apple Music account the wrapper is signed in to. Did you mean a LAN address (e.g. http://192.168.x.x)?'
+      : 'Anyone who can reach this address can use the Apple Music account the wrapper is signed in to. This is fine on a trusted home network; be cautious on shared networks (coffee shop, dorm, work). See Help → Wrapper for mitigations.'
+    : isPublic
+      ? 'Wrapper-v2 has no network-layer authentication, so exposing it on a public IP makes your Apple Music account usable by anyone who can reach the URL. Did you mean a LAN address (e.g. http://192.168.x.x)?'
+      : 'Wrapper-v2 has no network-layer authentication, so every device on the same network can use it for FairPlay decryption against your Apple Music account. This is fine on a trusted home network; be cautious on shared networks (coffee shop, dorm, work). See Help → Wrapper for mitigations.';
 
   return (
     <div className={wrapperClasses} role="note">
