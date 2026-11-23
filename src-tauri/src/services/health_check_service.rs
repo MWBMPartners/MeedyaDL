@@ -731,7 +731,7 @@ pub async fn check_wrapper_v2_health(wrapper_url: &str) -> Option<PreflightWarni
             check: PreflightCheck::WrapperV2Health,
             message: format!(
                 "Wrapper-v2 daemon at {safe_url} unreachable — {}. \
-                 GAMDL ≥ 3.6 needs wrapper-v2 for non-aac-web codecs.",
+                 The GAMDL you have downloads through Wrapper v2, so it must be running.",
                 http_error_for_message(err)
             ),
         }),
@@ -1071,14 +1071,83 @@ pub enum WrapperInfoFetch {
     Unreachable(String),
     /// A 2xx answer that was not JSON.
     Unreadable,
+    /// A 2xx answer bigger than MeedyaDL will read.
+    TooLarge,
 }
 
-/// Builds the small web client the 1.0.0 checks use (3-second limit).
-fn wrapper_check_client() -> Option<reqwest::Client> {
+/// How long the 1.0.0 checks wait for the wrapper. It is generous because
+/// the wrapper starts its Apple worker only when first asked, and after a
+/// restart it may sign itself back in before it answers.
+const WRAPPER_CHECK_SECS: u64 = 15;
+
+/// The most a wrapper's reply may hold before MeedyaDL refuses to read it
+/// (64 KiB; a real answer is a few hundred bytes).
+const MAX_WRAPPER_REPLY_BYTES: usize = 64 * 1024;
+
+/// Builds a web client for talking to a wrapper. It NEVER follows a
+/// redirect: the sign-in requests carry the Apple password, and a redirect
+/// would send it to an address nobody checked.
+fn wrapper_client(timeout_secs: u64) -> Option<reqwest::Client> {
     reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(3))
+        .timeout(std::time::Duration::from_secs(timeout_secs))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .ok()
+}
+
+/// The small web client the 1.0.0 checks use.
+fn wrapper_check_client() -> Option<reqwest::Client> {
+    wrapper_client(WRAPPER_CHECK_SECS)
+}
+
+/// What reading a wrapper's reply gave.
+enum ReplyBody {
+    Json(serde_json::Value),
+    /// Empty, or not JSON.
+    Unreadable,
+    /// More than [`MAX_WRAPPER_REPLY_BYTES`].
+    TooLarge,
+}
+
+/// Reads a reply as JSON, stopping as soon as it passes the size limit.
+async fn read_limited_json(mut resp: reqwest::Response) -> ReplyBody {
+    if resp
+        .content_length()
+        .is_some_and(|n| n > MAX_WRAPPER_REPLY_BYTES as u64)
+    {
+        return ReplyBody::TooLarge;
+    }
+    let mut bytes: Vec<u8> = Vec::new();
+    loop {
+        match resp.chunk().await {
+            Ok(Some(chunk)) => {
+                if bytes.len() + chunk.len() > MAX_WRAPPER_REPLY_BYTES {
+                    return ReplyBody::TooLarge;
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            Ok(None) => break,
+            Err(_) => return ReplyBody::Unreadable,
+        }
+    }
+    match serde_json::from_slice(&bytes) {
+        Ok(v) => ReplyBody::Json(v),
+        Err(_) => ReplyBody::Unreadable,
+    }
+}
+
+/// A plain-English reason for a failed request to the wrapper (no library
+/// text, no address). Written to follow "...whether it is signed in: ".
+fn plain_request_failure(err: &reqwest::Error) -> String {
+    if err.is_timeout() {
+        format!(
+            "it did not answer within {WRAPPER_CHECK_SECS} seconds (it may still be starting up)"
+        )
+    } else if err.is_connect() {
+        "nothing answered at that address".to_string()
+    } else {
+        "the connection to it failed".to_string()
+    }
 }
 
 /// Asks a wrapper for `GET /info` (it does not use the wrapper's worker,
@@ -1096,9 +1165,10 @@ pub async fn fetch_wrapper_info(wrapper_url: &str) -> WrapperInfoFetch {
             } else if !status.is_success() {
                 WrapperInfoFetch::Status(status.as_u16())
             } else {
-                match resp.json::<serde_json::Value>().await {
-                    Ok(v) => WrapperInfoFetch::Answer(v),
-                    Err(_) => WrapperInfoFetch::Unreadable,
+                match read_limited_json(resp).await {
+                    ReplyBody::Json(v) => WrapperInfoFetch::Answer(v),
+                    ReplyBody::Unreadable => WrapperInfoFetch::Unreadable,
+                    ReplyBody::TooLarge => WrapperInfoFetch::TooLarge,
                 }
             }
         }
@@ -1128,7 +1198,13 @@ fn info_fetch_problem(
              it is. Check that the wrapper is running properly."
         )),
         WrapperInfoFetch::TimedOut => Some(format!(
-            "The wrapper at {safe_url} did not answer within 3 seconds. Is it running?"
+            "The wrapper at {safe_url} did not answer within {WRAPPER_CHECK_SECS} seconds. Is it \
+             running? (It can be slow the first time after it starts.)"
+        )),
+        WrapperInfoFetch::TooLarge => Some(format!(
+            "The wrapper at {safe_url} sent an answer that is far larger than a real wrapper \
+             sends, so MeedyaDL did not read it. Check that this address really is a Wrapper v2 \
+             {required_version}."
         )),
         WrapperInfoFetch::Unreachable(why) => Some(format!(
             "The wrapper at {safe_url} could not be reached ({why}). Is it running, and is \
@@ -1178,12 +1254,18 @@ enum SessionReply {
 async fn read_wrapper_session(client: &reqwest::Client, base: &str) -> SessionReply {
     match client.get(format!("{base}/session")).send().await {
         Ok(resp) if resp.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE => SessionReply::Busy,
-        Ok(resp) if resp.status().is_success() => match resp.json::<serde_json::Value>().await {
-            Ok(v) => SessionReply::State(parse_session_state(&v)),
-            Err(_) => SessionReply::Failed("its answer could not be read".to_string()),
+        Ok(resp) if resp.status().is_success() => match read_limited_json(resp).await {
+            ReplyBody::Json(v) => SessionReply::State(parse_session_state(&v)),
+            ReplyBody::Unreadable => {
+                SessionReply::Failed("its answer could not be read".to_string())
+            }
+            ReplyBody::TooLarge => SessionReply::Failed(
+                "its answer was far larger than a real wrapper sends, so it was not read"
+                    .to_string(),
+            ),
         },
         Ok(resp) => SessionReply::Failed(format!("it answered with HTTP {}", resp.status())),
-        Err(err) => SessionReply::Failed(http_error_for_message(err)),
+        Err(err) => SessionReply::Failed(plain_request_failure(&err)),
     }
 }
 
@@ -1192,12 +1274,20 @@ async fn read_wrapper_session(client: &reqwest::Client, base: &str) -> SessionRe
 /// 1. `/info` must describe exactly the wrapper this GAMDL needs.
 /// 2. `/session` must say it is signed in. If it says signed out, the
 ///    wrapper is asked once to restore its saved sign-in (the same thing
-///    GAMDL does at the start of every run, maintainer decision D6) and
-///    read again.
+///    GAMDL does at the start of every run) and read again.
 ///
-/// A busy wrapper (HTTP 503 at any point after `/info`) is never reported:
-/// a download may be using it. Every message names the address with its
-/// query string and any name and password removed.
+/// **This is the only place MeedyaDL may ask the wrapper to restore a
+/// sign-in.** Whether MeedyaDL should do that at all is decision D6, still
+/// awaiting the maintainer's answer (issue #1458); until it is answered the
+/// restore is confined here, and the Settings status check
+/// ([`wrapper_session_state`]) is read-only so it can never undo a
+/// sign-out.
+///
+/// A busy wrapper (HTTP 503 at any point after `/info`) is not reported as
+/// a fault: a download may be using it. The one exception is a busy wrapper
+/// that is waiting for a sign-in code, which is said plainly. Every message
+/// names the address with its query string and any name and password
+/// removed.
 pub async fn check_wrapper_session(wrapper_url: &str) -> Option<PreflightWarning> {
     let safe_url = crate::services::download_queue::redact_url_query(wrapper_url);
     let required = crate::services::gamdl_capabilities::required_wrapper_version(
@@ -1219,7 +1309,7 @@ pub async fn check_wrapper_session(wrapper_url: &str) -> Option<PreflightWarning
     let base = wrapper_url.trim_end_matches('/');
     let client = wrapper_check_client()?;
     let mut state = match read_wrapper_session(&client, base).await {
-        SessionReply::Busy => return None,
+        SessionReply::Busy => return busy_wrapper_outcome(wrapper_url, &safe_url).await,
         SessionReply::Failed(why) => {
             return warn(format!(
                 "Could not ask the wrapper at {safe_url} whether it is signed in: {why}."
@@ -1231,13 +1321,15 @@ pub async fn check_wrapper_session(wrapper_url: &str) -> Option<PreflightWarning
     if state == WrapperSessionState::LoggedOut {
         // Ask it to sign itself back in from what it saved. A refusal (for
         // example "nothing saved", HTTP 404) is fine: we simply read again.
-        // A busy wrapper means a download is using it, so say nothing.
+        // A busy wrapper means a download (or a waiting sign-in) is using it.
         match client.post(format!("{base}/session/restore")).send().await {
-            Ok(resp) if resp.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE => return None,
+            Ok(resp) if resp.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE => {
+                return busy_wrapper_outcome(wrapper_url, &safe_url).await;
+            }
             _ => {}
         }
         state = match read_wrapper_session(&client, base).await {
-            SessionReply::Busy => return None,
+            SessionReply::Busy => return busy_wrapper_outcome(wrapper_url, &safe_url).await,
             SessionReply::Failed(why) => {
                 return warn(format!(
                     "Could not ask the wrapper at {safe_url} whether it is signed in: {why}."
@@ -1254,6 +1346,25 @@ pub async fn check_wrapper_session(wrapper_url: &str) -> Option<PreflightWarning
             "The wrapper at {safe_url} is running but not signed in to Apple Music. Sign in \
              from Settings > Advanced > Wrapper before queueing downloads."
         ))
+    }
+}
+
+/// A busy wrapper is normally a download using it, which is no fault. But the
+/// wrapper also stops answering while a sign-in waits for a verification code
+/// that nobody entered. Asking `GET /session/challenge` (it does not need the
+/// wrapper's lock) tells the two apart. Says nothing for an ordinary busy
+/// wrapper.
+async fn busy_wrapper_outcome(wrapper_url: &str, safe_url: &str) -> Option<PreflightWarning> {
+    match pending_challenge_id(wrapper_url).await {
+        Ok(Some(_)) => Some(PreflightWarning {
+            check: PreflightCheck::WrapperV2Auth,
+            message: format!(
+                "A sign-in code is waiting for the wrapper at {safe_url}. Enter it, or cancel \
+                 the sign-in, in Settings > Advanced > Wrapper. The wrapper cannot download \
+                 until then."
+            ),
+        }),
+        _ => None,
     }
 }
 
@@ -1324,9 +1435,13 @@ pub fn checks_for_era(
 /// that sentence only when `/info` answers with version 1.0.0.
 async fn newer_wrapper_hint(wrapper_url: &str, safe_url: &str) -> Option<String> {
     if let WrapperInfoFetch::Answer(info) = fetch_wrapper_info(wrapper_url).await {
-        if info.get("version").and_then(|v| v.as_str()) == Some("1.0.0") {
+        let newer = crate::services::gamdl_capabilities::required_wrapper_version(
+            crate::services::gamdl_capabilities::WrapperEra::V2Session,
+        )
+        .unwrap_or_else(|| "1.0.0".to_string());
+        if info.get("version").and_then(|v| v.as_str()) == Some(newer.as_str()) {
             return Some(format!(
-                "The wrapper at {safe_url} is the newer Wrapper v2 1.0.0, but the GAMDL you \
+                "The wrapper at {safe_url} is the newer Wrapper v2 {newer}, but the GAMDL you \
                  have works with an older wrapper. Update GAMDL to 4.1 or newer, or go back \
                  to the older wrapper."
             ));
@@ -1380,6 +1495,7 @@ async fn post_wrapper_login_endpoint(
     let url = format!("{}{}", wrapper_url.trim_end_matches('/'), path);
     let client = match reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(60))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
     {
         Ok(c) => c,
@@ -1507,6 +1623,7 @@ pub async fn wrapper_v2_logout(wrapper_url: &str) -> Result<(), String> {
     let url = format!("{}/login", wrapper_url.trim_end_matches('/'));
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
     // Both the address and the library's error are cleaned before they
@@ -1581,13 +1698,22 @@ pub fn map_session_reply(
         },
         202 => {
             if body.get("kind").and_then(|k| k.as_str()) == Some("two_factor") {
-                WrapperV2LoginResult {
-                    status: "awaiting_2fa".into(),
-                    message: Some(
+                // After a code was sent, a fresh request for a code means the
+                // wrapper did not accept the last one but is asking again
+                // (it allows up to three attempts).
+                let text = match step {
+                    SessionStep::Login => {
                         "Apple needs a verification code. Enter the 6-digit code sent to your \
                          trusted device."
-                            .into(),
-                    ),
+                    }
+                    SessionStep::Code => {
+                        "That code was not accepted. The wrapper is asking for a code again; \
+                         enter the newest 6-digit code sent to your trusted device."
+                    }
+                };
+                WrapperV2LoginResult {
+                    status: "awaiting_2fa".into(),
+                    message: Some(text.into()),
                 }
             } else {
                 error(
@@ -1603,8 +1729,8 @@ pub fn map_session_reply(
                      An app-specific password works best.",
                 ),
                 SessionStep::Code => failed(
-                    "Apple did not accept that code. Check it and try again, or start the \
-                     sign-in again for a fresh code.",
+                    "That code was not accepted, and this sign-in has ended. Close this box and \
+                     sign in again to get a fresh code.",
                 ),
             },
             Some("invalid_auth_code") => failed("The code must be exactly 6 digits."),
@@ -1645,10 +1771,8 @@ async fn session_request(
     timeout_secs: u64,
 ) -> Result<(u16, serde_json::Value), String> {
     let url = format!("{}{}", wrapper_url.trim_end_matches('/'), path);
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(timeout_secs))
-        .build()
-        .map_err(|_| "MeedyaDL could not start a web request.".to_string())?;
+    let client = wrapper_client(timeout_secs)
+        .ok_or_else(|| "MeedyaDL could not start a web request.".to_string())?;
     let mut request = client.request(method, &url);
     if let Some(b) = body {
         request = request.json(&b);
@@ -1660,17 +1784,22 @@ async fn session_request(
                  reachable?"
             )
         } else {
-            format!(
-                "Could not reach the wrapper: {}",
-                http_error_for_message(err)
-            )
+            let why = plain_request_failure(&err);
+            format!("Could not reach the wrapper: {why}.")
         }
     })?;
     let status = resp.status().as_u16();
-    let value = resp
-        .json::<serde_json::Value>()
-        .await
-        .unwrap_or(serde_json::Value::Null);
+    let value = match read_limited_json(resp).await {
+        ReplyBody::Json(v) => v,
+        ReplyBody::Unreadable => serde_json::Value::Null,
+        ReplyBody::TooLarge => {
+            return Err(
+                "The wrapper sent an answer far larger than a real wrapper sends, so \
+                 MeedyaDL did not read it."
+                    .to_string(),
+            );
+        }
+    };
     Ok((status, value))
 }
 
@@ -1783,7 +1912,10 @@ pub async fn wrapper_session_cancel_code(wrapper_url: &str) {
     }
 }
 
-/// Signs a Wrapper v2 1.0.0 out (`POST /session/close`).
+/// Closes a Wrapper v2 1.0.0's session (`POST /session/close`). This only
+/// stops the wrapper's Apple worker; the wrapper keeps the sign-in it saved
+/// on disk, so it can sign itself back in later (for example at the next
+/// download). It does not erase that saved sign-in.
 pub async fn wrapper_session_close(wrapper_url: &str) -> Result<(), String> {
     let (status, body) = session_request(
         wrapper_url,
@@ -1803,39 +1935,26 @@ pub async fn wrapper_session_close(wrapper_url: &str) -> Result<(), String> {
 }
 
 /// The 1.0.0 wrapper's sign-in state for the Settings screen: one of
-/// `authenticated`, `logged_out`, `busy` or `other`. A signed-out wrapper is
-/// asked once to restore its saved sign-in first (maintainer decision D6).
+/// `authenticated`, `logged_out`, `busy` or `other`.
+///
+/// **Read-only on purpose.** It never asks the wrapper to restore a saved
+/// sign-in, because the Settings screen reads it straight after "Sign out"
+/// and a restore would undo that. Only the pre-download check
+/// ([`check_wrapper_session`]) may restore (decision D6, issue #1458).
 pub async fn wrapper_session_state(wrapper_url: &str) -> Result<String, String> {
     let safe_url = crate::services::download_queue::redact_url_query(wrapper_url);
     let base = wrapper_url.trim_end_matches('/');
     let client = wrapper_check_client()
         .ok_or_else(|| "MeedyaDL could not start a web request.".to_string())?;
-    let word = |s: WrapperSessionState| match s {
-        WrapperSessionState::Authenticated => "authenticated",
-        WrapperSessionState::LoggedOut => "logged_out",
-        WrapperSessionState::Other => "other",
-    };
-    let unreachable = |why: String| {
-        format!("Could not ask the wrapper at {safe_url} whether it is signed in: {why}.")
-    };
-    let mut state = match read_wrapper_session(&client, base).await {
-        SessionReply::Busy => return Ok("busy".into()),
-        SessionReply::Failed(why) => return Err(unreachable(why)),
-        SessionReply::State(s) => s,
-    };
-    if state == WrapperSessionState::LoggedOut {
-        if let Ok(resp) = client.post(format!("{base}/session/restore")).send().await {
-            if resp.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE {
-                return Ok("busy".into());
-            }
-        }
-        state = match read_wrapper_session(&client, base).await {
-            SessionReply::Busy => return Ok("busy".into()),
-            SessionReply::Failed(why) => return Err(unreachable(why)),
-            SessionReply::State(s) => s,
-        };
+    match read_wrapper_session(&client, base).await {
+        SessionReply::Busy => Ok("busy".into()),
+        SessionReply::Failed(why) => Err(format!(
+            "Could not ask the wrapper at {safe_url} whether it is signed in: {why}."
+        )),
+        SessionReply::State(WrapperSessionState::Authenticated) => Ok("authenticated".into()),
+        SessionReply::State(WrapperSessionState::LoggedOut) => Ok("logged_out".into()),
+        SessionReply::State(WrapperSessionState::Other) => Ok("other".into()),
     }
-    Ok(word(state).into())
 }
 
 // ============================================================
@@ -2605,6 +2724,82 @@ mod tests {
         port
     }
 
+    /// What a scripted stand-in saw: the request line (`GET /session`) and
+    /// the request body.
+    type SeenRequests = std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>;
+
+    /// A stand-in that decides each answer from the request line and body, and
+    /// records every request. The handler returns `(status line, extra
+    /// header lines, body)`.
+    async fn a_scripted_server<F>(handler: F) -> (u16, SeenRequests)
+    where
+        F: Fn(&str, &str) -> (String, Vec<String>, String) + Send + Sync + 'static,
+    {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen: SeenRequests = Default::default();
+        let handler = std::sync::Arc::new(handler);
+        let seen_for_task = seen.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let handler = handler.clone();
+                let seen = seen_for_task.clone();
+                tokio::spawn(async move {
+                    let mut data: Vec<u8> = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    loop {
+                        let n = socket.read(&mut buf).await.unwrap_or(0);
+                        if n == 0 {
+                            break;
+                        }
+                        data.extend_from_slice(&buf[..n]);
+                        let text = String::from_utf8_lossy(&data).to_string();
+                        if let Some(at) = text.find("\r\n\r\n") {
+                            let length = text[..at]
+                                .lines()
+                                .find_map(|l| {
+                                    l.to_ascii_lowercase()
+                                        .strip_prefix("content-length:")
+                                        .and_then(|v| v.trim().parse::<usize>().ok())
+                                })
+                                .unwrap_or(0);
+                            if text.len() >= at + 4 + length {
+                                break;
+                            }
+                        }
+                    }
+                    let text = String::from_utf8_lossy(&data).to_string();
+                    let mut parts = text.split_whitespace();
+                    let key = format!(
+                        "{} {}",
+                        parts.next().unwrap_or(""),
+                        parts.next().unwrap_or("")
+                    );
+                    let body = text.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
+                    seen.lock().unwrap().push((key.clone(), body.clone()));
+                    let (status, headers, reply) = handler(&key, &body);
+                    let extra: String = headers.iter().map(|h| format!("{h}\r\n")).collect();
+                    let resp = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                        reply.len()
+                    );
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                    let _ = socket.shutdown().await;
+                });
+            }
+        });
+        (port, seen)
+    }
+
+    fn count_seen(seen: &SeenRequests, key: &str) -> usize {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .filter(|(k, _)| k == key)
+            .count()
+    }
+
     #[tokio::test]
     async fn a_signed_in_wrapper_passes_the_session_check() {
         let port = a_routed_server(vec![
@@ -2637,11 +2832,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_signed_out_wrapper_that_restores_itself_passes() {
-        // The server cannot change its answer between reads, so a restore
-        // that works is shown by a 503 from the restore call (busy -> silent)
-        // below; here a signed-out wrapper whose restore finds nothing saved
-        // (404) is reported, naming where to sign in and no secrets.
+    async fn a_signed_out_wrapper_with_nothing_to_restore_is_reported() {
+        // A signed-out wrapper whose restore finds nothing saved (404) is
+        // reported, naming where to sign in and no secrets.
         let port = a_routed_server(vec![
             ("GET /info", "200 OK", good_info().to_string()),
             ("GET /session", "200 OK", r#"{"state":"logged_out"}"#.into()),
@@ -2657,6 +2850,132 @@ mod tests {
         );
         assert!(warning.message.contains("Settings > Advanced > Wrapper"));
         assert_no_userinfo(&warning.message);
+    }
+
+    #[tokio::test]
+    async fn a_signed_out_wrapper_that_restores_itself_passes() {
+        // The stand-in says signed out until the restore request arrives,
+        // then says signed in. Without the restore call this must warn.
+        let restored = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = restored.clone();
+        let info = good_info().to_string();
+        let (port, seen) = a_scripted_server(move |key, _| match key {
+            "GET /info" => ("200 OK".into(), vec![], info.clone()),
+            "POST /session/restore" => {
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                (
+                    "200 OK".into(),
+                    vec![],
+                    r#"{"state":"authenticated"}"#.into(),
+                )
+            }
+            "GET /session" => {
+                let state = if flag.load(std::sync::atomic::Ordering::SeqCst) {
+                    "authenticated"
+                } else {
+                    "logged_out"
+                };
+                ("200 OK".into(), vec![], format!(r#"{{"state":"{state}"}}"#))
+            }
+            _ => ("404 Not Found".into(), vec![], String::new()),
+        })
+        .await;
+        assert!(check_wrapper_session(&address_with_userinfo(port))
+            .await
+            .is_none());
+        assert_eq!(count_seen(&seen, "POST /session/restore"), 1);
+    }
+
+    #[tokio::test]
+    async fn a_busy_wrapper_waiting_for_a_code_says_so() {
+        let info = good_info().to_string();
+        let port = a_routed_server(vec![
+            ("GET /info", "200 OK", info),
+            ("GET /session", "503 Service Unavailable", String::new()),
+            (
+                "GET /session/challenge",
+                "202 Accepted",
+                r#"{"status":"challenge","kind":"two_factor","challenge_id":"cid-9"}"#.into(),
+            ),
+        ])
+        .await;
+        let warning = check_wrapper_session(&address_with_userinfo(port))
+            .await
+            .expect("a waiting sign-in code must be reported");
+        assert!(
+            warning.message.contains("sign-in code is waiting"),
+            "{}",
+            warning.message
+        );
+        assert!(warning.message.contains("Settings > Advanced > Wrapper"));
+        assert!(!warning.message.contains("cid-9"));
+        assert_no_userinfo(&warning.message);
+    }
+
+    #[tokio::test]
+    async fn a_redirect_is_never_followed_and_the_password_goes_nowhere_else() {
+        // Stand-in B is "elsewhere"; stand-in A answers 307 pointing at B.
+        let (port_b, seen_b) = a_scripted_server(|_, _| {
+            (
+                "200 OK".into(),
+                vec![],
+                r#"{"state":"authenticated"}"#.into(),
+            )
+        })
+        .await;
+        let target = format!("http://127.0.0.1:{port_b}/session/login");
+        let (port_a, seen_a) = a_scripted_server(move |_, _| {
+            (
+                "307 Temporary Redirect".into(),
+                vec![format!("Location: {target}")],
+                String::new(),
+            )
+        })
+        .await;
+        let url = format!("http://127.0.0.1:{port_a}");
+        let login = wrapper_session_login(&url, "me@example.com", "pw-secret").await;
+        assert_eq!(login.status, "error");
+        let _ = wrapper_session_submit_code(&url, "123456").await;
+        let _ = wrapper_session_close(&url).await;
+        assert!(matches!(
+            fetch_wrapper_info(&url).await,
+            WrapperInfoFetch::Status(307)
+        ));
+        let _ = wrapper_session_state(&url).await;
+        let _ = check_wrapper_session(&url).await;
+        assert!(count_seen(&seen_a, "POST /session/login") >= 1);
+        assert!(
+            seen_b.lock().unwrap().is_empty(),
+            "a redirect target received a request: {:?}",
+            seen_b.lock().unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn an_oversized_reply_is_refused_in_plain_words() {
+        let huge = format!(
+            r#"{{"pad":"{}"}}"#,
+            "x".repeat(MAX_WRAPPER_REPLY_BYTES + 10)
+        );
+        let port = a_server_answering("200 OK", &huge).await;
+        let url = format!("http://127.0.0.1:{port}");
+        assert!(matches!(
+            fetch_wrapper_info(&url).await,
+            WrapperInfoFetch::TooLarge
+        ));
+        let err = wrapper_session_state(&url).await.unwrap_err();
+        assert!(err.contains("larger"), "{err}");
+        let login = wrapper_session_login(&url, "a@b.c", "pw").await;
+        assert_eq!(login.status, "error");
+        assert!(login.message.unwrap().contains("larger"));
+        // A normal-sized reply still works.
+        let ok = a_server_answering("200 OK", r#"{"state":"authenticated"}"#).await;
+        assert_eq!(
+            wrapper_session_state(&format!("http://127.0.0.1:{ok}"))
+                .await
+                .unwrap(),
+            "authenticated"
+        );
     }
 
     #[tokio::test]
@@ -2775,6 +3094,10 @@ mod tests {
         assert_eq!(wait.status, "awaiting_2fa");
         assert!(!wait.message.unwrap().contains("abc"));
 
+        let again = map_session_reply(202, &challenge, Code);
+        assert_eq!(again.status, "awaiting_2fa");
+        assert!(again.message.unwrap().contains("not accepted"));
+
         let other_kind = serde_json::json!({"kind":"something_else","challenge_id":"abc"});
         assert_eq!(map_session_reply(202, &other_kind, Login).status, "error");
 
@@ -2786,7 +3109,9 @@ mod tests {
             .contains("Apple ID or password"));
         let bad_code = map_session_reply(502, &err_body("authentication_failed"), Code);
         assert_eq!(bad_code.status, "failed");
-        assert!(bad_code.message.unwrap().contains("code"));
+        let bad_code_text = bad_code.message.unwrap();
+        assert!(bad_code_text.contains("sign in again"), "{bad_code_text}");
+        assert!(!bad_code_text.contains("try again"), "{bad_code_text}");
 
         assert_eq!(
             map_session_reply(400, &err_body("invalid_auth_code"), Code).status,
@@ -2847,6 +3172,61 @@ mod tests {
         assert_eq!(first.status, "awaiting_2fa");
         let second = wrapper_session_submit_code(&url, "123456").await;
         assert_eq!(second.status, "authenticated");
+    }
+
+    #[tokio::test]
+    async fn the_code_is_sent_with_the_waiting_challenges_identifier() {
+        let challenge =
+            r#"{"status":"challenge","kind":"two_factor","challenge_id":"cid-7"}"#.to_string();
+        let (port, seen) = a_scripted_server(move |key, _| match key {
+            "GET /session/challenge" => ("202 Accepted".into(), vec![], challenge.clone()),
+            "POST /session/challenge" => (
+                "200 OK".into(),
+                vec![],
+                r#"{"state":"authenticated"}"#.into(),
+            ),
+            _ => ("404 Not Found".into(), vec![], String::new()),
+        })
+        .await;
+        let url = format!("http://127.0.0.1:{port}");
+        assert_eq!(
+            wrapper_session_submit_code(&url, "123456").await.status,
+            "authenticated"
+        );
+        let body = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(k, _)| k == "POST /session/challenge")
+            .map(|(_, b)| serde_json::from_str::<serde_json::Value>(b).unwrap())
+            .expect("the code was never posted");
+        assert_eq!(body["challenge_id"], "cid-7");
+        assert_eq!(body["code"], "123456");
+    }
+
+    #[tokio::test]
+    async fn cancelling_posts_an_empty_code_for_the_waiting_challenge() {
+        let challenge =
+            r#"{"status":"challenge","kind":"two_factor","challenge_id":"cid-3"}"#.to_string();
+        let (port, seen) = a_scripted_server(move |key, _| match key {
+            "GET /session/challenge" => ("202 Accepted".into(), vec![], challenge.clone()),
+            _ => (
+                "502 Bad Gateway".into(),
+                vec![],
+                err_body("authentication_failed").to_string(),
+            ),
+        })
+        .await;
+        wrapper_session_cancel_code(&format!("http://127.0.0.1:{port}")).await;
+        let body = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(k, _)| k == "POST /session/challenge")
+            .map(|(_, b)| serde_json::from_str::<serde_json::Value>(b).unwrap())
+            .expect("no cancel was posted");
+        assert_eq!(body["challenge_id"], "cid-3");
+        assert_eq!(body["code"], "");
     }
 
     #[tokio::test]
@@ -2942,15 +3322,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn signed_out_state_asks_for_a_restore_then_reads_again() {
-        // The stand-in always says signed out, so the answer stays
-        // `logged_out`; the restore route is one it has no entry for (404),
-        // which must be tolerated.
-        let port = a_routed_server(vec![(
-            "GET /session",
-            "200 OK",
-            r#"{"state":"logged_out"}"#.into(),
-        )])
+    async fn the_settings_status_never_asks_for_a_restore() {
+        // Reading the status straight after a sign-out must not sign the
+        // wrapper back in.
+        let (port, seen) = a_scripted_server(|key, _| match key {
+            "GET /session" => ("200 OK".into(), vec![], r#"{"state":"logged_out"}"#.into()),
+            _ => (
+                "200 OK".into(),
+                vec![],
+                r#"{"state":"authenticated"}"#.into(),
+            ),
+        })
         .await;
         assert_eq!(
             wrapper_session_state(&format!("http://127.0.0.1:{port}"))
@@ -2958,6 +3340,8 @@ mod tests {
                 .unwrap(),
             "logged_out"
         );
+        assert_eq!(count_seen(&seen, "POST /session/restore"), 0);
+        assert_eq!(seen.lock().unwrap().len(), 1, "only one read is expected");
     }
 
     #[tokio::test]

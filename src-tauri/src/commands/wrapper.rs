@@ -5,10 +5,12 @@
 // =====================================================
 //
 // wrapper-v2 is a self-authenticating daemon — it runs Apple's own sign-in
-// flow and mints its own tokens. Its only credential input is `POST /login`
-// (Apple ID + password) followed by `POST /login/2fa` for the two-factor
-// code; it accepts no cookie, Music-User-Token, or Keychain handoff (see the
-// investigation in #1029). These thin commands surface that flow to the
+// flow and mints its own tokens. Its only credential input is the Apple ID +
+// password followed by the two-factor code; it accepts no cookie,
+// Music-User-Token, or Keychain handoff (see the investigation in #1029).
+// Wrapper 0.0.x does this through `POST /login` and `POST /login/2fa`;
+// Wrapper v2 1.0.0 (GAMDL 4.1 and newer) through `POST /session/login` and
+// `POST /session/challenge`. These thin commands surface that flow to the
 // Settings > Advanced > Wrapper "Sign in to wrapper" modal so users never
 // touch the out-of-band `wrapper-account.sh` terminal helper.
 //
@@ -35,7 +37,8 @@ fn resolve_wrapper_url(app: &AppHandle) -> String {
 }
 
 /// Signs the wrapper-v2 daemon in to Apple with an Apple ID + password
-/// (`POST /login`). Returns a [`WrapperV2LoginResult`] whose `status` is
+/// (`POST /login`, or `POST /session/login` on Wrapper v2 1.0.0). Returns a
+/// [`WrapperV2LoginResult`] whose `status` is
 /// `"authenticated"`, `"awaiting_2fa"`, `"failed"`, or `"error"`.
 ///
 /// Rate-limited to 5 attempts/minute to blunt credential-stuffing against a
@@ -147,8 +150,9 @@ fn is_local_or_private_ipv6(v6: &std::net::Ipv6Addr) -> bool {
     (0xfc00..=0xfdff).contains(&first_segment)
 }
 
-/// Submits the Apple two-factor code (`POST /login/2fa`) after
-/// [`wrapper_sign_in`] returned `"awaiting_2fa"`. Same result contract.
+/// Submits the Apple two-factor code (`POST /login/2fa`, or
+/// `POST /session/challenge` on Wrapper v2 1.0.0) after [`wrapper_sign_in`]
+/// returned `"awaiting_2fa"`. Same result contract.
 #[tauri::command]
 pub async fn wrapper_submit_2fa(
     app: AppHandle,
@@ -173,7 +177,10 @@ pub async fn wrapper_cancel_2fa(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Clears the wrapper-v2 session (`DELETE /login`).
+/// Signs out of the wrapper (`DELETE /login`, or `POST /session/close` on
+/// Wrapper v2 1.0.0). On 1.0.0 this only stops the wrapper's Apple worker; the
+/// wrapper keeps the sign-in it saved and may use it again at the next
+/// download.
 #[tauri::command]
 pub async fn wrapper_sign_out(app: AppHandle) -> Result<(), String> {
     let url = resolve_wrapper_url(&app);
@@ -183,10 +190,13 @@ pub async fn wrapper_sign_out(app: AppHandle) -> Result<(), String> {
     health_check_service::wrapper_v2_logout(&url).await
 }
 
-/// Returns the wrapper-v2 daemon's current `auth.state` (`GET /me`) so the
-/// UI can show a "signed in / not signed in" indicator without a full
-/// preflight. One of: `logged_out | in_progress | awaiting_2fa |
-/// authenticated | failed`. Errors when the daemon is unreachable.
+/// Returns the wrapper's current sign-in state so the UI can show a "signed
+/// in / not signed in" indicator without a full preflight. Wrapper 0.0.x:
+/// `GET /me`, one of `logged_out | in_progress | awaiting_2fa |
+/// authenticated | failed`. Wrapper v2 1.0.0: `GET /session`, one of
+/// `authenticated | logged_out | busy | other`; that read never asks the
+/// wrapper to restore a saved sign-in (decision D6, issue #1458). Errors when
+/// the daemon is unreachable.
 #[tauri::command]
 pub async fn wrapper_auth_status(app: AppHandle) -> Result<String, String> {
     let url = resolve_wrapper_url(&app);

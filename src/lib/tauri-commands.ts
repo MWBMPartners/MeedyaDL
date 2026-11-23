@@ -1888,7 +1888,10 @@ export function wrapperCancel2fa(): Promise<void> {
 }
 
 /**
- * Signs out of the wrapper-v2 daemon, clearing its persisted Apple ID session.
+ * Signs out of the wrapper-v2 daemon. On the newer wrapper (GAMDL 4.1 and
+ * newer) this only stops the wrapper's Apple worker: the wrapper keeps the
+ * sign-in it saved on disk and may use it again at the next download, so
+ * this does NOT erase the saved sign-in.
  *
  * Rust handler: `wrapper_sign_out()` in `src-tauri/src/commands/wrapper.rs`
  *

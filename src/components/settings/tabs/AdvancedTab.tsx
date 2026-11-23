@@ -102,7 +102,7 @@
  * @see {@link @/types/index.ts}           -- DownloadMode, RemuxMode types
  */
 
-import { useId, useState, useEffect, useCallback, useMemo, type FormEvent } from 'react';
+import { useId, useState, useEffect, useCallback, useMemo, useRef, type FormEvent } from 'react';
 
 // Zustand store hooks. `useSettingsStore` is retained for the
 // `saveSettings` and `loadSettings` actions only (used by the setup
@@ -1964,7 +1964,10 @@ function WrapperSignInSection() {
     setSigningOut(true);
     try {
       await wrapperSignOut();
-      addToast('Signed out of wrapper.', 'success');
+      addToast(
+        'Signed out of the wrapper. It keeps the sign-in it saved, so it may sign itself back in at the next download.',
+        'success'
+      );
     } catch (err) {
       showError(
         'MeedyaDL could not sign out of the wrapper. Check that the wrapper is running, then try again.',
@@ -2062,6 +2065,28 @@ function WrapperSignInModal({ open, onClose, onSignedIn }: WrapperSignInModalPro
   /** True while a sign-in or 2FA request is in flight; disables the submit button. */
   const [submitting, setSubmitting] = useState(false);
 
+  /** The step as of the latest render, for the unmount clean-up below. */
+  const stepRef = useRef(step);
+  stepRef.current = step;
+  /**
+   * True once the box was closed. A sign-in request that is still on its
+   * way when the box closes can come back asking for a code nobody can
+   * type any more; then the wrapper must be told to stop waiting.
+   */
+  const closedRef = useRef(false);
+  useEffect(() => {
+    if (open) closedRef.current = false;
+  }, [open]);
+
+  /** Leaving Settings while the wrapper waits for a code cancels the wait. */
+  useEffect(() => {
+    return () => {
+      if (stepRef.current === 'awaiting_2fa') {
+        void wrapperCancel2fa().catch(() => undefined);
+      }
+    };
+  }, []);
+
   /** Opens a URL in the system default browser (same pattern used elsewhere in this file). */
   const openExternal = useCallback(async (url: string) => {
     const { open: openShell } = await import('@tauri-apps/plugin-shell');
@@ -2080,6 +2105,7 @@ function WrapperSignInModal({ open, onClose, onSignedIn }: WrapperSignInModalPro
     if (step === 'awaiting_2fa') {
       void wrapperCancel2fa().catch(() => undefined);
     }
+    closedRef.current = true;
     setStep('credentials');
     setUsername('');
     setPassword('');
@@ -2099,7 +2125,13 @@ function WrapperSignInModal({ open, onClose, onSignedIn }: WrapperSignInModalPro
       return;
     }
     if (result.status === 'awaiting_2fa') {
+      if (closedRef.current) {
+        // The box was closed while this request was on its way.
+        void wrapperCancel2fa().catch(() => undefined);
+        return;
+      }
       setStep('awaiting_2fa');
+      setCode('');
       setErrorMessage(null);
       setInfoMessage(
         result.message ?? 'Enter the 6-digit verification code sent to your trusted device.'
@@ -2123,6 +2155,7 @@ function WrapperSignInModal({ open, onClose, onSignedIn }: WrapperSignInModalPro
   const handleCredentialsSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!username.trim() || !password) return;
+    closedRef.current = false;
     setSubmitting(true);
     setErrorMessage(null);
     try {
