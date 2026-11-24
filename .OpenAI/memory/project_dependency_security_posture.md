@@ -27,3 +27,16 @@ A cryptographically valid EC P-256 private key is committed in `src-tauri/src/se
 
 ## Forward-porting security fixes to channels
 Dependabot **security** PRs always open against the default branch (`main`) and ignore `dependabot.yml`'s `target-branch: alpha` (which routes *version* updates only). `.github/workflows/forward-port-security.yml` (added 2026-08-04) cherry-picks a merged Dependabot fix onto `alpha`/`beta`/`release-candidate` and opens a PR each (or a `[forward-port]` issue on conflict) — but it only fires on FUTURE merges. To bring an already-open Dependabot fix onto an in-flight alpha-bound branch, cherry-pick it directly (as done for undici #1079 / ip-address #1078 in the 2026-08-05 session).
+
+## 23-24 Nov 2026: three advisories at once, and CI that would not start
+Recorded 2026-11-24. Three advisories appeared after the last green run and turned the Rust security audit (`cargo deny check advisories`) red on branches nobody had touched:
+
+- **RUSTSEC-2026-0594** `cookie` 0.18.2 (nonces can repeat in forking processes) -> 0.18.3.
+- **RUSTSEC-2026-0592** `url` 2.5.8 (stack overflow on nested `blob:` addresses) -> 2.5.9 (`form_urlencoded` 1.2.3 rides along).
+- **RUSTSEC-2026-0543** `chrono` unmaintained, no newer release. Accepted with a reason in `src-tauri/deny.toml` on `main`, `beta` and `release-candidate` only (not alpha: #1449 replaced chrono with `time` there). **Remove the entry when #1449 reaches each branch.**
+
+How they were fixed: `main`/`beta`/`release-candidate` inside the combined Dependabot PRs #1480/#1478/#1479 (merged 23 Nov, giving beta.24 and rc.51); `alpha` by PR #1481 (lock file only). Recipe: `cargo update -p <crate> --precise <version>` in `src-tauri/`, then `cargo metadata --locked`, then let CI confirm. When `cargo update` rewrites an unrelated line (it rewrote `cssparser-macros` -> `syn 2.0.119` on alpha), put the original line back by hand and re-check with `--locked`, so the change stays exactly the fix. The weekly `channel-security-audit.yml` raised #1470 for alpha and judges each branch on its own; it closes the issue itself when all four are clean.
+
+**Why alpha was red and the others were not:** alpha's last green run (17 Nov) predates the advisories; nothing had pushed to it since. A branch can go red with no change to it.
+
+**Account-level CI failures (not code).** From 23 Nov CodeQL failed with "Code Security must be enabled for this repository to use code scanning"; on 24 Nov every job on #1481 failed in two seconds, no log, annotation "The job was not started because recent account payments have failed or your spending limit needs to be increased." Both are account billing/plan problems; only the account owner can fix them. Do not push empty commits to restart CI. `main` does not list CodeQL as a required check, so #1480 was merged with it red on the maintainer's go-ahead.

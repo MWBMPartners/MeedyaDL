@@ -89,7 +89,7 @@
 - **Pre-release version handling** — on an unfinished build (anything before 1.0, or any alpha, beta or release-candidate build such as `1.13.0-alpha.71`), verbose activity logging stays on across restarts for easier debugging, and a notice is shown the first time each new unfinished build is launched
 - **Component version info** — Help > About screen displays a Component Library table with installed versions of all tools (Python, GAMDL, FFmpeg, mp4decrypt, N_m3u8DL-RE, MP4Box, MediaInfo) via the `get_component_versions` IPC command
 - **Collapsible Help > About sections** — Credits, License, Links, Open Source Acknowledgements, and Component Library are wrapped in `<details>`/`<summary>` elements for clean, scannable layout
-- **CodeQL workflow** — GitHub CodeQL static analysis for Actions YAML and JavaScript/TypeScript. Rust is intentionally excluded (build hangs indefinitely) since Rust code quality is covered by clippy and cargo test in CI
+- **CodeQL workflow** — GitHub CodeQL static analysis for Actions YAML, JavaScript/TypeScript and Rust (Rust is read without being built). Rust code quality is also covered by clippy and cargo test in CI
 - **Brand assets** — a "Graphite levels" design: a downward play-triangle with media-equaliser levels on a save bar, as an animated SVG logo and wordtype. Brand kit page at `assets/brand/brandkit.html`. Colour mode support: light, dark, and 3 colour-blind variants (deuteranopia, protanopia, tritanopia) plus dark variants of each. Sidebar shows the animated SVG logo and wordtype through `<img>` tags rather than `<object>`, so nothing embedded in the SVG file can execute; if the wordtype fails to load, plain text is shown in its place
 
 ---

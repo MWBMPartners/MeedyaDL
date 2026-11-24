@@ -117,3 +117,6 @@ When walking a user through a release cut:
 3. After release.yml completes, check `gh release view <tag> --json isDraft` — if `true` for a stable tag, `gh release edit <tag> --draft=false`.
 4. Don't flip `isPrerelease=true → false` without the user's go-ahead.
 5. After **you** auto-merge any `feat:`/`fix:` PR, immediately check for the open release-please PR (issue #5 above) and rewrite its body before the maintainer merges it.
+
+## Actions that never start (added 2026-11-24)
+A run where EVERY job fails within about two seconds with no log (the log download returns 404) is not a code failure. Open any check run's annotations: "The job was not started because recent account payments have failed or your spending limit needs to be increased" means the GitHub account's billing needs fixing. The same root cause very likely sits behind CodeQL's "Code Security must be enabled for this repository to use code scanning". Fix = account owner, Billing & plans; then re-run the checks. A merge to `alpha` while Actions cannot run would also fail to cut or build its release, so check this before merging.

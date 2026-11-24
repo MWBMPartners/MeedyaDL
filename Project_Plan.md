@@ -9,16 +9,16 @@
 
 ## 📌 Current Version
 
-**v1.13.0-alpha.90** (Alpha channel, read from `alpha`'s `package.json` on 17 Nov 2026) — all 6 phases complete, plus the post-release work listed below <!-- x-release-please-version -->
+**v1.13.0-alpha.91** (Alpha channel, read from `alpha`'s `package.json` on 24 Nov 2026) — all 6 phases complete, plus the post-release work listed below <!-- x-release-please-version -->
 
 | Channel | Branch | Latest version |
 |---------|--------|----------------|
 | Stable | `main` | 1.10.14 |
-| Release candidate | `release-candidate` | 1.0.0-rc.50 |
-| Beta | `beta` | 1.9.4-beta.23 |
-| Alpha | `alpha` | 1.13.0-alpha.90 |
+| Release candidate | `release-candidate` | 1.0.0-rc.51 |
+| Beta | `beta` | 1.9.4-beta.24 |
+| Alpha | `alpha` | 1.13.0-alpha.91 |
 
-Current work happens on the `work-in-progress` branch, which feeds one combined pull request (#1420) to `alpha`. Version numbers go stale quickly, because every push to a channel branch cuts the next one. Re-read them from each branch's `package.json`.
+The big combined pull request (#1420) was merged into `alpha` on 17 Nov and shipped as v1.13.0-alpha.91. On 23 Nov the dependency updates for `beta`, `release-candidate` and `main` were each combined into one pull request (#1478, #1479, #1480) and merged; beta.24 and rc.51 came from those. Current work happens on the `work-in-progress` branch (see the handoff). Version numbers go stale quickly, because every push to a channel branch cuts the next one. Re-read them from each branch's `package.json`.
 
 ---
 
@@ -586,7 +586,7 @@ These tasks span multiple milestones and should be addressed incrementally:
 
 ## ⚠️ Known Issues / Blockers
 
-No blockers. PR #1420 merged into `alpha` on 17 Nov and shipped in v1.13.0-alpha.91. Open follow-ups:
+One open pull request on `alpha`: #1481 (two security fixes in the lock file, for the advisories the channel security audit reported in #1470). As of 24 Nov its checks could not run because of an account billing problem on the GitHub side (every job refused to start), and the same problem very likely explains the CodeQL "Code Security must be enabled" failure seen on `main`'s pull requests since 23 Nov. It needs the account owner to fix billing; nothing in the code is wrong. Open follow-ups:
 
 | Issue | What |
 |-------|------|
@@ -614,6 +614,6 @@ Still needing real machines: notification sounds and other-screen detection, a l
 
 ---
 
-*Last updated: 2026-11-18*
+*Last updated: 2026-11-24*
 
 (c) 2024-2026 MeedyaDL
