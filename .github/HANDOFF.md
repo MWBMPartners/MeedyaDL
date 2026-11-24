@@ -13,6 +13,11 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ## ★★★★★★★ LATEST — 2026-11-23: GAMDL 4.1 and Wrapper v2 1.0.0 — START HERE
 
+**24 Nov, session saved (read this first):** Local `work-in-progress` was rebased onto `origin/work-in-progress` (backup branch `backup/work-in-progress-pre-resync-2026-11-24`); 18 commits ahead, nothing pushed, no PR. The owner answered the #1459 questions: D1 no (4.1.0 allowed), D2 yes (automatic URL), D3 warn and ask, D4 build kit for the public and an internal test image for ourselves, D5 separate lines with `latest` on 0.0.2, D6 yes before downloads only, D7 no upstream request; PR #1455 (outside, deny.toml) is declined in favour of our own fix. Recorded as `docs/decisions/D-002` to `D-009` (not yet posted as a comment on #1459). **Next:** (1) post the answers on #1459 and tick its boxes; (2) thank the #1455 author and close it with the reason (not done yet), then our own `main` tidy of `deny.toml` incl. the ten withdrawn GTK ignores, never on `alpha`; (3) Docker repo: patches are in the session scratchpad only (may be gone); the build kit is still unapplied and untested against a real wrapper; (4) open the consolidated PR to `alpha` only when told, squash, honest `Release-Note:` lines; (5) real-machine test of GAMDL 4.1.1 with Wrapper v2 1.0.0 (#1460). Unreviewed since: commits `9bdad436`, `07f7d982`.
+
+**MacRemuxHelper adoption planning (23 November)** — Local branch `work-in-progress` at `07f7d982`. The adoption goals and acceptance checks are in `Project_Plan.md` and [MeedyaDL #1244](https://github.com/MWBMPartners/MeedyaDL/issues/1244). Next is review of the planning diff and the shared fixture contract. Existing application work is still in flight.
+
+
 **In one line:** GAMDL 4.1.0 and 4.1.1 support is built and committed locally on `work-in-progress` (branch from `alpha` at `36f9f515`, nothing pushed, no PR), but it has had no real-machine test and no full-branch review.
 
 **Branch / HEAD:** `work-in-progress`; the commits are listed below and the documentation commits follow them. Uncommitted and left alone on purpose: `src-tauri/gen/schemas/macOS-schema.json`.

@@ -3,7 +3,11 @@
 Issue #1453 holds the first record. Search this folder before asking the owner anything. Never edit a record: a decision taken again is a new file naming the one it supersedes. Rule source: `~/.claude/CLAUDE.md`.
 
 ## The register
-
-| No. | Date | Decision | Status |
-|---|---|---|---|
-| [D-001](D-001-stage-model-tier-and-effort.md) | 2026-11-18 | Model tier and effort level per stage | In force |
+| [D-002](D-002-gamdl-4-1-0-not-refused.md) | 2026-11-24 | Should MeedyaDL refuse to install GAMDL 4.1.0 (put it on the refused list) | Allowed |
+| [D-003](D-003-wrapper-url-automatic-when-empty.md) | 2026-11-24 | Should an empty 'Wrapper URL' setting mean automatic, and should the settings upgrade clea | In force |
+| [D-004](D-004-warn-and-ask-when-update-needs-another-wrapper.md) | 2026-11-24 | When a GAMDL update needs a different wrapper version from the one in use, what should Mee | In force |
+| [D-005](D-005-docker-build-kit-public-images-internal.md) | 2026-11-24 | For the Docker repo's Wrapper v2 1.0.0 line, may built images be published, given they con | In force |
+| [D-006](D-006-docker-lines-separate-latest-stays-0-0-2.md) | 2026-11-24 | Should the 0.0.2 and 1.0.0 Docker lines be kept separate, with 'latest' left on 0.0.2 | In force |
+| [D-007](D-007-restore-saved-wrapper-sign-in-before-downloads-only.md) | 2026-11-24 | May MeedyaDL's checks ask the wrapper to restore its saved sign-in | In force |
+| [D-008](D-008-no-upstream-request-about-wrapper-errors.md) | 2026-11-24 | Should a request be posted to GAMDL asking it to show wrapper problems even when technical | In force |
+| [D-009](D-009-pr-1455-own-fix-instead.md) | 2026-11-24 | How should outside pull request #1455 (removes two advisory ignores from `src-tauri/deny.t | Chosen, not yet carried out |
