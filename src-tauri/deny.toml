@@ -59,18 +59,6 @@ all-features = true
 # If a genuine security vulnerability with a reachable code path
 # appears, it will NOT be ignored — fix it, don't hide it.
 ignore = [
-    # GTK3 bindings (Tauri Linux dependency — awaiting Tauri GTK4 migration)
-    "RUSTSEC-2024-0411", # cairo-rs — unmaintained
-    "RUSTSEC-2024-0412", # cairo-sys-rs — unmaintained
-    "RUSTSEC-2024-0413", # atk — unmaintained
-    "RUSTSEC-2024-0414", # gdk — unmaintained
-    "RUSTSEC-2024-0415", # gdk-pixbuf — unmaintained
-    "RUSTSEC-2024-0416", # atk-sys — unmaintained
-    "RUSTSEC-2024-0417", # gdk-sys — unmaintained
-    "RUSTSEC-2024-0418", # gdk-pixbuf-sys — unmaintained
-    "RUSTSEC-2024-0419", # gio — unmaintained
-    "RUSTSEC-2024-0420", # glib — unmaintained
-
     # Other unmaintained transitive dependencies from Tauri/tao/wry
     "RUSTSEC-2024-0370", # proc-macro-error — unmaintained (used by tao, field-offset)
     "RUSTSEC-2024-0384", # instant — unmaintained (used by parking_lot via Tauri)
@@ -94,8 +82,8 @@ ignore = [
     # APIs directly. wry uses webkit2gtk for the WebView surface but does
     # not iterate VariantStrIter from any user-reachable code path. Patched
     # in glib 0.20+, which requires the GTK4 ecosystem; will be resolved
-    # naturally when Tauri migrates to GTK4 (same upstream pin as the other
-    # gtk-rs unmaintained advisories above).
+    # naturally when Tauri migrates to GTK4 (the other gtk-rs advisories
+    # that used to be listed here were withdrawn by RustSec on 2026-08-14).
     "RUSTSEC-2024-0429", # glib — VariantStrIter unsoundness (Linux-only, not user-reachable)
 
     # Security advisories with demonstrably unreachable code paths (carve-out
@@ -103,23 +91,6 @@ ignore = [
     # advisory trigger conditions that do NOT apply to our usage, an internal
     # tracker issue, and an upstream tracker URL.
     #
-    # quick-xml 0.39.4 — two DoS advisories on the O(N²) attribute /
-    # namespace scan hot paths. Transitive chain: quick-xml → plist 1.9.0
-    # → tauri 2.11.2 → MeedyaDL. Both are DoS via crafted XML with either
-    # many attributes on a single tag (0194) or many `xmlns:` declarations
-    # on a single tag (0195). MeedyaDL never feeds untrusted XML into the
-    # plist → tauri path — the only XML the app parses via this chain is
-    # Tauri's own bundled `tauri.conf.json` (JSON, not XML), its own build
-    # metadata, and the Apple-signed macOS updater manifest (all inputs
-    # under our control or Apple's). User-supplied lyrics TTML is parsed
-    # via the separate `roxmltree` crate (in `enhanced_lyrics_service.rs`,
-    # not via quick-xml). Patched in quick-xml 0.41.0 which requires a
-    # coordinated bump through plist and Tauri; will resolve naturally
-    # once Tauri 2.12+ ships that upgrade chain. Upstream trackers:
-    # https://github.com/tafia/quick-xml/issues/970
-    # https://github.com/tafia/quick-xml/issues/978
-    "RUSTSEC-2026-0194", # quick-xml — O(N²) attributes() (DoS, no untrusted XML on the plist path)
-    "RUSTSEC-2026-0195", # quick-xml — NsReader unbounded push (DoS, no untrusted XML on the plist path)
     # --- Added 19 Oct 2026 (combined dependency updates, all four channels) ---
     #
     # zvariant, zbus_names and zvariant_derive are no longer published as
