@@ -1,9 +1,9 @@
 # MeedyaDL — Session Handoff
 
-**Last updated:** 2026-11-23 — see ★★★★★★★ LATEST below
+**Last updated:** 2026-11-26 — see ★★★★★★★★ LATEST below
 **Working branch: `work-in-progress`.** This is the branch to continue the next round of development from (maintainer, 13 Oct). It will probably change once it has been merged; until then, start here. It was made from `alpha` at v1.13.0-alpha.79 and combines the two unfinished branches that existed on 13 Oct — `feature/bcp47-language-policy` and `feature/polish-pass` — at the maintainer's request, so there is one work-in-progress branch. **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
 
-**Channel versions:** `main` **1.10.14** (released and published 2 Nov from #1402, `4a3901dd`) · `alpha` **1.13.0-alpha.91** · `beta` **1.9.4-beta.24** · `release-candidate` **1.0.0-rc.51** — read from each branch's `package.json` on 23 Nov.
+**Channel versions:** `main` **1.10.14** (released and published 2 Nov from #1402, `4a3901dd`) · `alpha` **1.13.0-alpha.91** · `beta` **1.9.4-beta.24** · `release-candidate` **1.0.0-rc.51** — read from each branch's `package.json` on 26 Nov.
 
 (This line goes stale faster than it looks, and nothing checks it. A push to `alpha` cuts the next version by itself, so the commit that updates this line will often tag the next version moments later — leaving it wrong the instant it was written. It has been wrong twice already: once saying alpha.65 when the writing commit had just produced .66, and once carrying a beta number a release behind. **Re-read each number from that branch's own `package.json` rather than trusting what is written here.**)
 
@@ -11,7 +11,34 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ---
 
-## ★★★★★★★ LATEST — 2026-11-23: GAMDL 4.1 and Wrapper v2 1.0.0 — START HERE
+## ★★★★★★★★ LATEST — 2026-11-26: GAMDL 4.1.2 and Wrapper v2 1.0.1 — START HERE
+
+**Where the work is:** `work-in-progress` on this computer, ahead of GitHub and **not pushed** (GitHub's copy ends at `31a722ac` as last fetched). No PR. Issue **#1483** holds the analysis, the saved state and the unit list.
+
+**Why:** GAMDL 4.1.2 accepts any finished Wrapper v2 1.x release; 4.1.0 and 4.1.1 need exactly 1.0.0. MeedyaDL still expects exactly 1.0.0 for all of 4.1, so someone on 4.1.2 with wrapper 1.0.1 gets a false "wrong version" warning and wrong Settings text.
+
+**Decided:** `docs/decisions/` D-010 (kit moves to 1.0.1), D-011 (kit warns, not refuses, on an unknown Apple app file), D-012 (4.1.0 and 4.1.1 stay allowed). The maintainer said: build locally, ask before any push.
+
+**Done:** `84053c84` records. `f16599a5` unit U1: `WrapperRequirement` (`Exact` / `StableOneX`) in `gamdl_capabilities.rs`, new key `v2_session_any_1x_from`. Nothing calls it yet, so behaviour is unchanged. Not independently reviewed. Run for U1 only: 87 + 75 filtered Rust tests and `cargo fmt --check` passed; clippy, the full tests and every frontend check were NOT run.
+
+**Remaining, in order:**
+- U2 error advice (`utils/process.rs`, `download_queue/processing.rs` `guidance_for_installed_gamdl`): 4.1.2+ any 1.x; 4.1.0-4.1.1 exactly 1.0.0; 3.8.2-4.0.x 0.0.2; 3.6-3.8.1 0.0.1.
+- U3 pre-download checks (`health_check_service.rs`): judge with the requirement; on exact-1.0.0 with a newer 1.x, say update GAMDL to 4.1.2; older eras' "newer wrapper" hint covers any 1.x.
+- U4 update note (`update_checker.rs`): compare requirements, not eras (D-004 behaviour kept); 4.1.1 to 4.1.2 gives no note.
+- U5 capability `wrapper_accepts_newer_1x` plus Settings wording (`commands/dependencies.rs`, `AdvancedTab.tsx`, `useGamdlCapabilities.ts`, `tauri-commands.ts`, test fixtures).
+- U6 smoke-test script: rule depends on GAMDL version.
+- U7 help, README, SECURITY, DEV_NOTES, CLAUDE.md and memory (both trees), audit `.github/audits/gamdl-v4.1.2-audit.md`.
+- Then full checks, `codex review` until clean, an Opus review, and the real-machine test (#1460).
+
+**Build notes:** building rewrites `src-tauri/gen/schemas/macOS-schema.json` (restore before committing). A worktree needs `npm ci` and `npm run build` first. The temporary worktrees under `/private/tmp/claude-501/` (`wip-read` on branch `gamdl-4.1.2`, `mainfix`) may vanish after a restart; their commits stay in the repository.
+
+**Pushed since the 24 Nov notes:** `fix/main-stale-advisory-ignores` (`55cd379e`, for `main` only, #1482; no PR, CI not seen) and the Docker repo's `proposal/wrapper-v2-1.0.0-line` up to `ea432a0` (no PR).
+
+**Build kit (repo `MeedyaSuite/dockerWrapperForMeedyaDL`, same branch):** `9ff002e` and `b800ad1`, local and **not pushed**, move the kit to wrapper 1.0.1 with warn-and-continue on a different Apple file. Its validation script exits 0 after `b800ad1`. Not independently reviewed; no image built, no container started, no real Apple file or sign-in; CI not run. Still open there: PDF guide, public-or-private question, a real build and sign-in.
+
+---
+
+## ★★★★★★★ Previous — 2026-11-23: GAMDL 4.1 and Wrapper v2 1.0.0 (older notes; their push and review states are superseded above)
 
 **24 Nov, later (read this first):** Branch `work-in-progress` is pushed (`d714b611`, no PR). Decisions D-002 to D-009 recorded and posted on #1459. Outside PR #1455 / issue #1454 no longer exist on GitHub (nothing to answer). Local only, NOT pushed: (a) MeedyaDL branch `fix/main-stale-advisory-ignores` (commit `55cd379e`, from `origin/main`, tracked in #1482; cargo deny passes on main with it; goes to `main` only, never alpha; not independently reviewed). (b) Docker repo `dockerWrapperForMeedyaDL`, branch `proposal/wrapper-v2-1.0.0-line` (12 commits on `main`, Wrapper v2 1.0.0 build kit): two Opus review rounds done, round-2 fixes applied by the builder, **round 3 not yet run**; validation script exit 0; tested only against a fake loopback wrapper, never a real wrapper or image build; PDF guide still to regenerate; public-vs-private repo question left open by the owner; Windows builds via WSL only; host port 8080 to container 80 kept. Next: round-3 Opus review of the Docker branch, then owner decides on pushes and on opening the consolidated PR to `alpha`.
 
