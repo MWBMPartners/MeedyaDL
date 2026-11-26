@@ -13,13 +13,13 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ## ★★★★★★★★ LATEST — 2026-11-26: GAMDL 4.1.2 and Wrapper v2 1.0.1 — START HERE
 
-**Where the work is:** `work-in-progress` on this computer, ahead of GitHub and **not pushed** (GitHub's copy ends at `31a722ac` as last fetched). No PR. Issue **#1483** holds the analysis, the saved state and the unit list.
+**Where the work is:** `work-in-progress` on this computer, ahead of GitHub and **not pushed** (GitHub's copy ends at `31a722ac`). No PR. Issue **#1483** holds the analysis, the saved state and the unit list.
 
 **Why:** GAMDL 4.1.2 accepts any finished Wrapper v2 1.x release; 4.1.0 and 4.1.1 need exactly 1.0.0. MeedyaDL still expects exactly 1.0.0 for all of 4.1, so someone on 4.1.2 with wrapper 1.0.1 gets a false "wrong version" warning and wrong Settings text.
 
 **Decided:** `docs/decisions/` D-010 (kit moves to 1.0.1), D-011 (kit warns, not refuses, on an unknown Apple app file), D-012 (4.1.0 and 4.1.1 stay allowed). The maintainer said: build locally, ask before any push.
 
-**Done:** `84053c84` records. `f16599a5` unit U1: `WrapperRequirement` (`Exact` / `StableOneX`) in `gamdl_capabilities.rs`, new key `v2_session_any_1x_from`. Nothing calls it yet, so behaviour is unchanged. Not independently reviewed. Run for U1 only: 87 + 75 filtered Rust tests and `cargo fmt --check` passed; clippy, the full tests and every frontend check were NOT run.
+**Done:** `104f379c` records. `855f1ccd` unit U1: `WrapperRequirement` (`Exact` / `StableOneX`) in `gamdl_capabilities.rs`, new key `v2_session_any_1x_from`. Nothing calls it yet, so behaviour is unchanged. Not independently reviewed. Run for U1 only: 87 + 75 filtered Rust tests and `cargo fmt --check` passed; clippy, the full tests and every frontend check were NOT run.
 
 **Remaining, in order:**
 - U2 error advice (`utils/process.rs`, `download_queue/processing.rs` `guidance_for_installed_gamdl`): 4.1.2+ any 1.x; 4.1.0-4.1.1 exactly 1.0.0; 3.8.2-4.0.x 0.0.2; 3.6-3.8.1 0.0.1.
