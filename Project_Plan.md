@@ -618,3 +618,10 @@ Still needing real machines: notification sounds and other-screen detection, a l
 *Last updated: 2026-11-24*
 
 (c) 2024-2026 MeedyaDL
+
+
+## MacRemuxHelper proof of concept and adoption
+
+Preserve authored Original Content, main and auxiliary roles, translation and accessibility characteristics when post-processing music videos. Keep download choices and post-processing separate. Reuse the Core contract and retain compatibility with the shared language policy. Use the helper’s caption and track-order fixtures to inform the opt-in CEA work in [#1323](https://github.com/MWBMPartners/MeedyaDL/issues/1323).
+
+The helper’s signed local MP4 fixture showed Main Program Content and Original Content checked in Subler for original video and audio. The wider mux, audio and subtitle evidence is recorded in the [MacRemuxHelper project plan](https://github.com/MeedyaSuite/MacRemuxHelper/blob/main/docs/PROJECT_PLAN.md). This is evidence for implementation and tests in this project. Track adoption in [MeedyaDL #1244](https://github.com/MWBMPartners/MeedyaDL/issues/1244).
