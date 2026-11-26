@@ -2369,7 +2369,7 @@ mod tests {
     fn v4_1_never_sends_decrypt_options() {
         let _lock = crate::services::gamdl_capabilities::capability_cache_test_lock();
         use crate::services::gamdl_capabilities::set_detected_version;
-        for v in ["4.1.0", "4.1.1"] {
+        for v in ["4.1.0", "4.1.1", "4.1.2"] {
             set_detected_version(Some(v.to_string()));
             let args =
                 v4_wrapper_options("http://192.168.1.20:8080", "10.0.0.9:10020").to_cli_args_v4();
