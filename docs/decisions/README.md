@@ -11,3 +11,6 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-007](D-007-restore-saved-wrapper-sign-in-before-downloads-only.md) | 2026-11-24 | May MeedyaDL's checks ask the wrapper to restore its saved sign-in | In force |
 | [D-008](D-008-no-upstream-request-about-wrapper-errors.md) | 2026-11-24 | Should a request be posted to GAMDL asking it to show wrapper problems even when technical | In force |
 | [D-009](D-009-pr-1455-own-fix-instead.md) | 2026-11-24 | How should outside pull request #1455 (removes two advisory ignores from `src-tauri/deny.t | Chosen, not yet carried out |
+| [D-010](D-010-build-kit-moves-to-wrapper-1-0-1.md) | 2026-11-26 | Should our Docker build kit move from Wrapper v2 1.0.0 to 1.0.1 | Chosen, not yet carried out |
+| [D-011](D-011-build-kit-warns-on-unknown-apple-file.md) | 2026-11-26 | When the Apple app file given to the kit's build has a different whole-file fingerprint from the known one, what should happen | Chosen, not yet carried out |
+| [D-012](D-012-gamdl-4-1-0-and-4-1-1-not-refused.md) | 2026-11-26 | Should MeedyaDL label GAMDL 4.1.0 and 4.1.1 as having a known problem and refuse new installs, because they cannot use wrapper 1.0.1 | In force |
