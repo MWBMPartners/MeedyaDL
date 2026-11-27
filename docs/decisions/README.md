@@ -16,3 +16,4 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-012](D-012-gamdl-4-1-0-and-4-1-1-not-refused.md) | 2026-11-26 | Should MeedyaDL label GAMDL 4.1.0 and 4.1.1 as having a known problem and refuse new installs, because they cannot use wrapper 1.0.1 | In force |
 | [D-013](D-013-pr-1481-is-the-combined-pr.md) | 2026-11-27 | What should happen to pull request #1481, opened as a small security fix but now carrying all of work-in-progress | Chosen, not yet carried out |
 | [D-014](D-014-push-once-reviews-are-clean.md) | 2026-11-27 | When this round's build and reviews pass, should the work branches be pushed | Chosen, not yet carried out |
+| [D-015](D-015-build-kit-belongs-to-the-docker-repo-session.md) | 2026-11-27 | Two sessions were changing the Docker build kit repository at once: which one looks after it | In force |
