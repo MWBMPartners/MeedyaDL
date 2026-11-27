@@ -146,6 +146,7 @@ vi.mock('@/lib/tauri-commands', () => ({
     gamdl_four_saves_album_cover: false,
     wrapper_era: null,
     required_wrapper_version: null,
+    wrapper_accepts_newer_1x: false,
   }),
 }));
 

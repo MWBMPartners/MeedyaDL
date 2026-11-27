@@ -646,8 +646,14 @@ export interface GamdlCapabilities {
    * (4.1 and newer). `null` until the GAMDL version is known.
    */
   wrapper_era: WrapperEraName | null;
-  /** The Wrapper v2 version that goes with this GAMDL (for example "1.0.0"), or `null`. */
+  /**
+   * The oldest Wrapper v2 version that goes with this GAMDL (for example
+   * "1.0.0"), or `null`. The only accepted one unless
+   * `wrapper_accepts_newer_1x` is true.
+   */
   required_wrapper_version: string | null;
+  /** This GAMDL also takes every newer stable 1.x wrapper (4.1.2 and newer). */
+  wrapper_accepts_newer_1x: boolean;
 }
 /**
  * Wrapper for the `get_gamdl_capabilities` command.

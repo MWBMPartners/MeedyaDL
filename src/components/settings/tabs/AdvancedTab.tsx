@@ -407,6 +407,7 @@ export function AdvancedTab() {
     gamdl_four_saves_album_cover: false,
     wrapper_era: null,
     required_wrapper_version: null,
+    wrapper_accepts_newer_1x: false,
   });
   /**
    * Whether the very first `getGamdlCapabilities()` call (below) has
@@ -938,6 +939,7 @@ export function AdvancedTab() {
                 <WrapperVersionNote
                   era={gamdlCaps.wrapper_era}
                   requiredVersion={gamdlCaps.required_wrapper_version}
+                  acceptsNewer1x={gamdlCaps.wrapper_accepts_newer_1x}
                 />
                 {shouldShowSecurityHint(wrapperUrlClass) && (
                   <WrapperUrlSecurityHint kind={wrapperUrlClass} era={gamdlCaps.wrapper_era} />
@@ -2368,24 +2370,29 @@ function WrapperSignInModal({
 }
 
 /**
- * Says which wrapper version goes with the installed GAMDL, in plain words.
- * Shown for the newer wrapper (GAMDL 3.6 and later). GAMDL 3.8.2 and later
- * check the version themselves and refuse a different one; GAMDL 3.6 to
- * 3.8.1 do not check, so the wording there is only a recommendation.
- * Renders nothing when the version is not known yet.
+ * Says which wrapper versions go with the installed GAMDL, in plain words.
+ * Shown for the newer wrapper (GAMDL 3.6 and later). GAMDL 3.8.2 to 4.1.1
+ * check the version themselves and refuse any other; 4.1.2 and later take
+ * any finished 1.x release; GAMDL 3.6 to 3.8.1 do not check, so the wording
+ * there is only a recommendation. Renders nothing when the version is not
+ * known yet.
  */
 function WrapperVersionNote({
   era,
   requiredVersion,
+  acceptsNewer1x,
 }: {
   era: WrapperEraName | null;
   requiredVersion: string | null;
+  acceptsNewer1x: boolean;
 }) {
   if (!era || era === 'v1' || !requiredVersion) return null;
-  const text =
-    era === 'v2_http'
-      ? `Your GAMDL version is meant for Wrapper v2 ${requiredVersion}.`
-      : `Your GAMDL version works only with Wrapper v2 ${requiredVersion}. A wrapper with a different version will be refused.`;
+  let text = `Your GAMDL version works only with Wrapper v2 ${requiredVersion}. A wrapper with a different version will be refused.`;
+  if (era === 'v2_http') {
+    text = `Your GAMDL version is meant for Wrapper v2 ${requiredVersion}.`;
+  } else if (acceptsNewer1x) {
+    text = `Your GAMDL works with Wrapper v2 ${requiredVersion} or any newer 1.x release. Wrapper 2.0 and test releases will be refused.`;
+  }
   return (
     <p className="text-xs text-content-tertiary" data-testid="wrapper-version-note">
       {text}

@@ -639,10 +639,14 @@ pub struct GamdlCapabilities {
     /// (3.6 to 3.8.1), `"v2_socket"` (3.8.2 to 4.0.x) or `"v2_session"`
     /// (4.1 and newer). `None` when the GAMDL version is not known yet.
     pub wrapper_era: Option<String>,
-    /// The Wrapper v2 version that goes with the installed GAMDL (for
-    /// example `"1.0.0"` on GAMDL 4.1), or `None` for the original
-    /// wrapper and when the GAMDL version is not known.
+    /// The oldest Wrapper v2 version that goes with the installed GAMDL
+    /// (for example `"1.0.0"` on GAMDL 4.1), or `None` for the original
+    /// wrapper and when the GAMDL version is not known. It is the only
+    /// accepted version unless `wrapper_accepts_newer_1x` is true.
     pub required_wrapper_version: Option<String>,
+    /// Whether the installed GAMDL also takes every newer stable 1.x
+    /// wrapper (4.1.2 and newer).
+    pub wrapper_accepts_newer_1x: bool,
 }
 
 /// The word the page uses for a wrapper era (see
@@ -675,6 +679,7 @@ pub fn get_gamdl_capabilities() -> GamdlCapabilities {
     };
     let gamdl_v4 = detected_cli_generation() == GamdlCliGeneration::V4;
     let era = crate::services::gamdl_capabilities::detected_wrapper_era();
+    let requirement = crate::services::gamdl_capabilities::detected_wrapper_requirement();
     GamdlCapabilities {
         wrapper_v2: supports(GamdlFeature::WrapperUrl),
         native_muxing: supports(GamdlFeature::NativeMuxing),
@@ -693,8 +698,9 @@ pub fn get_gamdl_capabilities() -> GamdlCapabilities {
         gamdl_v4,
         gamdl_four_saves_album_cover: supports(GamdlFeature::GamdlFourSharedAlbumCover),
         wrapper_era: era.map(|e| wrapper_era_name(e).to_string()),
-        required_wrapper_version: era
-            .and_then(crate::services::gamdl_capabilities::required_wrapper_version),
+        required_wrapper_version: requirement.as_ref().map(|r| r.lowest()),
+        wrapper_accepts_newer_1x: requirement
+            == Some(crate::services::gamdl_capabilities::WrapperRequirement::StableOneX),
     }
 }
 

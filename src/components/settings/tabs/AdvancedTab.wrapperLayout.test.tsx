@@ -104,6 +104,7 @@ const ALL_CAPS_FALSE: GamdlCapabilities = {
   gamdl_four_saves_album_cover: false,
   wrapper_era: null,
   required_wrapper_version: null,
+  wrapper_accepts_newer_1x: false,
 };
 
 const ERAS: Record<string, Partial<GamdlCapabilities>> = {
@@ -168,7 +169,7 @@ describe('Wrapper section layout by GAMDL wrapper era', () => {
     );
   });
 
-  it('GAMDL 4.1 and newer: one address on port 8080, no decryption field, names Wrapper v2 1.0.0', async () => {
+  it('GAMDL 4.1.0 and 4.1.1: one address on port 8080, no decryption field, names Wrapper v2 1.0.0', async () => {
     await openWrapperSection(ERAS.v2_session);
     const box = screen.getByLabelText('Wrapper URL') as HTMLInputElement;
     expect(box.placeholder).toBe('Automatic: http://127.0.0.1:8080');
@@ -176,6 +177,15 @@ describe('Wrapper section layout by GAMDL wrapper era', () => {
     expect(screen.getByTestId('wrapper-version-note').textContent).toContain(
       'works only with Wrapper v2 1.0.0'
     );
+  });
+
+  it('GAMDL 4.1.2 and newer: says newer 1.x wrappers work too', async () => {
+    await openWrapperSection({ ...ERAS.v2_session, wrapper_accepts_newer_1x: true });
+    const note = screen.getByTestId('wrapper-version-note').textContent;
+    expect(note).toBe(
+      'Your GAMDL works with Wrapper v2 1.0.0 or any newer 1.x release. Wrapper 2.0 and test releases will be refused.'
+    );
+    expect(note).not.toContain('only');
   });
 
   it('GAMDL 4.1 and newer: still no decryption field if the flag says otherwise', async () => {
