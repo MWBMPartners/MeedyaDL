@@ -1,9 +1,9 @@
 # MeedyaDL — Session Handoff
 
-**Last updated:** 2026-11-26 — see ★★★★★★★★ LATEST below
+**Last updated:** 2026-11-27 — see ★★★★★★★★★ LATEST below
 **Working branch: `work-in-progress`.** This is the branch to continue the next round of development from (maintainer, 13 Oct). It will probably change once it has been merged; until then, start here. It was made from `alpha` at v1.13.0-alpha.79 and combines the two unfinished branches that existed on 13 Oct — `feature/bcp47-language-policy` and `feature/polish-pass` — at the maintainer's request, so there is one work-in-progress branch. **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
 
-**Channel versions:** `main` **1.10.14** (released and published 2 Nov from #1402, `4a3901dd`) · `alpha` **1.13.0-alpha.91** · `beta` **1.9.4-beta.24** · `release-candidate` **1.0.0-rc.51** — read from each branch's `package.json` on 26 Nov.
+**Channel versions:** `main` **1.10.14** (released and published 2 Nov from #1402, `4a3901dd`) · `alpha` **1.13.0-alpha.91** · `beta` **1.9.4-beta.24** · `release-candidate` **1.0.0-rc.51** — read from each branch's `package.json` on 27 Nov.
 
 (This line goes stale faster than it looks, and nothing checks it. A push to `alpha` cuts the next version by itself, so the commit that updates this line will often tag the next version moments later — leaving it wrong the instant it was written. It has been wrong twice already: once saying alpha.65 when the writing commit had just produced .66, and once carrying a beta number a release behind. **Re-read each number from that branch's own `package.json` rather than trusting what is written here.**)
 
@@ -11,7 +11,21 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ---
 
-## ★★★★★★★★ LATEST — 2026-11-26: GAMDL 4.1.2 and Wrapper v2 1.0.1 — START HERE
+## ★★★★★★★★★ LATEST — 2026-11-27: GAMDL 4.1.2 built, reviewed and in pull request #1481 — START HERE
+
+**Where the work is:** `work-in-progress`, pushed. Pull request **#1481** (into `alpha`) is the one combined pull request (D-013): GAMDL 4.1.0 to 4.1.2, Wrapper v2 1.x, and the `cookie`/`url` lock-file fixes. **Not merged; the maintainer merges it. Squash-merge**, so the `Release-Note:` lines in its description are used. Any further push to this branch changes that pull request.
+
+**Checked:** on the final code `cargo fmt --check`, clippy, the full Rust tests, format, type check, frontend tests, lint, and the help, wording and command checks passed. Reviews: Codex found nothing on the whole branch; Opus found seven low points, fixed (`c6b102e5`, `2e4e527c`); a second Opus round found four leftovers, fixed (`1d37bffc`, `5805ee68`); the third Opus round was clean. **Codex has not checked `c6b102e5` onwards** (usage limit; D-016) — run `codex review --base dd00a1f6` when it is available and fix anything real.
+
+**Not verified:** nothing run against a real wrapper or a real GAMDL 4.1 download, and the app was not launched (#1460). GitHub's automatic tests cannot start (account billing or spending limit), so #1481 shows failures that are not about the code.
+
+**Build kit:** looked after by the Docker repository's own session (D-015). Its state is in that repository's `docs/HANDOFF.md` (its pull request #12). Do not edit it from here.
+
+**Also waiting:** `fix/main-stale-advisory-ignores` is pushed with no pull request (`main` only, #1482). Follow-ups: #1484, #1461, #1462, #1465 to #1469.
+
+---
+
+## ★★★★★★★★ Previous — 2026-11-26: GAMDL 4.1.2 part-built (superseded by the section above)
 
 **Where the work is:** `work-in-progress` on this computer, ahead of GitHub and **not pushed** (GitHub's copy ends at `31a722ac`). No PR. Issue **#1483** holds the analysis, the saved state and the unit list.
 
