@@ -1801,8 +1801,8 @@ pub struct AppSettings {
     /// Default: empty, meaning AUTOMATIC (#1459): `http://127.0.0.1` (port
     /// 80) for GAMDL 3.6 to 4.0.x and `http://127.0.0.1:8080` for GAMDL 4.1
     /// and newer (see `utils::wrapper_address::effective_wrapper_url`).
-    /// This follows the recommended answer to decision D2 of issue #1459,
-    /// awaiting confirmation.
+    /// Decided by the maintainer:
+    /// `docs/decisions/D-003-wrapper-url-automatic-when-empty.md` (#1459).
     ///
     /// MeedyaDL emits exactly one of v1 (three URLs) or v2 (this one
     /// URL) per CLI invocation, gated on `GamdlFeature::WrapperUrl`.
@@ -2277,10 +2277,8 @@ fn default_wrapper_m3u8_ip() -> String {
 /// `utils::wrapper_address::effective_wrapper_url`; the page has a matching
 /// helper for the placeholder (`src/lib/wrapperUrl.ts`).
 ///
-/// This default follows the maintainer's RECOMMENDED answer to decision D2
-/// of issue #1459, which is awaiting confirmation. To revert it, restore
-/// `"http://127.0.0.1"` here, drop the v13 to v14 step in
-/// `config_service::migrate_settings`, and set the version back to 13.
+/// Decided by the maintainer:
+/// `docs/decisions/D-003-wrapper-url-automatic-when-empty.md` (#1459).
 fn default_wrapper_url() -> String {
     String::new()
 }

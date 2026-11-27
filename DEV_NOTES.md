@@ -2657,7 +2657,7 @@ GAMDL 4.x is a rewrite (no `python -m gamdl`, a `rip` command, renamed options, 
 
 ## Settings File Version
 
-`CURRENT_SETTINGS_VERSION` in `src-tauri/src/models/settings.rs` is **14**. `migrate_settings()` in `config_service.rs` runs the steps in order on load. Version 14 made an empty `wrapper_url` mean automatic (`utils::wrapper_address::effective_wrapper_url`: `http://127.0.0.1` up to GAMDL 4.0.x, `http://127.0.0.1:8080` from 4.1) and empties the old untouched default; it follows the recommended answer to decision D2 of #1459 and is easy to revert (the steps are in the comment on `default_wrapper_url`). Version 13 made a blank `wrapper_decrypt_ip` mean "work it out from the wrapper address" (`utils/wrapper_address.rs`). Version 12 added the notification settings (`native_notification_when`, `native_notification_scope`, per-event switches). Keep this number in step with the constant.
+`CURRENT_SETTINGS_VERSION` in `src-tauri/src/models/settings.rs` is **14**. `migrate_settings()` in `config_service.rs` runs the steps in order on load. Version 14 made an empty `wrapper_url` mean automatic (`utils::wrapper_address::effective_wrapper_url`: `http://127.0.0.1` up to GAMDL 4.0.x, `http://127.0.0.1:8080` from 4.1) and empties the old untouched default; the maintainer decided this (`docs/decisions/D-003-wrapper-url-automatic-when-empty.md`, #1459). Version 13 made a blank `wrapper_decrypt_ip` mean "work it out from the wrapper address" (`utils/wrapper_address.rs`). Version 12 added the notification settings (`native_notification_when`, `native_notification_scope`, per-event switches). Keep this number in step with the constant.
 
 ---
 
@@ -2720,7 +2720,7 @@ What the code really does for 4.1 (read from the commits `823f4e88` to `0e98708c
 - The check before a download reads `/info` and `/session` and says which of version, address or sign-in is wrong. A failed run whose short message looks like a wrapper problem is sorted as one (naming the wrapper version or versions the installed GAMDL takes) instead of "content may have been removed", because GAMDL 4.1 hides the real wrapper message when tracebacks are off (MeedyaDL always turns them off). Known gaps are in #1466.
 - Sign-in from Settings uses the `/session` routes and a 6-digit code; a wrong password comes back as HTTP 502 with a code, so the body is read, not the status. MeedyaDL never reads the wrapper's saved-credentials route. Sign out may not stick (the wrapper keeps its saved sign-in).
 - The update check adds a `wrapper_note` for people who use the wrapper when the new GAMDL may not take their wrapper: with the wrapper's version read, only when the target refuses it; without it, only when the target does not take every version the installed GAMDL takes (a move to or from wrapper v1 counts as a change); the Upgrade button (`GamdlUpgradeButton.tsx`) asks first. The explicit version picker in Settings > Tools has no such warning yet (#1465).
-- An empty Wrapper URL is automatic (settings v14, above). Decision records D1 to D7 are in #1459 and not yet in `docs/decisions/`.
+- An empty Wrapper URL is automatic (settings v14, above). The maintainer's answers to decision list items D1 to D7 of #1459 are recorded in `docs/decisions/` (D-002 to D-009; the file numbers differ from the item numbers).
 - The smoke-test script (`scripts/smoke-tests/gamdl_live_smoke.py`) can run GAMDL 4.x; it has not been run against a real wrapper (#1460, #1461).
 
 ### Adding the next GAMDL major (v3.7+ / v4.0)

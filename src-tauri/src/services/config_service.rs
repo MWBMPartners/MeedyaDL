@@ -352,10 +352,8 @@ fn migrate_settings(settings: &mut AppSettings) {
 
     // v13 -> v14: the "Wrapper URL" becomes AUTOMATIC when empty (#1459).
     //
-    // NOTE: this step follows the maintainer's RECOMMENDED answer to
-    // decision D2 of issue #1459, which is still awaiting confirmation. If
-    // the answer changes, remove this block and lower
-    // `CURRENT_SETTINGS_VERSION` (see `default_wrapper_url`).
+    // Decided by the maintainer:
+    // docs/decisions/D-003-wrapper-url-automatic-when-empty.md (#1459).
     //
     // The old default `http://127.0.0.1` (port 80, a trailing `/` allowed)
     // was what every untouched install stored. It is right for GAMDL 3.6 to
@@ -3099,8 +3097,8 @@ mod tests {
     }
 
     // ----------------------------------------------------------
-    // migrate_settings: v13 → v14 automatic Wrapper URL (#1459, decision D2
-    // recommended answer, awaiting confirmation)
+    // migrate_settings: v13 → v14 automatic Wrapper URL (#1459, decision
+    // record D-003)
     // ----------------------------------------------------------
 
     fn v13_with_url(url: &str) -> AppSettings {

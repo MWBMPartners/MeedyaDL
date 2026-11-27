@@ -10,9 +10,8 @@
  * `utils::wrapper_address::effective_wrapper_url` on the Rust side, and
  * both are tested against the same cases.
  *
- * This follows the maintainer's recommended answer to decision D2 of issue
- * #1459, which is awaiting confirmation. To revert, make the default
- * `http://127.0.0.1` again and drop this helper's automatic branch.
+ * Decided by the maintainer:
+ * `docs/decisions/D-003-wrapper-url-automatic-when-empty.md` (#1459).
  */
 
 /** Which wrapper the installed GAMDL works with (`GamdlCapabilities.wrapper_era`). */

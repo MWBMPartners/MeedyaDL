@@ -49,6 +49,8 @@ All are `cp310-abi3` wheels plus the source package (six files each). Python req
 
 **Not refused.** Recommended answer to decision D1 (awaiting the maintainer's answer in #1459). 4.1.0 differs from 4.1.1 only in the address it looks at when nobody says one; MeedyaDL always says one, so through MeedyaDL it behaves exactly like 4.1.1. A red "Known Issue" badge would be a false alarm, and the update check offers only the newest release anyway. If MeedyaDL ever stops always sending the address, revisit. If the maintainer answers yes, the only change is one `KNOWN_BAD_VERSIONS` entry (4.1.0, fixed in 4.1.1); everything else already exists. The answer will be recorded in `docs/decisions/` either way.
 
+**Note added 27 Nov 2026:** the maintainer has since decided this: 4.1.0 is not refused (`docs/decisions/D-002-gamdl-4-1-0-not-refused.md`; `D-012` later says the same for 4.1.0 and 4.1.1). The paragraph above is kept as written at the time.
+
 ## What MeedyaDL changed (commits on `work-in-progress`)
 
 | Commit | What |
