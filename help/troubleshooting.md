@@ -197,7 +197,7 @@ A yellow message says MeedyaDL cannot reach the wrapper. Check that the wrapper 
 
 #### "Wrong wrapper version" or "not signed in" warning
 
-With the newer wrapper, the check before a download can say the wrapper is the wrong version for your GAMDL, that nothing is answering at the address, or that the wrapper is not signed in. Each message says which. The usual causes are a wrapper and GAMDL that were not updated together (GAMDL 4.1 and newer need wrapper version 1.0.0; GAMDL 3.8.2 to 4.0.2 need 0.0.2), or a version 1.0.0 wrapper on port 8080 while the address box points at port 80. [Wrapper Authentication](wrapper.md) lists which version goes with which GAMDL, and how to sign in. If a download fails with a vague "wrapper request failed" message on GAMDL 4, the same page applies.
+With the newer wrapper, the check before a download can say the wrapper is the wrong version for your GAMDL, that nothing is answering at the address, or that the wrapper is not signed in. Each message says which. The usual causes are a wrapper and GAMDL that were not updated together (GAMDL 4.1.2 and newer need wrapper version 1.0.0 or a newer 1.x release; GAMDL 4.1.0 and 4.1.1 need 1.0.0 only; GAMDL 3.8.2 to 4.0.2 need 0.0.2), or a version 1 wrapper on port 8080 while the address box points at port 80. [Wrapper Authentication](wrapper.md) lists which version goes with which GAMDL, and how to sign in. If a download fails with a vague "wrapper request failed" message on GAMDL 4, the same page applies.
 
 #### Auto-Retry without Wrapper
 
