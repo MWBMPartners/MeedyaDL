@@ -3,6 +3,10 @@
 Issue #1453 holds the first record. Search this folder before asking the owner anything. Never edit a record: a decision taken again is a new file naming the one it supersedes. Rule source: `~/.claude/CLAUDE.md`.
 
 ## The register
+
+| No. | Date | Decision | Status |
+|---|---|---|---|
+| [D-001](D-001-stage-model-tier-and-effort.md) | 2026-11-18 | Model tier and effort level per stage | In force |
 | [D-002](D-002-gamdl-4-1-0-not-refused.md) | 2026-11-24 | Should MeedyaDL refuse to install GAMDL 4.1.0 (put it on the refused list) | Allowed |
 | [D-003](D-003-wrapper-url-automatic-when-empty.md) | 2026-11-24 | Should an empty 'Wrapper URL' setting mean automatic, and should the settings upgrade clea | In force |
 | [D-004](D-004-warn-and-ask-when-update-needs-another-wrapper.md) | 2026-11-24 | When a GAMDL update needs a different wrapper version from the one in use, what should Mee | In force |
@@ -15,5 +19,5 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-011](D-011-build-kit-warns-on-unknown-apple-file.md) | 2026-11-26 | When the Apple app file given to the kit's build has a different whole-file fingerprint from the known one, what should happen | Chosen, not yet carried out |
 | [D-012](D-012-gamdl-4-1-0-and-4-1-1-not-refused.md) | 2026-11-26 | Should MeedyaDL label GAMDL 4.1.0 and 4.1.1 as having a known problem and refuse new installs, because they cannot use wrapper 1.0.1 | In force |
 | [D-013](D-013-pr-1481-is-the-combined-pr.md) | 2026-11-27 | What should happen to pull request #1481, opened as a small security fix but now carrying all of work-in-progress | Chosen, not yet carried out |
-| [D-014](D-014-push-once-reviews-are-clean.md) | 2026-11-27 | When this round's build and reviews pass, should the work branches be pushed | Chosen, not yet carried out |
+| [D-014](D-014-push-once-reviews-are-clean.md) | 2026-11-27 | When this round's build and reviews pass, should the work branches be pushed | Partly superseded by D-015 |
 | [D-015](D-015-build-kit-belongs-to-the-docker-repo-session.md) | 2026-11-27 | Two sessions were changing the Docker build kit repository at once: which one looks after it | In force |
