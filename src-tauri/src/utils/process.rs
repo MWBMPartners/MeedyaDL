@@ -1518,9 +1518,10 @@ pub fn classify_error(error_message: &str) -> &'static str {
     // broader "content may be removed" message.
     } else if is_media_not_streamable_error(error_message) {
         "media_not_streamable"
-    // Wrapper-v2 / GAMDL version skew: each GAMDL era needs one exact Wrapper
-    // v2 version (3.6 to 3.8.1: 0.0.1, 3.8.2 to 4.0.x: 0.0.2, 4.1 and newer:
-    // 1.0.0), and 3.8.2 moved decrypt off HTTP `POST /decrypt`.
+    // Wrapper-v2 / GAMDL version skew: each GAMDL release takes only some
+    // Wrapper v2 versions (3.6 to 3.8.1: 0.0.1, 3.8.2 to 4.0.x: 0.0.2, 4.1.0
+    // and 4.1.1: 1.0.0 exactly, 4.1.2 and newer: any 1.x), and 3.8.2 moved
+    // decrypt off HTTP `POST /decrypt`.
     // Matched before the generic `not_found` fallback (same ordering
     // discipline as `media_not_streamable`) so a reverse-skew "404" on the
     // removed `/decrypt` endpoint gets the specific wrapper-version guidance
@@ -1572,12 +1573,14 @@ pub fn classify_error(error_message: &str) -> &'static str {
 /// `[gamdl.wrapper_requirements]` in `tool-versions.toml`, and a test
 /// (`pairing_advice_names_every_version_in_the_era_table`) fails if this
 /// text and the table disagree.
-const WRAPPER_PAIRING_ADVICE: &str = "GAMDL and the wrapper must be versions that go together. GAMDL 4.1 and newer needs Wrapper v2 1.0.0; GAMDL 3.8.2 to 4.0.2 needs Wrapper v2 0.0.2; GAMDL 3.6 to 3.8.1 needs Wrapper v2 0.0.1. Update the wrapper, or change GAMDL to the version that goes with it, so they match.";
+const WRAPPER_PAIRING_ADVICE: &str = "GAMDL and the wrapper must be versions that go together. GAMDL 4.1.2 and newer needs Wrapper v2 1.0.0 or a newer 1.x release; GAMDL 4.1.0 and 4.1.1 need exactly Wrapper v2 1.0.0; GAMDL 3.8.2 to 4.0.2 needs Wrapper v2 0.0.2; GAMDL 3.6 to 3.8.1 needs Wrapper v2 0.0.1. Update the wrapper, or change GAMDL to a version that goes with it, so they match.";
 
-/// Like [`error_guidance`], but for the wrapper problems it names the one
-/// Wrapper v2 version the installed GAMDL needs (`required_wrapper`, from
-/// `gamdl_capabilities::required_wrapper_version`), when that is known.
-/// Any other category, or an unknown requirement, gives the plain text.
+/// Like [`error_guidance`], but for the wrapper problems it names the
+/// Wrapper v2 version or versions the installed GAMDL needs, when that is
+/// known. `required_wrapper` is the requirement in words
+/// (`gamdl_capabilities::WrapperRequirement::label`), written to follow
+/// "Wrapper v2 ". Any other category, or an unknown requirement, gives the
+/// plain text.
 #[must_use]
 pub fn error_guidance_for_wrapper(category: &str, required_wrapper: Option<&str>) -> String {
     match (category, required_wrapper) {
@@ -1585,7 +1588,7 @@ pub fn error_guidance_for_wrapper(category: &str, required_wrapper: Option<&str>
             format!("The GAMDL you have installed needs Wrapper v2 {v}, and the wrapper in use does not match. {WRAPPER_PAIRING_ADVICE}")
         }
         ("wrapper_session_failed", Some(v)) => {
-            format!("The wrapper did not answer the way GAMDL expected. Check that it is running, that the Wrapper URL in Settings > Advanced is right, and that the wrapper is Wrapper v2 {v}, which is the version the GAMDL you have installed needs.")
+            format!("The wrapper did not answer the way GAMDL expected. Check that it is running, that the Wrapper URL in Settings > Advanced is right, and that its version suits the GAMDL you have installed, which needs Wrapper v2 {v}.")
         }
         _ => error_guidance(category).to_string(),
     }
@@ -1610,7 +1613,7 @@ pub fn error_guidance(category: &str) -> &'static str {
         "library_webplayback_keyerror" => "Library URLs (music.apple.com/.../library/albums/l.XXXX) use a different Apple Music API endpoint than catalog URLs and aren't fully supported by GAMDL yet — it expects a 'songList' field that the library endpoint doesn't return (issue #570). Download the catalog version of the album instead by searching for it on music.apple.com, or report the gap upstream at https://github.com/glomatico/gamdl/issues.",
         "media_not_streamable" => "Apple Music says this content isn't streamable — it may have been removed, isn't licensed in your storefront, or is a personal-library upload that catalog tooling can't fetch. Try the catalog URL for the same album in a different storefront, or pick a release that's still available.",
         "wrapper_version_mismatch" => WRAPPER_PAIRING_ADVICE,
-        "wrapper_session_failed" => "The wrapper did not answer the way GAMDL expected. Check that it is running, that the Wrapper URL in Settings > Advanced is right, and that the wrapper is the version this GAMDL needs. GAMDL 4.1 and newer needs Wrapper v2 1.0.0; GAMDL 3.8.2 to 4.0.2 needs 0.0.2; GAMDL 3.6 to 3.8.1 needs 0.0.1.",
+        "wrapper_session_failed" => "The wrapper did not answer the way GAMDL expected. Check that it is running, that the Wrapper URL in Settings > Advanced is right, and that the wrapper is the version this GAMDL needs. GAMDL 4.1.2 and newer needs Wrapper v2 1.0.0 or a newer 1.x release; GAMDL 4.1.0 and 4.1.1 need exactly 1.0.0; GAMDL 3.8.2 to 4.0.2 needs 0.0.2; GAMDL 3.6 to 3.8.1 needs 0.0.1.",
         "wrapper_sign_in_needed" => "The wrapper is not signed in to Apple Music, or it wants a two-factor code. Sign in again (Settings > Advanced > Wrapper, or in the wrapper itself) and try again.",
         "wrapper_decrypt_unavailable" => "The wrapper-v2 daemon is signed in but its FairPlay decryptor isn't ready, so ALAC/Atmos/AC3 (non-web codecs) can't be decrypted. Restart the wrapper-v2 daemon and check its logs for Apple-library initialisation, then retry. AAC (aac-web) downloads without the decryptor and is unaffected.",
         _ => "Check the Activity Log for more details. If this persists, report it via Settings > Advanced > Error Reporting.",
@@ -1760,7 +1763,8 @@ pub fn is_wrapper_version_mismatch_error(error_message: &str) -> bool {
         || lower.contains("unsupported wrapper api version")
         // 4.1 wording: "Unsupported Wrapper v2 version / protocol version /
         // architecture / Temari profile / context format / decryption mode"
-        // and "Gamdl requires Wrapper v2 1.0.0".
+        // and "Gamdl requires Wrapper v2 1.0.0" (4.1.2 and newer end it
+        // with ">=1.0.0,<2.0.0" instead).
         || lower.contains("unsupported wrapper v2 ")
         || lower.contains("requires wrapper v2 ")
         || lower.contains("invalid wrapper v2 /info response")
@@ -2053,14 +2057,71 @@ mod tests {
 
     #[test]
     fn pairing_advice_names_every_version_in_the_era_table() {
-        use crate::services::gamdl_capabilities::{required_wrapper_version, WrapperEra::*};
-        for era in [V2Http, V2Socket, V2Session] {
-            let v = required_wrapper_version(era).unwrap();
-            assert!(WRAPPER_PAIRING_ADVICE.contains(&v), "advice lacks {v}");
+        use crate::services::gamdl_capabilities::support_window;
+        let req = &support_window().wrapper_requirements;
+        for v in [
+            &req.v2_http,
+            &req.v2_socket,
+            &req.v2_session,
+            &req.v2_session_any_1x_from,
+        ] {
+            assert!(WRAPPER_PAIRING_ADVICE.contains(v), "advice lacks {v}");
             assert!(
-                error_guidance("wrapper_session_failed").contains(&v),
+                error_guidance("wrapper_session_failed").contains(v),
                 "session advice lacks {v}"
             );
+        }
+    }
+
+    /// Each GAMDL release is told exactly which wrapper it takes.
+    #[test]
+    fn wrapper_advice_follows_the_gamdl_version() {
+        use crate::services::gamdl_capabilities::wrapper_requirement_of;
+        for (gamdl, label) in [
+            ("4.1.2", "1.0.0 or a newer 1.x release"),
+            ("4.2.0", "1.0.0 or a newer 1.x release"),
+            ("4.1.1", "1.0.0"),
+            ("4.1.0", "1.0.0"),
+            ("4.0.2", "0.0.2"),
+            ("3.8.2", "0.0.2"),
+            ("3.8.1", "0.0.1"),
+            ("3.6", "0.0.1"),
+        ] {
+            let required = wrapper_requirement_of(gamdl).map(|r| r.label());
+            assert_eq!(required.as_deref(), Some(label), "{gamdl}");
+            for category in ["wrapper_version_mismatch", "wrapper_session_failed"] {
+                let advice = error_guidance_for_wrapper(category, required.as_deref());
+                assert!(
+                    advice.contains(&format!("needs Wrapper v2 {label}")),
+                    "{gamdl}: {advice}"
+                );
+            }
+        }
+    }
+
+    /// GAMDL 4.1.2's own wording, bare, behind a label and behind a song
+    /// title, with versions that could be mistaken for other problems.
+    #[test]
+    fn gamdl_4_1_2_version_refusal_is_a_version_mismatch() {
+        for found in ["2.0.0", "0.0.2", "1.0.1-rc.1", "404"] {
+            let message = format!(
+                "Unsupported Wrapper v2 version: {found}. Gamdl requires Wrapper v2 >=1.0.0,<2.0.0."
+            );
+            assert_eq!(
+                classify_error(&message),
+                "wrapper_version_mismatch",
+                "{message}"
+            );
+            for prefix in ["Session", "Network Login: Song"] {
+                let labelled = format!("{prefix}: {message}");
+                let core = gamdl_v4_error_core(&labelled);
+                assert_eq!(core, message, "{labelled}");
+                assert_eq!(
+                    classify_error(core),
+                    "wrapper_version_mismatch",
+                    "{labelled}"
+                );
+            }
         }
     }
 

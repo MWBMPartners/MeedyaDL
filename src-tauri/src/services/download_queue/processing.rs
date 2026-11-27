@@ -7150,12 +7150,12 @@ pub(super) fn wrapper_url_for_log(
     }
 }
 
-/// The advice for an error kind, naming the one wrapper version the
-/// installed GAMDL needs when the kind is a wrapper problem and that
-/// version is known.
+/// The advice for an error kind, naming the wrapper version or versions
+/// the installed GAMDL needs when the kind is a wrapper problem and that
+/// is known.
 fn guidance_for_installed_gamdl(category: &str) -> String {
-    let required = crate::services::gamdl_capabilities::detected_wrapper_era()
-        .and_then(crate::services::gamdl_capabilities::required_wrapper_version);
+    let required =
+        crate::services::gamdl_capabilities::detected_wrapper_requirement().map(|r| r.label());
     process::error_guidance_for_wrapper(category, required.as_deref())
 }
 
