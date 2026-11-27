@@ -806,7 +806,7 @@ async fn read_wrapper_v2_me(wrapper_url: &str) -> Result<WrapperV2Me, MeFailure>
             .to_string()
             .into()),
         ReplyBody::TimedOut => Err(MeFailure {
-            message: "Failed to parse /me JSON: unreadable reply".to_string(),
+            message: format!("GET {safe_url} timed out before the whole reply arrived"),
             timed_out: true,
         }),
     }
@@ -2154,7 +2154,7 @@ pub async fn wrapper_session_close(wrapper_url: &str) -> Result<(), String> {
 /// **Read-only on purpose.** It never asks the wrapper to restore a saved
 /// sign-in, because the Settings screen reads it straight after "Sign out"
 /// and a restore would undo that. Only the pre-download check
-/// ([`check_wrapper_session`]) may restore (decision D6, issue #1459).
+/// ([`check_wrapper_session`]) may restore (`docs/decisions/D-007`, issue #1459).
 pub async fn wrapper_session_state(wrapper_url: &str) -> Result<String, String> {
     let safe_url = crate::services::download_queue::redact_url_query(wrapper_url);
     let base = wrapper_url.trim_end_matches('/');
@@ -3505,6 +3505,16 @@ mod tests {
         routes: Vec<(&'static str, &'static str, String)>,
         silent: Vec<&'static str>,
     ) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        a_stalling_server(routes, silent, vec![]).await
+    }
+
+    /// [`a_recording_server`], plus request lines listed in `stalled`: these
+    /// get a success status and a `Content-Length`, then no reply body.
+    async fn a_stalling_server(
+        routes: Vec<(&'static str, &'static str, String)>,
+        silent: Vec<&'static str>,
+        stalled: Vec<&'static str>,
+    ) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -3512,9 +3522,11 @@ mod tests {
         let log = seen.clone();
         let routes = std::sync::Arc::new(routes);
         let silent = std::sync::Arc::new(silent);
+        let stalled = std::sync::Arc::new(stalled);
         tokio::spawn(async move {
             while let Ok((mut socket, _)) = listener.accept().await {
-                let (routes, silent, log) = (routes.clone(), silent.clone(), log.clone());
+                let (routes, silent, stalled, log) =
+                    (routes.clone(), silent.clone(), stalled.clone(), log.clone());
                 tokio::spawn(async move {
                     let mut buf = [0u8; 4096];
                     let n = socket.read(&mut buf).await.unwrap_or(0);
@@ -3527,6 +3539,14 @@ mod tests {
                     );
                     log.lock().unwrap().push(key.clone());
                     if silent.contains(&key.as_str()) {
+                        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                        return;
+                    }
+                    if stalled.contains(&key.as_str()) {
+                        let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\nConnection: close\r\n\r\n";
+                        let _ = socket.write_all(head.as_bytes()).await;
+                        let _ = socket.flush().await;
+                        // Keep the connection open so the body never ends.
                         tokio::time::sleep(std::time::Duration::from_secs(60)).await;
                         return;
                     }
@@ -3568,6 +3588,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_me_reply_that_stalls_part_way_asks_nothing_more() {
+        // The headers arrive, the body never does. /info would answer at once.
+        let (port, seen) = a_stalling_server(
+            vec![("GET /info", "200 OK", good_info().to_string())],
+            vec![],
+            vec!["GET /me"],
+        )
+        .await;
+        let warning = check_wrapper_v2_auth(&address_with_userinfo(port))
+            .await
+            .expect("a stalled reply must warn");
+        assert!(
+            warning.message.contains("Could not query"),
+            "{}",
+            warning.message
+        );
+        assert!(
+            warning
+                .message
+                .contains("timed out before the whole reply arrived"),
+            "{}",
+            warning.message
+        );
+        assert_eq!(*seen.lock().unwrap(), vec!["GET /me".to_string()]);
+        assert_no_userinfo(&warning.message);
+    }
+
+    #[tokio::test]
     async fn the_newer_wrapper_question_gives_up_quickly() {
         let (port, seen) = a_recording_server(vec![], vec!["GET /info"]).await;
         let started = std::time::Instant::now();
@@ -3575,7 +3623,9 @@ mod tests {
             .await
             .expect("a missing /me must warn");
         assert!(
-            started.elapsed() < std::time::Duration::from_secs(8),
+            // Above the 3 s the extra question may take, with room for a
+            // busy machine, and below a 7 s limit.
+            started.elapsed() < std::time::Duration::from_secs(5),
             "took {:?}",
             started.elapsed()
         );

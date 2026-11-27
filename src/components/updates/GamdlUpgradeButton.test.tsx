@@ -2,7 +2,7 @@
 // Licensed under the MIT License. See LICENSE file in the project root.
 
 /**
- * @file Tests for the GAMDL upgrade button and wrapper warning (decision D3):
+ * @file Tests for the GAMDL upgrade button and wrapper warning (`docs/decisions/D-004`):
  * no warning and no question for people without a wrapper note; a note and a
  * confirmation first when the update changes which wrapper is needed.
  */

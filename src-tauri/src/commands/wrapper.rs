@@ -197,7 +197,7 @@ pub async fn wrapper_sign_out(app: AppHandle) -> Result<(), String> {
 /// `GET /me`, one of `logged_out | in_progress | awaiting_2fa |
 /// authenticated | failed`. Wrapper v2 1.0.0: `GET /session`, one of
 /// `authenticated | logged_out | awaiting_code | busy | other`; that read never asks the
-/// wrapper to restore a saved sign-in (decision D6, issue #1459). Errors when
+/// wrapper to restore a saved sign-in (`docs/decisions/D-007`, issue #1459). Errors when
 /// the daemon is unreachable.
 #[tauri::command]
 pub async fn wrapper_auth_status(app: AppHandle) -> Result<String, String> {

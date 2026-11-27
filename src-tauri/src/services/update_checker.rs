@@ -218,7 +218,7 @@ pub struct ComponentUpdate {
     /// the wrapper and this update would move them to a GAMDL that needs
     /// a different wrapper version (for example 4.0.2 to 4.1.1). `None`
     /// for everyone else, including everyone who does not use the wrapper.
-    /// Only a warning: the update is never blocked (decision D3).
+    /// Only a warning: the update is never blocked (`docs/decisions/D-004`).
     #[serde(default)]
     pub wrapper_note: Option<String>,
 }
@@ -1445,7 +1445,7 @@ async fn check_gamdl_update(app: &AppHandle) -> Result<ComponentUpdate, String> 
         latest.as_deref(),
     );
 
-    // Wrapper warning (decision D3): only for people who use the wrapper,
+    // Wrapper warning (`docs/decisions/D-004`): only for people who use the wrapper,
     // and only when this update moves them to a GAMDL that may not take the
     // wrapper they have. The wrapper's own version is read only when the two
     // GAMDL releases take different versions and it can be done quickly on
@@ -1548,7 +1548,7 @@ fn wrapper_name_for_target(gamdl_version: &str) -> String {
 }
 
 /// The warning for a GAMDL update that may not take the wrapper the person
-/// has (decision D3). Pure.
+/// has (`docs/decisions/D-004`). Pure.
 ///
 /// - `installed`: the GAMDL version in use now (`None` = not installed).
 /// - `target`: the GAMDL version the update or install would give.
@@ -3215,7 +3215,7 @@ mod tests {
         );
     }
 
-    /// One test per era pair that matters (decision D3): the warning names
+    /// One test per era pair that matters (`docs/decisions/D-004`): the warning names
     /// the wrapper the new GAMDL needs, says wrapper downloads stop, and
     /// is honest when the wrapper's own version could not be read.
     #[test]
