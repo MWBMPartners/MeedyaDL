@@ -68,6 +68,15 @@ class WrapperInfo(unittest.TestCase):
                 self.assertEqual(len(problems), 1, repr(bad))
                 self.assertIn("1.0.0 or a newer 1.x release", problems[0])
 
+    def test_test_release_of_gamdl_is_unknown(self):
+        for gamdl in ("4.1.2rc1", "4.1.1rc1", "4.1.2.dev0", "4", ""):
+            self.assertFalse(smoke.is_finished_version(gamdl), gamdl)
+            for wrapper in ("1.0.0", "1.0.1"):
+                self.assertFalse(smoke.accepts_wrapper_version(wrapper, gamdl), gamdl)
+            self.assertIn("unknown", smoke.wrapper_requirement_label(gamdl))
+        for gamdl in ("3.6", "4.1.2"):
+            self.assertTrue(smoke.is_finished_version(gamdl), gamdl)
+
     def test_each_failure(self):
         for key, bad in [
             ("version", "0.0.2"),
@@ -130,6 +139,18 @@ class V4Command(unittest.TestCase):
 class Safety(unittest.TestCase):
     def test_untested_version_needs_flag(self):
         self.assertEqual(smoke.main(["--url", "https://x", "--expect-version", "4.1.1", "--mode", "nonwrapper", "--cookies", "c"]), 2)
+
+    def test_test_release_is_refused_with_a_clear_message(self):
+        import contextlib
+        import io
+        out = io.StringIO()
+        with contextlib.redirect_stderr(out), contextlib.redirect_stdout(out):
+            code = smoke.main([
+                "--url", "https://x", "--expect-version", "4.1.2rc1", "--allow-untested",
+                "--mode", "nonwrapper", "--cookies", "c",
+            ])
+        self.assertEqual(code, 2)
+        self.assertIn("not a finished release", out.getvalue())
 
     def test_missing_args_stop_before_anything_runs(self):
         self.assertEqual(smoke.main(["--url", "https://x", "--mode", "wrapper"]), 2)

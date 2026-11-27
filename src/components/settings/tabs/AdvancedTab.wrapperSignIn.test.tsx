@@ -9,8 +9,8 @@
  * Verify is enabled; closing the box while the wrapper waits for a code
  * cancels the wait; a sign-in request that comes back asking for a code
  * after the box was closed cancels the wait at once; leaving the page
- * while a code is awaited cancels it; and sign-out says honestly that the
- * wrapper keeps its saved sign-in.
+ * while a code is awaited cancels it; and sign-out says that the wrapper
+ * may sign itself back in only for the newest wrapper.
  *
  * @see src/components/settings/tabs/AdvancedTab.tsx
  */
@@ -314,21 +314,47 @@ describe('Wrapper sign-in box -- closing note', () => {
   });
 });
 
-describe('Wrapper sign-out', () => {
-  it('says the wrapper keeps its saved sign-in and may use it again', async () => {
-    vi.mocked(wrapperAuthStatus).mockResolvedValue('authenticated');
-    vi.mocked(wrapperSignOut).mockResolvedValueOnce(undefined);
-    await act(async () => {
-      render(<AdvancedTab />);
-    });
-    fireEvent.click(screen.getByText('Wrapper'));
-    vi.mocked(wrapperAuthStatus).mockResolvedValue('logged_out');
-    const signOut = await screen.findByRole('button', { name: 'Sign out' });
-    await act(async () => {
-      fireEvent.click(signOut);
-    });
-    const toasts = useUiStore.getState().toasts.map((t) => t.message);
-    expect(toasts.some((m) => /keeps the sign-in it saved/.test(m))).toBe(true);
-    expect(toasts.some((m) => m === 'Signed out of wrapper.')).toBe(false);
+/** Signs out with the given wrapper era and returns the messages shown. */
+async function signOutWith(era: GamdlCapabilities['wrapper_era']) {
+  useUiStore.setState({ toasts: [] });
+  vi.mocked(getGamdlCapabilities).mockResolvedValue({
+    ...ALL_CAPS_FALSE,
+    wrapper_v2: true,
+    wrapper_era: era,
   });
+  vi.mocked(wrapperAuthStatus).mockResolvedValue('authenticated');
+  vi.mocked(wrapperSignOut).mockResolvedValueOnce(undefined);
+  await act(async () => {
+    render(<AdvancedTab />);
+  });
+  fireEvent.click(screen.getByText('Wrapper'));
+  const signOut = await screen.findByRole('button', { name: 'Sign out' });
+  vi.mocked(wrapperAuthStatus).mockResolvedValue('logged_out');
+  await act(async () => {
+    fireEvent.click(signOut);
+  });
+  return useUiStore.getState().toasts.map((t) => t.message);
+}
+
+describe('Wrapper sign-out', () => {
+  it('says the newest wrapper keeps its saved sign-in and may use it again', async () => {
+    const toasts = await signOutWith('v2_session');
+    expect(toasts.some((m) => /keeps the sign-in it saved/.test(m))).toBe(true);
+    expect(
+      screen.getByText(
+        'Not signed in right now. If the wrapper saved a sign-in, it may use it at the next download.'
+      )
+    ).toBeInTheDocument();
+  });
+
+  it.each(['v2_http', 'v2_socket'] as const)(
+    'uses plain wording with an older wrapper (%s)',
+    async (era) => {
+      const toasts = await signOutWith(era);
+      expect(toasts).toContain('Signed out of the wrapper.');
+      expect(toasts.some((m) => /sign itself back in/.test(m))).toBe(false);
+      expect(screen.getByText('Not signed in')).toBeInTheDocument();
+      expect(screen.queryByText(/next download/)).toBeNull();
+    }
+  );
 });

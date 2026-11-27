@@ -296,23 +296,19 @@ pub fn process_queue(
                 } else {
                     None
                 };
-                let wrapper_v2_auth_future = if era_checks.v2_me_auth || era_checks.v2_session {
-                    // One future for both: the older `/me` sign-in check, or
-                    // (Wrapper v2 1.0.0, GAMDL 4.1+) the `/info` then
-                    // `/session` check. Both are reported under the same
-                    // check name, so the screen needs no new case.
-                    let me_auth = era_checks.v2_me_auth;
-                    let url = wrapper_url_in_use.clone();
-                    Some(async move {
-                        if me_auth {
-                            crate::services::health_check_service::check_wrapper_v2_auth(&url).await
-                        } else {
-                            crate::services::health_check_service::check_wrapper_session(&url).await
-                        }
-                    })
-                } else {
-                    None
-                };
+                // One future for both: the older `/me` sign-in check, or
+                // (Wrapper v2 1.x, GAMDL 4.1+) the `/info` then `/session`
+                // check. Both are reported under the same check name, so the
+                // screen needs no new case.
+                let wrapper_v2_auth_future =
+                    crate::services::health_check_service::sign_in_check_for(era_checks).map(
+                        |check| {
+                            crate::services::health_check_service::run_sign_in_check(
+                                check,
+                                &wrapper_url_in_use,
+                            )
+                        },
+                    );
 
                 // Output path writability check — verify the resolved output directory
                 // is accessible before starting downloads. Catches disconnected cloud

@@ -243,6 +243,13 @@ def version_tuple(version: str) -> tuple[int, ...]:
     return tuple(parts)
 
 
+def is_finished_version(version: str) -> bool:
+    """True for a plain finished version such as '4.1.2' (two or three
+    numbers). Mirrors is_parseable_semver in gamdl_capabilities.rs: a test
+    release such as '4.1.2rc1' is unknown to the app, not 4.1.2."""
+    return re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,2}", version.strip()) is not None
+
+
 def is_v4(version: str) -> bool:
     """True for GAMDL 4.x (and newer), which has a different command line."""
     t = version_tuple(version)
@@ -256,6 +263,8 @@ def takes_any_1x_wrapper(gamdl_version: str) -> bool:
 
 def wrapper_requirement_label(gamdl_version: str) -> str:
     """The wrapper versions a GAMDL 4.1+ release takes, in words."""
+    if not is_finished_version(gamdl_version):
+        return "an unknown version (this GAMDL is not a finished release)"
     if takes_any_1x_wrapper(gamdl_version):
         return f"{WRAPPER_1_0_VERSION} or a newer 1.x release"
     return f"exactly {WRAPPER_1_0_VERSION}"
@@ -263,7 +272,7 @@ def wrapper_requirement_label(gamdl_version: str) -> str:
 
 def accepts_wrapper_version(wrapper_version: object, gamdl_version: str) -> bool:
     """Would this GAMDL 4.1+ release accept a wrapper reporting this?"""
-    if not isinstance(wrapper_version, str):
+    if not isinstance(wrapper_version, str) or not is_finished_version(gamdl_version):
         return False
     if takes_any_1x_wrapper(gamdl_version):
         return re.fullmatch(WRAPPER_ANY_1_X_PATTERN, wrapper_version) is not None
@@ -1250,6 +1259,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     missing: list[str] = []
     v4_mode = is_v4(args.expect_version)
     session_wrapper = uses_session_wrapper(args.expect_version)
+    if not is_finished_version(args.expect_version):
+        missing.append(
+            f"--expect-version {args.expect_version!r} is not a finished release such as 4.1.2; "
+            "MeedyaDL treats a test release as unknown, so there is no wrapper rule to check against"
+        )
     if version_tuple(args.expect_version) > version_tuple(DEFAULT_GAMDL_SPEC_CEILING) and not args.allow_untested:
         missing.append(
             f"--expect-version {args.expect_version} is above MeedyaDL's tested ceiling "

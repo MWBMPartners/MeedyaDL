@@ -43,11 +43,11 @@ If you are happy with the standard lossy AAC quality, skip the wrapper. If you d
 2. In MeedyaDL, open **Settings > Advanced > Wrapper**.
 3. Turn on **Use Wrapper**.
 4. Check the address fields (see the next section). The defaults are right if the wrapper runs on this computer with its default settings.
-5. With the newer wrapper (GAMDL 3.6 and newer), press **Sign in to wrapper** and sign in with your Apple ID. MeedyaDL does not store your password. If Apple asks for a verification code, a second box appears: type the 6-digit code sent to your trusted device. Next to the button you will see **Signed in**, **Not signed in right now** (a wrapper that saved a sign-in may use it again at the next download), **Waiting for a verification code**, **Wrapper busy (a download may be using it)** or **Wrapper unreachable**.
+5. With the newer wrapper (GAMDL 3.6 and newer), press **Sign in to wrapper** and sign in with your Apple ID. MeedyaDL does not store your password. If Apple asks for a verification code, a second box appears: type the 6-digit code sent to your trusted device. Next to the button you will see **Signed in**, **Not signed in** (with GAMDL 4.1 and newer it reads **Not signed in right now**, because a wrapper that saved a sign-in may use it again at the next download), **Waiting for a verification code**, **Wrapper busy (a download may be using it)** or **Wrapper unreachable**.
 
 > **Why signing in matters:** with the newer wrapper, a download started while you are signed out would wait for a sign-in that never comes. MeedyaDL checks before each download and shows a yellow message telling you to sign in first.
 
-> **Signing out may not stick.** The wrapper keeps the sign-in it saved. After **Sign out**, it may sign itself back in at the next download. MeedyaDL says so when you sign out. To remove the saved sign-in for good, do it in the wrapper itself.
+> **With GAMDL 4.1 and newer, signing out may not stick.** The wrapper keeps the sign-in it saved. After **Sign out**, it may sign itself back in at the next download. MeedyaDL says so when you sign out. To remove the saved sign-in for good, do it in the wrapper itself.
 
 > **A busy wrapper.** The newer wrapper does one job at a time. While a download is using it, **Wrapper busy** can show instead of the sign-in state. Wait for the download to finish, then check again.
 

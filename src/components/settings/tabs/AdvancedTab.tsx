@@ -1982,8 +1982,12 @@ function WrapperSignInSection({ era }: { era: GamdlCapabilities['wrapper_era'] }
     setSigningOut(true);
     try {
       await wrapperSignOut();
+      // Only the newest wrapper is asked to restore its saved sign-in before
+      // a download; older ones restore only when they restart.
       addToast(
-        'Signed out of the wrapper. It keeps the sign-in it saved, so it may sign itself back in at the next download.',
+        era === 'v2_session'
+          ? 'Signed out of the wrapper. It keeps the sign-in it saved, so it may sign itself back in at the next download.'
+          : 'Signed out of the wrapper.',
         'success'
       );
     } catch (err) {
@@ -2021,7 +2025,9 @@ function WrapperSignInSection({ era }: { era: GamdlCapabilities['wrapper_era'] }
             ? 'Wrapper busy (a download may be using it)'
             : status === 'awaiting_code'
               ? 'Waiting for a verification code'
-              : 'Not signed in right now. If the wrapper saved a sign-in, it may use it at the next download.';
+              : era === 'v2_session'
+                ? 'Not signed in right now. If the wrapper saved a sign-in, it may use it at the next download.'
+                : 'Not signed in';
 
   const statusClass =
     status === 'authenticated'
