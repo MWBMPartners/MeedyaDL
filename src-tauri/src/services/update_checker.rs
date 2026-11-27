@@ -1446,17 +1446,18 @@ async fn check_gamdl_update(app: &AppHandle) -> Result<ComponentUpdate, String> 
     );
 
     // Wrapper warning (decision D3): only for people who use the wrapper,
-    // and only when this update moves them to a GAMDL that needs a
-    // different wrapper. The wrapper's own version is read only when it
-    // can be done quickly on this computer; it never holds up the check.
+    // and only when this update moves them to a GAMDL that may not take the
+    // wrapper they have. The wrapper's own version is read only when the two
+    // GAMDL releases take different versions and it can be done quickly on
+    // this computer; it never holds up the check.
     let wrapper_note = match (&current, &latest) {
         (Some(c), Some(l)) if update_available => {
             let settings = crate::services::config_service::load_settings(app).ok();
             match settings {
                 Some(st) if st.use_wrapper => {
-                    let eras_differ = gamdl_capabilities::wrapper_era_of(c)
-                        != gamdl_capabilities::wrapper_era_of(l);
-                    let reported = if eras_differ {
+                    let requirements_differ = gamdl_capabilities::wrapper_requirement_of(c)
+                        != gamdl_capabilities::wrapper_requirement_of(l);
+                    let reported = if requirements_differ {
                         let addresses = wrapper_addresses_to_try(
                             &st.wrapper_url,
                             &st.wrapper_account_url,
@@ -1537,16 +1538,17 @@ fn wrapper_addresses_to_try(
     out
 }
 
-/// How a wrapper era is named in a sentence a person reads.
-fn wrapper_name_for_era(era: gamdl_capabilities::WrapperEra) -> String {
-    match gamdl_capabilities::required_wrapper_version(era) {
-        Some(v) => format!("Wrapper v2 {v}"),
+/// How the wrapper a GAMDL release takes is named in a sentence a person
+/// reads. Only meant for a version whose wrapper era is known.
+fn wrapper_name_for_target(gamdl_version: &str) -> String {
+    match gamdl_capabilities::wrapper_requirement_of(gamdl_version) {
+        Some(r) => format!("Wrapper v2 {}", r.label()),
         None => "the original Wrapper (the older kind)".to_string(),
     }
 }
 
-/// The warning for a GAMDL update that would change which wrapper is
-/// needed (decision D3). Pure.
+/// The warning for a GAMDL update that may not take the wrapper the person
+/// has (decision D3). Pure.
 ///
 /// - `installed`: the GAMDL version in use now (`None` = not installed).
 /// - `target`: the GAMDL version the update or install would give.
@@ -1554,9 +1556,13 @@ fn wrapper_name_for_era(era: gamdl_capabilities::WrapperEra) -> String {
 /// - `reported`: the version the person's wrapper reports, if it could be
 ///   read; `None` is said honestly as "could not read".
 ///
-/// Returns `None` (no warning) when the wrapper is off, when either GAMDL
-/// version is unreadable or missing, when both need the same wrapper, or
-/// when the wrapper already reports the version the target needs.
+/// Returns `None` (no warning) when the wrapper is off or either GAMDL
+/// version is unreadable or missing. Between two releases that use Wrapper
+/// v2: with the wrapper's version read, there is a warning only when the
+/// target refuses it; without it, only when the target does not take every
+/// version the installed GAMDL takes. A move to or from the original
+/// wrapper is a change of wrapper kind, so it warns unless the wrapper
+/// already reports a version the target takes.
 #[must_use]
 pub fn wrapper_note_for(
     installed: Option<&str>,
@@ -1567,27 +1573,42 @@ pub fn wrapper_note_for(
     if !use_wrapper {
         return None;
     }
-    let from = gamdl_capabilities::wrapper_era_of(installed?)?;
+    let installed = installed?;
+    let from = gamdl_capabilities::wrapper_era_of(installed)?;
     let to = gamdl_capabilities::wrapper_era_of(target)?;
-    if from == to {
+    let from_requirement = gamdl_capabilities::wrapper_requirement_of(installed);
+    let to_requirement = gamdl_capabilities::wrapper_requirement_of(target);
+    // Both on the original wrapper: it reports no version and nothing moves.
+    if from == gamdl_capabilities::WrapperEra::V1 && to == from {
         return None;
     }
-    if let (Some(r), Some(need)) = (reported, gamdl_capabilities::required_wrapper_version(to)) {
-        if r == need {
-            return None;
+    match (reported, &to_requirement) {
+        (Some(r), Some(takes)) if takes.accepts(r) => return None,
+        (Some(_), _) => {}
+        (None, Some(takes)) => {
+            if from_requirement
+                .as_ref()
+                .is_some_and(|had| takes.includes(had))
+            {
+                return None;
+            }
         }
+        (None, None) => {}
     }
-    let needs = wrapper_name_for_era(to);
-    let seen = match reported {
-        Some(r) => format!("Your wrapper reports version {r}."),
+    let needs = wrapper_name_for_target(target);
+    let consequence = match reported {
+        Some(r) => format!(
+            "Your wrapper reports version {r}. Downloads that use the wrapper will stop until \
+             the wrapper is changed to match, so change both at the same time."
+        ),
         None => "MeedyaDL could not read your wrapper's version just now, so it cannot tell \
-                 whether it matches."
+                 whether it matches. If it does not, downloads that use the wrapper will stop \
+                 until the wrapper is changed to match."
             .to_string(),
     };
     Some(format!(
-        "GAMDL {target} needs {needs}. {seen} Downloads that use the wrapper will stop until \
-         the wrapper is updated to match, so update both at the same time. Downloads that do \
-         not use the wrapper are not affected."
+        "GAMDL {target} needs {needs}. {consequence} Downloads that do not use the wrapper \
+         are not affected."
     ))
 }
 
@@ -3233,6 +3254,51 @@ mod tests {
             wrapper_note_for(Some("4.0.2"), "4.1.1", true, Some("1.0.0")),
             None
         );
+    }
+
+    /// GAMDL 4.1.2 takes any stable 1.x wrapper: moving to it from 4.1.1
+    /// can never break a working wrapper, and moving back can.
+    #[test]
+    fn wrapper_note_follows_what_each_release_takes() {
+        for reported in [None, Some("1.0.0")] {
+            assert_eq!(
+                wrapper_note_for(Some("4.1.1"), "4.1.2", true, reported),
+                None,
+                "{reported:?}"
+            );
+        }
+        for reported in [None, Some("1.0.1")] {
+            let n = wrapper_note_for(Some("4.1.2"), "4.1.1", true, reported)
+                .expect("4.1.1 may refuse the wrapper");
+            assert!(n.contains("GAMDL 4.1.1 needs Wrapper v2 1.0.0."), "{n}");
+        }
+        // The first 1.x release suits both.
+        assert_eq!(
+            wrapper_note_for(Some("4.1.2"), "4.1.1", true, Some("1.0.0")),
+            None
+        );
+        // From the 0.0.2 line: no note when the wrapper already suits the target.
+        assert_eq!(
+            wrapper_note_for(Some("4.0.2"), "4.1.2", true, Some("1.0.1")),
+            None
+        );
+        let n = wrapper_note_for(Some("4.0.2"), "4.1.2", true, None).unwrap();
+        assert!(
+            n.contains("needs Wrapper v2 1.0.0 or a newer 1.x release"),
+            "{n}"
+        );
+        let n = wrapper_note_for(Some("4.1.1"), "4.1.2", true, Some("2.0.0")).unwrap();
+        assert!(n.contains("Your wrapper reports version 2.0.0."), "{n}");
+        // Between two releases of the newest rule.
+        assert_eq!(wrapper_note_for(Some("4.1.2"), "4.2.0", true, None), None);
+        // To and from the original wrapper.
+        assert!(wrapper_note_for(Some("3.5.2"), "4.1.2", true, None).is_some());
+        assert_eq!(
+            wrapper_note_for(Some("3.5.2"), "4.1.2", true, Some("1.0.1")),
+            None
+        );
+        assert!(wrapper_note_for(Some("4.1.2"), "3.5.2", true, Some("1.0.1")).is_some());
+        assert_eq!(wrapper_note_for(Some("3.4"), "3.5.2", true, None), None);
     }
 
     /// An unread wrapper version is said plainly, never guessed.
