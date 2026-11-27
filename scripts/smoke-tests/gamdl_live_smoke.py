@@ -106,11 +106,12 @@ has no `python -m gamdl`), with `--auth-mode wrapper|cookies`, `--output-dir`,
 `GAMDL_*` environment variables removed. Wrapper checks follow the era:
   * 4.0.x  needs Wrapper v2 0.0.2: `/me` version "0.0.2" plus the decrypt
            socket, and `--wrapper-decrypt-host/port` are sent.
-  * 4.1+   needs Wrapper v2 1.0.0 exactly: `/health` and `/info` are read
-           (version, protocol, architecture, profile, client-side
+  * 4.1+   needs Wrapper v2 1.x: 4.1.0 and 4.1.1 need 1.0.0 exactly, 4.1.2
+           and newer take any finished 1.x release. `/health` and `/info`
+           are read (version, protocol, architecture, profile, client-side
            decryption) and `/session` says whether anybody is signed in.
            There is no decrypt socket and no decrypt option any more.
-The 1.0.0 checks only READ. They never call the wrapper's account
+The 1.x checks only READ. They never call the wrapper's account
 credentials route, and never ask it to restore or close a session.
 A 4.x version above the tested ceiling needs --allow-untested.
 
@@ -211,15 +212,19 @@ DEFAULT_GAMDL_SPEC_CEILING = _read_tested_ceiling()
 # fails. Mirrors GAMDL_V4_LAUNCHER in src-tauri/src/services/gamdl_service.rs.
 GAMDL_V4_LAUNCHER = "import sys; from gamdl.cli.main import main; sys.exit(main())"
 
-# The ONLY wrapper (Wrapper v2 1.0.0) paths this script ever calls. All are
+# The ONLY wrapper (Wrapper v2 1.x) paths this script ever calls. All are
 # read-only. Deliberately absent: the account credentials route (returns
 # sign-in tokens), session restore and session close (change the wrapper's
 # state). A test pins this list.
 WRAPPER_1_0_READ_ONLY_PATHS = ("/health", "/info", "/session")
 
-# What GAMDL 4.1 requires of the wrapper's /info answer (checked in 4.1.1's
-# gamdl/api/wrapper.py).
+# What GAMDL 4.1 and newer require of the wrapper's /info answer (checked in
+# gamdl/api/wrapper.py). 4.1.0 and 4.1.1 want exactly the first version;
+# from 4.1.2 any finished 1.x release passes (the pattern must match the whole
+# text, with nothing trimmed).
 WRAPPER_1_0_VERSION = "1.0.0"
+WRAPPER_ANY_1_X_FROM = (4, 1, 2)
+WRAPPER_ANY_1_X_PATTERN = r"1\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 WRAPPER_1_0_PROFILES = {
     "x86_64": "apple-music-1109-x86_64",
     "arm64-v8a": "apple-music-1109-arm64-v8a",
@@ -244,22 +249,44 @@ def is_v4(version: str) -> bool:
     return bool(t) and t[0] >= 4
 
 
+def takes_any_1x_wrapper(gamdl_version: str) -> bool:
+    """True for GAMDL 4.1.2 and newer."""
+    return version_tuple(gamdl_version) >= WRAPPER_ANY_1_X_FROM
+
+
+def wrapper_requirement_label(gamdl_version: str) -> str:
+    """The wrapper versions a GAMDL 4.1+ release takes, in words."""
+    if takes_any_1x_wrapper(gamdl_version):
+        return f"{WRAPPER_1_0_VERSION} or a newer 1.x release"
+    return f"exactly {WRAPPER_1_0_VERSION}"
+
+
+def accepts_wrapper_version(wrapper_version: object, gamdl_version: str) -> bool:
+    """Would this GAMDL 4.1+ release accept a wrapper reporting this?"""
+    if not isinstance(wrapper_version, str):
+        return False
+    if takes_any_1x_wrapper(gamdl_version):
+        return re.fullmatch(WRAPPER_ANY_1_X_PATTERN, wrapper_version) is not None
+    return wrapper_version == WRAPPER_1_0_VERSION
+
+
 def uses_session_wrapper(version: str) -> bool:
-    """True for GAMDL 4.1.0 and newer: Wrapper v2 1.0.0, one URL, no decrypt
+    """True for GAMDL 4.1.0 and newer: Wrapper v2 1.x, one URL, no decrypt
     socket. Mirrors GamdlFeature::WrapperSessionApi in gamdl_capabilities.rs."""
     return version_tuple(version) >= (4, 1, 0)
 
 
-def validate_wrapper_info(info: object) -> list[str]:
-    """Checks a Wrapper v2 1.0.0 `/info` answer the way GAMDL 4.1 does and
-    returns the list of problems (empty means compatible). Pure, so it can be
-    tested without a wrapper."""
+def validate_wrapper_info(info: object, gamdl_version: str) -> list[str]:
+    """Checks a Wrapper v2 1.x `/info` answer the way the given GAMDL 4.1+
+    release does and returns the list of problems (empty means compatible).
+    Pure, so it can be tested without a wrapper."""
     if not isinstance(info, dict):
         return ["the answer was not a JSON object"]
     problems: list[str] = []
     version = info.get("version")
-    if version != WRAPPER_1_0_VERSION:
-        problems.append(f"version is {version!r}, GAMDL 4.1 needs exactly {WRAPPER_1_0_VERSION!r}")
+    if not accepts_wrapper_version(version, gamdl_version):
+        needed = wrapper_requirement_label(gamdl_version)
+        problems.append(f"version is {version!r}, GAMDL {gamdl_version} needs {needed}")
     protocol = info.get("protocol_version")
     if type(protocol) is not int or protocol != 1:
         problems.append(f"protocol_version is {protocol!r}, expected the number 1")
@@ -635,7 +662,7 @@ def _http_get_json(url: str, timeout: float = 5.0) -> object:
 def phase_wrapper_preflight_v4(wrapper_url: str, expect_version: str, wrapper_decrypt: Optional[str]) -> tuple[Phase, Optional[str]]:
     """Wrapper checks for GAMDL 4.x, by era.
 
-    4.1+: Wrapper v2 1.0.0. Reads /health, /info and /session only (see
+    4.1+: Wrapper v2 1.x (which versions depends on the GAMDL). Reads /health, /info and /session only (see
     WRAPPER_1_0_READ_ONLY_PATHS). A signed-out wrapper is reported as a
     failed check, because GAMDL would then ask for an Apple ID on standard
     input, which this script closes. 4.0.x: Wrapper v2 0.0.2 (/me plus the
@@ -664,7 +691,8 @@ def phase_wrapper_preflight_v4(wrapper_url: str, expect_version: str, wrapper_de
             phase.add("wrapper daemon GET /me reports version exactly '0.0.2'", False, str(exc))
         return phase, daemon_version
 
-    phase = Phase("Wrapper preflight (Wrapper v2 1.0.0)")
+    needed = wrapper_requirement_label(expect_version)
+    phase = Phase(f"Wrapper preflight (Wrapper v2 {needed})")
     daemon_version = None
     try:
         health = _http_get_json(base + "/health")
@@ -673,18 +701,22 @@ def phase_wrapper_preflight_v4(wrapper_url: str, expect_version: str, wrapper_de
     except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, ValueError) as exc:
         phase.add("wrapper GET /health answers status ok", False, str(exc))
 
+    info_check = (
+        f"wrapper GET /info is what GAMDL {expect_version} requires "
+        f"(version {needed}, protocol 1, matching profile, client-side decryption)"
+    )
     try:
         info = _http_get_json(base + "/info")
         if isinstance(info, dict):
             daemon_version = info.get("version")
-        problems = validate_wrapper_info(info)
+        problems = validate_wrapper_info(info, expect_version)
         phase.add(
-            "wrapper GET /info is what GAMDL 4.1 requires (1.0.0, protocol 1, matching profile, client-side decryption)",
+            info_check,
             not problems,
             "; ".join(problems),
         )
     except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, ValueError) as exc:
-        phase.add("wrapper GET /info is what GAMDL 4.1 requires (1.0.0, protocol 1, matching profile, client-side decryption)", False, str(exc))
+        phase.add(info_check, False, str(exc))
 
     try:
         session = _http_get_json(base + "/session")
@@ -1168,7 +1200,7 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         "--gamdl-spec",
         default=None,
         help=(
-            "pip requirement used by --install, e.g. 'gamdl[widevine]==4.1.1'. Default: "
+            "pip requirement used by --install, e.g. 'gamdl[widevine]==4.1.2'. Default: "
             "the tested 3.x range, or 'gamdl[widevine]==<expect-version>' for a 4.x "
             "expect-version."
         ),

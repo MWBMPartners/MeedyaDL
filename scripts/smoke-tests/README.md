@@ -127,15 +127,18 @@ removed. `--install` uses `--gamdl-spec` if given (for example
 and never compiles from source.
 
 ```bash
-# GAMDL 4.1.1 with Wrapper v2 1.0.0 (port 8080 by default):
+# GAMDL 4.1.2 with Wrapper v2 1.0.1 (port 8080 by default):
 python3 gamdl_live_smoke.py --auto --tools-dir /path/to/tools \
     --url "https://music.apple.com/us/song/example/1234567890" \
     --mode wrapper --wrapper-url http://127.0.0.1:8080 \
-    --expect-version 4.1.1 --allow-untested --json report.json
+    --expect-version 4.1.2 --allow-untested --json report.json
 ```
 
-- **4.1 and newer** need Wrapper v2 1.0.0 exactly. The wrapper check only
-  READS the wrapper's `/health`, `/info` and `/session`: version 1.0.0,
+- **4.1 and newer** need Wrapper v2 1.x. 4.1.0 and 4.1.1 need 1.0.0
+  exactly; 4.1.2 and newer take 1.0.0 or any newer finished 1.x release (not
+  2.0, and not a test release such as `1.0.1-rc.1`). The rule follows
+  `--expect-version`. The wrapper check only
+  READS the wrapper's `/health`, `/info` and `/session`: the version,
   protocol 1, a profile that matches its processor type, client-side
   decryption, and a signed-in account. There is no decryption port and
   `--wrapper-m3u8` / `--wrapper-decrypt` are not needed. The script never
@@ -143,7 +146,7 @@ python3 gamdl_live_smoke.py --auto --tools-dir /path/to/tools \
   calls the wrapper's account credentials route.
 - **4.0.x** needs Wrapper v2 0.0.2: `/me` must say `0.0.2`, and
   `--wrapper-decrypt` is still required.
-- Not yet run against a real GAMDL 4.1 download (issue #1460). The
+- Not yet run against a real GAMDL 4.1 download (issues #1460 and #1483). The
   4.x launcher check uses `--help` and the native-module check imports
   `gamdl._native`; both are read from the 4.x source, not run.
 

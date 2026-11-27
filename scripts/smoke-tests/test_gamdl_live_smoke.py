@@ -4,7 +4,7 @@
 """Offline self-test for gamdl_live_smoke.py.
 
 Needs no network, no GAMDL and no wrapper: it checks the pure helpers (version
-era, the Wrapper v2 1.0.0 /info rules, the GAMDL 4 command line) and that
+era, the Wrapper v2 1.x /info rules, the GAMDL 4 command line) and that
 the script cannot start anything unless invoked. Run:
 
     python3 -I scripts/smoke-tests/test_gamdl_live_smoke.py
@@ -44,7 +44,29 @@ class Versions(unittest.TestCase):
 
 class WrapperInfo(unittest.TestCase):
     def test_good(self):
-        self.assertEqual(smoke.validate_wrapper_info(GOOD_INFO), [])
+        for gamdl in ("4.1.0", "4.1.1", "4.1.2"):
+            self.assertEqual(smoke.validate_wrapper_info(GOOD_INFO, gamdl), [], gamdl)
+
+    def test_exact_version_below_4_1_2(self):
+        newer = dict(GOOD_INFO, version="1.0.1")
+        for gamdl in ("4.1.0", "4.1.1"):
+            problems = smoke.validate_wrapper_info(newer, gamdl)
+            self.assertEqual(len(problems), 1, gamdl)
+            self.assertIn("needs exactly 1.0.0", problems[0])
+
+    def test_any_finished_1x_from_4_1_2(self):
+        for gamdl in ("4.1.2", "4.2.0"):
+            for good in ("1.0.0", "1.0.1", "1.1.0", "1.99.42"):
+                info = dict(GOOD_INFO, version=good)
+                self.assertEqual(smoke.validate_wrapper_info(info, gamdl), [], good)
+            for bad in (
+                "0.9.9", "2.0.0", "1.0.1-rc.1", "1.01.0", "1.0.01", "1.1", "1.0.0.0",
+                " 1.0.1", "1.0.1 ", "1.0.1\n", "01.0.0", "v1.0.0", "1.0.\uff11", "", None, 1,
+            ):
+                info = dict(GOOD_INFO, version=bad)
+                problems = smoke.validate_wrapper_info(info, gamdl)
+                self.assertEqual(len(problems), 1, repr(bad))
+                self.assertIn("1.0.0 or a newer 1.x release", problems[0])
 
     def test_each_failure(self):
         for key, bad in [
@@ -58,8 +80,9 @@ class WrapperInfo(unittest.TestCase):
             ("decryption", "server_side"),
         ]:
             info = dict(GOOD_INFO, **{key: bad})
-            self.assertTrue(smoke.validate_wrapper_info(info), key)
-        self.assertTrue(smoke.validate_wrapper_info("nope"))
+            for gamdl in ("4.1.1", "4.1.2"):
+                self.assertTrue(smoke.validate_wrapper_info(info, gamdl), key)
+        self.assertTrue(smoke.validate_wrapper_info("nope", "4.1.2"))
 
     def test_only_read_only_paths(self):
         self.assertEqual(smoke.WRAPPER_1_0_READ_ONLY_PATHS, ("/health", "/info", "/session"))
