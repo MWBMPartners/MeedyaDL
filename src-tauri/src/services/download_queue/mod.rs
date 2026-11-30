@@ -1804,6 +1804,15 @@ impl DownloadQueue {
         }
     }
 
+    /// Sets the folder "Open Folder" opens for a download whose files were
+    /// all in the library already. Only for the attempt that owns the item.
+    pub(crate) fn set_library_folder(&mut self, attempt: &Attempt, folder: &str) {
+        if let Some(item) = find_owned(&mut self.items, attempt) {
+            item.status.output_path = Some(folder.to_string());
+            item.status.output_is_directory = true;
+        }
+    }
+
     /// Remembers a file GAMDL said was already there (see
     /// `QueueItem::already_there`). Does nothing for an attempt that no
     /// longer owns the item.

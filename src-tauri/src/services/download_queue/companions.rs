@@ -3171,6 +3171,37 @@ pub(crate) fn force_suffixes_for_unrenamed_primary(
     skipped
 }
 
+/// A main download the library check narrowed to some songs.
+#[derive(Debug, Clone)]
+pub(crate) struct NarrowedRun {
+    /// The songs the main download asked for, one link each.
+    pub links: Vec<String>,
+    /// The fixed folder template of the existing album folder written into,
+    /// when there is one.
+    pub existing_folder_template: Option<String>,
+}
+
+/// The links and options of the extra lyrics-format runs. For a narrowed
+/// download they ask for the same songs, into the same folder, so they make no
+/// lyrics files for songs that were left out and no second, empty album
+/// folder. (As for any download, a lyrics file made after a song has been
+/// renamed keeps the plain name.)
+pub(crate) fn lyrics_run_request(
+    urls: &[String],
+    base: &GamdlOptions,
+    narrowed: Option<&NarrowedRun>,
+) -> (Vec<String>, GamdlOptions) {
+    let mut options = base.clone();
+    let Some(narrowed) = narrowed else {
+        return (urls.to_vec(), options);
+    };
+    if let Some(template) = &narrowed.existing_folder_template {
+        options.album_folder_template = Some(template.clone());
+        options.compilation_folder_template = Some(template.clone());
+    }
+    (narrowed.links.clone(), options)
+}
+
 /// Holds a companion task back until enrichment says it may start
 /// (`lyrics_pass::CompanionGate`), and gives it the download folder the
 /// primary run used, to turn the real album folder into a template.
@@ -3245,6 +3276,7 @@ pub(crate) fn spawn_companion_downloads(
     available_audio_traits: &[String],
     held_until: Option<CompanionHold>,
     primary: PrimaryNaming,
+    narrowed: Option<&NarrowedRun>,
 ) -> Option<CompanionTaskHandle> {
     // The copies belong to one attempt of the item (#1432): they stop at
     // their next check once that item is cancelled, retried or removed.
@@ -4501,8 +4533,8 @@ pub(crate) fn spawn_companion_downloads(
         && (!lyrics_settings.no_synced_lyrics || lyrics_settings.embed_lyrics_and_sidecar)
     {
         let lyrics_app = app.clone();
-        let lyrics_urls = urls.to_vec();
-        let lyrics_base_opts = companion_base_options.clone();
+        let (lyrics_urls, lyrics_base_opts) =
+            lyrics_run_request(urls, companion_base_options, narrowed);
         let lyrics_dl_id = dl_id.to_string();
         let lyrics_formats = lyrics_settings.companion_lyrics_formats.clone();
         let lyrics_shutdown = shutdown.clone();

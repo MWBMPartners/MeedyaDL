@@ -222,7 +222,8 @@ pub fn plan_request(
         return RequestPlan {
             links: Links::Nothing,
             route_line: format!(
-                "Library check: all {} song(s) are already in your library, so nothing was downloaded",
+                "Library check: all {} song(s) are already in your library, so nothing was downloaded. \
+                 No files were changed: their details, lyrics, artwork and names were left as they are",
                 picture.songs.len()
             ),
             existing_folder: None,
@@ -279,6 +280,29 @@ pub fn plan_request(
         existing_folder: target,
         already_labelled,
     }
+}
+
+/// The album folder holding the most of the wanted songs, for "Open Folder"
+/// when nothing is downloaded.
+pub fn folder_holding_songs(picture: &LibraryPicture) -> Option<PathBuf> {
+    let songs_in = |dir: &PathBuf| {
+        picture
+            .songs
+            .iter()
+            .filter(|s| {
+                s.copies
+                    .iter()
+                    .any(|c| album_dir_of(&c.path, picture) == Some(dir.as_path()))
+            })
+            .count()
+    };
+    picture
+        .album_dirs
+        .iter()
+        .map(|dir| (songs_in(dir), dir))
+        .filter(|(count, _)| *count > 0)
+        .max_by_key(|(count, _)| *count)
+        .map(|(_, dir)| dir.clone())
 }
 
 /// What a download makes besides the songs, as switched on for it.
@@ -599,6 +623,37 @@ mod tests {
         cloud.cloud_only = true;
         let p = picture(&[ALBUM], vec![cloud]);
         assert_eq!(plan(&p, ALAC).links, Links::All);
+    }
+
+    /// "Open Folder" for a download with nothing to fetch opens the folder
+    /// that holds the songs, not merely the first one with the album's name.
+    #[test]
+    fn the_folder_holding_the_songs_is_the_one_with_the_most_of_them() {
+        let p = picture(
+            &[ALBUM, LABELLED],
+            vec![
+                alac(LABELLED, "01 A [Lossless]", 1),
+                alac(LABELLED, "02 B [Lossless]", 2),
+                alac(ALBUM, "03 C [Lossless]", 3),
+            ],
+        );
+        assert_eq!(folder_holding_songs(&p), Some(PathBuf::from(LABELLED)));
+        let empty = picture(&[ALBUM], vec![]);
+        assert_eq!(folder_holding_songs(&empty), None);
+        let planned = plan(
+            &picture(
+                &[ALBUM],
+                (1..=3)
+                    .map(|n| alac(ALBUM, &format!("0{n} S [Lossless]"), n))
+                    .collect(),
+            ),
+            ALAC,
+        );
+        assert!(
+            planned.route_line.contains("left as they are"),
+            "{}",
+            planned.route_line
+        );
     }
 
     #[test]

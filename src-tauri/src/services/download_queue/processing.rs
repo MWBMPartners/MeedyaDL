@@ -1267,6 +1267,17 @@ pub fn process_queue(
             let keeps_folder_name = request
                 .as_ref()
                 .is_some_and(|p| p.existing_folder.is_some());
+            // The extra lyrics-format runs follow a narrowed download.
+            let narrowed = request
+                .as_ref()
+                .filter(|p| matches!(p.links, Links::Only(_)))
+                .map(|_| NarrowedRun {
+                    links: run_urls.clone(),
+                    existing_folder_template: download_options
+                        .album_folder_template
+                        .clone()
+                        .filter(|_| keeps_folder_name),
+                });
             let library_copies = request
                 .as_ref()
                 .map(|p| p.already_labelled.clone())
@@ -1290,7 +1301,7 @@ pub fn process_queue(
             if request.as_ref().is_some_and(|p| p.links == Links::Nothing) {
                 let folder = library_check_started
                     .as_ref()
-                    .and_then(|p| p.album_dirs.first())
+                    .and_then(crate::services::library_check::plan::folder_holding_songs)
                     .map(|d| d.to_string_lossy().into_owned());
                 finish_already_in_library(
                     &app_clone,
@@ -1964,6 +1975,7 @@ pub fn process_queue(
                                                 &download_options,
                                                 primary_appended_suffix,
                                             ),
+                                            narrowed.as_ref(),
                                         )
                                     };
 
@@ -3482,7 +3494,7 @@ pub fn process_queue(
                                     &enrich_app,
                                     &enrich_dl_id,
                                     &lyrics_targets,
-                                    &enrich_urls,
+                                    &enrich_run_urls,
                                     &enrich_settings,
                                     &enrich_primary_options,
                                     &enrich_run_folder,
@@ -5050,6 +5062,7 @@ pub fn process_queue(
                             in_flight_writes: in_flight_writes.clone(),
                         }),
                         PrimaryNaming::of(&download_options, primary_appended_suffix),
+                        narrowed.as_ref(),
                     );
 
                     // Spawn a completion task that waits for ALL background work
@@ -6472,6 +6485,7 @@ pub fn process_queue(
                                 &traits,
                                 None,
                                 PrimaryNaming::of(&download_options, primary_appended_suffix),
+                                narrowed.as_ref(),
                             )
                         };
 
@@ -7457,7 +7471,11 @@ pub(super) fn formats_asked_for(
 }
 
 /// Finishes an item whose files are all in the library already: no GAMDL
-/// run and no tidying-up. It counts as downloaded, goes into History, and
+/// run and no tidying-up. So nothing on disk is touched: no details (tags)
+/// are updated, no lyrics are fetched, converted or added where one is
+/// missing, no artwork, download record or file name is changed. Doing the
+/// missing lyrics alone would mean running the tidying-up over files that
+/// were not just downloaded, which is not done. It counts as downloaded, goes into History, and
 /// gives its slot back so the queue moves on.
 async fn finish_already_in_library(
     app: &AppHandle,
@@ -7469,10 +7487,7 @@ async fn finish_already_in_library(
     let (newly_complete, history) = {
         let mut q = queue.lock().await;
         if let Some(folder) = folder {
-            if let Some(item) = q.items.iter_mut().find(|i| i.status.id == attempt.id) {
-                item.status.output_path = Some(folder);
-                item.status.output_is_directory = true;
-            }
+            q.set_library_folder(attempt, &folder);
         }
         let newly_complete = q.set_complete(attempt);
         let history = newly_complete

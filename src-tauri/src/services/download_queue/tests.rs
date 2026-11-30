@@ -8978,3 +8978,64 @@ fn compare_only_does_not_delay_the_download_or_ask_twice() {
     at("tokio::time::timeout(crate::services::library_check::COMPARE_ONLY_WAIT,");
     at("reusable_tracks(enrich_lookup.as_ref(),&aid");
 }
+
+// ----------------------------------------------------------
+// A narrowed download's lyrics runs and a nothing-to-fetch finish (#1448)
+// ----------------------------------------------------------
+
+/// Lyrics-only runs for a narrowed download ask for the same songs, into the
+/// same folder, so they make no lyrics files for songs that were left out and
+/// no second, empty album folder.
+#[test]
+fn lyrics_runs_follow_a_narrowed_download() {
+    use super::companions::{lyrics_run_request, NarrowedRun};
+    let urls = vec!["https://music.apple.com/gb/album/x/9".to_string()];
+    let base = GamdlOptions {
+        album_folder_template: Some("{album_artist}/{album}".to_string()),
+        ..Default::default()
+    };
+    let (links, options) = lyrics_run_request(&urls, &base, None);
+    assert_eq!(links, urls);
+    assert_eq!(options.album_folder_template, base.album_folder_template);
+
+    let narrowed = NarrowedRun {
+        links: vec!["https://music.apple.com/gb/album/_/9?i=2".to_string()],
+        existing_folder_template: Some("Artist/Album [Explicit]".to_string()),
+    };
+    let (links, options) = lyrics_run_request(&urls, &base, Some(&narrowed));
+    assert_eq!(links, narrowed.links);
+    for template in [
+        options.album_folder_template,
+        options.compilation_folder_template,
+    ] {
+        assert_eq!(template.as_deref(), Some("Artist/Album [Explicit]"));
+    }
+
+    let processing: String = include_str!("processing.rs")
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    assert_eq!(processing.matches("narrowed.as_ref(),").count(), 3);
+    assert!(processing.contains("&lyrics_targets,&enrich_run_urls,"));
+}
+
+/// The folder shown for a download with nothing to fetch is written only by
+/// the attempt that still owns the item.
+#[test]
+fn only_the_owning_attempt_sets_the_library_folder() {
+    let mut q = DownloadQueue::new();
+    let id = enqueue_one(&mut q);
+    let attempt = q.next_pending().unwrap().attempt;
+    q.set_library_folder(&attempt, "/lib/Artist/Album");
+    assert_eq!(
+        q.get_status()[0].output_path.as_deref(),
+        Some("/lib/Artist/Album")
+    );
+    assert!(q.get_status()[0].output_is_directory);
+    assert!(q.cancel(&id));
+    q.set_library_folder(&attempt, "/elsewhere");
+    assert_eq!(
+        q.get_status()[0].output_path.as_deref(),
+        Some("/lib/Artist/Album")
+    );
+}
