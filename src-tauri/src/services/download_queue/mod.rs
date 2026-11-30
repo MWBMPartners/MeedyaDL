@@ -205,6 +205,8 @@ mod options;
 mod persistence;
 mod processing;
 pub(crate) mod run_folder;
+use crate::models::settings::LibraryCheckMode;
+use crate::services::library_check::plan::Links;
 use run_folder::RunFolder;
 
 // Flatten each submodule's items back into the `download_queue` namespace

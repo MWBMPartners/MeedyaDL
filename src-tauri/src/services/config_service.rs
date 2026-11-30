@@ -369,6 +369,13 @@ fn migrate_settings(settings: &mut AppSettings) {
         settings.settings_version = 14;
     }
 
+    // v14 -> v15: adds `library_check_mode` (#1448, #1437). An older file has
+    // no entry and serde fills in the default (compare only, which changes
+    // nothing about downloads).
+    if settings.settings_version == 14 {
+        settings.settings_version = 15;
+    }
+
     if old_version != settings.settings_version {
         log::info!(
             "Migrated settings from v{old_version} to v{}",
@@ -3135,6 +3142,43 @@ mod tests {
             assert_eq!(s.wrapper_url, typed);
             assert_eq!(s.settings_version, CURRENT_SETTINGS_VERSION);
         }
+    }
+
+    #[test]
+    fn migrate_v14_to_v15_gives_the_library_check_its_compare_only_default() {
+        use crate::models::settings::LibraryCheckMode;
+        let mut old = serde_json::to_value(default_settings()).unwrap();
+        old.as_object_mut().unwrap().remove("library_check_mode");
+        old["settings_version"] = 14.into();
+        let mut s: AppSettings = serde_json::from_value(old).unwrap();
+        migrate_settings(&mut s);
+        assert_eq!(s.settings_version, CURRENT_SETTINGS_VERSION);
+        assert_eq!(s.library_check_mode, LibraryCheckMode::Shadow);
+    }
+
+    #[test]
+    fn the_library_check_setting_survives_a_round_trip() {
+        use crate::models::settings::LibraryCheckMode;
+        for (mode, stored) in [
+            (LibraryCheckMode::Off, "off"),
+            (LibraryCheckMode::Shadow, "shadow"),
+            (LibraryCheckMode::Use, "use"),
+        ] {
+            let mut s = AppSettings {
+                library_check_mode: mode,
+                ..default_settings()
+            };
+            migrate_settings(&mut s);
+            let json = serde_json::to_value(&s).unwrap();
+            assert_eq!(json["library_check_mode"], stored);
+            let back: AppSettings = serde_json::from_value(json).unwrap();
+            assert_eq!(back.library_check_mode, mode);
+        }
+        // A value from a newer build falls back to compare only.
+        let mut json = serde_json::to_value(default_settings()).unwrap();
+        json["library_check_mode"] = "something-new".into();
+        let back: AppSettings = serde_json::from_value(json).unwrap();
+        assert_eq!(back.library_check_mode, LibraryCheckMode::Shadow);
     }
 
     #[test]

@@ -102,6 +102,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   notify_download_failed: true, // ...when one fails or finishes with warnings (#1431)
   notify_queue_finished: true, // ...when the queue finishes (#1431)
   notify_clipboard_link: true, // ...when a copied link is found (#1431)
+  library_check_mode: 'shadow' as const, // Library check: compare only (#1448)
   smart_redownload_detection: true, // Detect changes via API lastModifiedDate before re-downloading
   clipboard_monitoring: true, // Monitor clipboard for supported URLs
   default_song_codec: 'alac', // Preferred audio codec: Apple Lossless

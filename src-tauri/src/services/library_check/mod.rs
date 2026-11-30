@@ -14,9 +14,12 @@
 // relevant part of the library could be read. Anything less and the caller
 // behaves as if the check did not exist.
 //
-// Step S2 only compares the answers with GAMDL's own "already there" lines.
+// By default the answers are only compared with GAMDL's own "already there"
+// lines. When the person chooses to use them (Settings > Advanced), `plan`
+// turns them into what GAMDL is asked for.
 
 pub mod judge;
+pub mod plan;
 pub mod read;
 
 use std::path::{Path, PathBuf};

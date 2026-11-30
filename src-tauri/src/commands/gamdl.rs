@@ -2843,7 +2843,7 @@ pub struct ScannedManifest {
 /// Whether a name ends with a label MeedyaDL adds after a download: the
 /// advisory `[Explicit]` / `[Clean]`, or a format suffix from the codec
 /// registry (`[Lossless]`, `[Dolby Atmos]`, …).
-fn name_carries_meedyadl_label(name: &str) -> bool {
+pub(crate) fn name_carries_meedyadl_label(name: &str) -> bool {
     let trimmed = name.trim_end();
     let mut labels: Vec<&str> = vec!["[Explicit]", "[Clean]"];
     labels.extend(crate::services::metadata_tag_service::registry_codec_suffixes());

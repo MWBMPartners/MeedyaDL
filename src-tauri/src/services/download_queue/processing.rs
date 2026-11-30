@@ -1195,22 +1195,60 @@ pub fn process_queue(
                 }
             };
 
-            // The library check (#1448, step S2): before GAMDL writes
+            // The library check (#1448, #1437): before GAMDL writes
             // anything, note what the library already holds of the songs
-            // asked for. Compared with GAMDL's own "already there" lines
-            // below; nothing else depends on it yet. Not when Overwrite is
-            // on (GAMDL then skips nothing) or when where GAMDL saves is not
-            // known.
+            // asked for. By default it is only compared with GAMDL's own
+            // "already there" lines below. Not when Overwrite is on (GAMDL
+            // then skips nothing) or when where GAMDL saves is not known.
+            let check_mode = load_settings_for_queue(&app_clone).library_check_mode;
             let library_picture = match run_folder
                 .as_ref()
                 .ok()
                 .and_then(RunFolder::folder_for_installed_gamdl)
             {
-                Some(root) if download_options.overwrite != Some(true) => {
+                Some(root)
+                    if check_mode != LibraryCheckMode::Off
+                        && download_options.overwrite != Some(true) =>
+                {
                     Some(crate::services::library_check::look(root.to_path_buf(), &urls).await)
                 }
                 _ => None,
             };
+            // Only when the person chose to use the check: what GAMDL is
+            // asked for, and where. Otherwise the link as given.
+            let request = match (&library_picture, &run_folder) {
+                (Some(picture), Ok(folder)) if check_mode == LibraryCheckMode::Use => Some(
+                    plan_library_request(
+                        &app_clone,
+                        &queue_clone,
+                        &attempt,
+                        picture,
+                        &mut download_options,
+                        folder,
+                    )
+                    .await,
+                ),
+                _ => None,
+            };
+            if let Some(plan) = &request {
+                emit_download_log(&app_clone, &dl_id, &plan.route_line);
+            }
+            // The links the main download's own GAMDL runs are given.
+            // Everything else (details, history, extra formats) keeps the
+            // person's link.
+            let run_urls: Vec<String> = match request.as_ref().map(|p| &p.links) {
+                Some(Links::Only(links)) => links.clone(),
+                _ => urls.clone(),
+            };
+            // An existing album folder is downloaded into under its existing
+            // name, and is never renamed afterwards.
+            let keeps_folder_name = request
+                .as_ref()
+                .is_some_and(|p| p.existing_folder.is_some());
+            let library_copies = request
+                .as_ref()
+                .map(|p| p.already_labelled.clone())
+                .unwrap_or_default();
 
             // A new main download attempt: forget the paths an earlier
             // attempt reported. (The gap-fill run below belongs to the same
@@ -1227,6 +1265,22 @@ pub fn process_queue(
                 q.begin_run(&attempt);
             }
 
+            if request.as_ref().is_some_and(|p| p.links == Links::Nothing) {
+                let folder = library_picture
+                    .as_ref()
+                    .and_then(|p| p.album_dirs.first())
+                    .map(|d| d.to_string_lossy().into_owned());
+                finish_already_in_library(
+                    &app_clone,
+                    &queue_clone,
+                    &attempt,
+                    slot_guard.take(),
+                    folder,
+                )
+                .await;
+                return;
+            }
+
             // Run the GAMDL download with real-time event forwarding.
             // This function handles subprocess spawning, output parsing,
             // and cancellation polling. See run_download_with_events() below.
@@ -1236,7 +1290,7 @@ pub fn process_queue(
                 Ok(folder) => run_download_with_events(
                     &app_clone,
                     &attempt,
-                    &urls,
+                    &run_urls,
                     &download_options,
                     &folder,
                     &queue_clone,
@@ -1247,8 +1301,14 @@ pub fn process_queue(
             };
 
             // Before anything renames a file: compare the library check
-            // with what GAMDL skipped. Only after a run that ended cleanly.
-            if let (Some(picture), true) = (library_picture, result.is_ok()) {
+            // with what GAMDL skipped. Only after a run that ended cleanly,
+            // and only when GAMDL was asked for the link as the person gave
+            // it, into the usual place (otherwise the answers are not
+            // comparable).
+            let ran_as_given = request
+                .as_ref()
+                .is_none_or(|p| p.links == Links::All && p.existing_folder.is_none());
+            if let (Some(picture), true, true) = (library_picture, ran_as_given, result.is_ok()) {
                 compare_library_check(&app_clone, &queue_clone, &attempt, picture).await;
             }
 
@@ -1375,7 +1435,7 @@ pub fn process_queue(
                                         match run_download_with_events(
                                             &app_clone,
                                             &attempt,
-                                            &urls,
+                                            &run_urls,
                                             &gapfill_options,
                                             &run_folder,
                                             &queue_clone,
@@ -2023,6 +2083,11 @@ pub fn process_queue(
                     {
                         let enrich_app = app_clone.clone();
                         let enrich_urls = urls.clone();
+                        // What GAMDL was asked for: the word-level lyrics
+                        // pass must not fetch songs the library check left
+                        // out.
+                        let enrich_run_urls = run_urls.clone();
+                        let enrich_keeps_folder_name = keeps_folder_name;
                         let enrich_dl_id = dl_id.clone();
                         // The attempt this tidying-up belongs to (#1432): it
                         // stops at its next check once the item is
@@ -2654,7 +2719,7 @@ pub fn process_queue(
                                     super::lyrics_pass::run_word_lyrics_pass(
                                         &enrich_app,
                                         &enrich_attempt,
-                                        &enrich_urls,
+                                        &enrich_run_urls,
                                         &pass_options,
                                         &enrich_run_folder,
                                         &enrich_queue,
@@ -3681,7 +3746,9 @@ pub fn process_queue(
                             // time), followed through the folder rename below.
                             let mut written_now: std::collections::BTreeSet<std::path::PathBuf> =
                                 fresh_files.iter().cloned().collect();
-                            if enrich_settings.content_advisory_in_filenames {
+                            if enrich_settings.content_advisory_in_filenames
+                                && !enrich_keeps_folder_name
+                            {
                                 if let Some(ref meta) = album_metadata {
                                     let new_dir =
                                         super::metadata_tag_service::apply_advisory_folder_suffix(
@@ -4912,6 +4979,7 @@ pub fn process_queue(
                         Some(CompanionHold {
                             waiter: companion_gate_waiter,
                             run_folder: run_folder.clone(),
+                            library_copies,
                             advisory_scope: advisory_scope.clone(),
                             pending_main_lyrics: pending_main_lyrics.clone(),
                             in_flight_writes: in_flight_writes.clone(),
@@ -6800,7 +6868,7 @@ pub(crate) async fn run_spotify_dispatch_arm(
                         }
                     }
                     let history = matches!(outcome, SpotifyLateFinish::Completed { .. })
-                        .then(|| late_spotify_history_entry(&q, &attempt))
+                        .then(|| finished_history_entry(&q, &attempt))
                         .flatten();
                     drop(q);
                     guard.disarm();
@@ -7076,7 +7144,7 @@ fn record_spotify_daily_cap(
 /// History row, but the stall check wrote a "failed" one for this link;
 /// this replaces it, so History does not say a completed download failed.
 /// `None` if the item is gone.
-fn late_spotify_history_entry(
+fn finished_history_entry(
     q: &DownloadQueue,
     attempt: &Attempt,
 ) -> Option<history_service::HistoryEntry> {
@@ -7233,6 +7301,140 @@ pub(super) fn classify_error_for_generation(
     } else {
         process::classify_error(error_msg)
     }
+}
+
+/// The plan for one download from the library check (`library_check::plan`),
+/// when the person chose to use it. When the plan is to write into an
+/// existing album folder, `options` is pointed at it. When it is to download
+/// nothing but something else the download makes may be missing, the whole
+/// link is asked for instead.
+async fn plan_library_request(
+    app: &AppHandle,
+    queue: &QueueHandle,
+    attempt: &Attempt,
+    picture: &crate::services::library_check::LibraryPicture,
+    options: &mut GamdlOptions,
+    folder: &RunFolder,
+) -> crate::services::library_check::plan::RequestPlan {
+    use crate::services::library_check::plan;
+    let settings = load_settings_for_queue(app);
+    // A lyrics-only run is for the lyrics of songs that are already there:
+    // leaving songs out would leave their lyrics out.
+    if options.synced_lyrics_only == Some(true) {
+        return plan::RequestPlan::all("only lyrics are being downloaded");
+    }
+    let formats = formats_asked_for(options, &settings);
+    let root = folder.folder_for_installed_gamdl().map(PathBuf::from);
+    let templates_allow = super::lyrics_pass::file_templates_allow_fixed_folder(options);
+    let request = plan::plan_request(picture, &formats, |dir| {
+        templates_allow
+            && root.as_deref().is_some_and(|root| {
+                super::lyrics_pass::literal_folder_template(dir, root).is_some()
+            })
+    });
+    if request.links == Links::Nothing {
+        let mv_override = {
+            let q = queue.lock().await;
+            q.items
+                .iter()
+                .find(|i| i.status.id == attempt.id)
+                .and_then(|i| i.request.mv_companion_override)
+        };
+        let extras = plan::Extras {
+            music_videos: mv_override.unwrap_or(settings.music_video_companion),
+            extra_lyrics_formats: !settings.companion_lyrics_formats.is_empty(),
+            animated_artwork: settings.animated_artwork_enabled,
+            artist_video: settings.artist_promo_video_enabled,
+            cover_stem: settings
+                .save_cover
+                .then(|| settings.cover_art_name.to_filename_stem().to_string()),
+        };
+        let missing = plan::extras_that_could_be_missing(picture, &extras);
+        if !missing.is_empty() {
+            return plan::RequestPlan::all(format!(
+                "every song is already there, but {}",
+                missing.join(" and ")
+            ));
+        }
+    }
+    if let (Some(dir), Some(root)) = (request.existing_folder.as_deref(), root.as_deref()) {
+        if let Some(template) = super::lyrics_pass::literal_folder_template(dir, root) {
+            options.album_folder_template = Some(template.clone());
+            options.compilation_folder_template = Some(template);
+        }
+    }
+    request
+}
+
+/// The format the main download asks for first, then the first format of
+/// each extra-copy download. Empty when the first cannot be told.
+pub(super) fn formats_asked_for(
+    options: &GamdlOptions,
+    settings: &crate::models::settings::AppSettings,
+) -> Vec<SongCodec> {
+    let Some(primary) = requested_format_cli_values(options).first().cloned() else {
+        return Vec::new();
+    };
+    let Some(codec) = SongCodec::from_cli_string(&primary) else {
+        return Vec::new();
+    };
+    std::iter::once(codec)
+        .chain(
+            plan_companions(
+                &settings.companion_mode,
+                &primary,
+                &settings.custom_companion_codecs,
+            )
+            .into_iter()
+            .filter_map(|tier| tier.codecs_to_try.into_iter().next()),
+        )
+        .collect()
+}
+
+/// Finishes an item whose files are all in the library already: no GAMDL
+/// run and no tidying-up. It counts as downloaded, goes into History, and
+/// gives its slot back so the queue moves on.
+async fn finish_already_in_library(
+    app: &AppHandle,
+    queue: &QueueHandle,
+    attempt: &Attempt,
+    slot_guard: Option<ActiveSlotGuard>,
+    folder: Option<String>,
+) {
+    let (newly_complete, history) = {
+        let mut q = queue.lock().await;
+        if let Some(folder) = folder {
+            if let Some(item) = q.items.iter_mut().find(|i| i.status.id == attempt.id) {
+                item.status.output_path = Some(folder);
+                item.status.output_is_directory = true;
+            }
+        }
+        let newly_complete = q.set_complete(attempt);
+        let history = newly_complete
+            .then(|| finished_history_entry(&q, attempt))
+            .flatten();
+        if newly_complete {
+            count_attempt_result(
+                &mut q,
+                attempt,
+                crate::services::notification_service::NotifyKind::DownloadComplete,
+            );
+        }
+        q.release_slot(attempt);
+        (newly_complete, history)
+    };
+    if let Some(guard) = slot_guard {
+        guard.disarm();
+    }
+    if let Some(entry) = history {
+        history_service::save_history_entry(app, entry);
+    }
+    if newly_complete {
+        let _ = app.emit("download-complete", &attempt.id);
+        notify_item_complete(app, queue, &attempt.id).await;
+    }
+    save_queue_to_disk(app, queue).await;
+    process_queue(app.clone(), queue.clone()).await;
 }
 
 /// Writes the activity-log line comparing the library check (taken before the

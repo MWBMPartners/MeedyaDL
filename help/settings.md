@@ -91,6 +91,7 @@ Reorder the audio codec and video codec fallback chains using the up/down arrow 
 ## Advanced
 
 - **Processing** — Which helper tools MeedyaDL uses for the download and for repackaging the finished file, and how long MeedyaDL waits with no progress before giving up on a download. All three apply to Apple Music downloads.
+- **Library Check** — What MeedyaDL does with a look at your existing music before it downloads an album, or one song from an album. See [Library check](downloading-music.md) for what each choice does.
 - **File Options** — Shorten long filenames to a maximum length, and list any metadata tags you want left out of downloaded files.
 - **Setup** — A single **Re-run Setup Wizard** button that re-runs the first-time setup wizard, so your Python, GAMDL and tool installs are re-checked and repaired. Your saved settings are kept. Starting it reloads MeedyaDL, so if you have changes on the Settings screen that you have not saved yet, it warns you first — press Cancel and then Save Changes if you want to keep them.
 - **Wrapper / Sign in to wrapper** — An optional extra program that lets you sign in without cookies. Most people do not need it. See [Wrapper Authentication](wrapper.md) for when it helps, how to set it up, and how to check it works.

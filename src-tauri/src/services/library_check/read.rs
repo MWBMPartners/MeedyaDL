@@ -203,14 +203,20 @@ pub(crate) fn read_found_file_with(path: &Path, cloud_only: impl Fn(&Path) -> bo
     found
 }
 
+/// The format name for a file MeedyaDL tagged that is neither marked lossless
+/// or Dolby Atmos nor labelled: some lossy format, which one is not known.
+/// It counts as "a lossy copy is there" in the comparison, and never counts
+/// as the format a download asks for.
+pub const UNLABELLED_LOSSY: &str = "unlabelled";
+
 /// The format a file's name label stands for. With no label, only a file
 /// MeedyaDL itself tagged (and so would have marked as lossless or Dolby
-/// Atmos if it were) is taken to be plain AAC.
+/// Atmos if it were) is taken to be some lossy format.
 fn format_from_suffix(suffix: &str, written_by_meedyadl: bool) -> Format {
     use crate::models::gamdl_options::SongCodec;
     if suffix.is_empty() {
         return if written_by_meedyadl {
-            Format::Lossy("aac".to_string())
+            Format::Lossy(UNLABELLED_LOSSY.to_string())
         } else {
             Format::Unknown
         };
@@ -350,7 +356,7 @@ mod tests {
         );
         assert_eq!(
             read("e [Explicit].m4a", &[ours]),
-            Format::Lossy("aac".to_string())
+            Format::Lossy(UNLABELLED_LOSSY.to_string())
         );
         assert_eq!(read("f.m4a", &[]), Format::Unknown);
     }

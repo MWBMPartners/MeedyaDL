@@ -8760,3 +8760,69 @@ fn the_library_check_runs_before_the_download_and_is_compared_right_after() {
     let handled = at("Ok((warnings, run_folder)) => {");
     assert!(look < run && run < compare && compare < handled);
 }
+
+// ----------------------------------------------------------
+// Asking only for missing songs (#1448 step S3, #1437)
+// ----------------------------------------------------------
+
+#[test]
+fn library_copies_leave_out_extra_copies_only_when_every_song_can_be_named() {
+    use super::companions::add_library_copies;
+    use super::lyrics_pass::ExistingCopies;
+    let copies = [(SongCodec::Aac, 1, 1), (SongCodec::Alac, 1, 2)];
+    let tracks = vec![(1, 1, "11".to_string()), (1, 2, "12".to_string())];
+
+    let mut found = ExistingCopies::default();
+    add_library_copies(&mut found, &SongCodec::Aac, &copies, &tracks);
+    assert_eq!(found.tracks, [(1, 1)]);
+    assert!(found.labelled);
+
+    // No album details, or a song missing from them: nothing is added.
+    for known in [Vec::new(), vec![(1, 2, "12".to_string())]] {
+        let mut found = ExistingCopies::default();
+        add_library_copies(&mut found, &SongCodec::Aac, &copies, &known);
+        assert_eq!(found, ExistingCopies::default());
+    }
+    // No copy in this format.
+    let mut found = ExistingCopies::default();
+    add_library_copies(&mut found, &SongCodec::Atmos, &copies, &tracks);
+    assert_eq!(found, ExistingCopies::default());
+}
+
+#[test]
+fn the_formats_asked_for_are_the_first_choice_then_each_extra_copys_first() {
+    use super::processing::formats_asked_for;
+    let mut settings = crate::models::settings::AppSettings::default();
+    settings.companion_mode = crate::models::settings::CompanionMode::AtmosToLossless;
+    let options = GamdlOptions {
+        song_codec_priority: Some("atmos,alac,aac".to_string()),
+        ..Default::default()
+    };
+    assert_eq!(
+        formats_asked_for(&options, &settings),
+        [SongCodec::Atmos, SongCodec::Alac]
+    );
+    assert!(formats_asked_for(&GamdlOptions::default(), &settings).is_empty());
+}
+
+/// Where the plan reaches: only when the person chose to use the check; a
+/// download with nothing to fetch ends before GAMDL; every run that saves
+/// songs is given the same links; an existing folder is never renamed.
+#[test]
+fn the_library_plan_is_wired_into_every_run_that_saves_songs() {
+    let processing: String = include_str!("processing.rs")
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    let at = |what: &str| processing.find(what).unwrap_or_else(|| panic!("{what}"));
+    at("ifcheck_mode==LibraryCheckMode::Use");
+    let nothing = at("ifrequest.as_ref().is_some_and(|p|p.links==Links::Nothing)");
+    assert!(nothing < at("letresult:Result<(Vec<String>,RunFolder),String>"));
+    at("&run_urls,&download_options,&folder,");
+    at("&run_urls,&gapfill_options,");
+    at("run_word_lyrics_pass(&enrich_app,&enrich_attempt,&enrich_run_urls,");
+    at("content_advisory_in_filenames&&!enrich_keeps_folder_name");
+    // A lyrics-only download is never narrowed.
+    let lyrics_only = at("ifoptions.synced_lyrics_only==Some(true){returnplan::RequestPlan::all");
+    assert!(lyrics_only < at("plan::plan_request(picture,&formats"));
+}

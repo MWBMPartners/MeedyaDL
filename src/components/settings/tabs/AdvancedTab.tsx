@@ -137,6 +137,7 @@ import { GamdlFourNote } from '@/components/settings/GamdlFourNote';
 
 // TypeScript union types for download and remux mode values.
 import type {
+  LibraryCheckMode,
   DownloadMode,
   RemuxMode,
   DrmBackend,
@@ -243,6 +244,13 @@ const GAMDL_IDLE_TIMEOUT_OPTIONS = [
   { value: '30', label: '30 minutes' },
 ];
 
+/** The library check choices (#1448). "Use" is marked as still being tested. */
+const LIBRARY_CHECK_OPTIONS: { value: LibraryCheckMode; label: string }[] = [
+  { value: 'off', label: 'Off' },
+  { value: 'shadow', label: 'Compare only (default)' },
+  { value: 'use', label: 'Download only what is missing (testing)' },
+];
+
 /**
  * Unlocking-method dropdown options (#1189).
  * Widevine is the method built into GAMDL and needs no setup -- it's
@@ -311,6 +319,7 @@ export function AdvancedTab() {
   const downloadMode = useSettingsField('download_mode');
   const remuxMode = useSettingsField('remux_mode');
   const gamdlIdleTimeout = useSettingsField('gamdl_idle_timeout_minutes');
+  const libraryCheckMode = useSettingsField('library_check_mode');
   const truncate = useSettingsField('truncate');
   const excludeTags = useSettingsField('exclude_tags');
   const sentryEnabled = useSettingsField('sentry_enabled');
@@ -689,6 +698,20 @@ export function AdvancedTab() {
           options={GAMDL_IDLE_TIMEOUT_OPTIONS}
           value={String(gamdlIdleTimeout.value)}
           onChange={(e) => gamdlIdleTimeout.set(Number(e.target.value))}
+        />
+      </SettingsSection>
+
+      {/* ── Library check ── */}
+      <SettingsSection
+        title="Library Check"
+        description="Before downloading an album or song, MeedyaDL can look at what you already have."
+      >
+        <Select
+          label="Check Your Library Before Downloading"
+          description="Compare only: downloads work as before, and the activity log notes how the check compares. Download only what is missing is still being tested: it leaves out songs you already have under labelled names, such as [Lossless]. Neither does anything when Overwrite Existing Files is on."
+          options={LIBRARY_CHECK_OPTIONS}
+          value={libraryCheckMode.value}
+          onChange={(e) => libraryCheckMode.set(e.target.value as LibraryCheckMode)}
         />
       </SettingsSection>
 

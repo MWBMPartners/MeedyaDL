@@ -615,6 +615,8 @@ export interface AppSettings {
   notify_queue_finished: boolean;
   /** System notification when a copied Apple Music link is found (#1431). */
   notify_clipboard_link: boolean;
+  /** The library check before a download (#1448, #1437). */
+  library_check_mode: LibraryCheckMode;
   /** Smart re-download detection via Apple Music API lastModifiedDate.
    * When enabled, compares stored manifest data against fresh API response
    * to detect if an album has changed since the user's last download. */
@@ -1938,6 +1940,15 @@ export type ToastType = 'success' | 'error' | 'warning' | 'info';
  * - `always`: every time.
  */
 export type NativeNotificationWhen = 'background_or_other_screen' | 'other_screen_only' | 'always';
+
+/**
+ * What MeedyaDL does with its look through the library before a download
+ * (#1448). Mirrors the Rust `LibraryCheckMode` enum.
+ * - `off`: no check.
+ * - `shadow` (default): check, and only note the comparison in the activity log.
+ * - `use`: ask only for the songs that are missing (still being tested).
+ */
+export type LibraryCheckMode = 'off' | 'shadow' | 'use';
 
 /**
  * Which messages may become system notifications (#1431). Mirrors the Rust

@@ -1129,6 +1129,11 @@ pub struct AppSettings {
     #[serde(default = "default_true")]
     pub notify_clipboard_link: bool,
 
+    /// The library check before a download (#1448, #1437). Default:
+    /// compare only (`shadow`).
+    #[serde(default, deserialize_with = "lenient_enum")]
+    pub library_check_mode: LibraryCheckMode,
+
     /// Smart re-download detection using Apple Music API `lastModifiedDate`.
     /// When enabled and a user queues a URL that was previously downloaded,
     /// MeedyaDL compares the stored `lastModifiedDate` from the `.meedyadl`
@@ -2229,6 +2234,21 @@ pub enum NativeNotificationScope {
     Everything,
 }
 
+/// What MeedyaDL does with its look through the library before a download
+/// (#1448, #1437).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LibraryCheckMode {
+    /// No check.
+    Off,
+    /// Check, and only note in the activity log how it compares with what
+    /// GAMDL skipped. Changes nothing about the download.
+    #[default]
+    Shadow,
+    /// Ask GAMDL only for the songs that are missing (still being proved).
+    Use,
+}
+
 /// Serde default helper: returns `true` for `auto_start_queue`.
 /// Used by `#[serde(default = "default_auto_start_queue")]` because
 /// `bool::default()` returns `false`, but we need `true` for backward
@@ -2298,7 +2318,7 @@ fn default_wrapper_decrypt_ip() -> String {
 
 /// Current settings schema version.
 /// Increment this when making backwards-incompatible changes to AppSettings.
-pub const CURRENT_SETTINGS_VERSION: u32 = 14;
+pub const CURRENT_SETTINGS_VERSION: u32 = 15;
 
 impl Default for AppSettings {
     /// Creates default settings that match the project brief requirements.
@@ -2382,6 +2402,8 @@ impl Default for AppSettings {
             notify_download_failed: true,
             notify_queue_finished: true,
             notify_clipboard_link: true,
+            // Compare only until the check has proved itself (#1448).
+            library_check_mode: LibraryCheckMode::Shadow,
             smart_redownload_detection: true,
             clipboard_monitoring: true,
 

@@ -831,6 +831,39 @@ pub(crate) fn is_already_there_skip_line(line: &str) -> bool {
     lower.contains("skipping") && lower.contains("already exist")
 }
 
+/// Adds the copies the library check found in `codec` to the ones already
+/// seen in the folder, so those songs are not asked for again. Only when
+/// every one of them can be matched to a song in the album's details;
+/// otherwise nothing is added, as without the check.
+pub(crate) fn add_library_copies(
+    existing: &mut super::lyrics_pass::ExistingCopies,
+    codec: &SongCodec,
+    library_copies: &[(SongCodec, u32, u32)],
+    album_tracks: &[(u32, u32, String)],
+) {
+    let found: Vec<(u32, u32)> = library_copies
+        .iter()
+        .filter(|(c, _, _)| c == codec)
+        .map(|(_, d, t)| (*d, *t))
+        .collect();
+    let all_known = found.iter().all(|(d, t)| {
+        album_tracks
+            .iter()
+            .any(|(ad, at, id)| ad == d && at == t && !id.is_empty())
+    });
+    if found.is_empty() || !all_known {
+        return;
+    }
+    for place in found {
+        if !existing.tracks.contains(&place) {
+            existing.tracks.push(place);
+        }
+    }
+    // Not under the names GAMDL would write, so it must not be asked for the
+    // whole album.
+    existing.labelled = true;
+}
+
 /// The file named by a line [`is_already_there_skip_line`] accepts: after
 /// `→` (GAMDL 4.x) or after `already exists:` (GAMDL 3.x).
 pub(crate) fn already_there_path(line: &str) -> Option<&str> {
@@ -3125,6 +3158,10 @@ pub(crate) struct CompanionHold {
     pub waiter: super::lyrics_pass::CompanionGateWaiter,
     /// The folder the primary run wrote into.
     pub run_folder: RunFolder,
+    /// Songs the library check found already there under names GAMDL would
+    /// not recognise (format, disc, track), so the extra-format downloads
+    /// leave them out too (#1448). Empty unless the check is being used.
+    pub library_copies: Vec<(SongCodec, u32, u32)>,
     /// What the final advisory pass may touch, filled by enrichment right
     /// before it opens the gate. The companion task reads it afterwards to
     /// find this download's new copies and give them their lyrics
@@ -3346,7 +3383,9 @@ pub(crate) fn spawn_companion_downloads(
                 None;
             let mut in_flight_handle: Option<super::lyrics_steps::InFlightWrites> = None;
             let mut gate_opened_at: Option<std::time::SystemTime> = None;
+            let mut library_copies: Vec<(SongCodec, u32, u32)> = Vec::new();
             if let Some(hold) = held_until {
+                library_copies.clone_from(&hold.library_copies);
                 lyrics_scope_handle = Some(hold.advisory_scope.clone());
                 pending_main_handle = Some(hold.pending_main_lyrics.clone());
                 in_flight_handle = Some(hold.in_flight_writes.clone());
@@ -3630,7 +3669,7 @@ pub(crate) fn spawn_companion_downloads(
                     // GAMDL's own name check does not know about. Only for a
                     // suffixed attempt; a plain one (standard AAC) relies on
                     // GAMDL's check.
-                    let existing_copies: super::lyrics_pass::ExistingCopies = match (
+                    let mut existing_copies: super::lyrics_pass::ExistingCopies = match (
                         companion_album_dir.as_deref(),
                         codec_suffix(codec).filter(|s| plan.apply_suffix && !s.is_empty()),
                     ) {
@@ -3643,6 +3682,7 @@ pub(crate) fn spawn_companion_downloads(
                         ),
                         _ => super::lyrics_pass::ExistingCopies::default(),
                     };
+                    add_library_copies(&mut existing_copies, codec, &library_copies, &album_tracks);
                     // Songs with a copy in an EARLIER format of this tier
                     // (found before that attempt): not asked for again in
                     // this one, so a fallback format never adds a second

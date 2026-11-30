@@ -283,7 +283,27 @@ Press **Re-download** on a row to fix it:
 
 - **Missing songs or formats:** MeedyaDL asks only for what is missing and keeps the songs already in the folder. It never replaces them.
 - **Only "Content updated":** the album is downloaded again only if **Overwrite Existing Files** is on in **Settings > General > Preferences**, and then only files with the same names are replaced. With that setting off, nothing is queued and a message tells you to turn it on.
-- **Renamed files:** if the album's files or folder carry a label such as `[Explicit]`, `[Clean]` or `[Lossless]`, a re-download may add a second copy beside them, so MeedyaDL asks first.
+- **Renamed files:** if the album's files or folder carry a label such as `[Explicit]`, `[Clean]` or `[Lossless]`, a re-download may add a second copy beside them, so MeedyaDL asks first. The [Library check](#library-check), set to download only what is missing, is meant to prevent this.
+
+---
+
+## Library check
+
+Before it downloads an album, or one song from an album, MeedyaDL can look at what is already in your download folder. Choose what it does in **Settings > Advanced > Library Check**:
+
+- **Compare only (default):** downloads work as before. After each one, the activity log has a line saying how many songs the check agreed on with what was skipped as already there.
+- **Download only what is missing (testing):** this is still being tested, so try it only if you are happy to look over the results. Songs you already have under a labelled name, such as `01 Song [Lossless]`, are not downloaded again. If every song is already there, nothing is downloaded and the activity log says so.
+- **Off:** no check.
+
+<details><summary>More detail</summary>
+
+- A song counts as already there only when the details saved inside the file show it is that song, in the format you are asking for first. A file name on its own never counts.
+- Whenever MeedyaDL cannot be sure, it downloads as before. This includes playlists, artist pages, your own library, and files that are stored only in the cloud (those are never opened).
+- If the album already has one labelled folder and every music file in it is labelled, missing songs are added to that folder under its existing name. MeedyaDL then updates the details inside the songs in that folder, as it does after any download into an album folder.
+- If every song is there but something else the download would save may be missing (for example music videos or an animated cover are switched on), it downloads as before.
+- The check does nothing when **Overwrite Existing Files** is on.
+
+</details>
 
 ---
 
