@@ -130,23 +130,20 @@ ignore = [
     #
     # quick-xml 0.36.2 — two DoS advisories on the O(N²) attribute /
     # namespace scan hot paths (both patched in quick-xml >= 0.41.0).
+    # Tracked in #1463: remove both entries once the lock file no longer
+    # holds the old copy.
     #
-    # This entry previously claimed the vulnerable copy only arrives via
-    # `plist -> tauri`, on a path that never sees untrusted XML, and that
-    # user-supplied lyrics TTML is parsed via the separate `roxmltree`
-    # crate instead. Checked again while auditing this file (2026-09-09,
-    # `cargo tree -i quick-xml@0.36.2`): that is no longer true, and may
-    # not have been true when written. There are two copies of quick-xml
-    # in the tree today. `quick-xml 0.41.0` does arrive via
-    # `plist -> tauri`, and IS already patched. But `quick-xml 0.36.2` —
-    # the vulnerable one this ignore entry is actually about — arrives
-    # via `meedya-lyrics -> meedyadl` (`meedya-lyrics::lyricsfile_ttml.rs`
-    # / `lyricsfile_ttml_classify.rs`, both plain `quick_xml::Reader`,
-    # both call `.attributes()` with duplicate-name checking on, its
-    # default). `services/lyricsfile_service.rs` feeds that reader the
-    # TTML lyrics sidecar GAMDL fetched from Apple Music for the track
-    # just downloaded — exactly the untrusted input this ignore entry
-    # said never reached quick-xml.
+    # There are two copies of quick-xml in the tree (checked 30 November
+    # 2026 with `cargo tree --target all -i quick-xml@<version>`):
+    #   - 0.42.0 arrives through `plist` (used by Tauri and its plugins) and
+    #     is not affected by either advisory.
+    #   - 0.36.2, the one these entries are about, arrives only through
+    #     `meedya-lyrics` (MeedyaSuite-core). Its `lyricsfile_ttml.rs` and
+    #     `lyricsfile_ttml_classify.rs` use `quick_xml::Reader` and call
+    #     `.attributes()` with duplicate-name checking on (the default).
+    #     `services/lyricsfile_service.rs` feeds that reader the TTML lyrics
+    #     file downloaded for a track, so it does see untrusted input. (An
+    #     earlier version of this comment said it did not.)
     #
     # What actually limits the exposure: this whole code path is opt-in
     # and off by default. It only runs when the user has turned on
@@ -164,7 +161,9 @@ ignore = [
     #
     # This cannot be fixed from this repository: MeedyaDL cannot bump
     # `meedya-lyrics`'s own `quick-xml` dependency, only MeedyaSuite-core
-    # can. The real fix is upstream, in `meedya-lyrics`'s `Cargo.toml`.
+    # can (its workspace `Cargo.toml` asks for 0.36). The real fix is for
+    # core to move to 0.42; then update `meedya-lyrics` here and remove
+    # both entries (#1463).
     # Upstream trackers (for quick-xml's own fix, already released):
     # https://github.com/tafia/quick-xml/issues/970
     # https://github.com/tafia/quick-xml/issues/978
