@@ -1991,7 +1991,8 @@ fn write_tags_from_registry(
     }
 
     // Write album-scope tags (same value written to every track in the album)
-    for def in &registry.album_tags {
+    // Entries marked `auto_write = false` are written by this app itself.
+    for def in registry.album_tags.iter().filter(|d| d.auto_write) {
         if let Some(raw_value) = tag_registry::extract_json_value(album_json, &def.json_path) {
             if let Some(string_value) = tag_registry::value_to_string(&raw_value, &def.value_type) {
                 for atom in &def.atoms {
@@ -2007,7 +2008,7 @@ fn write_tags_from_registry(
     // Write track-scope tags (value specific to the matched track)
     if let Some(track_json) = track_json {
         if !track_json.is_null() {
-            for def in &registry.track_tags {
+            for def in registry.track_tags.iter().filter(|d| d.auto_write) {
                 if let Some(raw_value) =
                     tag_registry::extract_json_value(track_json, &def.json_path)
                 {
@@ -4846,7 +4847,7 @@ mod tests {
     fn label_of(tag: &Tag) -> Option<String> {
         tag.strings_of(&FreeformIdent::new_static(
             MEEDYADL_NAMESPACE,
-            "RecordLabel",
+            "AppleMusicRecordLabel",
         ))
         .next()
         .map(str::to_string)

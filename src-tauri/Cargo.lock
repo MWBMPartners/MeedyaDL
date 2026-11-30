@@ -924,8 +924,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
 dependencies = [
  "iana-time-zone",
+ "js-sys",
  "num-traits",
  "serde",
+ "wasm-bindgen",
  "windows-link",
 ]
 
@@ -1296,12 +1298,11 @@ dependencies = [
 
 [[package]]
 name = "dashmap"
-version = "6.2.1"
+version = "5.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e6361d5c062261c78a176addb82d4c821ae42bed6089de0e12603cd25de2059c"
+checksum = "978747c1d849a7d2ee5e8adc0159961c48fb7e5db2f06af6723b80123bb53856"
 dependencies = [
  "cfg-if",
- "crossbeam-utils",
  "hashbrown 0.14.5",
  "lock_api",
  "once_cell",
@@ -1671,12 +1672,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "env_home"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c7f84e12ccf0a7ddc17a6c41c93326024c42920d7ee630d04950e6926645c0fe"
-
-[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1934,6 +1929,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "42703706b716c37f96a77aea830392ad231f44c9e9a67872fa5548707e11b11c"
 
 [[package]]
+name = "futures"
+version = "0.3.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9a31d2a3fbaaeb2af2368bbdd904aa8e812d3c04a1ee10d3171f52d556e5d0a3"
+dependencies = [
+ "futures-channel",
+ "futures-core",
+ "futures-executor",
+ "futures-io",
+ "futures-sink",
+ "futures-task",
+ "futures-util",
+]
+
+[[package]]
 name = "futures-channel"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2029,6 +2039,7 @@ version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0d50a92467f8ba5dd6e3ee5d4bd04d73ab2e4e1c44474a0674821dfce14b79bc"
 dependencies = [
+ "futures-channel",
  "futures-core",
  "futures-io",
  "futures-macro",
@@ -2187,11 +2198,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "899def5c37c4fd7b2664648c28120ecec138e4d395b459e5ca34f9cce2dd77fd"
 dependencies = [
  "cfg-if",
- "js-sys",
  "libc",
  "r-efi 5.3.0",
  "wasip2",
- "wasm-bindgen",
 ]
 
 [[package]]
@@ -2322,25 +2331,22 @@ dependencies = [
 
 [[package]]
 name = "governor"
-version = "0.8.1"
+version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "be93b4ec2e4710b04d9264c0c7350cdd62a8c20e5e4ac732552ebb8f0debe8eb"
+checksum = "68a7f542ee6b35af73b06abc0dad1c1bae89964e4e253bc4b587b91c9637867b"
 dependencies = [
  "cfg-if",
  "dashmap",
- "futures-sink",
+ "futures",
  "futures-timer",
- "futures-util",
- "getrandom 0.3.4",
  "no-std-compat",
  "nonzero_ext",
  "parking_lot",
  "portable-atomic",
  "quanta",
- "rand 0.9.5",
+ "rand 0.8.8",
  "smallvec",
  "spinning_top",
- "web-time",
 ]
 
 [[package]]
@@ -3362,6 +3368,21 @@ dependencies = [
 
 [[package]]
 name = "lofty"
+version = "0.21.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c8bc4717ff10833a623b009e9254ae8667c7a59edc3cfb01c37aeeef4b6d54a7"
+dependencies = [
+ "byteorder",
+ "data-encoding",
+ "flate2",
+ "lofty_attr",
+ "log",
+ "ogg_pager 0.6.1",
+ "paste",
+]
+
+[[package]]
+name = "lofty"
 version = "0.22.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca260c51a9c71f823fbfd2e6fbc8eb2ee09834b98c00763d877ca8bfa85cde3e"
@@ -3371,7 +3392,7 @@ dependencies = [
  "flate2",
  "lofty_attr",
  "log",
- "ogg_pager",
+ "ogg_pager 0.7.2",
  "paste",
 ]
 
@@ -3473,8 +3494,8 @@ dependencies = [
 
 [[package]]
 name = "meedya-codecs"
-version = "0.1.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?branch=main#29eef388fa71c1be8b0004f56c1c8ffd19704e10"
+version = "0.2.0"
+source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=dfb6fb6e95926fcb3c0457fc44622845c461aab6#dfb6fb6e95926fcb3c0457fc44622845c461aab6"
 dependencies = [
  "serde",
  "serde_json",
@@ -3487,63 +3508,48 @@ dependencies = [
 ]
 
 [[package]]
-name = "meedya-codecs"
-version = "0.1.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=0a4654ff4db30d27fc0e29699f342a93ebc86d94#0a4654ff4db30d27fc0e29699f342a93ebc86d94"
+name = "meedya-core"
+version = "0.2.0"
+source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=dfb6fb6e95926fcb3c0457fc44622845c461aab6#dfb6fb6e95926fcb3c0457fc44622845c461aab6"
 dependencies = [
- "meedya-metadata 0.1.0 (git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=0a4654ff4db30d27fc0e29699f342a93ebc86d94)",
+ "meedya-codecs",
+ "meedya-db",
+ "meedya-fingerprint",
+ "meedya-library-import",
+ "meedya-lyrics",
+ "meedya-metadata",
+ "meedya-providers",
+ "meedya-tags-extended",
+]
+
+[[package]]
+name = "meedya-db"
+version = "0.2.0"
+source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=dfb6fb6e95926fcb3c0457fc44622845c461aab6#dfb6fb6e95926fcb3c0457fc44622845c461aab6"
+dependencies = [
+ "chrono",
+ "meedya-codecs",
+ "reqwest 0.12.28",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
- "tracing",
- "which 7.0.3",
-]
-
-[[package]]
-name = "meedya-core"
-version = "0.1.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=0a4654ff4db30d27fc0e29699f342a93ebc86d94#0a4654ff4db30d27fc0e29699f342a93ebc86d94"
-dependencies = [
- "meedya-codecs 0.1.0 (git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=0a4654ff4db30d27fc0e29699f342a93ebc86d94)",
- "meedya-fingerprint 0.1.0 (git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=0a4654ff4db30d27fc0e29699f342a93ebc86d94)",
- "meedya-metadata 0.1.0 (git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=0a4654ff4db30d27fc0e29699f342a93ebc86d94)",
 ]
 
 [[package]]
 name = "meedya-fingerprint"
-version = "0.1.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?branch=main#29eef388fa71c1be8b0004f56c1c8ffd19704e10"
+version = "0.2.0"
+source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=dfb6fb6e95926fcb3c0457fc44622845c461aab6#dfb6fb6e95926fcb3c0457fc44622845c461aab6"
 dependencies = [
  "base64 0.22.1",
  "log",
  "reqwest 0.12.28",
- "rusty-chromaprint 0.3.0",
+ "rusty-chromaprint",
  "serde",
  "serde_json",
  "symphonia",
  "thiserror 2.0.21",
  "tokio",
-]
-
-[[package]]
-name = "meedya-fingerprint"
-version = "0.1.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=0a4654ff4db30d27fc0e29699f342a93ebc86d94#0a4654ff4db30d27fc0e29699f342a93ebc86d94"
-dependencies = [
- "reqwest 0.12.28",
- "rusty-chromaprint 0.2.0",
- "serde",
- "serde_json",
- "symphonia",
- "symphonia-bundle-flac",
- "symphonia-bundle-mp3",
- "symphonia-codec-aac",
- "symphonia-codec-alac",
- "symphonia-format-isomp4",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -3556,13 +3562,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "meedya-library-import"
+version = "0.2.0"
+source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=dfb6fb6e95926fcb3c0457fc44622845c461aab6#dfb6fb6e95926fcb3c0457fc44622845c461aab6"
+dependencies = [
+ "log",
+ "percent-encoding",
+ "plist",
+]
+
+[[package]]
 name = "meedya-lyrics"
-version = "0.1.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?branch=main#29eef388fa71c1be8b0004f56c1c8ffd19704e10"
+version = "0.2.0"
+source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=dfb6fb6e95926fcb3c0457fc44622845c461aab6#dfb6fb6e95926fcb3c0457fc44622845c461aab6"
 dependencies = [
  "async-trait",
- "lofty",
- "meedya-metadata 0.1.0 (git+https://github.com/MWBMPartners/MeedyaSuite-core?branch=main)",
+ "lofty 0.22.4",
+ "meedya-metadata",
  "quick-xml 0.36.2",
  "reqwest 0.12.28",
  "serde",
@@ -3572,37 +3588,53 @@ dependencies = [
 
 [[package]]
 name = "meedya-metadata"
-version = "0.1.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?branch=main#29eef388fa71c1be8b0004f56c1c8ffd19704e10"
+version = "0.2.0"
+source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=dfb6fb6e95926fcb3c0457fc44622845c461aab6#dfb6fb6e95926fcb3c0457fc44622845c461aab6"
 dependencies = [
- "lofty",
+ "lofty 0.22.4",
  "log",
- "meedya-codecs 0.1.0 (git+https://github.com/MWBMPartners/MeedyaSuite-core?branch=main)",
- "meedya-fingerprint 0.1.0 (git+https://github.com/MWBMPartners/MeedyaSuite-core?branch=main)",
+ "meedya-codecs",
+ "meedya-fingerprint",
  "mp4ameta",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
+ "time",
  "toml 0.8.2",
+ "winapi-util",
+ "xattr",
 ]
 
 [[package]]
-name = "meedya-metadata"
-version = "0.1.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=0a4654ff4db30d27fc0e29699f342a93ebc86d94#0a4654ff4db30d27fc0e29699f342a93ebc86d94"
+name = "meedya-providers"
+version = "0.2.0"
+source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=dfb6fb6e95926fcb3c0457fc44622845c461aab6#dfb6fb6e95926fcb3c0457fc44622845c461aab6"
 dependencies = [
  "async-trait",
  "fuzzy-matcher",
  "governor",
  "keyring",
- "lofty",
+ "meedya-codecs",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
- "toml 0.8.2",
  "tracing",
+]
+
+[[package]]
+name = "meedya-tags-extended"
+version = "0.2.0"
+source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=dfb6fb6e95926fcb3c0457fc44622845c461aab6#dfb6fb6e95926fcb3c0457fc44622845c461aab6"
+dependencies = [
+ "chrono",
+ "lofty 0.21.1",
+ "log",
+ "serde",
+ "serde_json",
+ "toml 0.8.2",
 ]
 
 [[package]]
@@ -3621,11 +3653,11 @@ dependencies = [
  "jsonwebtoken",
  "keyring",
  "libc",
- "lofty",
+ "lofty 0.22.4",
  "log",
  "lzma-rs",
  "meedya-core",
- "meedya-fingerprint 0.1.0 (git+https://github.com/MWBMPartners/MeedyaSuite-core?branch=main)",
+ "meedya-fingerprint",
  "meedya-lang",
  "meedya-lyrics",
  "mp4ameta",
@@ -4281,6 +4313,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dd229a0361b9d0d4396176e02d65897f487eebeab7caa6d443855ee152ca0b9c"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "ogg_pager"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "87b0bef808533c5890ab77279538212efdbbbd9aa4ef1ccdfcfbf77a42f7e6fa"
+dependencies = [
+ "byteorder",
 ]
 
 [[package]]
@@ -5356,18 +5397,6 @@ dependencies = [
 
 [[package]]
 name = "rubato"
-version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e6dd52e80cfc21894deadf554a5673002938ae4625f7a283e536f9cf7c17b0d5"
-dependencies = [
- "num-complex",
- "num-integer",
- "num-traits",
- "realfft",
-]
-
-[[package]]
-name = "rubato"
 version = "0.16.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5258099699851cfd0082aeb645feb9c084d9a5e1f1b8d5372086b989fc5e56a1"
@@ -5560,21 +5589,11 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rusty-chromaprint"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1755646867c36ecb391776deaa0b557a76d3badf20c142de7282630c34b20440"
-dependencies = [
- "rubato 0.14.1",
- "rustfft",
-]
-
-[[package]]
-name = "rusty-chromaprint"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "59e4234523e38d9c12201955f8216e1a60313e64c5077f4e1cf49b0db77bd7e8"
 dependencies = [
- "rubato 0.16.2",
+ "rubato",
  "rustfft",
 ]
 
@@ -8236,18 +8255,6 @@ dependencies = [
  "either",
  "home",
  "rustix 0.38.44",
- "winsafe",
-]
-
-[[package]]
-name = "which"
-version = "7.0.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "24d643ce3fd3e5b54854602a080f34fb10ab75e0b813ee32d00ca2b44fa74762"
-dependencies = [
- "either",
- "env_home",
- "rustix 1.1.6",
  "winsafe",
 ]
 
