@@ -8979,6 +8979,22 @@ fn compare_only_does_not_delay_the_download_or_ask_twice() {
     at("song_list_for_tags(enrich_lookup.as_ref(),&aid,&storefront,");
 }
 
+/// Both ways of running the check go through `look_for_attempt`, which gives
+/// it up when the download is cancelled, aborted or replaced, or MeedyaDL is
+/// quitting.
+#[test]
+fn the_library_check_is_given_up_with_its_download() {
+    let processing: String = include_str!("processing.rs")
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    assert_eq!(processing.matches("library_check::look(").count(), 1);
+    assert_eq!(processing.matches("look_for_attempt(").count(), 3);
+    assert!(processing.contains(
+        "while!shutdown.is_triggered()&&queue.lock().await.should_keep_running(&attempt)"
+    ));
+}
+
 // ----------------------------------------------------------
 // A narrowed download's lyrics runs and a nothing-to-fetch finish (#1448)
 // ----------------------------------------------------------

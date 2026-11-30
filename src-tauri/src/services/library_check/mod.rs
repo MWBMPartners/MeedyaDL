@@ -25,10 +25,12 @@ pub mod read;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 pub use judge::{Comparison, Format, FoundFile, SongPicture, SongVerdict, WantedAlbum, WantedSong};
+pub use read::AlbumSearch;
 
 use crate::services::apple_music_api::{self, ItunesTrackResult};
 
@@ -101,6 +103,9 @@ pub struct LibraryPicture {
     pub reason: Option<String>,
     /// The song list fetched, whatever came of the check.
     pub lookup: Option<Lookup>,
+    /// The download folder was not read because an earlier look through it had
+    /// still not finished. The caller records this.
+    pub skipped_busy: bool,
 }
 
 impl LibraryPicture {
@@ -213,22 +218,29 @@ pub fn wanted_from_lookup(
 }
 
 /// Reads the library under `library` for `wanted` and judges it, looking for
-/// the album folder at most `levels` down. With `only`, files not in that list
+/// the album folder where `search` says. With `only`, files not in that list
 /// are ignored: the list of files there before a download, so a reading taken
-/// while GAMDL runs cannot count a new or half-written file. Does file work:
-/// call it from a blocking thread.
+/// while GAMDL runs cannot count a new or half-written file. Gives up when
+/// `stop` is set, and is then not certain. Does file work: call it from a
+/// blocking thread.
 pub fn picture_of(
     library: &Path,
     wanted: WantedAlbum,
     only: Option<&HashSet<PathBuf>>,
-    levels: u32,
+    search: &AlbumSearch,
+    stop: &AtomicBool,
 ) -> LibraryPicture {
-    let (album_dirs, mut complete) = read::candidate_album_dirs(library, &wanted.name, levels);
+    let (album_dirs, mut complete) =
+        read::candidate_album_dirs(library, &wanted.name, search, stop);
     let mut files = Vec::new();
     for dir in &album_dirs {
-        let (paths, all_read) = read::album_files(dir);
+        let (paths, all_read) = read::album_files(dir, stop);
         complete &= all_read;
         for path in paths {
+            if stop.load(Ordering::Relaxed) {
+                complete = false;
+                break;
+            }
             if only.is_none_or(|known| known.contains(&path)) {
                 files.push(read::read_found_file(&path));
             }
@@ -243,17 +255,84 @@ pub fn picture_of(
         certain: complete,
         reason: (!complete).then(|| "part of the download folder could not be read".to_string()),
         lookup: None,
+        skipped_busy: false,
+    }
+}
+
+/// Set while a look through the download folder is running. There is never
+/// more than one: a drive that has stopped answering holds a thread until it
+/// answers, and further downloads must not each add another.
+static WALK_RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// Holds the "a walk is running" mark and clears it when dropped.
+struct WalkSlot(&'static AtomicBool);
+
+impl Drop for WalkSlot {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+/// Sets the stop flag when dropped, so giving up on a walk (the time limit, a
+/// cancelled or aborted download, quitting) also ends it.
+struct StopOnDrop(Arc<AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Runs `walk` on a blocking thread, unless one is already running. `walk` is
+/// given the flag it must watch; it is set as soon as this future is dropped.
+async fn run_walk(
+    running: &'static AtomicBool,
+    walk: impl FnOnce(&AtomicBool) -> LibraryPicture + Send + 'static,
+) -> LibraryPicture {
+    if running
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return LibraryPicture {
+            skipped_busy: true,
+            ..LibraryPicture::unsure("an earlier look through the download folder had not finished")
+        };
+    }
+    // The mark goes with the thread: it stays until the walk really ends.
+    let slot = WalkSlot(running);
+    let stop = Arc::new(AtomicBool::new(false));
+    let _stop_on_drop = StopOnDrop(Arc::clone(&stop));
+    tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        walk(&stop)
+    })
+    .await
+    .unwrap_or_else(|_| LibraryPicture::unsure("reading the download folder failed"))
+}
+
+/// Waits for `work`, but gives it up (dropping it, which stops a walk) when
+/// `limit` passes or `stopped` finishes.
+async fn unless_stopped(
+    work: impl std::future::Future<Output = LibraryPicture>,
+    stopped: impl std::future::Future<Output = ()>,
+    limit: Duration,
+) -> LibraryPicture {
+    tokio::select! {
+        picture = work => picture,
+        () = stopped => LibraryPicture::unsure("the download was stopped"),
+        () = tokio::time::sleep(limit) => LibraryPicture::unsure("the check took too long"),
     }
 }
 
 /// Asks Apple for the songs and reads the library (see [`picture_of`]). Never
 /// fails: whatever goes wrong gives a picture that is not certain, with the
-/// reason.
+/// reason. `stopped` finishes when the check is no longer wanted.
 pub async fn look(
     library: PathBuf,
     urls: &[String],
     only: Option<Arc<HashSet<PathBuf>>>,
-    levels: u32,
+    search: AlbumSearch,
+    stopped: impl std::future::Future<Output = ()>,
 ) -> LibraryPicture {
     let (storefront, album_id, only_song) = match checkable_link(urls) {
         Ok(link) => link,
@@ -278,19 +357,18 @@ pub async fn look(
             tracks,
         });
         let mut picture = match wanted {
-            Ok(wanted) => tokio::task::spawn_blocking(move || {
-                picture_of(&library, wanted, only.as_deref(), levels)
-            })
-            .await
-            .unwrap_or_else(|_| LibraryPicture::unsure("reading the download folder failed")),
+            Ok(wanted) => {
+                run_walk(&WALK_RUNNING, move |stop| {
+                    picture_of(&library, wanted, only.as_deref(), &search, stop)
+                })
+                .await
+            }
             Err(why) => LibraryPicture::unsure(why),
         };
         picture.lookup = lookup;
         picture
     };
-    tokio::time::timeout(CHECK_TIMEOUT, work)
-        .await
-        .unwrap_or_else(|_| LibraryPicture::unsure("the check took too long"))
+    unless_stopped(work, stopped, CHECK_TIMEOUT).await
 }
 
 /// The one activity-log line comparing the check with GAMDL's own skips.
@@ -415,7 +493,13 @@ mod tests {
         tag.write_to_path(&path).unwrap();
 
         let wanted = wanted_from_lookup("9", "gb", None, &lookup(2)).unwrap();
-        let picture = picture_of(library.path(), wanted, None, 2);
+        let picture = picture_of(
+            library.path(),
+            wanted,
+            None,
+            &AlbumSearch::any(2),
+            &AtomicBool::new(false),
+        );
         assert!(picture.certain, "{:?}", picture.reason);
         assert_eq!(picture.album_dirs, [dir]);
         assert!(matches!(picture.songs[0].verdict, SongVerdict::Have { .. }));
@@ -436,7 +520,13 @@ mod tests {
         std::fs::write(&new, b"half").unwrap();
         let before: std::collections::HashSet<_> = [old.clone()].into();
         let wanted = wanted_from_lookup("9", "gb", None, &lookup(2)).unwrap();
-        let picture = picture_of(library.path(), wanted, Some(&before), 2);
+        let picture = picture_of(
+            library.path(),
+            wanted,
+            Some(&before),
+            &AlbumSearch::any(2),
+            &AtomicBool::new(false),
+        );
         assert!(picture.certain);
         assert_eq!(picture.files.len(), 1);
         assert_eq!(picture.files[0].path, old);
@@ -542,6 +632,85 @@ mod tests {
         let (tracks, asked, fell_back) = ask(None, "us", &[Some("us")]);
         assert_eq!(asked, [Some("us".to_string())]);
         assert!(tracks.is_empty() && !fell_back);
+    }
+
+    /// A walk that waits to be told to stop, as one on a very large library
+    /// would still be running.
+    fn endless(stop: &AtomicBool) -> LibraryPicture {
+        let started = std::time::Instant::now();
+        while !stop.load(Ordering::Relaxed) {
+            assert!(started.elapsed() < Duration::from_secs(10), "never stopped");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        LibraryPicture::unsure("stopped")
+    }
+
+    async fn finished(running: &'static AtomicBool) {
+        for _ in 0..1000 {
+            if !running.load(Ordering::Acquire) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("the walk did not end");
+    }
+
+    #[tokio::test]
+    async fn giving_up_on_a_walk_stops_it_and_frees_the_way() {
+        static RUNNING: AtomicBool = AtomicBool::new(false);
+        // The time limit.
+        let picture = unless_stopped(
+            run_walk(&RUNNING, endless),
+            std::future::pending(),
+            Duration::from_millis(30),
+        )
+        .await;
+        assert_eq!(picture.reason.as_deref(), Some("the check took too long"));
+        finished(&RUNNING).await;
+        // A cancel, an abort or quitting.
+        let picture = unless_stopped(
+            run_walk(&RUNNING, endless),
+            tokio::time::sleep(Duration::from_millis(30)),
+            Duration::from_secs(60),
+        )
+        .await;
+        assert_eq!(picture.reason.as_deref(), Some("the download was stopped"));
+        finished(&RUNNING).await;
+        // The caller's task being aborted.
+        let task = tokio::spawn(run_walk(&RUNNING, endless));
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        task.abort();
+        finished(&RUNNING).await;
+    }
+
+    #[tokio::test]
+    async fn only_one_walk_runs_at_a_time() {
+        static RUNNING: AtomicBool = AtomicBool::new(false);
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        // A walk that cannot be stopped, as on a drive that has stopped
+        // answering.
+        let first = tokio::spawn(run_walk(&RUNNING, move |_| {
+            let _ = held.recv_timeout(Duration::from_secs(10));
+            LibraryPicture::default()
+        }));
+        while !RUNNING.load(Ordering::Acquire) {
+            tokio::task::yield_now().await;
+        }
+        let second = run_walk(&RUNNING, |_| panic!("a second walk started")).await;
+        assert!(second.skipped_busy && !second.certain);
+        // Giving up on the first does not free the way while its thread is
+        // still busy.
+        first.abort();
+        let _ = first.await;
+        let third = run_walk(&RUNNING, |_| panic!("a walk piled up")).await;
+        assert!(third.skipped_busy);
+        release.send(()).unwrap();
+        finished(&RUNNING).await;
+        assert!(
+            !run_walk(&RUNNING, |_| LibraryPicture::default())
+                .await
+                .skipped_busy
+        );
     }
 
     #[test]

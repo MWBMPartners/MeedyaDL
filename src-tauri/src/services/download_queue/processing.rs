@@ -1210,7 +1210,7 @@ pub fn process_queue(
                 .and_then(RunFolder::folder_for_installed_gamdl)
                 .map(PathBuf::from)
                 .filter(|_| download_options.overwrite != Some(true));
-            let check_levels = crate::services::library_check::read::album_levels(&[
+            let check_search = crate::services::library_check::AlbumSearch::from_templates(&[
                 download_options.album_folder_template.as_deref(),
                 download_options.compilation_folder_template.as_deref(),
             ]);
@@ -1218,21 +1218,29 @@ pub fn process_queue(
             let library_check_started = match (check_mode, check_root) {
                 (LibraryCheckMode::Shadow, Some(root)) => {
                     if let Some(before) = music_before_run.clone() {
-                        let links = urls.clone();
-                        library_check_beside = Some(tokio::spawn(async move {
-                            crate::services::library_check::look(
-                                root,
-                                &links,
-                                Some(before),
-                                check_levels,
-                            )
-                            .await
-                        }));
+                        library_check_beside = Some(tokio::spawn(look_for_attempt(
+                            app_clone.clone(),
+                            queue_clone.clone(),
+                            attempt.clone(),
+                            root,
+                            urls.clone(),
+                            Some(before),
+                            check_search,
+                        )));
                     }
                     None
                 }
                 (LibraryCheckMode::Use, Some(root)) => Some(
-                    crate::services::library_check::look(root, &urls, None, check_levels).await,
+                    look_for_attempt(
+                        app_clone.clone(),
+                        queue_clone.clone(),
+                        attempt.clone(),
+                        root,
+                        urls.clone(),
+                        None,
+                        check_search,
+                    )
+                    .await,
                 ),
                 _ => None,
             };
@@ -7394,6 +7402,39 @@ pub(super) fn classify_error_for_generation(
     } else {
         process::classify_error(error_msg)
     }
+}
+
+/// The library check for one attempt (`library_check::look`), given up (and
+/// its walk through the download folder stopped) as soon as the attempt is
+/// cancelled, aborted or replaced, or MeedyaDL is quitting. Records it when
+/// the folder was not read because an earlier walk had not finished.
+async fn look_for_attempt(
+    app: AppHandle,
+    queue: QueueHandle,
+    attempt: Attempt,
+    root: PathBuf,
+    links: Vec<String>,
+    only: Option<Arc<std::collections::HashSet<PathBuf>>>,
+    search: crate::services::library_check::AlbumSearch,
+) -> crate::services::library_check::LibraryPicture {
+    let shutdown = tauri::Manager::state::<ShutdownSignal>(&app)
+        .inner()
+        .clone();
+    let stopped = async {
+        while !shutdown.is_triggered() && queue.lock().await.should_keep_running(&attempt) {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+    };
+    let picture = crate::services::library_check::look(root, &links, only, search, stopped).await;
+    if picture.skipped_busy {
+        emit_download_log(
+            &app,
+            &attempt.id,
+            "Library check skipped: an earlier look through the download folder has not \
+             finished yet",
+        );
+    }
+    picture
 }
 
 /// The plan for one download from the library check (`library_check::plan`),

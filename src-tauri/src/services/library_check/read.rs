@@ -9,6 +9,7 @@
 // cloud service download it).
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use icu_normalizer::ComposingNormalizerBorrowed;
 use mp4ameta::{FreeformIdent, Tag};
@@ -54,17 +55,62 @@ pub fn comparable_name(name: &str) -> String {
     cleaned
 }
 
-/// How many folder levels below the download folder the album folder sits,
-/// from the folder templates (`{album_artist}/{album}` is two), so the
-/// search goes no deeper than needed. Two when no template says.
-pub fn album_levels(templates: &[Option<&str>]) -> u32 {
-    templates
-        .iter()
-        .flatten()
-        .map(|t| t.split('/').filter(|part| !part.is_empty()).count())
-        .max()
-        .filter(|levels| *levels > 0)
-        .map_or(2, |levels| u32::try_from(levels).unwrap_or(4).min(4))
+/// How deep below the download folder the album folder is ever looked for.
+const MAX_LEVELS: usize = 4;
+
+/// Where album folders may sit below the download folder: for each folder
+/// template, what each level must be called. `None` is any name (the part of
+/// the template changes from album to album); a name is a part the template
+/// spells out, in its comparable form.
+#[derive(Debug, Clone)]
+pub struct AlbumSearch {
+    layouts: Vec<Vec<Option<String>>>,
+}
+
+impl AlbumSearch {
+    /// Any folder, down to `levels`.
+    pub fn any(levels: usize) -> Self {
+        Self {
+            layouts: vec![vec![None; levels.clamp(1, MAX_LEVELS)]],
+        }
+    }
+
+    /// From the folder templates (`{album_artist}/{album}` is two levels), so
+    /// the search goes no deeper than needed and only enters a folder a
+    /// template could have made. Two levels of any name when no template says.
+    pub fn from_templates(templates: &[Option<&str>]) -> Self {
+        let layouts: Vec<Vec<Option<String>>> = templates
+            .iter()
+            .flatten()
+            .map(|template| {
+                template
+                    .split(['/', '\\'])
+                    .filter(|part| !part.is_empty())
+                    .take(MAX_LEVELS)
+                    .map(|part| {
+                        let fixed = !part.contains(['{', '}']);
+                        fixed.then(|| comparable_name(part))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .filter(|layout| !layout.is_empty())
+            .collect();
+        if layouts.is_empty() {
+            return Self::any(2);
+        }
+        Self { layouts }
+    }
+
+    /// Whether the folder `name`, `depth` levels down (0 is directly in the
+    /// download folder), may hold an album folder further down.
+    fn may_hold_albums(&self, depth: usize, name: &str) -> bool {
+        self.layouts.iter().any(|layout| {
+            layout.len() > depth + 1
+                && layout[depth]
+                    .as_deref()
+                    .is_none_or(|fixed| fixed == comparable_name(name))
+        })
+    }
 }
 
 /// What a folder listing says about one entry, without looking further than
@@ -78,6 +124,15 @@ fn entry_is_dir(entry: &std::fs::DirEntry) -> Option<bool> {
     Some(kind.is_dir())
 }
 
+/// Folders a drive, a system or a NAS keeps for itself.
+const SYSTEM_FOLDERS: [&str; 5] = [
+    "$RECYCLE.BIN",
+    "System Volume Information",
+    "lost+found",
+    "@eaDir",
+    "#recycle",
+];
+
 /// Whether a folder is hidden or belongs to the system (a drive's own
 /// bookkeeping, a NAS's thumbnails): not being able to list one says nothing
 /// about the person's music.
@@ -85,28 +140,50 @@ fn hidden_or_system(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
         return false;
     };
-    name.starts_with('.')
-        || [
-            "$RECYCLE.BIN",
-            "System Volume Information",
-            "lost+found",
-            "@eaDir",
-            "#recycle",
-        ]
+    name.starts_with('.') || SYSTEM_FOLDERS.iter().any(|s| name.eq_ignore_ascii_case(s))
+}
+
+/// Whether a folder is never gone into while looking for albums: the system's
+/// own, a deleted-files folder, and a library another program keeps as one
+/// item. Other folders whose name starts with a dot are gone into, because an
+/// artist's name can start with dots.
+fn never_holds_albums(name: &str) -> bool {
+    const HIDDEN: [&str; 7] = [
+        ".Trash",
+        ".Trashes",
+        ".Spotlight-V100",
+        ".fseventsd",
+        ".TemporaryItems",
+        ".DocumentRevisions-V100",
+        ".git",
+    ];
+    const PACKAGES: [&str; 3] = [".app", ".photoslibrary", ".musiclibrary"];
+    let lower = name.to_ascii_lowercase();
+    SYSTEM_FOLDERS
         .iter()
+        .chain(HIDDEN.iter())
         .any(|s| name.eq_ignore_ascii_case(s))
+        || PACKAGES.iter().any(|p| lower.ends_with(p))
 }
 
 /// Calls `visit` for each entry of `dir` (never MeedyaDL's working folders)
 /// with whether it is a folder. Returns false when something that matters
-/// could not be listed; a folder that does not exist is empty.
-fn list(dir: &Path, visit: &mut dyn FnMut(PathBuf, bool) -> bool) -> bool {
+/// could not be listed, or when `stop` was set; a folder that does not exist
+/// is empty. `stop` is looked at before the folder is listed and before each
+/// entry.
+fn list(dir: &Path, stop: &AtomicBool, visit: &mut dyn FnMut(PathBuf, bool) -> bool) -> bool {
+    if stop.load(Ordering::Relaxed) {
+        return false;
+    }
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) => return e.kind() == std::io::ErrorKind::NotFound || hidden_or_system(dir),
     };
     let mut complete = true;
     for entry in entries {
+        if stop.load(Ordering::Relaxed) {
+            return false;
+        }
         let Ok(entry) = entry else {
             complete = false;
             continue;
@@ -122,49 +199,68 @@ fn list(dir: &Path, visit: &mut dyn FnMut(PathBuf, bool) -> bool) -> bool {
     complete
 }
 
-/// The folders at most `levels` below `library` that could hold the album
-/// called `album_name`, in any letter case, either way of writing accents,
-/// and with or without an `[Explicit]` / `[Clean]` label. A folder that
-/// matches is not looked inside. MeedyaDL's working folders are skipped. The
-/// second value is false when part of the library could not be listed.
-pub fn candidate_album_dirs(library: &Path, album_name: &str, levels: u32) -> (Vec<PathBuf>, bool) {
+/// The folders below `library`, where `search` says albums sit, that could
+/// hold the album called `album_name`, in any letter case, either way of
+/// writing accents, and with or without an `[Explicit]` / `[Clean]` label. A
+/// folder that matches is not looked inside. MeedyaDL's working folders are
+/// skipped. The second value is false when part of the library could not be
+/// listed, or the search was stopped.
+pub fn candidate_album_dirs(
+    library: &Path,
+    album_name: &str,
+    search: &AlbumSearch,
+    stop: &AtomicBool,
+) -> (Vec<PathBuf>, bool) {
     let wanted = comparable_name(album_name);
     if wanted.is_empty() {
         return (Vec::new(), false);
     }
-    fn search(dir: &Path, left: u32, wanted: &str, found: &mut Vec<PathBuf>) -> bool {
-        list(dir, &mut |path, is_dir| {
+    struct Walk<'a> {
+        wanted: String,
+        search: &'a AlbumSearch,
+        stop: &'a AtomicBool,
+        found: Vec<PathBuf>,
+    }
+    fn walk(dir: &Path, depth: usize, w: &mut Walk<'_>) -> bool {
+        let stop = w.stop;
+        list(dir, stop, &mut |path, is_dir| {
             if !is_dir {
                 return true;
             }
-            let matches = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| comparable_name(n) == wanted);
-            if matches {
-                found.push(path);
-                true
-            } else if left > 1 {
-                search(&path, left - 1, wanted, found)
+            let name = path.file_name().and_then(|n| n.to_str());
+            if name.is_some_and(|n| comparable_name(n) == w.wanted) {
+                w.found.push(path);
+                return true;
+            }
+            // A name that is not text cannot be compared with a template, so
+            // it is gone into like any other.
+            let name = name.unwrap_or("");
+            if !never_holds_albums(name) && w.search.may_hold_albums(depth, name) {
+                walk(&path, depth + 1, w)
             } else {
                 true
             }
         })
     }
-    let mut dirs = Vec::new();
-    let complete = search(library, levels.max(1), &wanted, &mut dirs);
-    dirs.sort();
-    (dirs, complete)
+    let mut w = Walk {
+        wanted,
+        search,
+        stop,
+        found: Vec::new(),
+    };
+    let complete = walk(library, 0, &mut w);
+    w.found.sort();
+    (w.found, complete)
 }
 
 /// The music files directly in `album_dir` and one folder level below it
 /// (disc folders). The second value is false when something could not be
-/// read.
-pub fn album_files(album_dir: &Path) -> (Vec<PathBuf>, bool) {
-    fn collect(dir: &Path, deeper: bool, files: &mut Vec<PathBuf>) -> bool {
-        list(dir, &mut |path, is_dir| {
+/// read, or the reading was stopped.
+pub fn album_files(album_dir: &Path, stop: &AtomicBool) -> (Vec<PathBuf>, bool) {
+    fn collect(dir: &Path, deeper: bool, stop: &AtomicBool, files: &mut Vec<PathBuf>) -> bool {
+        list(dir, stop, &mut |path, is_dir| {
             if is_dir {
-                return !deeper || collect(&path, false, files);
+                return !deeper || collect(&path, false, stop, files);
             }
             let music = path
                 .extension()
@@ -181,7 +277,7 @@ pub fn album_files(album_dir: &Path) -> (Vec<PathBuf>, bool) {
         })
     }
     let mut files = Vec::new();
-    let complete = collect(album_dir, true, &mut files);
+    let complete = collect(album_dir, true, stop, &mut files);
     files.sort();
     (files, complete)
 }
@@ -410,7 +506,7 @@ mod tests {
         ] {
             std::fs::create_dir_all(library.path().join(dir)).unwrap();
         }
-        let (found, complete) = candidate_album_dirs(library.path(), "Album", 3);
+        let (found, complete) = find(library.path(), 3);
         assert!(complete);
         let mut relative: Vec<String> = found
             .iter()
@@ -431,7 +527,7 @@ mod tests {
         );
         assert!(!relative.is_empty() && !relative.iter().any(|r| r.contains("Deluxe")));
         // A library that does not exist yet is simply empty.
-        let (none, complete) = candidate_album_dirs(&library.path().join("nope"), "Album", 2);
+        let (none, complete) = find(&library.path().join("nope"), 2);
         assert!(none.is_empty() && complete);
     }
 
@@ -491,18 +587,118 @@ mod tests {
         ] {
             std::fs::create_dir_all(library.path().join(dir)).unwrap();
         }
-        let count = |levels| {
-            candidate_album_dirs(library.path(), "Album", levels)
-                .0
-                .len()
-        };
+        let count = |levels| find(library.path(), levels).0.len();
         assert_eq!(count(1), 1);
         // "Artist/Album" and "x/Album"; nothing inside a folder that matched.
         assert_eq!(count(2), 3);
         assert_eq!(count(3), 4);
-        assert_eq!(album_levels(&[Some("{album_artist}/{album}"), None]), 2);
-        assert_eq!(album_levels(&[Some("{album}"), Some("a/b/{album}")]), 3);
-        assert_eq!(album_levels(&[None, None]), 2);
+        let from = |templates: &[Option<&str>]| {
+            search_with(library.path(), &AlbumSearch::from_templates(templates)).len()
+        };
+        assert_eq!(from(&[Some("{album_artist}/{album}"), None]), 3);
+        assert_eq!(from(&[None, None]), 3);
+        // Only one level: nothing below the download folder is listed.
+        assert_eq!(from(&[Some("{album}")]), 1);
+    }
+
+    /// A part of the template that is spelled out limits which folders are
+    /// gone into; a part that changes from album to album does not.
+    #[test]
+    fn only_folders_a_template_could_have_made_are_gone_into() {
+        let library = tempfile::tempdir().unwrap();
+        for dir in [
+            "Music/Artist/Album",
+            "Other/Artist/Album",
+            "Compilations/Album",
+        ] {
+            std::fs::create_dir_all(library.path().join(dir)).unwrap();
+        }
+        let from = |templates: &[Option<&str>]| {
+            search_with(library.path(), &AlbumSearch::from_templates(templates))
+        };
+        assert_eq!(
+            from(&[Some("music/{album_artist}/{album}")]),
+            [library.path().join("Music/Artist/Album")]
+        );
+        assert_eq!(
+            from(&[
+                Some("music/{album_artist}/{album}"),
+                Some("Compilations/{album}")
+            ]),
+            [
+                library.path().join("Compilations/Album"),
+                library.path().join("Music/Artist/Album"),
+            ]
+        );
+        // The usual templates still look everywhere two levels down.
+        assert_eq!(
+            from(&[
+                Some("{album_artist}/{album}"),
+                Some("Compilations/{album} ({album_id})")
+            ]),
+            [library.path().join("Compilations/Album")]
+        );
+    }
+
+    #[test]
+    fn system_folders_are_not_gone_into_but_names_starting_with_dots_are() {
+        let library = tempfile::tempdir().unwrap();
+        for dir in [
+            ".Trash/Album",
+            "$RECYCLE.BIN/Album",
+            "Pictures.photoslibrary/Album",
+            "...And You Will Know Us/Album",
+        ] {
+            std::fs::create_dir_all(library.path().join(dir)).unwrap();
+        }
+        assert_eq!(
+            find(library.path(), 2).0,
+            [library.path().join("...And You Will Know Us/Album")]
+        );
+    }
+
+    #[test]
+    fn a_stopped_search_lists_nothing_and_is_not_complete() {
+        let library = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(library.path().join("Artist/Album")).unwrap();
+        let stop = AtomicBool::new(true);
+        let (found, complete) =
+            candidate_album_dirs(library.path(), "Album", &AlbumSearch::any(2), &stop);
+        assert!(found.is_empty() && !complete);
+        let (files, complete) = album_files(library.path(), &stop);
+        assert!(files.is_empty() && !complete);
+    }
+
+    /// The flag is looked at before each folder, so setting it part-way ends
+    /// the walk at the next one.
+    #[test]
+    fn a_walk_ends_at_the_next_folder_once_stopped() {
+        let library = tempfile::tempdir().unwrap();
+        for n in 0..5 {
+            std::fs::create_dir_all(library.path().join(format!("{n}/inside"))).unwrap();
+        }
+        let stop = AtomicBool::new(false);
+        let mut listed = 0;
+        let complete = list(library.path(), &stop, &mut |path, _| {
+            listed += 1;
+            stop.store(true, Ordering::Relaxed);
+            list(&path, &stop, &mut |_, _| panic!("listed after the stop"))
+        });
+        assert!(!complete);
+        assert_eq!(listed, 1);
+    }
+
+    fn search_with(library: &Path, search: &AlbumSearch) -> Vec<PathBuf> {
+        candidate_album_dirs(library, "Album", search, &AtomicBool::new(false)).0
+    }
+
+    fn find(library: &Path, levels: usize) -> (Vec<PathBuf>, bool) {
+        candidate_album_dirs(
+            library,
+            "Album",
+            &AlbumSearch::any(levels),
+            &AtomicBool::new(false),
+        )
     }
 
     /// A system or hidden folder that cannot be listed (a drive's own
@@ -526,7 +722,7 @@ mod tests {
             let locked = library.path().join(name);
             std::fs::create_dir(&locked).unwrap();
             set(&locked, 0o000);
-            let (_, complete) = candidate_album_dirs(library.path(), "Album", 2);
+            let (_, complete) = find(library.path(), 2);
             set(&locked, 0o755);
             assert_eq!(complete, complete_expected, "{name}");
         }

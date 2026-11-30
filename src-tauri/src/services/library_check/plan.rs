@@ -394,6 +394,7 @@ mod tests {
             certain: true,
             reason: None,
             lookup: None,
+            skipped_busy: false,
         }
     }
 

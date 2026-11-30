@@ -291,12 +291,14 @@ Press **Re-download** on a row to fix it:
 
 Before it downloads an album, or one song from an album, MeedyaDL can look at what is already in your download folder. Choose what it does in **Settings > Advanced > Library Check**:
 
-- **Compare only (default):** downloads work as before and start straight away. The check runs alongside: it asks Apple for the album's song list and reads that album's folder. Afterwards MeedyaDL may wait up to two seconds for it, and then the activity log has a line saying how many songs the check agreed on with what was skipped as already there. If it had not finished, there is no line.
+- **Compare only (default):** downloads work as before and start straight away. The check runs alongside: it asks Apple for the album's song list, looks for the album's folder and reads the music files in it. Afterwards MeedyaDL may wait up to two seconds for it, and then the activity log has a line saying how many songs the check agreed on with what was skipped as already there. If it had not finished, there is no line.
 - **Download only what is missing (testing):** this is still being tested, so try it only if you are happy to look over the results. Songs you already have under a labelled name, such as `01 Song [Lossless]`, are not downloaded again. MeedyaDL checks before the download starts, which can take up to 30 seconds. AAC downloads are never narrowed. If every song is already there, nothing is downloaded, none of your files are changed (including their details, lyrics and artwork), and the activity log says so.
 - **Off:** no check.
 
 <details><summary>More detail</summary>
 
+- **What is read.** To find the album, MeedyaDL reads the names of the folders in your download folder, down to the level where your folder templates put albums (with the usual templates, that is every artist folder and the album folders inside it), and it does this for each album you download. It opens music files only in folders named after that album, and in the disc folders inside them. The check changes nothing.
+- On a very large library, a network drive or a slow disk this can take a while. MeedyaDL gives up after 30 seconds, or when you cancel the download or quit, and then downloads as before. If a drive has stopped answering and an earlier check is still waiting on it, the next check is skipped and the activity log says so.
 - A song counts as already there only when the details saved inside the file show it is that song, in the format you are asking for first. A file name on its own never counts. If a file's name label, its saved details and its sound disagree about its format, it does not count.
 - **AAC downloads are never narrowed.** An AAC copy's name carries no format label, so MeedyaDL cannot tell which kind of AAC it is, and downloads as before. The same goes for any file whose format cannot be told for sure.
 - Whenever MeedyaDL cannot be sure, it downloads as before. This includes playlists, artist pages, your own library, and files that are stored only in the cloud (those are never opened).
