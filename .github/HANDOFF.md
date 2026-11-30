@@ -1,6 +1,6 @@
 # MeedyaDL — Session Handoff
 
-**Last updated:** 2026-11-30 (evening) — see the LATEST section below
+**Last updated:** 2026-11-30 (late evening) — see the LATEST section below
 **Working branch:** `next-alpha` (pushed; no pull request yet). `alpha` was at `8e479439` when it was brought together. **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
 
 **Channel versions:** `main` **1.10.14** · `alpha` **1.13.0-alpha.93** · `beta` **1.9.4-beta.26** · `release-candidate` **1.0.0-rc.53** — read from each branch's `package.json` on 30 Nov.
@@ -11,7 +11,17 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ---
 
-## ★★★★★★★★★★★★★★ LATEST — 2026-11-30 (evening): two alpha releases; waiting on the shared library — START HERE
+## ★★★★★★★★★★★★★★★ LATEST — 2026-11-30 (late evening): review findings fixed on next-alpha — START HERE
+
+**Landed on `next-alpha` (pushed, not yet reviewed):** `babc63c7` library-check folder search stoppable and never piling up; `38fca4e0` one running copy on Linux and Windows (adds `tauri-plugin-single-instance` 2.5.5); `ec8e8e1a` saved keys read off the download threads, callers wait their turn, one activity-log line on failure; `56772e80` two stale notes; `422d99b1` decision records D-077 to D-098 and supersession links.
+
+**Checked on one Mac:** fmt, clippy (warnings refused), `cargo test`, type check, lint (3 older warnings), format check, frontend tests, licence checks, audit checks and their tests. `cargo deny` not run (not installed). **Not run:** Linux or Windows builds, the app, a real download, a real locked keyring.
+
+**Next:** independent review of these commits; then continue with the section below (it still describes the wider plan).
+
+---
+
+## ★★★★★★★★★★★★★★ Previous — 2026-11-30 (evening): two alpha releases; waiting on the shared library
 
 **First alpha (tracker #1508):** what is on `next-alpha` (Linux keys, fixes, #1448 steps S0-S3, reviewed) **plus** tag adoption, safe saving and warn-only full checking of downloads (check failures recorded in the `.meedyadl` manifest). **Second alpha:** #1448 steps 4 onwards, off by default.
 
