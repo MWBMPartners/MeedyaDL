@@ -1134,6 +1134,33 @@ pub struct AppSettings {
     #[serde(default, deserialize_with = "lenient_enum")]
     pub library_check_mode: LibraryCheckMode,
 
+    // --- Saving changes to files (settings v16) ---
+    /// Folders, besides the download folder, to search for a file's other
+    /// names (hard links) before changing it, so every name keeps showing
+    /// the same file. Default: none.
+    #[serde(default)]
+    pub save_link_folders: Vec<String>,
+
+    /// How many times a save is tried again straight away when the file is
+    /// busy or the drive does not answer (used up to 5). Default: 2.
+    #[serde(default = "default_save_retries_immediate")]
+    pub save_retries_immediate: u32,
+
+    /// How many more times a save that failed that way is tried, each time
+    /// MeedyaDL next saves the same file in a later run (used up to 10).
+    /// Default: 3.
+    #[serde(default = "default_save_retries_later_runs")]
+    pub save_retries_later_runs: u32,
+
+    /// Replace standard details another program put in a file (album artist,
+    /// composer, genre, copyright and the like). Default: off, they are kept.
+    #[serde(default)]
+    pub save_replace_standard_tags: bool,
+
+    /// Keep a changed file's "last changed" date as it was. Default: off.
+    #[serde(default)]
+    pub save_keep_modified_date: bool,
+
     /// Smart re-download detection using Apple Music API `lastModifiedDate`.
     /// When enabled and a user queues a URL that was previously downloaded,
     /// MeedyaDL compares the stored `lastModifiedDate` from the `.meedyadl`
@@ -2316,9 +2343,19 @@ fn default_wrapper_decrypt_ip() -> String {
     String::new()
 }
 
+/// Default number of immediate tries for a save that finds the file busy.
+const fn default_save_retries_immediate() -> u32 {
+    2
+}
+
+/// Default number of later-run tries for such a save.
+const fn default_save_retries_later_runs() -> u32 {
+    3
+}
+
 /// Current settings schema version.
 /// Increment this when making backwards-incompatible changes to AppSettings.
-pub const CURRENT_SETTINGS_VERSION: u32 = 15;
+pub const CURRENT_SETTINGS_VERSION: u32 = 16;
 
 impl Default for AppSettings {
     /// Creates default settings that match the project brief requirements.
@@ -2404,6 +2441,13 @@ impl Default for AppSettings {
             notify_clipboard_link: true,
             // Compare only until the check has proved itself (#1448).
             library_check_mode: LibraryCheckMode::Shadow,
+            // Saving changes to files: keep what other programs set, and
+            // let a changed file show today's date.
+            save_link_folders: Vec::new(),
+            save_retries_immediate: default_save_retries_immediate(),
+            save_retries_later_runs: default_save_retries_later_runs(),
+            save_replace_standard_tags: false,
+            save_keep_modified_date: false,
             smart_redownload_detection: true,
             clipboard_monitoring: true,
 

@@ -251,6 +251,69 @@ const LIBRARY_CHECK_OPTIONS: { value: LibraryCheckMode; label: string }[] = [
   { value: 'use', label: 'Download only what is missing (testing)' },
 ];
 
+/** Tries straight away when a file is busy. */
+const SAVE_IMMEDIATE_OPTIONS = [0, 1, 2, 3, 4, 5].map((n) => ({
+  value: String(n),
+  label: n === 2 ? '2 (default)' : String(n),
+}));
+
+/** Further tries, one each time the same file is next saved. */
+const SAVE_LATER_OPTIONS = [0, 1, 2, 3, 5, 10].map((n) => ({
+  value: String(n),
+  label: n === 3 ? '3 (default)' : String(n),
+}));
+
+/**
+ * The list of other folders searched for a file's other names: pick a folder,
+ * add it, and remove any row.
+ */
+function SaveLinkFoldersField({
+  folders,
+  onChange,
+}: {
+  folders: string[];
+  onChange: (folders: string[]) => void;
+}) {
+  const [picked, setPicked] = useState<string | null>(null);
+  const add = () => {
+    if (!picked) return;
+    if (!folders.includes(picked)) onChange([...folders, picked]);
+    setPicked(null);
+  };
+  return (
+    <div className="space-y-2">
+      <FilePickerButton
+        label="Other folders to search for a file's other names"
+        description="Only needed if you use hard links (one file with names in several folders). The download folder is always searched."
+        directory
+        value={picked}
+        onChange={setPicked}
+        placeholder="No folder selected"
+      />
+      <Button variant="secondary" size="sm" onClick={add} disabled={!picked}>
+        Add folder
+      </Button>
+      {folders.length > 0 && (
+        <ul className="space-y-1">
+          {folders.map((folder) => (
+            <li key={folder} className="flex items-center justify-between gap-2">
+              <span className="truncate text-sm text-content-primary">{folder}</span>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => onChange(folders.filter((f) => f !== folder))}
+                aria-label={`Remove ${folder}`}
+              >
+                Remove
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /**
  * Unlocking-method dropdown options (#1189).
  * Widevine is the method built into GAMDL and needs no setup -- it's
@@ -308,8 +371,8 @@ function WrapperDecryptField({
 /**
  * AdvancedTab -- Renders the Advanced settings tab.
  *
- * Contains sections: Processing, Wrapper, File Options, Error Reporting,
- * Diagnostics, API Credentials (with API Field Audit), and Setup.
+ * Contains sections: Processing, Wrapper, File Options, Saving Changes to
+ * Files, Error Reporting, Diagnostics, API Credentials (with API Field Audit), and Setup.
  */
 export function AdvancedTab() {
   /** Fix 9 (a11y audit): ties the "MusicKit Private Key (.p8)" <label> to its <textarea>. */
@@ -320,6 +383,11 @@ export function AdvancedTab() {
   const remuxMode = useSettingsField('remux_mode');
   const gamdlIdleTimeout = useSettingsField('gamdl_idle_timeout_minutes');
   const libraryCheckMode = useSettingsField('library_check_mode');
+  const saveKeepModifiedDate = useSettingsField('save_keep_modified_date');
+  const saveReplaceStandardTags = useSettingsField('save_replace_standard_tags');
+  const saveRetriesImmediate = useSettingsField('save_retries_immediate');
+  const saveRetriesLaterRuns = useSettingsField('save_retries_later_runs');
+  const saveLinkFolders = useSettingsField('save_link_folders');
   const truncate = useSettingsField('truncate');
   const excludeTags = useSettingsField('exclude_tags');
   const sentryEnabled = useSettingsField('sentry_enabled');
@@ -746,6 +814,40 @@ export function AdvancedTab() {
             excludeTags.set(tags);
           }}
         />
+      </SettingsSection>
+
+      {/* ── Saving changes to files ── */}
+      <SettingsSection
+        title="Saving Changes to Files"
+        description="What happens when MeedyaDL adds details to your music and video files."
+      >
+        <Toggle
+          label="Keep the date a file was last changed"
+          description="Off: a file MeedyaDL changes shows today's date."
+          checked={saveKeepModifiedDate.value}
+          onChange={saveKeepModifiedDate.set}
+        />
+        <Toggle
+          label="Replace details set by other programs"
+          description="Off: album artist, composer, genre, copyright and similar standard details already in a file (often from the download tool) are kept."
+          checked={saveReplaceStandardTags.value}
+          onChange={saveReplaceStandardTags.set}
+        />
+        <Select
+          label="Tries straight away when a file is busy"
+          description="How many more times MeedyaDL tries at once when a file is in use or the drive does not answer."
+          options={SAVE_IMMEDIATE_OPTIONS}
+          value={String(saveRetriesImmediate.value)}
+          onChange={(e) => saveRetriesImmediate.set(Number(e.target.value))}
+        />
+        <Select
+          label="Later tries"
+          description="How many more times MeedyaDL tries when it next saves that file."
+          options={SAVE_LATER_OPTIONS}
+          value={String(saveRetriesLaterRuns.value)}
+          onChange={(e) => saveRetriesLaterRuns.set(Number(e.target.value))}
+        />
+        <SaveLinkFoldersField folders={saveLinkFolders.value} onChange={saveLinkFolders.set} />
       </SettingsSection>
 
       {/* ── Error Reporting ── */}

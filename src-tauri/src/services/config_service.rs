@@ -376,6 +376,14 @@ fn migrate_settings(settings: &mut AppSettings) {
         settings.settings_version = 15;
     }
 
+    // v15 -> v16: adds the five "saving changes to files" settings. An older
+    // file has no entries and serde fills in the defaults (no extra folders,
+    // 2 immediate and 3 later tries, keep other programs' details, do not
+    // keep the old file date).
+    if settings.settings_version == 15 {
+        settings.settings_version = 16;
+    }
+
     if old_version != settings.settings_version {
         log::info!(
             "Migrated settings from v{old_version} to v{}",
@@ -3154,6 +3162,50 @@ mod tests {
         migrate_settings(&mut s);
         assert_eq!(s.settings_version, CURRENT_SETTINGS_VERSION);
         assert_eq!(s.library_check_mode, LibraryCheckMode::Shadow);
+    }
+
+    #[test]
+    fn migrate_v15_to_v16_gives_the_saving_settings_their_defaults() {
+        let mut old = serde_json::to_value(default_settings()).unwrap();
+        let map = old.as_object_mut().unwrap();
+        for key in [
+            "save_link_folders",
+            "save_retries_immediate",
+            "save_retries_later_runs",
+            "save_replace_standard_tags",
+            "save_keep_modified_date",
+        ] {
+            assert!(map.remove(key).is_some(), "{key}");
+        }
+        old["settings_version"] = 15.into();
+        let mut s: AppSettings = serde_json::from_value(old).unwrap();
+        migrate_settings(&mut s);
+        assert_eq!(s.settings_version, CURRENT_SETTINGS_VERSION);
+        assert!(s.save_link_folders.is_empty());
+        assert_eq!(s.save_retries_immediate, 2);
+        assert_eq!(s.save_retries_later_runs, 3);
+        assert!(!s.save_replace_standard_tags);
+        assert!(!s.save_keep_modified_date);
+    }
+
+    #[test]
+    fn the_saving_settings_survive_a_round_trip() {
+        let mut s = AppSettings {
+            save_link_folders: vec!["/music/other".to_string()],
+            save_retries_immediate: 5,
+            save_retries_later_runs: 10,
+            save_replace_standard_tags: true,
+            save_keep_modified_date: true,
+            ..default_settings()
+        };
+        migrate_settings(&mut s);
+        let json = serde_json::to_string(&s).unwrap();
+        let back: AppSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.save_link_folders, vec!["/music/other".to_string()]);
+        assert_eq!(back.save_retries_immediate, 5);
+        assert_eq!(back.save_retries_later_runs, 10);
+        assert!(back.save_replace_standard_tags);
+        assert!(back.save_keep_modified_date);
     }
 
     #[test]

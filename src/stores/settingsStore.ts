@@ -103,6 +103,11 @@ const DEFAULT_SETTINGS: AppSettings = {
   notify_queue_finished: true, // ...when the queue finishes (#1431)
   notify_clipboard_link: true, // ...when a copied link is found (#1431)
   library_check_mode: 'shadow' as const, // Library check: compare only (#1448)
+  save_link_folders: [], // No extra folders searched for a file's other names
+  save_retries_immediate: 2, // Tries straight away when a file is busy
+  save_retries_later_runs: 3, // More tries when the file is next saved
+  save_replace_standard_tags: false, // Keep details set by other programs
+  save_keep_modified_date: false, // A changed file shows today's date
   smart_redownload_detection: true, // Detect changes via API lastModifiedDate before re-downloading
   clipboard_monitoring: true, // Monitor clipboard for supported URLs
   default_song_codec: 'alac', // Preferred audio codec: Apple Lossless

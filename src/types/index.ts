@@ -617,6 +617,17 @@ export interface AppSettings {
   notify_clipboard_link: boolean;
   /** The library check before a download (#1448, #1437). */
   library_check_mode: LibraryCheckMode;
+  /** Folders, besides the download folder, searched for a file's other names
+   * (hard links) before changing it. */
+  save_link_folders: string[];
+  /** Tries straight away when a file is busy (0 to 5). */
+  save_retries_immediate: number;
+  /** More tries when MeedyaDL next saves the same file (0 to 10). */
+  save_retries_later_runs: number;
+  /** Replace standard details set by other programs (off: keep them). */
+  save_replace_standard_tags: boolean;
+  /** Keep the date a file was last changed. */
+  save_keep_modified_date: boolean;
   /** Smart re-download detection via Apple Music API lastModifiedDate.
    * When enabled, compares stored manifest data against fresh API response
    * to detect if an album has changed since the user's last download. */
