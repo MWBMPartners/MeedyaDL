@@ -7,3 +7,4 @@
 - **Implemented in:** Not yet carried out (pull request #1481).
 - **Issue:** #1483
 - **Supersedes:** nothing.
+- **Superseded by:** D-017

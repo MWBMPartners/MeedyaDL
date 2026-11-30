@@ -8,3 +8,4 @@
 - **Issue:** #1444, #1448, #1508; MWBMPartners/MeedyaSuite-core#123, #125
 - **Supersedes:** nothing.
 - **Superseded in part by:** D-076 (a file with several names on a drive that cannot lock files)
+- **Superseded in part by:** D-080 (a drive that can neither count names nor lock files)

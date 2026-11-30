@@ -7,4 +7,4 @@
 - **Implemented in:** Not carried out; replaced the same day.
 - **Issue:** #1444; MWBMPartners/MeedyaSuite-core#123
 - **Supersedes:** nothing.
-- **Superseded in part by:** D-062 (gathering the tag changes into one save) and D-063 (saving hard-linked files in place)
+- **Superseded in part by:** D-062 (only for fingerprint, loudness and link results, which are saved one by one; gathering other tag changes into one save stands) and D-063 (saving hard-linked files in place)

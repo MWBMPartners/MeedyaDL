@@ -7,3 +7,4 @@
 - **Implemented in:** Not yet carried out: writing new files is not built in the shared library, and MeedyaDL takes it up with the holding folder in the second `alpha` release.
 - **Issue:** #1448, #1508; MWBMPartners/MeedyaSuite-core#125
 - **Supersedes:** nothing.
+- **Superseded in part by:** D-088 (a true duplicate is discarded rather than kept under a number)

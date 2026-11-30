@@ -7,3 +7,4 @@
 - **Implemented in:** Not yet carried out.
 - **Issue:** #1444; MWBMPartners/MeedyaSuite-core#123, #125
 - **Supersedes:** nothing.
+- **Superseded in part by:** D-089 (deletions the person asks for)

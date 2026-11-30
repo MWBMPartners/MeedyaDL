@@ -7,3 +7,6 @@
 - **Implemented in:** Not yet carried out: it belongs to the holding folder in the second `alpha` release.
 - **Issue:** #1448, #1508; MWBMPartners/MeedyaSuite-core#125
 - **Supersedes:** nothing.
+- **Superseded in part by:** D-077 (never copying an original to another drive to hold it)
+- **Superseded in part by:** D-078 (deleting without confirming the new file on a drive with no Trash)
+- **Superseded in part by:** D-079 (30 days is the default, not a fixed period)

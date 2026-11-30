@@ -7,3 +7,4 @@
 - **Implemented in:** The contents of the next pull request into `alpha` (not yet opened).
 - **Issue:** #1508
 - **Supersedes:** no earlier record. It narrows the instruction of 30 November on #1508 that the pull request holds everything queued there.
+- **Superseded in part by:** D-040 (that #1448 comes later)

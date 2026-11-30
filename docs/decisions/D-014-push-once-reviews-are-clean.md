@@ -7,3 +7,4 @@
 - **Implemented in:** Not yet carried out.
 - **Issue:** #1483
 - **Supersedes:** nothing.
+- **Superseded in part by:** D-015 (this session pushing the Docker repository; D-014 still applies to MeedyaDL)

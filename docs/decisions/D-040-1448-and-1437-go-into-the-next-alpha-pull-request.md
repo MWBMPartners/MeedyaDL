@@ -7,3 +7,4 @@
 - **Implemented in:** Not yet carried out; being planned.
 - **Issue:** #1448, #1437, #1508
 - **Supersedes:** D-030, only in its statement that #1448 comes later. #1451, #1209 and #1210 still come later.
+- **Superseded in part by:** D-047 (that #1448 as a whole goes into this pull request)
