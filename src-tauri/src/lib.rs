@@ -1212,6 +1212,7 @@ pub fn run() {
             commands::dependencies::check_gamdl_status,
             commands::dependencies::install_gamdl,
             commands::dependencies::install_gamdl_version,
+            commands::dependencies::get_gamdl_wrapper_note,
             commands::dependencies::get_gamdl_support_window,
             commands::dependencies::get_gamdl_capabilities,
             commands::dependencies::check_votify_status,

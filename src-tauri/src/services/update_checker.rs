@@ -1445,39 +1445,12 @@ async fn check_gamdl_update(app: &AppHandle) -> Result<ComponentUpdate, String> 
         latest.as_deref(),
     );
 
-    // Wrapper warning (`docs/decisions/D-004`): only for people who use the wrapper,
-    // and only when this update moves them to a GAMDL that may not take the
-    // wrapper they have. The wrapper's own version is read only when the two
-    // GAMDL releases take different versions and it can be done quickly on
-    // this computer; it never holds up the check.
+    // Wrapper warning (`docs/decisions/D-004`), only when there is an update.
     let wrapper_note = match (&current, &latest) {
         (Some(c), Some(l)) if update_available => {
-            let settings = crate::services::config_service::load_settings(app).ok();
-            match settings {
-                Some(st) if st.use_wrapper => {
-                    let requirements_differ = gamdl_capabilities::wrapper_requirement_of(c)
-                        != gamdl_capabilities::wrapper_requirement_of(l);
-                    let reported = if requirements_differ {
-                        let addresses = wrapper_addresses_to_try(
-                            &st.wrapper_url,
-                            &st.wrapper_account_url,
-                            gamdl_capabilities::wrapper_era_of(c),
-                            gamdl_capabilities::wrapper_era_of(l),
-                        );
-                        let mut found = None;
-                        for address in addresses {
-                            found = read_local_wrapper_version(&address).await;
-                            if found.is_some() {
-                                break;
-                            }
-                        }
-                        found
-                    } else {
-                        None
-                    };
-                    wrapper_note_for(Some(c), l, true, reported.as_deref())
-                }
-                _ => None,
+            match crate::services::config_service::load_settings(app) {
+                Ok(settings) => wrapper_note_for_change(&settings, c, l).await,
+                Err(_) => None,
             }
         }
         _ => None,
@@ -1507,6 +1480,41 @@ async fn check_gamdl_update(app: &AppHandle) -> Result<ComponentUpdate, String> 
         manual_update_command: None,
         wrapper_note,
     })
+}
+
+/// The wrapper warning (`docs/decisions/D-004`) for moving from GAMDL
+/// `current` to GAMDL `target`, for the update check and for an install
+/// chosen in Settings > Tools. `None` when there is nothing to warn about.
+///
+/// Only people who use the wrapper are warned. The wrapper's own version is
+/// read only when the two GAMDL releases take different versions and it can
+/// be done quickly on this computer; it never holds the caller up for long.
+pub async fn wrapper_note_for_change(
+    settings: &crate::models::settings::AppSettings,
+    current: &str,
+    target: &str,
+) -> Option<String> {
+    if !settings.use_wrapper {
+        return None;
+    }
+    let requirements_differ = gamdl_capabilities::wrapper_requirement_of(current)
+        != gamdl_capabilities::wrapper_requirement_of(target);
+    let mut reported = None;
+    if requirements_differ {
+        let addresses = wrapper_addresses_to_try(
+            &settings.wrapper_url,
+            &settings.wrapper_account_url,
+            gamdl_capabilities::wrapper_era_of(current),
+            gamdl_capabilities::wrapper_era_of(target),
+        );
+        for address in addresses {
+            reported = read_local_wrapper_version(&address).await;
+            if reported.is_some() {
+                break;
+            }
+        }
+    }
+    wrapper_note_for(Some(current), target, true, reported.as_deref())
 }
 
 /// The addresses to ask for the wrapper's version, in order (finding 1 of
@@ -3252,6 +3260,47 @@ mod tests {
         // Wrapper already at the version the target needs: nothing to warn about.
         assert_eq!(
             wrapper_note_for(Some("4.0.2"), "4.1.1", true, Some("1.0.0")),
+            None
+        );
+    }
+
+    /// The warning for an install chosen by hand reads the real wrapper, and
+    /// covers going back to an older GAMDL as well as forward (#1465, #1467).
+    #[tokio::test]
+    async fn wrapper_note_for_change_reads_the_wrapper_and_covers_a_downgrade() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = [0u8; 4096];
+                let _ = socket.read(&mut buf).await;
+                let body = r#"{"version":"1.0.0"}"#;
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(reply.as_bytes()).await;
+            }
+        });
+        let mut settings = crate::models::settings::AppSettings {
+            use_wrapper: true,
+            wrapper_url: format!("http://127.0.0.1:{port}"),
+            ..Default::default()
+        };
+        // Install recommended while on GAMDL 4.1.1: wrapper 1.0.0 stops working.
+        let note = wrapper_note_for_change(&settings, "4.1.1", "3.9.1")
+            .await
+            .expect("going back to 3.9.1 must warn");
+        assert!(note.contains("1.0.0"), "{note}");
+        // The wrapper already suits the target: nothing to ask.
+        assert_eq!(
+            wrapper_note_for_change(&settings, "4.0.2", "4.1.1").await,
+            None
+        );
+        settings.use_wrapper = false;
+        assert_eq!(
+            wrapper_note_for_change(&settings, "4.1.1", "3.9.1").await,
             None
         );
     }

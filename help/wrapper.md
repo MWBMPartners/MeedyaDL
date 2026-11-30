@@ -94,6 +94,8 @@ If they do not match, downloads that use the wrapper may stop. With GAMDL 3.8.2 
 
 **Before a GAMDL update that your wrapper may not suit.** If you use the wrapper and an update (for example GAMDL 4.0.2 to 4.1.2) may not work with the wrapper you have, the **Updates** page says so under the update and asks you to confirm before it installs. If MeedyaDL can read your wrapper's version (a wrapper on this computer) and the new GAMDL accepts it, nothing is asked. Updating from 4.1.1 to 4.1.2 asks nothing either, as long as your wrapper already suits 4.1.1. It is a warning, not a block, because you may be updating the wrapper the same day. Downloads that do not use the wrapper are not affected.
 
+**Installing a version yourself.** The same warning appears under **Settings > Tools > GAMDL Version Management**, for both **Install recommended** and a version you type, including when it takes you back to an older GAMDL. Press **Install anyway** to go ahead, or **Cancel** to keep the GAMDL you have.
+
 On GAMDL 3.8.2 to 4.0.2, Settings also shows a **Wrapper Decryption Address**. Leave it blank and MeedyaDL works it out from the Wrapper URL: the same computer, with the standard port `10020` (for example, a Wrapper URL of `http://192.168.1.20` gives `192.168.1.20:10020`, and a local wrapper gives `127.0.0.1:10020`). The blank field shows the address it will use. Type your own only if your wrapper listens on a different address or port. To go back to the automatic value, press **Use the address from the Wrapper URL**. If you reach the wrapper's decryption through a tunnel on your own computer, type `127.0.0.1:10020` yourself, because a blank field follows the Wrapper URL's address.
 
 </details>

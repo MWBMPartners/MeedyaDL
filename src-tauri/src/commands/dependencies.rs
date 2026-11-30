@@ -31,6 +31,7 @@
 // | install_gamdl            | installGamdl()              | ~56  |
 // | check_all_dependencies   | checkAllDependencies()      | ~61  |
 // | install_dependency       | installDependency(name)     | ~66  |
+// | get_gamdl_wrapper_note   | getGamdlWrapperNote(v)      |      |
 //
 // ## References
 //
@@ -520,6 +521,43 @@ pub async fn install_gamdl_version(app: AppHandle, version: String) -> Result<St
     log::info!("GAMDL v{installed} installed (force-reinstall, target was v{version})");
     emit_app_log(&app, &format!("GAMDL v{installed} installed"));
     Ok(installed)
+}
+
+/// The wrapper warning for installing a chosen GAMDL version (#1465, #1467,
+/// `docs/decisions/D-004`), asked for before the install starts.
+///
+/// **Frontend caller:** `getGamdlWrapperNote(version)` in
+/// `src/lib/tauri-commands.ts`, used by Settings > Tools > GAMDL Version
+/// Management before both of its install buttons.
+///
+/// `None` means there is nothing to ask: the wrapper is off, GAMDL is not
+/// installed, the wrapper suits the chosen version, or the version is one the
+/// install will refuse anyway (so the refusal is what the person sees).
+///
+/// # Errors
+///
+/// Returns `Err(String)` if the settings or the installed version cannot be
+/// read, so the page can say it could not check.
+#[tauri::command]
+pub async fn get_gamdl_wrapper_note(
+    app: AppHandle,
+    version: String,
+) -> Result<Option<String>, String> {
+    let settings = crate::services::config_service::load_settings(&app)?;
+    let target = version.trim();
+    if !settings.use_wrapper
+        || gamdl_service::refuse_unsupported_target(
+            target,
+            crate::services::gamdl_capabilities::current_platform_id(),
+        )
+        .is_err()
+    {
+        return Ok(None);
+    }
+    let Some(current) = gamdl_service::get_gamdl_version(&app).await? else {
+        return Ok(None);
+    };
+    Ok(crate::services::update_checker::wrapper_note_for_change(&settings, &current, target).await)
 }
 
 /// Returns the GAMDL support window (minimum / maximum tested /

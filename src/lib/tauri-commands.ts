@@ -382,6 +382,17 @@ export function installGamdlVersion(version: string): Promise<string> {
 }
 
 /**
+ * The wrapper warning for installing a chosen GAMDL version, or `null` when
+ * there is nothing to ask (the wrapper is off or suits that version).
+ *
+ * Rust handler: `get_gamdl_wrapper_note()` in
+ * `src-tauri/src/commands/dependencies.rs`
+ */
+export function getGamdlWrapperNote(version: string): Promise<string | null> {
+  return invoke<string | null>('get_gamdl_wrapper_note', { version });
+}
+
+/**
  * Enrichment gap detection (#759 Phase 1).
  *
  * Inspects an album directory + its `manifest.meedyadl` and reports
