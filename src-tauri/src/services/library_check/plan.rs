@@ -510,6 +510,27 @@ mod tests {
         );
     }
 
+    /// Files whose format could not be believed (a stale tag) count for
+    /// nothing: nothing is left out, listed, or called complete.
+    #[test]
+    fn a_copy_of_unknown_format_is_never_relied_on() {
+        let files: Vec<FoundFile> = (1..=3)
+            .map(|n| {
+                file(
+                    &format!("{ALBUM}/0{n} S [Binaural].m4a"),
+                    &[&n.to_string()],
+                    n,
+                    Format::Unknown,
+                )
+            })
+            .collect();
+        for formats in [ALAC, &[SongCodec::AacBinaural]] {
+            let planned = plan(&picture(&[ALBUM], files.clone()), formats);
+            assert_eq!(planned.links, Links::All);
+            assert!(planned.already_labelled.is_empty());
+        }
+    }
+
     #[test]
     fn a_cloud_only_file_never_leaves_a_song_out() {
         let mut cloud = alac(ALBUM, "01 A [Lossless]", 1);

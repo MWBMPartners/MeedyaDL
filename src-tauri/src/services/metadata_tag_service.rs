@@ -3346,6 +3346,16 @@ pub(crate) mod test_support {
     /// The smallest MP4 file `mp4ameta` will read and write tags in: an
     /// `ftyp` box, a `moov` box holding only an `mvhd`, and an empty `mdat`.
     pub(crate) fn minimal_m4a(path: &Path, track: u16, disc: u16, explicit: bool) {
+        build(path, track, disc, explicit, None);
+    }
+
+    /// [`minimal_m4a`] with one sound track whose sample description says it
+    /// is in `codec` (`alac`, `mp4a`, `ec-3`, `ac-3`).
+    pub(crate) fn minimal_m4a_with_codec(path: &Path, codec: &[u8; 4]) {
+        build(path, 1, 1, false, Some(codec));
+    }
+
+    fn build(path: &Path, track: u16, disc: u16, explicit: bool, codec: Option<&[u8; 4]>) {
         fn mp4_box(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
             let mut out = u32::try_from(8 + body.len())
                 .unwrap()
@@ -3372,7 +3382,34 @@ pub(crate) mod test_support {
         mvhd.extend_from_slice(&[0u8; 24]);
         mvhd.extend_from_slice(&2u32.to_be_bytes());
         let mut bytes = mp4_box(b"ftyp", &ftyp);
-        bytes.extend(mp4_box(b"moov", &mp4_box(b"mvhd", &mvhd)));
+        let mut moov = mp4_box(b"mvhd", &mvhd);
+        if let Some(codec) = codec {
+            let mut hdlr = vec![0u8; 8];
+            hdlr.extend_from_slice(b"soun");
+            hdlr.extend_from_slice(&[0u8; 13]);
+            let mut stsd = vec![0u8; 4];
+            stsd.extend_from_slice(&1u32.to_be_bytes());
+            // The 28 fixed bytes of a sound entry, then the smallest `esds`
+            // box (the tag library insists on one for `mp4a`).
+            let mut entry = vec![0u8; 28];
+            entry.extend(mp4_box(b"esds", &[0, 0, 0, 0, 3, 3, 0, 0, 0]));
+            stsd.extend(mp4_box(codec, &entry));
+            let stbl = mp4_box(b"stbl", &mp4_box(b"stsd", &stsd));
+            // mdhd version 0: flags, times, timescale, duration, language.
+            let mut mdhd = vec![0u8; 12];
+            mdhd.extend_from_slice(&1000u32.to_be_bytes());
+            mdhd.extend_from_slice(&[0u8; 8]);
+            let mut mdia = mp4_box(b"mdhd", &mdhd);
+            mdia.extend(mp4_box(b"hdlr", &hdlr));
+            mdia.extend(mp4_box(b"minf", &stbl));
+            // tkhd version 0 is 84 bytes; the track number is at 12.
+            let mut tkhd = vec![0u8; 84];
+            tkhd[15] = 1;
+            let mut trak = mp4_box(b"tkhd", &tkhd);
+            trak.extend(mp4_box(b"mdia", &mdia));
+            moov.extend(mp4_box(b"trak", &trak));
+        }
+        bytes.extend(mp4_box(b"moov", &moov));
         bytes.extend(mp4_box(b"mdat", &[]));
         std::fs::write(path, bytes).unwrap();
 

@@ -193,45 +193,84 @@ pub(crate) fn read_found_file_with(path: &Path, cloud_only: impl Fn(&Path) -> bo
         tag.strings_of(&itunes(name))
             .any(|v| v.eq_ignore_ascii_case(value))
     };
-    found.format = if marked("SpatialType", "Dolby Atmos") {
-        Format::Atmos
-    } else if marked("isLossless", "Y") {
-        Format::Lossless
-    } else {
-        format_from_suffix(&suffix, written_by_meedyadl)
-    };
+    found.format = format_from_evidence(&FormatEvidence {
+        suffix,
+        sound: super::codec::sound_format(path),
+        atmos_tag: marked("SpatialType", "Dolby Atmos"),
+        lossless_tag: marked("isLossless", "Y"),
+        written_by_meedyadl,
+    });
     found
 }
 
-/// The format name for a file MeedyaDL tagged that is neither marked lossless
-/// or Dolby Atmos nor labelled: some lossy format, which one is not known.
-/// It counts as "a lossy copy is there" in the comparison, and never counts
-/// as the format a download asks for.
+/// The format name for a file that is some lossy format, which one is not
+/// known (AAC with no format label). It counts as "a lossy copy is there" in
+/// the comparison, and never counts as the format a download asks for.
 pub const UNLABELLED_LOSSY: &str = "unlabelled";
 
-/// The format a file's name label stands for. With no label, only a file
-/// MeedyaDL itself tagged (and so would have marked as lossless or Dolby
-/// Atmos if it were) is taken to be some lossy format.
-fn format_from_suffix(suffix: &str, written_by_meedyadl: bool) -> Format {
+/// What a file says about its format.
+struct FormatEvidence {
+    /// The format label in its name, or empty.
+    suffix: String,
+    /// What the sound track itself says it is ([`super::codec`]).
+    sound: Option<[u8; 4]>,
+    atmos_tag: bool,
+    lossless_tag: bool,
+    written_by_meedyadl: bool,
+}
+
+/// The format of a file. The name's label and the sound track decide; the
+/// format tags are only believed when they agree with them, because older
+/// builds wrote tags onto whole folders. Any disagreement between the three
+/// is [`Format::Unknown`].
+fn format_from_evidence(e: &FormatEvidence) -> Format {
     use crate::models::gamdl_options::SongCodec;
-    if suffix.is_empty() {
-        return if written_by_meedyadl {
+    let labelled = if e.suffix.is_empty() {
+        None
+    } else {
+        let codec = crate::models::codec_registry::CODEC_REGISTRY
+            .audio
+            .iter()
+            .filter(|c| c.suffix.as_deref() == Some(e.suffix.as_str()))
+            .find_map(|c| crate::models::codec_registry::registry_id_to_song_codec(&c.id));
+        match codec {
+            Some(codec) => Some(codec),
+            None => return Format::Unknown,
+        }
+    };
+    let format = match (&labelled, &e.sound) {
+        (Some(codec), sound) => {
+            let (format, expected) = match codec {
+                SongCodec::Alac => (Format::Lossless, b"alac"),
+                SongCodec::Atmos => (Format::Atmos, b"ec-3"),
+                SongCodec::Ac3 => (Format::Lossy(codec.to_cli_string().to_string()), b"ac-3"),
+                other => (Format::Lossy(other.to_cli_string().to_string()), b"mp4a"),
+            };
+            if sound.is_some_and(|s| s != *expected) {
+                return Format::Unknown;
+            }
+            format
+        }
+        (None, Some(sound)) => match sound {
+            b"alac" => Format::Lossless,
+            b"ec-3" => Format::Atmos,
+            b"ac-3" => Format::Lossy(SongCodec::Ac3.to_cli_string().to_string()),
+            b"mp4a" => Format::Lossy(UNLABELLED_LOSSY.to_string()),
+            _ => return Format::Unknown,
+        },
+        (None, None) => {
+            // Nothing but tags. A format tag alone is not believed; a file
+            // MeedyaDL tagged without one is some lossy format.
+            if e.atmos_tag || e.lossless_tag || !e.written_by_meedyadl {
+                return Format::Unknown;
+            }
             Format::Lossy(UNLABELLED_LOSSY.to_string())
-        } else {
-            Format::Unknown
-        };
+        }
+    };
+    if (e.atmos_tag && format != Format::Atmos) || (e.lossless_tag && format != Format::Lossless) {
+        return Format::Unknown;
     }
-    let codec = crate::models::codec_registry::CODEC_REGISTRY
-        .audio
-        .iter()
-        .filter(|c| c.suffix.as_deref() == Some(suffix))
-        .find_map(|c| crate::models::codec_registry::registry_id_to_song_codec(&c.id));
-    match codec {
-        Some(SongCodec::Alac) => Format::Lossless,
-        Some(SongCodec::Atmos) => Format::Atmos,
-        Some(other) => Format::Lossy(other.to_cli_string().to_string()),
-        None => Format::Unknown,
-    }
+    format
 }
 
 #[cfg(test)]
@@ -338,17 +377,6 @@ mod tests {
             read_found_file(&path).format
         };
         let ours = ("MeedyaMeta", "AppleMusicSongId", "1");
-        assert_eq!(
-            read(
-                "a.m4a",
-                &[("com.apple.iTunes", "SpatialType", "Dolby Atmos")]
-            ),
-            Format::Atmos
-        );
-        assert_eq!(
-            read("b.m4a", &[("com.apple.iTunes", "isLossless", "Y")]),
-            Format::Lossless
-        );
         assert_eq!(read("c [Dolby Atmos].m4a", &[]), Format::Atmos);
         assert_eq!(
             read("d [AAC Legacy].m4a", &[]),
@@ -359,6 +387,82 @@ mod tests {
             Format::Lossy(UNLABELLED_LOSSY.to_string())
         );
         assert_eq!(read("f.m4a", &[]), Format::Unknown);
+    }
+
+    /// Older builds wrote format tags onto whole folders, so a tag that
+    /// disagrees with the file's label or its real sound format is not
+    /// believed: the format is then unknown.
+    #[test]
+    fn a_stale_format_tag_is_not_believed() {
+        use crate::services::metadata_tag_service::test_support::minimal_m4a_with_codec;
+        let dir = tempfile::tempdir().unwrap();
+        let read =
+            |name: &str, codec: Option<&[u8; 4]>, items: &[(&'static str, &'static str, &str)]| {
+                let path = dir.path().join(name);
+                match codec {
+                    Some(codec) => minimal_m4a_with_codec(&path, codec),
+                    None => minimal_m4a(&path, 1, 1, false),
+                }
+                if !items.is_empty() {
+                    tag_with(&path, items);
+                }
+                read_found_file(&path).format
+            };
+        let lossless = ("com.apple.iTunes", "isLossless", "Y");
+        let atmos = ("com.apple.iTunes", "SpatialType", "Dolby Atmos");
+        let ours = ("MeedyaMeta", "AppleMusicSongId", "1");
+        for codec in [None, Some(b"ac-3")] {
+            assert_eq!(
+                read("a [Dolby Digital].m4a", codec, &[lossless, ours]),
+                Format::Unknown
+            );
+        }
+        for codec in [None, Some(b"mp4a")] {
+            assert_eq!(
+                read("b [Binaural].m4a", codec, &[lossless, ours]),
+                Format::Unknown
+            );
+        }
+        // An ALAC file carrying an Atmos tag.
+        assert_eq!(
+            read("c [Lossless].m4a", Some(b"alac"), &[atmos]),
+            Format::Unknown
+        );
+        assert_eq!(
+            read("d.m4a", Some(b"alac"), &[atmos, ours]),
+            Format::Unknown
+        );
+        assert_eq!(
+            read("e.m4a", Some(b"mp4a"), &[lossless, ours]),
+            Format::Unknown
+        );
+        // A label the real sound format contradicts.
+        assert_eq!(
+            read("f [Lossless].m4a", Some(b"mp4a"), &[]),
+            Format::Unknown
+        );
+        assert_eq!(
+            read("g [Dolby Atmos].m4a", Some(b"alac"), &[]),
+            Format::Unknown
+        );
+        // Without a label, a tag alone proves nothing.
+        assert_eq!(read("h.m4a", None, &[lossless]), Format::Unknown);
+        assert_eq!(read("i.m4a", None, &[atmos]), Format::Unknown);
+        // Agreement.
+        assert_eq!(
+            read("j [Lossless].m4a", Some(b"alac"), &[lossless]),
+            Format::Lossless
+        );
+        assert_eq!(read("k.m4a", Some(b"alac"), &[]), Format::Lossless);
+        assert_eq!(read("l.m4a", Some(b"ec-3"), &[atmos]), Format::Atmos);
+        assert_eq!(
+            read("m [Dolby Digital].m4a", Some(b"ac-3"), &[]),
+            Format::Lossy("ac3".to_string())
+        );
+        assert_eq!(
+            read("n.m4a", Some(b"mp4a"), &[]),
+            Format::Lossy(UNLABELLED_LOSSY.to_string())
+        );
     }
 
     #[test]

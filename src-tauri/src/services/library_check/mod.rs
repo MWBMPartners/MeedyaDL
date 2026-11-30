@@ -18,6 +18,7 @@
 // lines. When the person chooses to use them (Settings > Advanced), `plan`
 // turns them into what GAMDL is asked for.
 
+pub mod codec;
 pub mod judge;
 pub mod plan;
 pub mod read;
