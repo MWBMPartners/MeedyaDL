@@ -814,6 +814,15 @@ v2_socket = "0.0.2"
 v2_session = "1.0.0"
 v2_session_any_1x_from = "4.1.2"
 
+# The newest Wrapper v2 release (glomatico/wrapper-v2) that somebody here has
+# looked at. Only the upstream watcher reads this
+# (.github/workflows/upstream-engine-watch.yml, #1462): a newer release there
+# opens an issue. It does not change what the app accepts; that is the table
+# above. Raise it on `alpha` after reading a new release. Plain dotted numbers
+# only. 1.0.1 was read for .github/audits/gamdl-v4.1.2-audit.md.
+[wrapper_v2]
+latest_checked_release = "1.0.1"
+
 # Votify is installed via pip (mirrors the GAMDL pattern). Same support-
 # window contract: the running MeedyaDL build only "knows about" releases
 # within `[minimum_version, maximum_tested_version]`. Consumed by

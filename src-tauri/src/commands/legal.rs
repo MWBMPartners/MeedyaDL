@@ -9,9 +9,9 @@
 //! depending on the Tauri `bundle.resources` config or any runtime
 //! resource-path probing. This is the simplest correct way to satisfy
 //! the MIT/BSD/LGPL/GPL preserve-the-notice obligation that attaches
-//! when MeedyaDL is redistributed (whether in tiny-installer or
-//! offline-installer form) — the notices physically travel with the
-//! binary that's doing the redistribution.
+//! when MeedyaDL is redistributed — the notices physically travel with
+//! the binary that's doing the redistribution. The source offer in them
+//! covers the copies MeedyaDL distributes from its mirror.
 //!
 //! Surfaced through Help > About > "Open Source Acknowledgements".
 //! Resolves the pre-#802 dangling reference in
@@ -31,8 +31,9 @@ pub fn get_acknowledgements_text() -> String {
 /// Returns the verbatim contents of the repo-root
 /// `THIRD_PARTY_NOTICES.md` file (the actual MIT/BSD/Unlicense/LGPL/
 /// GPL/PSF licence text for the bundled engines and tools, plus the
-/// written offer for source code for the LGPL/GPL components shipped
-/// in the offline-installer artefact). Embedded at compile time.
+/// written offer for source code for the LGPL/GPL components, covering
+/// the copies MeedyaDL distributes from its mirror). Embedded at
+/// compile time.
 ///
 /// The frontend renders this through the same `react-markdown` pipeline
 /// that `HelpViewer` uses for the help pages, so the verbatim text gets
@@ -80,8 +81,8 @@ mod tests {
 
     /// The embedded `THIRD_PARTY_NOTICES.md` must include the LGPL
     /// source-offer language for FFmpeg — the obligation that turns
-    /// MIT/BSD compliance into LGPL compliance for offline-installer
-    /// bundles.
+    /// MIT/BSD compliance into LGPL compliance for the copies MeedyaDL
+    /// distributes from its mirror.
     #[test]
     fn third_party_licenses_includes_ffmpeg_source_offer() {
         let text = get_third_party_licenses_text();

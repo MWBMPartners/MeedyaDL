@@ -259,51 +259,57 @@ The full list of tags is in the [Metadata Mapping Reference](metadata-mapping.md
 <details>
 <summary>More detail: the tags MeedyaDL writes</summary>
 
-Tags that do not have a standard place are written as custom tags under two names: `com.apple.iTunes` (the name players already know) and `MeedyaMeta` (MeedyaDL's own name). Common names such as `LABEL`, `COPYRIGHT`, `COMPILATION` and `TOTALTRACKS` are also written, because tools such as MusicBrainz Picard, Mp3tag and foobar2000 look for them.
+Tags that do not have a standard place are written as custom tags in two groups: `com.apple.iTunes` (the group players already know) and `MeedyaMeta` (MeedyaDL's own group). Some tags go into both groups and some into only one. Names are written exactly as shown here.
 
 **Quality tags (always on)**
 
 | Tag | Value |
 | --- | --- |
 | `com.apple.iTunes:isLossless` | `Y` for lossless (ALAC) |
-| `SpatialType` | `Dolby Atmos` |
-| `isBinaural` | `Y` for binaural versions |
-| `isDownmix` | `Y` for stereo downmix versions |
+| `SpatialType` (both groups) | `Dolby Atmos` or `Dolby Digital` |
+| `isBinaural` (both groups) | `Y` for binaural versions |
+| `isDownmix` (both groups) | `Y` for stereo downmix versions |
 
 **Source and layout tags (always on)**
 
 | Tag | Value |
 | --- | --- |
-| `SourceStore` | `Apple Music` |
-| `iTunesMediaType` | `Music` or `Music Video` |
-| `isMedley` | `Y`, only if the title contains "Medley" |
-| `ChannelConfig` | The speaker layout, such as `2.0`, `5.1` or `7.1` |
+| `SourceStore` (both groups) | `Apple Music` |
+| `com.apple.iTunes:EncodeSource` | `Web` |
+| `com.apple.iTunes:iTunesMediaType` | `Music` |
+| `com.apple.iTunes:isMedley` | `Y`, only if the title contains "Medley" |
+| `com.apple.iTunes:ChannelConfig` | The speaker layout, such as `2.0`, `5.1` or `7.1` |
 
 **Album and track tags (written when your Apple Music developer credentials are set up)**
 
-| Tag | Value |
-| --- | --- |
-| `ISRC` | The song's recording code, for example `USRC12345678` |
-| `UPC` and `Barcode` | The album barcode |
-| `AlbumAdvisory` and `iTunesAdvisory` | `explicit` or `clean` |
-| `AlbumArtistID`, `iTunesArtistID`, `iTunesCatalogID` | Apple's ID numbers |
-| `AlbumGenre` and `Genre` | The genre or genres |
-| `AppleAudioTraits` | For example `lossy-stereo, lossless, dolby-atmos` |
-| `AppleDigitalMaster` | `true` or `false` |
-| `ReleaseDate` and `AlbumReleaseDate` | For example `2022-10-21` |
-| `Composer` | The writer's name |
-| `DurationMs` | The length in milliseconds |
-| `HasLyrics` | `true` or `false` |
-| `TrackUrl` and `PreviewUrl` | The song's web address and its 30-second preview address |
-| `LABEL` | The record label |
-| `COPYRIGHT` | The copyright notice |
-| `COMPILATION` | `true` or `false` |
-| `AlbumIsSingle` and `AlbumIsComplete` | `true` or `false` |
-| `AlbumMasteredForItunes` | `true` or `false` |
-| `AlbumTrackCount` and `TOTALTRACKS` | The number of tracks on the album |
-| `AlbumEditorialNote` | A short editorial summary |
+A tag is written only when Apple Music sends a value for it.
 
-Each of these is also written under the `MeedyaMeta` name with an `Apple` prefix, for example `MeedyaMeta:AppleRecordLabel`.
+| In `com.apple.iTunes` | In `MeedyaMeta` | Value |
+| --- | --- | --- |
+| `ISRC` | `ISRC` | The song's recording code, for example `USRC12345678` |
+| `UPC` and `Barcode` | `AppleUPC` | The album barcode |
+| `AlbumAdvisory` | `AlbumContentRating` | `explicit` or `clean`, for the album |
+| `iTunesAdvisory` | `ContentRating` | `explicit` or `clean`, for the song |
+| `ArtistID` | `AppleArtistID` | Apple's number for the artist |
+| `ArtistName` | `AlbumArtistName` | The album artist |
+| `CatalogID` | `AppleSongID` | Apple's number for the song |
+| `Genre` | `Genres` (song) and `AlbumGenre` (album) | The genre or genres |
+| `ReleaseDate` | `TrackReleaseDate` (song) and `AlbumReleaseDate` (album) | For example `2022-10-21` |
+| `Composer` | `Composer` | The writer's name |
+| `Label` | `RecordLabel` | The record label |
+| `Copyright` | `Copyright` | The copyright notice |
+| `IsCompilation`, `IsSingle`, `IsComplete` | The same names | `true` or `false` |
+| `IsAppleDigitalMaster` | `IsAppleDigitalMaster` | `true` or `false` |
+| `TrackCount` | `TrackCount` | The number of tracks on the album |
+| `EditorialNotes` | `EditorialNotes` | A short editorial summary |
+| (not written) | `AudioTraits` | For example `lossy-stereo, lossless, atmos` |
+| (not written) | `DurationMs` | The length in milliseconds |
+| (not written) | `HasLyrics` | `true` or `false` |
+| (not written) | `PlayParamsID` | Apple's play number for the song |
+| (not written) | `AppleMusicURL` and `PreviewURL` | The song's web address and its 30-second preview address |
+| (not written) | `MotionArtworkSquareURL` and `MotionArtworkTallURL` | Links to the animated covers, when the album has them |
+
+The [Metadata Mapping Reference](metadata-mapping.md) lists the other tags too, such as the last-updated date.
 
 </details>
 

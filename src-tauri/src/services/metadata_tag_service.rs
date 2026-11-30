@@ -21,27 +21,31 @@
 //      - `isMedley = Y` (when title contains "Medley")
 //      - `ChannelConfig = 2.0 / 5.1 / 7.1 / etc.` (via ffprobe)
 //
-//   3. **Apple Music API metadata** (always-on when MusicKit credentials configured):
-//      Tags are written in dual namespaces for maximum compatibility:
-//      - `com.apple.iTunes` — player-compatible names (Album* prefix for album scope,
-//        no prefix for track scope). Industry-standard alternatives where they exist
-//        (LABEL, COPYRIGHT, COMPILATION, TOTALTRACKS).
-//      - `MeedyaMeta` — MeedyaDL-branded Apple-sourced tags (Apple* prefix).
+//   3. **Apple Music API metadata** (when Apple Music album details can be
+//      fetched). Which atoms are written comes from the tag registry, which
+//      is the shared MeedyaSuite-core list (see `models/tag_registry.rs`);
+//      this project's `tags.toml` is not read. `com.apple.iTunes` names are
+//      given first, `MeedyaMeta` names second.
 //
-//      Per-track (iTunes): ISRC, iTunesAdvisory, iTunesArtistID, iTunesCatalogID,
-//        StoreID/AppleMusic, AppleDigitalMaster, ReleaseDate, Composer, DurationMs,
-//        HasLyrics, PlayParamsId, TrackUrl, PreviewUrl, Genre
-//      Per-track (MeedyaMeta): AppleAudioTraits, AppleDigitalMaster, AppleReleaseDate,
-//        AppleComposerName, AppleDurationMs, AppleHasLyrics, ApplePlayParamsId,
-//        AppleTrackUrl, ApplePreviewUrl, AppleGenres
-//      Per-album (iTunes): AlbumAdvisory, AlbumArtistID, AlbumArtistSort, AlbumGenre,
-//        UPC, Barcode, LABEL, COPYRIGHT, AlbumReleaseDate, COMPILATION, AlbumIsSingle,
-//        AlbumIsComplete, AlbumMasteredForItunes, AlbumTrackCount, TOTALTRACKS,
-//        AlbumEditorialNote
-//      Per-album (MeedyaMeta): AppleAlbumContentRating, AppleUPC, AppleRecordLabel,
-//        AppleCopyright, AppleAlbumReleaseDate, AppleIsCompilation, AppleIsSingle,
-//        AppleIsComplete, AppleMasteredForItunes, AppleTrackCount, AppleEditorialNote
-//      Artwork URLs: MotionArtURL, MotionArtPortraitURL (both namespaces)
+//      Per album: UPC, Barcode / AppleUPC; Label / RecordLabel; Copyright /
+//        Copyright; ReleaseDate / AlbumReleaseDate; IsCompilation; IsSingle;
+//        IsComplete; IsAppleDigitalMaster; TrackCount; AlbumAdvisory /
+//        AlbumContentRating; ArtistID / AppleArtistID; ArtistName /
+//        AlbumArtistName; Genre / AlbumGenre; EditorialNotes; and, under
+//        MeedyaMeta only, MotionArtworkSquareURL and MotionArtworkTallURL.
+//      Per track: ISRC; iTunesAdvisory / ContentRating; ArtistID /
+//        AppleArtistID; CatalogID / AppleSongID; IsAppleDigitalMaster;
+//        ReleaseDate / TrackReleaseDate; Composer; Genre / Genres; and, under
+//        MeedyaMeta only, AudioTraits, DurationMs, HasLyrics, PlayParamsID,
+//        AppleMusicURL and PreviewURL.
+//
+//      Where an album and a track use the same atom name (ReleaseDate,
+//      ArtistID, Genre, IsAppleDigitalMaster) the track's value is written
+//      last and wins. A value Apple Music does not send is not written.
+//
+//      Written by this file as well: the last-updated date and Apple Music's
+//      current and earlier numbers (see `write_album_stamp`), and the
+//      standard album artist atom is corrected from the album details.
 //
 // All tags are stored as MP4 "freeform" atoms (the `----` box type), which
 // is the standard mechanism for custom metadata in the iTunes/M4A ecosystem.
@@ -1073,9 +1077,9 @@ async fn enrich_single_file(
         }
 
         // --- Layer 4: Apple Music API metadata (if available) ---
-        // Uses config-driven tag definitions from tags.toml via the tag registry.
-        // The registry defines JSON paths, value types, and atom names — adding
-        // new tags requires only editing tags.toml, zero Rust code changes.
+        // Uses the tag definitions in the tag registry (the shared
+        // MeedyaSuite-core list; this project's tags.toml is not read). The
+        // registry defines JSON paths, value types, and atom names.
         //
         // The file is tagged from the ONE album it belongs to (#1446). The
         // guard (#452) still applies: a file whose embedded album name does
@@ -1935,433 +1939,16 @@ fn extract_isrc_from_vendor(tag: &mut Tag) {
     }
 }
 
-/// Write per-album tags from the Apple Music API response.
-///
-/// Tags are written in up to three layers per field:
-///   1. `com.apple.iTunes` — player-compatible names (Album* prefix for disambiguation)
-///   2. `com.apple.iTunes` — industry-standard alternative names (LABEL, COPYRIGHT, etc.)
-///   3. `MeedyaMeta` — MeedyaDL-branded Apple-sourced tags (Apple* prefix)
-///
-/// Industry-standard names recognised by MusicBrainz Picard, Mp3tag, foobar2000, beets:
-///   LABEL, COPYRIGHT, COMPILATION, TOTALTRACKS
-#[allow(dead_code)]
-fn write_api_album_tags(tag: &mut Tag, metadata: &AlbumMetadata) {
-    // --- Album content rating ---
-    if let Some(ref rating) = metadata.content_rating {
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "AlbumAdvisory"),
-            Data::Utf8(rating.clone()),
-        );
-        tag.set_data(
-            FreeformIdent::new_static(MEEDYADL_NAMESPACE, "AppleAlbumContentRating"),
-            Data::Utf8(rating.clone()),
-        );
-    }
-
-    // --- Album artist ID ---
-    if let Some(ref artist_id) = metadata.artist_id {
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "AlbumArtistID"),
-            Data::Utf8(artist_id.clone()),
-        );
-    }
-
-    // --- Album artist name ---
-    if let Some(ref artist_name) = metadata.artist_name {
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "AlbumArtistSort"),
-            Data::Utf8(artist_name.clone()),
-        );
-    }
-
-    // --- Album genre ---
-    if let Some(genre) = metadata.genre_names.first() {
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "AlbumGenre"),
-            Data::Utf8(genre.clone()),
-        );
-    }
-
-    // --- UPC / Barcode ---
-    if let Some(ref upc) = metadata.upc {
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "UPC"),
-            Data::Utf8(upc.clone()),
-        );
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "Barcode"),
-            Data::Utf8(upc.clone()),
-        );
-        tag.set_data(
-            FreeformIdent::new_static(MEEDYADL_NAMESPACE, "AppleUPC"),
-            Data::Utf8(upc.clone()),
-        );
-    }
-
-    // --- Record label ---
-    // Industry standard: "LABEL" (recognised by Picard, Mp3tag, foobar2000, beets)
-    if let Some(ref label) = metadata.record_label {
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "LABEL"),
-            Data::Utf8(label.clone()),
-        );
-        tag.set_data(
-            FreeformIdent::new_static(MEEDYADL_NAMESPACE, "AppleRecordLabel"),
-            Data::Utf8(label.clone()),
-        );
-    }
-
-    // --- Copyright ---
-    // Industry standard: "COPYRIGHT" (recognised by Mp3tag, foobar2000)
-    if let Some(ref copyright) = metadata.copyright {
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "COPYRIGHT"),
-            Data::Utf8(copyright.clone()),
-        );
-        tag.set_data(
-            FreeformIdent::new_static(MEEDYADL_NAMESPACE, "AppleCopyright"),
-            Data::Utf8(copyright.clone()),
-        );
-    }
-
-    // --- Album release date ---
-    if let Some(ref date) = metadata.release_date {
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "AlbumReleaseDate"),
-            Data::Utf8(date.clone()),
-        );
-        tag.set_data(
-            FreeformIdent::new_static(MEEDYADL_NAMESPACE, "AppleAlbumReleaseDate"),
-            Data::Utf8(date.clone()),
-        );
-    }
-
-    // --- Compilation flag ---
-    // Industry standard: "COMPILATION" (recognised by Picard, Mp3tag, beets)
-    // Note: native `cpil` atom may already exist from GAMDL — this is supplementary.
-    if let Some(val) = metadata.is_compilation {
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "COMPILATION"),
-            Data::Utf8(val.to_string()),
-        );
-        tag.set_data(
-            FreeformIdent::new_static(MEEDYADL_NAMESPACE, "AppleIsCompilation"),
-            Data::Utf8(val.to_string()),
-        );
-    }
-
-    // --- Single flag ---
-    if let Some(val) = metadata.is_single {
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "AlbumIsSingle"),
-            Data::Utf8(val.to_string()),
-        );
-        tag.set_data(
-            FreeformIdent::new_static(MEEDYADL_NAMESPACE, "AppleIsSingle"),
-            Data::Utf8(val.to_string()),
-        );
-    }
-
-    // --- Complete flag (all tracks available at download time) ---
-    if let Some(val) = metadata.is_complete {
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "AlbumIsComplete"),
-            Data::Utf8(val.to_string()),
-        );
-        tag.set_data(
-            FreeformIdent::new_static(MEEDYADL_NAMESPACE, "AppleIsComplete"),
-            Data::Utf8(val.to_string()),
-        );
-    }
-
-    // --- Mastered for iTunes / Apple Digital Master (album-level) ---
-    if let Some(val) = metadata.is_mastered_for_itunes {
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "AlbumMasteredForItunes"),
-            Data::Utf8(val.to_string()),
-        );
-        tag.set_data(
-            FreeformIdent::new_static(MEEDYADL_NAMESPACE, "AppleMasteredForItunes"),
-            Data::Utf8(val.to_string()),
-        );
-    }
-
-    // --- Track count ---
-    // Industry standard: "TOTALTRACKS" (recognised by Picard, foobar2000)
-    // Note: native `trkn` atom pair may already contain total — this is supplementary.
-    if let Some(count) = metadata.track_count {
-        let count_str = count.to_string();
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "AlbumTrackCount"),
-            Data::Utf8(count_str.clone()),
-        );
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "TOTALTRACKS"),
-            Data::Utf8(count_str.clone()),
-        );
-        tag.set_data(
-            FreeformIdent::new_static(MEEDYADL_NAMESPACE, "AppleTrackCount"),
-            Data::Utf8(count_str),
-        );
-    }
-
-    // --- Editorial notes ---
-    if let Some(ref notes) = metadata.editorial_notes {
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "AlbumEditorialNote"),
-            Data::Utf8(notes.clone()),
-        );
-        tag.set_data(
-            FreeformIdent::new_static(MEEDYADL_NAMESPACE, "AppleEditorialNote"),
-            Data::Utf8(notes.clone()),
-        );
-    }
-}
-
-/// Write per-track tags from the matched Apple Music API track metadata.
-///
-/// Tags are written in up to three layers per field:
-///   1. `com.apple.iTunes` — player-compatible names (no prefix = track scope)
-///   2. `com.apple.iTunes` — industry-standard alternative names where they exist
-///   3. `MeedyaMeta` — MeedyaDL-branded Apple-sourced tags (Apple* prefix)
-///
-/// Track-level tags use no scope prefix (track is the default/assumed scope
-/// since each M4A file IS a track). Album-level uses `Album*` prefix for
-/// disambiguation.
-#[allow(dead_code)]
-fn write_api_track_tags(tag: &mut Tag, track: &apple_music_api::TrackMetadata) {
-    // --- ISRC ---
-    if let Some(ref isrc) = track.isrc {
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "ISRC"),
-            Data::Utf8(isrc.clone()),
-        );
-    }
-
-    // --- Track content rating ---
-    if let Some(ref rating) = track.content_rating {
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "iTunesAdvisory"),
-            Data::Utf8(rating.clone()),
-        );
-    }
-
-    // --- Track artist ID ---
-    if let Some(ref artist_id) = track.artist_id {
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "iTunesArtistID"),
-            Data::Utf8(artist_id.clone()),
-        );
-    }
-
-    // --- Song / catalog IDs ---
-    tag.set_data(
-        FreeformIdent::new_static(ITUNES_NAMESPACE, "iTunesCatalogID"),
-        Data::Utf8(track.song_id.clone()),
-    );
-    tag.set_data(
-        FreeformIdent::new_static(ITUNES_NAMESPACE, "StoreID/AppleMusic"),
-        Data::Utf8(track.song_id.clone()),
-    );
-
-    // --- Audio traits (Apple-specific, MeedyaMeta only) ---
-    if !track.audio_traits.is_empty() {
-        let traits_str = track.audio_traits.join(", ");
-        tag.set_data(
-            FreeformIdent::new_static(MEEDYADL_NAMESPACE, "AppleAudioTraits"),
-            Data::Utf8(traits_str),
-        );
-    }
-
-    // --- Apple Digital Master certification (track-level) ---
-    if let Some(val) = track.is_apple_digital_master {
-        let val_str = val.to_string();
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "AppleDigitalMaster"),
-            Data::Utf8(val_str.clone()),
-        );
-        tag.set_data(
-            FreeformIdent::new_static(MEEDYADL_NAMESPACE, "AppleDigitalMaster"),
-            Data::Utf8(val_str),
-        );
-    }
-
-    // --- Track release date ---
-    // Note: native `©day` atom may already exist from GAMDL — this is supplementary.
-    if let Some(ref date) = track.release_date {
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "ReleaseDate"),
-            Data::Utf8(date.clone()),
-        );
-        tag.set_data(
-            FreeformIdent::new_static(MEEDYADL_NAMESPACE, "AppleReleaseDate"),
-            Data::Utf8(date.clone()),
-        );
-    }
-
-    // --- Composer ---
-    // Note: native `©wrt` atom may already exist from GAMDL — this is supplementary
-    // with the exact catalog value.
-    if let Some(ref composer) = track.composer_name {
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "Composer"),
-            Data::Utf8(composer.clone()),
-        );
-        tag.set_data(
-            FreeformIdent::new_static(MEEDYADL_NAMESPACE, "AppleComposerName"),
-            Data::Utf8(composer.clone()),
-        );
-    }
-
-    // --- Duration in milliseconds ---
-    if let Some(duration) = track.duration_in_millis {
-        let dur_str = duration.to_string();
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "DurationMs"),
-            Data::Utf8(dur_str.clone()),
-        );
-        tag.set_data(
-            FreeformIdent::new_static(MEEDYADL_NAMESPACE, "AppleDurationMs"),
-            Data::Utf8(dur_str),
-        );
-    }
-
-    // --- Has lyrics flag ---
-    if let Some(val) = track.has_lyrics {
-        let val_str = val.to_string();
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "HasLyrics"),
-            Data::Utf8(val_str.clone()),
-        );
-        tag.set_data(
-            FreeformIdent::new_static(MEEDYADL_NAMESPACE, "AppleHasLyrics"),
-            Data::Utf8(val_str),
-        );
-    }
-
-    // --- Play params ID (Apple-specific catalog identifier) ---
-    if let Some(ref id) = track.play_params_id {
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "PlayParamsId"),
-            Data::Utf8(id.clone()),
-        );
-        tag.set_data(
-            FreeformIdent::new_static(MEEDYADL_NAMESPACE, "ApplePlayParamsId"),
-            Data::Utf8(id.clone()),
-        );
-    }
-
-    // --- Canonical Apple Music URL ---
-    if let Some(ref url) = track.url {
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "TrackUrl"),
-            Data::Utf8(url.clone()),
-        );
-        tag.set_data(
-            FreeformIdent::new_static(MEEDYADL_NAMESPACE, "AppleTrackUrl"),
-            Data::Utf8(url.clone()),
-        );
-    }
-
-    // --- Preview URL ---
-    if let Some(ref url) = track.preview_url {
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "PreviewUrl"),
-            Data::Utf8(url.clone()),
-        );
-        tag.set_data(
-            FreeformIdent::new_static(MEEDYADL_NAMESPACE, "ApplePreviewUrl"),
-            Data::Utf8(url.clone()),
-        );
-    }
-
-    // --- Track genres (deduplicated, merged with existing) ---
-    // Merge API genre names with any existing genre from the standard ©gen atom
-    // (set by GAMDL). Deduplicate entries case-insensitively (#452).
-    if !track.genre_names.is_empty() {
-        // Collect existing genres from the standard atom
-        let existing_genre = tag.genre().map(|s| s.to_string());
-        let mut all_genres: Vec<String> = Vec::new();
-        let mut seen_lower: std::collections::HashSet<String> = std::collections::HashSet::new();
-
-        // Add existing genre entries first (from GAMDL's ©gen atom)
-        if let Some(ref existing) = existing_genre {
-            for g in existing.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                let lower = g.to_lowercase();
-                if seen_lower.insert(lower) {
-                    all_genres.push(g.to_string());
-                }
-            }
-        }
-
-        // Add API genres, skipping duplicates and the generic "Music" entry
-        for g in &track.genre_names {
-            let trimmed = g.trim();
-            if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("Music") {
-                continue;
-            }
-            let lower = trimmed.to_lowercase();
-            if seen_lower.insert(lower) {
-                all_genres.push(trimmed.to_string());
-            }
-        }
-
-        if !all_genres.is_empty() {
-            let genres_str = all_genres.join(", ");
-            // Update standard ©gen atom with deduplicated genre list
-            tag.set_genre(&genres_str);
-            // Also write to freeform atoms for compatibility
-            tag.set_data(
-                FreeformIdent::new_static(ITUNES_NAMESPACE, "Genre"),
-                Data::Utf8(genres_str.clone()),
-            );
-            tag.set_data(
-                FreeformIdent::new_static(MEEDYADL_NAMESPACE, "AppleGenres"),
-                Data::Utf8(genres_str),
-            );
-        }
-    }
-}
-
-/// Write animated artwork HLS M3U8 URLs as metadata tags.
-///
-/// These allow downstream tools to discover and download the animated
-/// cover art without re-querying the Apple Music API.
-#[allow(dead_code)]
-fn write_artwork_url_tags(tag: &mut Tag, metadata: &AlbumMetadata) {
-    if let Some(ref url) = metadata.artwork_square_url {
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "MotionArtURL"),
-            Data::Utf8(url.clone()),
-        );
-        tag.set_data(
-            FreeformIdent::new_static(MEEDYADL_NAMESPACE, "MotionArtURL"),
-            Data::Utf8(url.clone()),
-        );
-    }
-
-    if let Some(ref url) = metadata.artwork_tall_url {
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "MotionArtPortraitURL"),
-            Data::Utf8(url.clone()),
-        );
-        tag.set_data(
-            FreeformIdent::new_static(MEEDYADL_NAMESPACE, "MotionArtPortraitURL"),
-            Data::Utf8(url.clone()),
-        );
-    }
-}
-
 // ============================================================
-// Internal: Config-Driven Tag Writing (tags.toml)
+// Internal: Registry-Driven Tag Writing
 // ============================================================
 
 /// Write API-sourced metadata tags using definitions from the tag registry.
 ///
-/// Iterates all tag definitions in `tags.toml`, extracts values from the raw
-/// API JSON using dotted paths, converts them to strings, and writes freeform
-/// atoms to the M4A file. This replaces the old hardcoded `write_api_album_tags`,
-/// `write_api_track_tags`, and `write_artwork_url_tags` functions.
+/// Iterates the registry's tag definitions (the shared MeedyaSuite-core list,
+/// see `models/tag_registry.rs`), extracts values from the raw API JSON using
+/// dotted paths, converts them to strings, and writes freeform atoms to the
+/// M4A file.
 ///
 /// Album-scope tags are written from `album_json` (same value on every track).
 /// Track-scope tags are written from `track_json` (matched by track/disc number).

@@ -103,7 +103,7 @@ pub struct TagRegistry {
 /// Lazily-loaded global tag registry. Parsed once on first access.
 pub static TAG_REGISTRY: LazyLock<TagRegistry> = LazyLock::new(load_tag_registry);
 
-/// Load the tag registry from meedya-core's built-in tags.toml.
+/// Load the tag registry from meedya-core's built-in list.
 pub fn load_tag_registry() -> TagRegistry {
     let core_registry = &*meedya_core::metadata::tag_registry::DEFAULT_REGISTRY;
 

@@ -1553,7 +1553,8 @@ export function getAcknowledgementsText(): Promise<string> {
  * Returns the verbatim content of `THIRD_PARTY_NOTICES.md` (the
  * actual MIT/BSD/Unlicense/LGPL/GPL/PSF licence text for the bundled
  * engines and tools, plus the written offer for source code for
- * LGPL/GPL components shipped in offline-installer builds). Embedded
+ * LGPL/GPL components, covering the copies MeedyaDL distributes from its
+ * mirror). Embedded
  * at compile time via `include_str!()`.
  *
  * Rust handler: `get_third_party_licenses_text()` in

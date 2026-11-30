@@ -94,11 +94,12 @@ pub mod manifest;
 /// behaviour lives in `services::spotify_anti_ban`.
 pub mod spotify_anti_ban;
 
-/// Metadata tag registry — config-driven tag definitions from tags.toml.
+/// Metadata tag registry — tag definitions from the shared MeedyaSuite-core
+/// list.
 ///
 /// Defines which Apple Music API JSON fields map to which MP4 freeform atoms.
-/// Loaded from `tags.toml` (compiled into binary via `include_str!`).
-/// Adding new tags requires only editing the TOML file — zero Rust code changes.
+/// The list is compiled into the shared `meedya-metadata` crate. This
+/// project's `src-tauri/tags.toml` is not read by any code.
 pub mod tag_registry;
 
 /// Content matching models for Smart Download cross-platform search.

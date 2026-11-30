@@ -21,7 +21,7 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 **Next:** about 7 December the Tauri 2.13 update (#1502) with the Arch package (#1504). Then the notifications clean-up the maintainer asked for (mark finished MeedyaDL notifications done, and propose a standing task for this repository and every tool on this computer).
 
-**Waits on the maintainer:** close the remaining replaced pull requests (the assistant is refused permission); hand test Linux keys (#1506); decide the empty offline installer (#1503).
+**Waits on the maintainer:** close the remaining replaced pull requests (the assistant is refused permission); hand test Linux keys (#1506). The offline installer was removed on the work branch for #1503 (decision D-031); not yet merged.
 
 **Not verified:** Codex has not checked `c6b102e5` onwards. Linux-only code has only GitHub's builds. Nothing has run against a real wrapper or GAMDL 4.1 download (#1460).
 

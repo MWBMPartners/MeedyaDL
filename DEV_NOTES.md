@@ -1148,7 +1148,7 @@ MeedyaDL/
 
 │       │   ├── codec_registry.rs#   Universal codec definitions (codecs.toml)
 
-│       │   ├── tag_registry.rs #    Metadata tag definitions (tags.toml)
+│       │   ├── tag_registry.rs #    Metadata tag definitions (shared list)
 
 │       │   ├── manifest.rs     #    .meedyadl manifest schema
 
@@ -1780,112 +1780,63 @@ The only exceptions that need code changes:
 
 ---
 
-## Metadata Tag Registry (`tags.toml`)
+## Metadata Tag Registry
 
-**File location:** `src-tauri/tags.toml`
+The tag registry defines which Apple Music API JSON fields are extracted and embedded as MP4 freeform atoms in downloaded files.
 
-The tag registry defines which Apple Music API JSON fields are extracted and embedded as MP4 freeform atoms in downloaded files. It is compiled into the binary at build time via `include_str!` — no runtime file I/O. **Adding new tags requires only editing `tags.toml` — zero Rust code changes.**
+**The list that is used is the one compiled into the shared `meedya-metadata` crate** (MWBMPartners/MeedyaSuite-core, file `crates/meedya-metadata/config/tags.toml`, at the revision pinned in `src-tauri/Cargo.toml`). `src-tauri/tags.toml` in this repository is **not read by any code**, and its names differ from the ones written. Editing it changes nothing (#1444; whether to delete it is still to be decided).
 
-### File Structure
+MeedyaDL sets one shared entry aside, `last_modified_date`, because the pinned version reads the wrong field (`NOT_USED_FROM_SHARED_REGISTRY` in `src-tauri/src/models/tag_registry.rs`). MeedyaDL writes the date itself.
 
-The TOML file has two top-level scopes:
+### Names written from the shared list
 
-| Section | Description | Count |
-|---------|-------------|-------|
-| `[album.<tag_id>]` | Per-album tags (same value on every track in the album) | 17 |
-| `[track.<tag_id>]` | Per-track tags (matched to each file by track/disc number) | 14 |
+| Source field | `com.apple.iTunes` | `MeedyaMeta` |
+| --- | --- | --- |
+| Album `upc` | `UPC`, `Barcode` | `AppleUPC` |
+| Album `recordLabel` | `Label` | `RecordLabel` |
+| Album `copyright` | `Copyright` | `Copyright` |
+| Album `releaseDate` | `ReleaseDate` | `AlbumReleaseDate` |
+| Album `isCompilation`, `isSingle`, `isComplete` | `IsCompilation`, `IsSingle`, `IsComplete` | the same names |
+| Album `isMasteredForItunes` | `IsAppleDigitalMaster` | `IsAppleDigitalMaster` |
+| Album `trackCount` | `TrackCount` | `TrackCount` |
+| Album `contentRating` | `AlbumAdvisory` | `AlbumContentRating` |
+| Album artist ID | `ArtistID` | `AppleArtistID` |
+| Album `artistName` | `ArtistName` | `AlbumArtistName` |
+| Album `genreNames` (first) | `Genre` | `AlbumGenre` |
+| Album `editorialNotes.standard` | `EditorialNotes` | `EditorialNotes` |
+| Album animated artwork links | none | `MotionArtworkSquareURL`, `MotionArtworkTallURL` |
+| Track `isrc` | `ISRC` | `ISRC` |
+| Track `contentRating` | `iTunesAdvisory` | `ContentRating` |
+| Track artist ID | `ArtistID` | `AppleArtistID` |
+| Track `id` | `CatalogID` | `AppleSongID` |
+| Track `isAppleDigitalMaster` | `IsAppleDigitalMaster` | `IsAppleDigitalMaster` |
+| Track `releaseDate` | `ReleaseDate` | `TrackReleaseDate` |
+| Track `composerName` | `Composer` | `Composer` |
+| Track `genreNames` | `Genre` | `Genres` |
+| Track `audioTraits`, `durationInMillis`, `hasLyrics` | none | `AudioTraits`, `DurationMs`, `HasLyrics` |
+| Track `playParams.id`, `url`, preview address | none | `PlayParamsID`, `AppleMusicURL`, `PreviewURL` |
 
-### Tag Entry Format
+Album tags are written first and track tags second, so where both use one atom name the track's value wins. Tags written outside this list (quality marks, source tags, the last-updated date, Apple Music numbers, loudness, fingerprint, subtitles, links on other services) are written directly by their services; `help/metadata-mapping.md` lists them.
 
-Each tag entry defines three things:
+### Adding a new tag
 
-```toml
-[album.record_label]
-json_path = "attributes.recordLabel"     # Dot-separated path into raw API JSON
-
-value_type = "string"                     # How to convert the value
-
-atoms = [                                 # Which freeform atoms to write
-    { namespace = "itunes", name = "LABEL" },
-    { namespace = "meedya", name = "AppleRecordLabel" },
-]
-```
-
-### JSON Path Syntax
-
-| Pattern | Example | Meaning |
-|---------|---------|---------|
-| Simple | `attributes.name` | `json["attributes"]["name"]` |
-| Nested | `attributes.editorialNotes.short` | Deep object traversal |
-| Array index | `attributes.previews[0].url` | First element of array |
-| Relationship | `relationships.artists.data[0].id` | Across relationships |
-| Top-level | `id` | Direct field on the JSON root |
-
-Album tags use paths relative to `data[0]` (the album object).
-Track tags use paths relative to each track in `data[0].relationships.tracks.data[*]`.
-
-### Value Types
-
-| Type | JSON Input | String Output | Example |
-|------|-----------|---------------|---------|
-| `string` | `"Republic Records"` | `"Republic Records"` | Record label |
-| `bool` | `true` | `"true"` | Digital Master flag |
-| `u32` | `13` | `"13"` | Track count |
-| `u64` | `202395` | `"202395"` | Duration in ms |
-| `array` | `["Pop", "Music"]` | `"Pop, Music"` | Genre names |
-| `first_of_array` | `["Pop", "Music"]` | `"Pop"` | Primary genre |
-
-### Namespace Shortcuts
-
-| TOML Value | Full Namespace | Use Case |
-|------------|---------------|----------|
-| `"itunes"` | `com.apple.iTunes` | Player-compatible, industry standard |
-| `"meedya"` | `MeedyaMeta` | MeedyaDL-branded, Apple-sourced |
-
-### Naming Conventions
-
-- **Album scope:** `Album*` prefix in iTunes namespace (e.g., `AlbumReleaseDate`, `AlbumMasteredForItunes`)
-- **Track scope:** No prefix — track is the assumed default (e.g., `ReleaseDate`, `Composer`)
-- **Industry standard:** Established names where recognised (e.g., `LABEL`, `COPYRIGHT`, `COMPILATION`, `TOTALTRACKS`)
-- **MeedyaMeta:** `Apple*` prefix (e.g., `AppleRecordLabel`, `AppleReleaseDate`)
-
-### Adding a New Tag
-
-1. Edit `src-tauri/tags.toml`
-2. Add a new `[album.<id>]` or `[track.<id>]` section
-3. Set `json_path` to the API JSON path
-4. Set `value_type` to the appropriate conversion
-5. Add `atoms` with namespace and name for each atom to write
-6. Rebuild the app — no Rust code changes needed
-
-Example — adding a hypothetical `audioLocale` field:
-
-```toml
-[track.audio_locale]
-json_path = "attributes.audioLocale"
-value_type = "string"
-atoms = [
-    { namespace = "itunes", name = "AudioLocale" },
-    { namespace = "meedya", name = "AppleAudioLocale" },
-]
-```
+Add it to the shared list in MeedyaSuite-core, then move the pinned revision in `src-tauri/Cargo.toml` here. A guard test in `tag_registry.rs` stops the shared list from writing the names MeedyaDL writes itself.
 
 ### Key Files
 
 | File | Purpose |
 |------|---------|
-| `src-tauri/tags.toml` | Tag definitions (edit this to add new tags) |
-| `src-tauri/src/models/tag_registry.rs` | TOML parsing, JSON path extraction, value conversion |
+| `src-tauri/src/models/tag_registry.rs` | Loads the shared list and converts it to MeedyaDL's types |
 | `src-tauri/src/services/metadata_tag_service.rs` | `write_tags_from_registry()` — the generic tag-writing loop |
 | `src-tauri/src/services/apple_music_api.rs` | `raw_json` fields on `AlbumMetadata`/`TrackMetadata` |
 
 ### API Field Audit Tool
 
-A developer diagnostic tool is available in **Settings > Metadata > API Field Audit**. It fetches a real album from the Apple Music API and compares all JSON attribute paths against the known tag definitions in `tags.toml`. Reports:
+A developer diagnostic tool is available in **Settings > Metadata > API Field Audit**. It fetches a real album from the Apple Music API and compares all JSON attribute paths against the tag registry. Reports:
 
-- **Known** (green): Fields mapped in tags.toml
-- **Unknown** (amber): Fields in the API but not in tags.toml — candidates for new tag entries
-- **Missing** (grey): Fields defined in tags.toml but absent from this particular album
+- **Known** (green): Fields in the registry
+- **Unknown** (amber): Fields in the API but not in the registry — candidates for new tag entries
+- **Missing** (grey): Fields in the registry but absent from this particular album
 
 Requires MusicKit credentials (Team ID, Key ID, private key in keychain).
 
@@ -2254,7 +2205,7 @@ The `meedyadl-v2` branch (24 commits, Feb 20–25 2026) was an early prototype f
 
 1. **Don't cherry-pick from `meedyadl-v2`** — the code targets a different architecture (bundled deps, different settings schema, different type definitions). Create fresh feature branches from current `main`.
 2. **The v2 URL parser pattern is useful reference** — `9bcf848` has the multi-service detection logic (Apple Music, YouTube, BBC iPlayer, Spotify) with content type classification. Adapt the pattern, don't copy the code.
-3. **The v2 `bundled-deps` approach is obsolete** — main uses mirror-based tool management via MeedyaDL-Tools repo. New service engines (yt-dlp, votify) should be installed via pip (like GAMDL) or downloaded from mirrors, not bundled in the installer.
+3. **The v2 approach of packaging engines with the app is obsolete** — main uses mirror-based tool management via MeedyaDL-Tools repo. New service engines (yt-dlp, votify) should be installed via pip (like GAMDL) or downloaded from mirrors, not bundled in the installer.
 4. **The `DownloadOptions` refactor in v2** (commit `96266e3`) has a useful `service_id` field pattern for routing downloads to the correct engine. Worth adapting when implementing #107.
 5. **Start each service milestone on a fresh branch** — `feat/bbc-iplayer` from `main` for M8, `feat/spotify` for M9, `feat/youtube` for M10. Keep PRs focused and mergeable.
 
@@ -2262,7 +2213,7 @@ The `meedyadl-v2` branch (24 commits, Feb 20–25 2026) was an early prototype f
 
 ## Engine Registry (`engines.toml`) — #268, #270
 
-Defines available download engines (external tools) and their per-platform priority ordering. Located at `src-tauri/engines.toml`, compiled into the binary via `include_str!` — same pattern as `codecs.toml` and `tags.toml`.
+Defines available download engines (external tools) and their per-platform priority ordering. Located at `src-tauri/engines.toml`, compiled into the binary via `include_str!` — same pattern as `codecs.toml`.
 
 ### File Structure
 
@@ -2307,7 +2258,6 @@ Each engine has a `bundled` field that determines how it's distributed:
 
 **Bundled engines (`bundled = true`):**
 - Installed via `pip install` into the managed Python environment during setup
-- Read by the optional offline-installer step in `release.yml` (see below; its files do not currently reach the installer)
 - No custom path setting in Settings > Tools — always uses the managed version
 - Updated via the in-app update checker (PyPI version comparison)
 - Must not be installed separately by the user
@@ -2329,27 +2279,13 @@ The columns below are what `engines.toml` declares. "Bundled" is a distribution 
 | yt-dlp | Yes (planned) | pip | YouTube, YouTube Music, BBC iPlayer (fallback) | No | No — `enabled = false`, M10 not yet implemented |
 | get_iplayer | Yes (planned) | binary (mirror) | BBC iPlayer (primary) | No | No — `enabled = false`, M8 not yet implemented |
 
-### CI Packaging — Tiny vs Offline Installers
+### CI Packaging
 
-`release.yml` has a `workflow_dispatch` input for choosing between two kinds of installer. Only the first currently works as described:
+There is one kind of installer. It contains MeedyaDL itself (about 30MB); the setup wizard downloads the download engines and helper tools on first launch, so a newly enabled engine in `engines.toml` needs no workflow change.
 
-**Tiny installer (default):**
-- App binary only (~30MB)
-- Engines and tools downloaded on first launch via setup wizard
-- Produced by every tag-push release and the default manual trigger
+`release.yml` used to offer a second "offline installer" through a `bundle_engines` input. It was removed in [#1503](https://github.com/MWBMPartners/MeedyaDL/issues/1503): the files it gathered never reached the installer (`tauri.conf.json` lists only `../help/*` as resources, and the app never read them), and several packages it would have needed cannot be redistributed by the project. See `docs/decisions/` for the record.
 
-**Offline installer (manual trigger) — not working as described by its name:**
-- Triggered manually: `gh workflow run "Release" -f tag=vX.X.X -f bundle_engines=true`
-- It gathers pip engines and binary tools into `src-tauri/bundled-deps/` (no Python runtime is gathered; the pip packages are installed with the build machine's own Python)
-- As checked on 30 November 2026, the files do not reach the installer: `tauri.conf.json` lists only `../help/*` as resources, no build step passes another configuration, and the app never reads `bundled-deps` or `manifest.json`. On macOS a signed `bundled-deps.tar.gz` is also made and is not uploaded or packaged
-- Step 8.5 in `release.yml` reads `engines.toml` to determine what to install:
-  - `bundled=true, enabled=true, install_method=pip` → `pip install` into bundled-deps
-  - `bundled=true, enabled=true, install_method=binary` → download from MeedyaDL-Tools mirror
-- Binary tools (FFmpeg, mp4decrypt, etc.) also downloaded from mirror
-- Every file taken from the mirror is checked against the checksum the mirror publishes for it (a `<asset>.sha256` file, `checksums.txt`, or the `SHA256SUMS` file the mirror actually uses today). A missing checksum or a mismatch stops the build rather than bundling an unchecked file (#984). Before this, the build only looked for the first two names, so no bundled tool had ever really been checked
-- Writes `manifest.json` with `offline_installer: true`; nothing in the app reads it, so the setup wizard behaves as usual
-
-When a new engine is enabled in `engines.toml`, the offline-installer step picks it up automatically — no workflow YAML changes needed.
+---
 
 ### Editing Guide
 

@@ -126,7 +126,7 @@ pub mod clipboard;
 /// API field audit command — diagnostic tool for discovering new API fields.
 ///
 /// Provides `audit_api_fields` which fetches an Apple Music album and diffs
-/// its JSON attributes against the known tag definitions in `tags.toml`.
+/// its JSON attributes against the tag definitions in the tag registry.
 /// Delegates to `services::api_audit_service`.
 pub mod api_audit;
 

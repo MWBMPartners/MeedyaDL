@@ -9,14 +9,14 @@ MeedyaDL normally downloads these engines and tools onto your computer when
 you set it up, from where they are published. The notices below apply to
 those copies.
 
-**About the offline installer.** The release process has an optional
-"offline installer" setting that gathers download engines and helper tools
-while building. As checked on 30 November 2026, nothing in the build then
-adds those files to the installer, and the app does not look for them. So do
-not assume that any of these components is inside an installer. The "Source
-Offers" appendix at the end of this file is MeedyaDL's written offer for the
-complete corresponding source of the LGPL/GPL-licensed components it covers,
-and it stands for any such copy MeedyaDL has distributed to you.
+**Copies MeedyaDL provides.** MeedyaDL's installers contain only MeedyaDL
+itself. Some helper tools are downloaded from MeedyaDL's own mirror,
+MeedyaSuite/MeedyaDL-Tools: mp4decrypt and MediaInfo whenever MeedyaDL
+downloads them; MP4Box on Windows, and on macOS and Linux when Homebrew or
+apt does not supply it; and FFmpeg when its usual source cannot be reached.
+The "Source Offers" appendix at the end of this file is MeedyaDL's
+written offer for the complete corresponding source of the LGPL/GPL-licensed
+components among them.
 
 Component inventory (which engines / tools / Rust crates / npm packages
 MeedyaDL depends on, with versions and a one-line purpose) lives in
@@ -134,9 +134,9 @@ This means MeedyaDL's own MIT-licensed code is protected from GPL
 propagation by the GPL's "mere aggregation" exception. The GPL
 applies to the get_iplayer binary itself, not to MeedyaDL.
 
-If you obtained the offline-installer form of MeedyaDL that includes
-get_iplayer, see [Source Offers](#source-offers) below for the
-corresponding-source-code offer.
+If MeedyaDL provides you with a copy of get_iplayer from its mirror, see
+[Source Offers](#source-offers) below for the corresponding-source-code
+offer.
 
 ---
 
@@ -413,7 +413,7 @@ rclone's official GitHub releases
 MeedyaDL hereby makes the following **written offer for complete
 corresponding source code**, valid for **three (3) years** from the date
 of distribution of each version, for the LGPL- and GPL-licensed components
-shipped inside the offline-installer artefact:
+that MeedyaDL distributes to you from its mirror:
 
 > **Source-offer policy.** For each LGPL- or GPL-licensed component
 > listed below, the unmodified upstream source for the exact version
@@ -433,16 +433,19 @@ shipped inside the offline-installer artefact:
 ### FFmpeg
 
 - Upstream source archive: `https://ffmpeg.org/releases/ffmpeg-<VERSION>.tar.xz`
-  where `<VERSION>` is the FFmpeg version named in the bundled
-  `manifest.json` (also listed in
-  `licences/source-offers/OFFER_FOR_SOURCE.txt` inside the bundled files of
-  the offline installer).
+  where `<VERSION>` is the version or build date shown for FFmpeg in
+  Settings > Tools, as recorded in the mirror's
+  [`versions.json`](https://github.com/MeedyaSuite/MeedyaDL-Tools/blob/main/versions.json)
+  when you downloaded it.
 - Source repository: <https://github.com/FFmpeg/FFmpeg>.
 
 ### MP4Box / GPAC
 
 - Upstream tagged release: `https://github.com/gpac/gpac/releases/tag/v<VERSION>`
-  where `<VERSION>` is the GPAC version named in the bundled `manifest.json`.
+  where `<VERSION>` is the version or build date shown for MP4Box in
+  Settings > Tools, as recorded in the mirror's
+  [`versions.json`](https://github.com/MeedyaSuite/MeedyaDL-Tools/blob/main/versions.json)
+  when you downloaded it (where it records one).
 - Source repository: <https://github.com/gpac/gpac>.
 
 ### mp4decrypt / Bento4

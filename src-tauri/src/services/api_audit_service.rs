@@ -5,16 +5,16 @@
 // =====================================================================
 //
 // Fetches a real album from the Apple Music API and compares all JSON
-// attribute paths against the known tag definitions in `tags.toml`.
+// attribute paths against the tag definitions in the tag registry.
 // Reports fields that are:
-//   - **Known**: present in both the API response and tags.toml
-//   - **Unknown**: present in the API response but NOT in tags.toml
-//   - **Missing**: defined in tags.toml but absent from this particular album
+//   - **Known**: present in both the API response and the tag registry
+//   - **Unknown**: present in the API response but NOT in the tag registry
+//   - **Missing**: defined in the tag registry but absent from this particular album
 //
 // This is a developer/diagnostic tool — it does NOT auto-embed unknown
 // fields. Its purpose is to surface new API additions for human review.
 //
-// @see models/tag_registry.rs — Tag definitions loaded from tags.toml
+// @see models/tag_registry.rs — Tag definitions
 // @see services/apple_music_api.rs — API client used for fetching
 
 use std::collections::BTreeSet;
@@ -40,11 +40,11 @@ pub struct ApiAuditResult {
     pub total_album_fields: usize,
     /// Total unique JSON attribute paths found in the first track's response.
     pub total_track_fields: usize,
-    /// Fields that are mapped to tags in tags.toml.
+    /// Fields that are mapped to tags in the tag registry.
     pub known_fields: Vec<AuditField>,
-    /// Fields in the API response but NOT in tags.toml.
+    /// Fields in the API response but NOT in the tag registry.
     pub unknown_fields: Vec<AuditField>,
-    /// Tag IDs defined in tags.toml but not found in this API response.
+    /// Tag IDs defined in the tag registry but not found in this API response.
     pub missing_fields: Vec<String>,
     /// Number of tracks in the album.
     pub track_count: usize,
@@ -61,7 +61,7 @@ pub struct AuditField {
     pub value_type: String,
     /// Sample value (truncated to 200 chars for display safety).
     pub sample_value: Option<String>,
-    /// Which tag ID in tags.toml maps to this field (None for unknown fields).
+    /// Which tag ID in the tag registry maps to this field (None for unknown fields).
     pub mapped_tag_id: Option<String>,
 }
 
@@ -69,7 +69,7 @@ pub struct AuditField {
 // Public API
 // ============================================================
 
-/// Fetch an album from the Apple Music API and audit its fields against tags.toml.
+/// Fetch an album from the Apple Music API and audit its fields against the tag registry.
 ///
 /// Requires MusicKit credentials (Team ID, Key ID, private key in keychain).
 ///
@@ -118,7 +118,7 @@ pub async fn audit_album_fields(
     .await?
     .ok_or("Album not found in Apple Music catalog")?;
 
-    // Build the audit result by comparing raw JSON against tags.toml
+    // Build the audit result by comparing raw JSON against the tag registry
     let registry = &*TAG_REGISTRY;
     let album_json = &metadata.raw_json;
 
@@ -194,7 +194,7 @@ pub async fn audit_album_fields(
         }
     }
 
-    // Find tags defined in tags.toml but missing from this API response
+    // Find tags defined in the tag registry but missing from this API response
     let missing_fields: Vec<String> = known_tag_paths
         .iter()
         .map(|(scope, tag_id, _)| format!("{scope}.{tag_id}"))
