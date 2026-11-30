@@ -8826,3 +8826,112 @@ fn the_library_plan_is_wired_into_every_run_that_saves_songs() {
     let lyrics_only = at("ifoptions.synced_lyrics_only==Some(true){returnplan::RequestPlan::all");
     assert!(lyrics_only < at("plan::plan_request(picture,&formats"));
 }
+
+// ----------------------------------------------------------
+// Removing a finished item lets its extra lyrics finish (#1238)
+// ----------------------------------------------------------
+
+/// A queue with one started item, finished.
+fn finished_item() -> (DownloadQueue, Attempt, String) {
+    let mut q = DownloadQueue::new();
+    let id = enqueue_one(&mut q);
+    let attempt = q.next_pending().unwrap().attempt;
+    assert!(q.set_complete(&attempt));
+    q.release_slot(&attempt);
+    (q, attempt, id)
+}
+
+#[test]
+fn removing_a_finished_item_lets_its_extra_lyrics_finish() {
+    type Remove = fn(&mut DownloadQueue, &str);
+    let ways: [Remove; 3] = [
+        |q, id| assert!(q.delete(id).unwrap()),
+        |q, _| assert_eq!(q.clear_finished(), 1),
+        |q, _| assert_eq!(q.clear_all(), 1),
+    ];
+    for remove in ways {
+        let (mut q, attempt, id) = finished_item();
+        remove(&mut q, &id);
+        assert!(q.extra_lyrics_may_run(&attempt));
+        // Everything else about the removed item still stops.
+        assert!(!q.should_keep_running(&attempt));
+        q.abort_all();
+        assert!(!q.extra_lyrics_may_run(&attempt), "Abort stops them");
+    }
+}
+
+#[test]
+fn cancel_retry_and_unfinished_removal_still_stop_extra_lyrics() {
+    // Cancelled while still working, then removed.
+    let mut q = DownloadQueue::new();
+    let id = enqueue_one(&mut q);
+    let attempt = q.next_pending().unwrap().attempt;
+    assert!(q.cancel(&id));
+    assert!(!q.extra_lyrics_may_run(&attempt));
+    q.clear_finished();
+    assert!(!q.extra_lyrics_may_run(&attempt));
+
+    // Failed, then removed.
+    let mut q = DownloadQueue::new();
+    let id = enqueue_one(&mut q);
+    let attempt = q.next_pending().unwrap().attempt;
+    q.set_error(&attempt, "broken");
+    assert!(q.delete(&id).unwrap());
+    assert!(!q.extra_lyrics_may_run(&attempt));
+
+    // Added again after removal: the new download replaces the old work.
+    let (mut q, attempt, id) = finished_item();
+    assert!(q.delete(&id).unwrap());
+    enqueue_one(&mut q);
+    assert!(!q.extra_lyrics_may_run(&attempt));
+}
+
+/// A finished item removed while its extra lyrics program runs: the program
+/// is left to finish, and the next format still starts.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_running_extra_lyrics_download_survives_removing_the_finished_item() {
+    use crate::models::gamdl_options::LyricsFormat;
+    let queue = new_queue_handle();
+    let (attempt, id) = {
+        let mut q = queue.lock().await;
+        let id = enqueue_one(&mut q);
+        let attempt = q.next_pending().unwrap().attempt;
+        assert!(q.set_complete(&attempt));
+        (attempt, id)
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<bool>();
+    let run = tokio::spawn({
+        let queue = queue.clone();
+        async move {
+            super::companions::run_extra_lyrics_downloads(
+                &queue,
+                &attempt,
+                &ShutdownSignal::new(),
+                &[LyricsFormat::Lrc, LyricsFormat::Srt],
+                |_| {
+                    let mut cmd = tokio::process::Command::new("sleep");
+                    cmd.arg("1");
+                    Ok(cmd)
+                },
+                |_, step| match step {
+                    super::companions::ExtraLyricsStep::Starting { .. } => {}
+                    super::companions::ExtraLyricsStep::Finished(out) => {
+                        tx.send(out.status.success()).unwrap();
+                    }
+                    _ => {
+                        tx.send(false).unwrap();
+                    }
+                },
+            )
+            .await;
+        }
+    });
+    assert!(queue.lock().await.delete(&id).unwrap());
+    tokio::time::timeout(std::time::Duration::from_secs(15), run)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(rx.recv().await, Some(true));
+    assert_eq!(rx.recv().await, Some(true));
+}

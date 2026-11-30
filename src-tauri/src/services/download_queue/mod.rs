@@ -432,6 +432,14 @@ pub(crate) enum EndedOutside {
     Removed,
 }
 
+/// Notes a finished item that is about to be removed, so that its extra
+/// lyrics downloads may finish (#1238). Anything not finished is not noted.
+fn remember_removed_finished(list: &mut Vec<(u64, Vec<String>)>, item: &QueueItem) {
+    if item.status.state == DownloadState::Complete {
+        list.push((item.attempt, item.status.urls.clone()));
+    }
+}
+
 /// Gives out the next attempt number and moves the counter on (#1432).
 /// A free function so it can be used while one queue item is borrowed.
 fn take_attempt_number(next: &mut u64) -> u64 {
@@ -711,6 +719,11 @@ pub struct DownloadQueue {
     /// is called recursively for each item). Reset to `None` when the queue drains.
     /// A 60-second cooldown prevents duplicate warnings during rapid re-processing.
     last_preflight_at: Option<std::time::Instant>,
+    /// Finished items the person removed from the queue while their extra
+    /// lyrics downloads might still be going (#1238): each one's attempt
+    /// number and links. Removing a finished item must not stop those
+    /// downloads; Abort, and adding the same link again, do.
+    removed_finished: Vec<(u64, Vec<String>)>,
     /// One-shot flag set by [`Self::abort_all`] (#620) and consumed by
     /// [`Self::take_recently_aborted`] when the queue would otherwise fire
     /// its post-queue action. Abort is a user-directed terminal action; the
@@ -951,6 +964,7 @@ impl DownloadQueue {
             max_network_retries: 3,
             gamdl_version: None,
             last_preflight_at: None,
+            removed_finished: Vec::new(),
             recently_aborted: false,
             ran_since_drain: false,
             paused: false,
@@ -972,6 +986,18 @@ impl DownloadQueue {
     /// The unique download ID for tracking this job.
     pub fn enqueue(&mut self, mut request: DownloadRequest, settings: &AppSettings) -> String {
         self.remove_terminal_duplicates_for_urls(&request.urls);
+        // Adding a link again replaces what an earlier, removed download of
+        // it may still be doing.
+        let incoming: HashSet<String> = request
+            .urls
+            .iter()
+            .map(|u| normalize_url_for_dedup(u))
+            .collect();
+        self.removed_finished.retain(|(_, urls)| {
+            !urls
+                .iter()
+                .any(|u| incoming.contains(&normalize_url_for_dedup(u)))
+        });
 
         let mut seen_urls = HashSet::new();
         request
@@ -1322,7 +1348,9 @@ impl DownloadQueue {
                 if let Some(n) = self.items[idx].stalled_attempt {
                     self.end_live_stalled_run(n);
                 }
-                self.items.remove(idx);
+                if let Some(item) = self.items.remove(idx) {
+                    remember_removed_finished(&mut self.removed_finished, &item);
+                }
                 log::info!("Deleted download {download_id} from queue");
                 Ok(true)
             }
@@ -1336,6 +1364,9 @@ impl DownloadQueue {
     /// Number of items removed.
     pub fn clear_finished(&mut self) -> usize {
         let before = self.items.len();
+        for item in &self.items {
+            remember_removed_finished(&mut self.removed_finished, item);
+        }
         self.items.retain(|item| {
             !matches!(
                 item.status.state,
@@ -1372,6 +1403,9 @@ impl DownloadQueue {
             .collect();
         for n in gone {
             self.end_live_stalled_run(n);
+        }
+        for item in &self.items {
+            remember_removed_finished(&mut self.removed_finished, item);
         }
         self.items.retain(|item| {
             matches!(
@@ -1439,6 +1473,8 @@ impl DownloadQueue {
     /// having to iterate the queue themselves (#620).
     pub fn abort_all(&mut self) -> AbortSummary {
         let mut summary = AbortSummary::default();
+        // Abort stops everything, including what removed items still do.
+        self.removed_finished.clear();
         // #895: collect ids to evict, then call evict_activity_counter
         // OUTSIDE the borrow of `self.items` (the eviction function
         // doesn't touch the queue, so this is just cleanliness).
@@ -2600,6 +2636,18 @@ impl DownloadQueue {
                 && i.attempt == attempt.number
                 && i.status.state != DownloadState::Cancelled
         })
+    }
+
+    /// Should this attempt's extra lyrics downloads carry on? As
+    /// [`Self::should_keep_running`], and also after the person removed the
+    /// item once it had finished (#1238). Cancel and Retry still stop them.
+    #[must_use]
+    pub(crate) fn extra_lyrics_may_run(&self, attempt: &Attempt) -> bool {
+        self.should_keep_running(attempt)
+            || self
+                .removed_finished
+                .iter()
+                .any(|(number, _)| *number == attempt.number)
     }
 
     /// Has the item ended from outside this attempt (#1432)? `None` while

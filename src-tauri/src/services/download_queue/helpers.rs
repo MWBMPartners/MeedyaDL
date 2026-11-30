@@ -261,13 +261,34 @@ pub(crate) async fn wait_while_attempt_runs<F>(
 where
     F: Future + Unpin,
 {
+    wait_while(
+        queue,
+        attempt,
+        limit,
+        work,
+        DownloadQueue::should_keep_running,
+    )
+    .await
+}
+
+/// [`wait_while_attempt_runs`] with the "carry on?" question passed in.
+pub(crate) async fn wait_while<F>(
+    queue: &QueueHandle,
+    attempt: &Attempt,
+    limit: std::time::Duration,
+    work: &mut F,
+    keep: fn(&DownloadQueue, &Attempt) -> bool,
+) -> AttemptWait
+where
+    F: Future + Unpin,
+{
     let deadline = tokio::time::Instant::now() + limit;
     loop {
         tokio::select! {
             _ = &mut *work => return AttemptWait::Done,
             () = tokio::time::sleep_until(deadline) => return AttemptWait::TimedOut,
             () = tokio::time::sleep(ATTEMPT_CHECK_INTERVAL) => {
-                if !queue.lock().await.should_keep_running(attempt) {
+                if !keep(&*queue.lock().await, attempt) {
                     return AttemptWait::Replaced;
                 }
             }

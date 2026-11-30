@@ -55,7 +55,7 @@ pub(crate) async fn run_extra_lyrics_downloads(
             log::info!("Lyrics companion downloads stopping early (app shutting down)");
             return;
         }
-        if !queue.lock().await.should_keep_running(attempt) {
+        if !queue.lock().await.extra_lyrics_may_run(attempt) {
             report(None, ExtraLyricsStep::Stopped);
             return;
         }
@@ -80,7 +80,14 @@ pub(crate) async fn run_extra_lyrics_downloads(
         report(Some(format), ExtraLyricsStep::Starting { pid: child.id() });
         let mut output = None;
         let mut wait = Box::pin(async { output = Some(child.wait_with_output().await) });
-        let waited = wait_while_attempt_runs(queue, attempt, NO_LYRICS_TIME_LIMIT, &mut wait).await;
+        let waited = wait_while(
+            queue,
+            attempt,
+            NO_LYRICS_TIME_LIMIT,
+            &mut wait,
+            DownloadQueue::extra_lyrics_may_run,
+        )
+        .await;
         drop(wait);
         match output {
             Some(Ok(output)) => report(Some(format), ExtraLyricsStep::Finished(output)),
@@ -4577,8 +4584,8 @@ pub(crate) fn spawn_companion_downloads(
                     ExtraLyricsStep::Stopped => emit_download_log(
                         &lyrics_app,
                         &lyrics_dl_id,
-                        "Extra lyrics formats stopped — the download was cancelled, retried or \
-                         removed",
+                        "Extra lyrics formats stopped — the download was cancelled, retried, added \
+                         again or removed before it finished",
                     ),
                 }
             };
@@ -4596,6 +4603,7 @@ pub(crate) fn spawn_companion_downloads(
 
     // Return the codec companion handle if it exists.
     // (Nothing waits for the lyrics companions; they stop by themselves when the item
-    // is cancelled, retried or removed.)
+    // is cancelled or retried, or removed before it finished. Removing a finished
+    // item lets them finish, #1238.)
     codec_handle
 }
