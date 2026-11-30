@@ -675,6 +675,34 @@ fn links_in_opened_file(path: &std::path::Path) -> Result<Vec<String>, FileOpenP
     }
 }
 
+/// The file MeedyaDL was started to open, as a `file://` address, from the
+/// program's arguments.
+///
+/// Linux and Windows hand an opened file to the program as its one argument
+/// (a path, or on Linux sometimes a `file://` address), and the deep link
+/// plugin takes only `meedyadl://` addresses, so without this a double-clicked
+/// `.meedyadl` file started MeedyaDL and did nothing (#1309). macOS sends an
+/// event instead.
+fn opened_file_from_args(
+    args: &[std::ffi::OsString],
+    current_dir: &std::path::Path,
+) -> Option<url::Url> {
+    let [_program, argument] = args else {
+        return None;
+    };
+    let path = match argument.to_str().and_then(|a| url::Url::parse(a).ok()) {
+        Some(url) if url.scheme() == "file" => url.to_file_path().ok()?,
+        // A one-letter "scheme" is a Windows drive letter, not an address.
+        Some(url) if url.scheme().len() > 1 => return None,
+        _ => current_dir.join(argument),
+    };
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    if !matches!(extension.as_str(), "meedyadl" | "meedyabundle") {
+        return None;
+    }
+    url::Url::from_file_path(path).ok()
+}
+
 /// Handles a list of deep link URLs by parsing each one and emitting a
 /// `deep-link-download` event to the frontend for the first valid URL.
 ///
@@ -809,7 +837,15 @@ fn setup_deep_link_handler(app: &tauri::App) {
                 handle_deep_link_urls(&startup_handle, urls);
             }
             Ok(_) => {
-                // No startup deep link — normal launch
+                // No startup deep link. On Linux and Windows the app may
+                // still have been started to open a file.
+                if cfg!(any(windows, target_os = "linux")) {
+                    let args: Vec<_> = std::env::args_os().collect();
+                    let current_dir = std::env::current_dir().unwrap_or_default();
+                    if let Some(url) = opened_file_from_args(&args, &current_dir) {
+                        handle_deep_link_urls(&startup_handle, vec![url]);
+                    }
+                }
             }
             Err(e) => {
                 log::debug!("Could not check startup deep link: {e}");
@@ -1868,6 +1904,92 @@ pub fn run() {
         // Reference: https://docs.rs/tauri/latest/tauri/macro.generate_context.html
         .run(tauri::generate_context!())
         .expect("Failed to start MeedyaDL application");
+}
+
+#[cfg(test)]
+mod file_argument_tests {
+    //! The file MeedyaDL was started to open (#1309).
+    use super::opened_file_from_args;
+    use std::ffi::OsString;
+
+    fn opened(args: &[&str], dir: &std::path::Path) -> Option<std::path::PathBuf> {
+        let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+        opened_file_from_args(&args, dir).and_then(|url| url.to_file_path().ok())
+    }
+
+    #[test]
+    fn takes_a_path_a_file_address_or_a_relative_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("My Album #1.meedyadl");
+        let address = url::Url::from_file_path(&file).unwrap().to_string();
+        for argument in [file.to_str().unwrap(), &address, "My Album #1.meedyadl"] {
+            assert_eq!(
+                opened(&["meedyadl", argument], dir.path()),
+                Some(file.clone()),
+                "{argument}"
+            );
+        }
+        assert!(opened(&["meedyadl", "Copy.MeedyaBundle"], dir.path()).is_some());
+    }
+
+    #[test]
+    fn leaves_everything_else_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        for args in [
+            vec!["meedyadl"],
+            vec!["meedyadl", "--flag"],
+            vec!["meedyadl", "notes.txt"],
+            vec!["meedyadl", "meedyadl://download?url=x.meedyadl"],
+            vec!["meedyadl", "https://example.com/a.meedyadl"],
+            vec!["meedyadl", "a.meedyadl", "b.meedyadl"],
+        ] {
+            assert_eq!(opened(&args, dir.path()), None, "{args:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod linux_file_type_tests {
+    //! The Linux packages must name every file type MeedyaDL declares, in both
+    //! the menu entry and the type list (#1309).
+
+    #[test]
+    fn desktop_entry_mime_list_and_package_config_agree() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let desktop = include_str!("../meedyadl.desktop");
+        let mime_xml = include_str!("../meedyadl-mime.xml");
+        let line = |key: &str| {
+            desktop
+                .lines()
+                .find_map(|l| l.strip_prefix(key))
+                .unwrap_or_else(|| panic!("no {key} line"))
+        };
+        // Without %u an opened file or link is never passed to the app.
+        assert!(line("Exec=").ends_with(" %u"));
+        let types: Vec<&str> = line("MimeType=").split(';').collect();
+        assert!(types.contains(&"x-scheme-handler/meedyadl"));
+
+        for association in config["bundle"]["fileAssociations"].as_array().unwrap() {
+            let mime = association["mimeType"].as_str().unwrap();
+            assert!(types.contains(&mime), "desktop entry lacks {mime}");
+            assert!(mime_xml.contains(&format!("<mime-type type=\"{mime}\">")));
+            for ext in association["ext"].as_array().unwrap() {
+                let glob = format!("<glob pattern=\"*.{}\"/>", ext.as_str().unwrap());
+                assert!(mime_xml.contains(&glob), "no {glob}");
+            }
+        }
+        let linux = &config["bundle"]["linux"];
+        for package in ["deb", "rpm"] {
+            assert_eq!(linux[package]["desktopTemplate"], "meedyadl.desktop");
+        }
+        for package in ["deb", "rpm", "appimage"] {
+            let files = linux[package]["files"].as_object().unwrap();
+            assert!(files.iter().any(|(to, from)| {
+                to.starts_with("/usr/share/mime/packages/") && from == "meedyadl-mime.xml"
+            }));
+        }
+    }
 }
 
 #[cfg(test)]

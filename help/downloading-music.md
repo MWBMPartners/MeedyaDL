@@ -259,11 +259,13 @@ The manifest is a text file. It holds the album's link, each track's details (ti
 
 ### Downloading again from a manifest
 
-There are three ways:
+There are three ways in the app:
 
 1. **Import button** on the Download page. Pick a `.meedyadl` file. Its links go into the link box, one per line, so you can look them over. Press **Add to Queue** to download.
 2. **Drag and drop.** Drop a `.meedyadl` file onto the MeedyaDL window. MeedyaDL checks the file first. If it is not one it understands, or has no links, you are told and nothing changes. Otherwise the links go into the link box, as with the Import button.
 3. **Import a queue file** in the **More** menu on the Queue page. It also accepts these files. Items go straight into the queue.
+
+You can also open a `.meedyadl` file from your file manager. On Windows and Linux, quit MeedyaDL first: opening a file while it is running starts a second copy of it.
 
 On the Download page, one file or folder adds at most 500 links (this covers **Import**, **Link List**, **Scan**, a dropped file and a file you open). If there are more, a message says only the first 500 were added. If a file cannot be used, MeedyaDL says why.
 
