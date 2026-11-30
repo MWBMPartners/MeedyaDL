@@ -15,6 +15,7 @@ targeted regex, so no `tomllib`/`tomli`/venv is needed).
 | Script | What it validates | Analogous bug class |
 | --- | --- | --- |
 | `check_ipc_commands.py` | Tauri IPC contract: every `#[tauri::command]` is registered in `lib.rs`'s `generate_handler![]`, and every frontend `invoke('x')` targets a registered command. | A button that calls a command the backend never registered → runtime "command not found". |
+| `check_build_secrets.py` | Every value the app reads while it is compiled (`option_env!`, `import.meta.env.VITE_*`) reaches all three build steps in `release.yml`, or is listed in the script as deliberately unset. Its tests: `test_check_build_secrets.py`. | A finished feature that ships switched off in every build. |
 | `check_codec_registry.py` | `codecs.toml` integrity: every meta-codec `resolves_to` target is a real codec section, and every audio `services.gamdl` flag is a real `SongCodec` variant. | A renamed/removed codec leaving the registry pointing at nothing → download fails. |
 
 ## Running locally
@@ -23,6 +24,7 @@ targeted regex, so no `tomllib`/`tomli`/venv is needed).
 # Advisory (always exits 0; prints any findings) — what a quick check looks like
 python3 tools/audit-checks/check_ipc_commands.py
 python3 tools/audit-checks/check_codec_registry.py
+python3 tools/audit-checks/check_build_secrets.py
 
 # Strict (exits 1 on a high-severity finding) — handy in a pre-push hook
 python3 tools/audit-checks/check_ipc_commands.py --strict
