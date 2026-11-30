@@ -236,7 +236,7 @@ A few tags are written only as `com.apple.iTunes:*`, with no MeedyaMeta copy:
 | `com.apple.iTunes:EncodeSource` | Always "Web" |
 | `com.apple.iTunes:iTunesMediaType` | Always "Music" |
 | `com.apple.iTunes:isMedley` | `Y`, only when the title contains "Medley" |
-| `com.apple.iTunes:Country`, `DiscCount`, `iTunesTrackURL` | The store country, the number of discs and the iTunes link for the track |
+| `com.apple.iTunes:Country`, `DiscCount`, `iTunesTrackURL` | The store country, the number of discs and the iTunes link for the track, taken from the country store in the link you downloaded (the United States store only if that store gives nothing) |
 | `com.apple.iTunes:subtitles-srt`, `subtitles-vtt` | The subtitle text. Only when subtitle embedding is turned on. |
 | `com.apple.iTunes:ChannelConfig` | The speaker layout, for example `5.1.4` or `7.1` |
 | `com.apple.iTunes:replaygain_track_gain`, `replaygain_track_peak`, `replaygain_album_gain`, `replaygain_album_peak` | Loudness values. Only when ReplayGain is turned on. |
@@ -274,7 +274,7 @@ MeedyaDL downloads are M4A (music) and M4V or MP4 (music videos). The table show
 | Source | What it gives you |
 |---|---|
 | **The download itself** | The standard tags, Apple's number codes and the cover art |
-| **Apple's public iTunes information** | Country, number of discs and the iTunes link. Collected first. |
+| **Apple's public iTunes information** | Country, number of discs and the iTunes link, from the country store in your link. Collected first. |
 | **Apple Music catalogue** | The richer detail: editorial notes, audio traits, content rating, Apple Digital Master flag, label, copyright, release date, composer, length, lyrics flag, previews and genres. It needs your MusicKit details for the extras (see [Animated Artwork](animated-artwork.md)). |
 | **MusicBrainz** (optional) | Another way to find the music videos for your songs, used by **Music Video Companions**. On its own it adds nothing to your files. Turn it on in **Settings > Codec & Resolution > Video Quality**. |
 | **song.link** (optional) | Links to the album on other services. Turn it on in **Settings > Metadata**. It needs an access key, which you apply for through [Odesli's help pages](https://odesli.co/help). Free public access closed in 2026. |

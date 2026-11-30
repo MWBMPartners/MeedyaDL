@@ -49,14 +49,41 @@ pub const COMPARE_ONLY_WAIT: Duration = Duration::from_secs(2);
 #[derive(Debug, Clone)]
 pub struct Lookup {
     pub album_id: String,
+    /// The country store it was asked in.
+    pub storefront: String,
     pub tracks: Vec<ItunesTrackResult>,
 }
 
-/// The kept song list, when it is for `album_id`.
-pub fn reusable_tracks(lookup: Option<&Lookup>, album_id: &str) -> Option<Vec<ItunesTrackResult>> {
-    lookup
-        .filter(|l| l.album_id == album_id)
-        .map(|l| l.tracks.clone())
+/// The song list the tidying-up (Step 0) writes its country, disc-count and
+/// store-link tags from. Always the link's own store (maintainer's decision,
+/// D-056): the check's `kept` list when it is the answer to that same request,
+/// else `fetch` asks that store. When it gives nothing (or fails), the United
+/// States store is asked instead, so no download gets fewer tags than before;
+/// the second value says that happened. Nothing here depends on whether the
+/// library check is on, or had finished.
+pub async fn song_list_for_tags<F, Fut>(
+    kept: Option<&Lookup>,
+    album_id: &str,
+    storefront: &str,
+    fetch: F,
+) -> (Result<Option<Vec<ItunesTrackResult>>, String>, bool)
+where
+    F: Fn(Option<String>) -> Fut,
+    Fut: std::future::Future<Output = Result<Option<Vec<ItunesTrackResult>>, String>>,
+{
+    if let Some(list) =
+        kept.filter(|l| l.album_id == album_id && l.storefront.eq_ignore_ascii_case(storefront))
+    {
+        return (Ok(Some(list.tracks.clone())), false);
+    }
+    let own = fetch(Some(storefront.to_string())).await;
+    if matches!(own, Ok(Some(_))) || storefront.eq_ignore_ascii_case("us") {
+        return (own, false);
+    }
+    if let Err(e) = &own {
+        log::debug!("iTunes Lookup in the {storefront} store failed: {e}");
+    }
+    (fetch(None).await, true)
 }
 
 /// What the library holds of one album's wanted songs.
@@ -245,7 +272,11 @@ pub async fn look(
             }
         };
         let wanted = wanted_from_lookup(&album_id, &storefront, only_song.as_deref(), &tracks);
-        let lookup = Some(Lookup { album_id, tracks });
+        let lookup = Some(Lookup {
+            album_id,
+            storefront,
+            tracks,
+        });
         let mut picture = match wanted {
             Ok(wanted) => tokio::task::spawn_blocking(move || {
                 picture_of(&library, wanted, only.as_deref(), levels)
@@ -411,15 +442,106 @@ mod tests {
         assert_eq!(picture.files[0].path, old);
     }
 
+    /// Apple's answer for a store: the same songs, with that store's country
+    /// and track addresses.
+    fn from_store(store: &str) -> Vec<ItunesTrackResult> {
+        let mut tracks = lookup(2);
+        for t in &mut tracks {
+            t.country = Some(store.to_uppercase());
+            t.track_view_url = Some(format!("https://music.apple.com/{store}/{:?}", t.track_id));
+        }
+        tracks
+    }
+
+    /// The tags Step 0 writes from a song list, read back.
+    fn tags_written(tracks: &[ItunesTrackResult]) -> Vec<Vec<String>> {
+        use crate::services::metadata_tag_service as tags;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("02 Song.m4a");
+        tags::test_support::minimal_m4a(&path, 2, 1, false);
+        assert_eq!(
+            tags::apply_itunes_supplementary_tags(&dir.path().to_string_lossy(), tracks),
+            1
+        );
+        let tag = mp4ameta::Tag::read_from_path(&path).unwrap();
+        ["Country", "DiscCount", "iTunesTrackURL"]
+            .map(|name| {
+                tag.strings_of(&mp4ameta::FreeformIdent::new_static(
+                    "com.apple.iTunes",
+                    name,
+                ))
+                .map(str::to_string)
+                .collect()
+            })
+            .to_vec()
+    }
+
+    /// Step 0's song list for a `gb` link, and the stores Apple was asked.
+    fn ask(
+        kept: Option<&Lookup>,
+        storefront: &str,
+        empty: &[Option<&str>],
+    ) -> (Vec<ItunesTrackResult>, Vec<Option<String>>, bool) {
+        let asked = std::sync::Mutex::new(Vec::new());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let (answer, fell_back) = runtime.block_on(song_list_for_tags(
+            kept,
+            "9",
+            storefront,
+            |store: Option<String>| {
+                asked.lock().unwrap().push(store.clone());
+                let nothing = empty.contains(&store.as_deref());
+                async move { Ok((!nothing).then(|| from_store(store.as_deref().unwrap_or("us")))) }
+            },
+        ));
+        (
+            answer.unwrap().unwrap_or_default(),
+            asked.into_inner().unwrap(),
+            fell_back,
+        )
+    }
+
+    /// The tags are the same whether the check's list was there or Step 0 had
+    /// to ask itself: both come from the link's own store.
     #[test]
-    fn the_checks_song_list_is_reused_only_for_the_same_album() {
+    fn step_0_always_uses_the_links_own_store() {
         let kept = Lookup {
             album_id: "9".to_string(),
-            tracks: lookup(2),
+            storefront: "gb".to_string(),
+            tracks: from_store("gb"),
         };
-        assert_eq!(reusable_tracks(Some(&kept), "9").map(|t| t.len()), Some(2));
-        assert!(reusable_tracks(Some(&kept), "10").is_none());
-        assert!(reusable_tracks(None, "9").is_none());
+        let (reused, asked_with_list, _) = ask(Some(&kept), "gb", &[]);
+        assert!(asked_with_list.is_empty(), "no second request");
+        let (fetched, asked_without, fell_back) = ask(None, "gb", &[]);
+        assert_eq!(asked_without, [Some("gb".to_string())]);
+        assert!(!fell_back);
+        assert_eq!(tags_written(&reused), tags_written(&fetched));
+        assert_eq!(tags_written(&fetched)[0], ["GB"]);
+
+        // A list for another album or another store is not that request's
+        // answer.
+        for other in [("8", "gb"), ("9", "de")] {
+            let list = Lookup {
+                album_id: other.0.to_string(),
+                storefront: other.1.to_string(),
+                tracks: from_store(other.1),
+            };
+            assert_eq!(ask(Some(&list), "gb", &[]).1, [Some("gb".to_string())]);
+        }
+    }
+
+    #[test]
+    fn step_0_falls_back_to_the_us_store_only_when_the_links_store_has_nothing() {
+        let (tracks, asked, fell_back) = ask(None, "gb", &[Some("gb")]);
+        assert_eq!(asked, [Some("gb".to_string()), None]);
+        assert!(fell_back);
+        assert_eq!(tags_written(&tracks)[0], ["US"]);
+        // A US link is not asked twice.
+        let (tracks, asked, fell_back) = ask(None, "us", &[Some("us")]);
+        assert_eq!(asked, [Some("us".to_string())]);
+        assert!(tracks.is_empty() && !fell_back);
     }
 
     #[test]

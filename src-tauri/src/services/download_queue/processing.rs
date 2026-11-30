@@ -2643,32 +2643,46 @@ pub fn process_queue(
                             // Skipped for library URLs (#871) — iTunes Lookup keys
                             // off the catalog album ID, which library IDs are not.
                             if !is_library {
-                                let album_id = enrich_urls
+                                let link = enrich_urls
                                     .iter()
                                     .find_map(|u| super::apple_music_api::parse_apple_music_url(u))
-                                    .map(|p| p.album_id);
+                                    .map(|p| (p.album_id, p.storefront));
 
-                                if let Some(aid) = album_id {
+                                if let Some((aid, storefront)) = link {
                                     emit_download_log(
                                         &enrich_app,
                                         &enrich_dl_id,
                                         "iTunes API: fetching supplementary metadata...",
                                     );
-                                    // The library check's song list for this
-                                    // album, when it fetched one (asked in the
-                                    // link's own country store), so Apple is
-                                    // not asked twice.
-                                    let kept = crate::services::library_check::reusable_tracks(
-                                        enrich_lookup.as_ref(),
-                                        &aid,
-                                    );
-                                    let looked_up = match kept {
-                                        Some(tracks) => Ok(Some(tracks)),
-                                        None => {
-                                            super::apple_music_api::fetch_itunes_lookup(&aid, None)
-                                                .await
-                                        }
-                                    };
+                                    // Always the link's own country store; the
+                                    // library check's song list is used when it
+                                    // is that same request's answer.
+                                    let (looked_up, used_us_store) =
+                                        crate::services::library_check::song_list_for_tags(
+                                            enrich_lookup.as_ref(),
+                                            &aid,
+                                            &storefront,
+                                            |store: Option<String>| {
+                                                let aid = aid.clone();
+                                                async move {
+                                                    super::apple_music_api::fetch_itunes_lookup(
+                                                        &aid,
+                                                        store.as_deref(),
+                                                    )
+                                                    .await
+                                                }
+                                            },
+                                        )
+                                        .await;
+                                    if used_us_store {
+                                        emit_verbose_download_log(
+                                            &enrich_app,
+                                            &enrich_dl_id,
+                                            &format!(
+                                                "iTunes API: the {storefront} store gave no song list; the United States store was asked instead"
+                                            ),
+                                        );
+                                    }
                                     match looked_up {
                                         Ok(Some(itunes_tracks)) => {
                                             // The tag writes are file work that can wait on a

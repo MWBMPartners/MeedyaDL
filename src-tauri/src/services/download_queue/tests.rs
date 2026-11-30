@@ -8976,7 +8976,7 @@ fn compare_only_does_not_delay_the_download_or_ask_twice() {
     assert!(spawned < at("letresult:Result<(Vec<String>,RunFolder),String>"));
     assert!(!processing[start..spawned].contains(".await"));
     at("tokio::time::timeout(crate::services::library_check::COMPARE_ONLY_WAIT,");
-    at("reusable_tracks(enrich_lookup.as_ref(),&aid");
+    at("song_list_for_tags(enrich_lookup.as_ref(),&aid,&storefront,");
 }
 
 // ----------------------------------------------------------
