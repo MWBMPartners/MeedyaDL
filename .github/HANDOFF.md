@@ -17,6 +17,8 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 **New since the section below:** `2bf1c8e8` working folders hidden from searches; `4de754ac` one source for a run's folder; `f83212d6` library check, compare only; `19761b0a` "download only what is missing" (setting, default compare only; settings schema v15); `dab943e5` removing a finished item lets its extra lyrics finish. Records D-047 to D-055. #1512 filed (blank download folder with GAMDL 3). Nothing past step S3 is built.
 
+**Review fixes (same day):** an independent review of `933e31ac` found eight points; fixed in `1a5f4584` and the commits after it on this branch (stale format tags, existing-folder choice, recording-code matching, compare only no longer delays, finish folder and narrowed lyrics runs, remembered removals, help text). These fixes have not been re-reviewed.
+
 **Checked on one Mac only:** fmt, clippy, full Rust tests, cargo deny, type check, frontend tests, lint, format, build, licence checks, audit checks. See the commit messages.
 
 **Not verified:** none of it independently reviewed. No real download, lookup, cloud folder or app launch. Risks to review: in a re-used labelled folder the tidying-up updates tags of existing songs; a narrowed GAMDL 3 run where everything asked for is skipped may be reported as "no files"; "download nothing" is blocked whenever extra downloads could be missing.
