@@ -19,7 +19,7 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 **Next:** clean review of core #123 → maintainer merges → tag adoption on `work/tags` (plan in #1444 comments; the full plan is only in the assistant session's files) → core "new files" pull request (checks C1-C3) → MeedyaDL warn-only checking → whole-branch review, documentation sweep, one pull request into `alpha`. Then Linux update fix to beta/release-candidate/main (#1166), full issue sweep, and **last of all** the branch review for deletion (#1508).
 
-**Decisions after D-056 are recorded as comments on #1444, #1448 and #1508 and need decision files** in `docs/decisions/`.
+**Decisions after D-056** are now recorded as D-057 to D-076 in `docs/decisions/` (from the 30 Nov comments on #1437, #1444, #1448, #1508 and core #123/#125; not yet independently reviewed).
 
 **Not verified:** the app has not been launched; no real download; Codex has not reviewed any of today's work.
 

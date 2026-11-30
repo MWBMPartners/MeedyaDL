@@ -52,13 +52,33 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-044](D-044-one-real-machine-test-on-1460.md) | 2026-11-30 | Real-machine checks for #1457, #1458 and #1213 | In force |
 | [D-045](D-045-carry-the-linux-update-fix-to-the-other-channels.md) | 2026-11-30 | The Linux in-app update fix on the other branches | Chosen, not yet carried out |
 | [D-046](D-046-usage-statistics-design-answers.md) | 2026-11-30 | Usage statistics: where they go, the ID, and asking first | Chosen, not yet carried out |
-| [D-047](D-047-only-the-first-four-steps-of-1448.md) | 2026-11-30 | Only the first four steps of #1448 go into this pull request | In force |
+| [D-047](D-047-only-the-first-four-steps-of-1448.md) | 2026-11-30 | Only the first four steps of #1448 go into this pull request | Partly superseded by D-066 |
 | [D-048](D-048-failed-download-keeps-cancelled-discards.md) | 2026-11-30 | Finished songs of a failed or cancelled download | Chosen, not yet carried out |
 | [D-049](D-049-existing-album-folder-keeps-its-name.md) | 2026-11-30 | An existing album folder is used under its existing name | Carried out on a work branch (not merged) |
-| [D-050](D-050-cloud-only-files-are-never-opened.md) | 2026-11-30 | Files that are only in the cloud | Carried out on a work branch (not merged) |
+| [D-050](D-050-cloud-only-files-are-never-opened.md) | 2026-11-30 | Files that are only in the cloud | Partly superseded by D-075 |
 | [D-051](D-051-1437-fixed-through-the-library-check.md) | 2026-11-30 | How the second-copy fault is fixed while the holding folder does not exist yet | Carried out on a work branch (not merged) |
 | [D-052](D-052-removing-a-finished-item-keeps-its-lyrics-downloads.md) | 2026-11-30 | Removing a finished download while its extra lyrics are still downloading | Carried out on a work branch (not merged) |
 | [D-053](D-053-embedded-subtitle-purpose-for-lyrics-is-lyrics.md) | 2026-11-30 | The purpose recorded for embedded song lyrics | Carried out on a work branch (not merged) |
 | [D-054](D-054-main-audio-track-by-the-language-policy.md) | 2026-11-30 | Which audio track counts as the main one | Carried out on a work branch (not merged) |
 | [D-055](D-055-cancel-on-the-key-file-question-asks-again.md) | 2026-11-30 | Pressing Cancel on the question about saving keys in a file | Carried out on a work branch (not merged) |
 | [D-056](D-056-store-tags-from-the-links-own-store.md) | 2026-11-30 | Country and store-link tags come from the link's own store | Carried out on a work branch (not merged) |
+| [D-057](D-057-old-tag-names-move-to-new-names.md) | 2026-11-30 | Old tag names are moved to the new names | Chosen, not yet carried out |
+| [D-058](D-058-tags-in-the-same-alpha-merge.md) | 2026-11-30 | The tag work joins the same `alpha` merge, which waits for the library change | Partly superseded by D-067 |
+| [D-059](D-059-download-only-missing-refreshes-tags.md) | 2026-11-30 | Download only what is missing may refresh the tags of songs already there | Carried out on a work branch (not merged) |
+| [D-060](D-060-safe-saving-first-answer.md) | 2026-11-30 | Saving tag changes: copy, check, replace, with hard-linked files saved in place | Partly superseded by D-062, D-063 |
+| [D-061](D-061-shared-tag-names.md) | 2026-11-30 | How the shared tag names are made up | Chosen, not yet carried out |
+| [D-062](D-062-save-results-one-by-one.md) | 2026-11-30 | Fingerprint, loudness and link results are saved one by one | Partly superseded by D-063 |
+| [D-063](D-063-no-file-edited-in-place.md) | 2026-11-30 | No file is edited in place and no backup copy is made | Chosen, not yet carried out |
+| [D-064](D-064-writing-new-files.md) | 2026-11-30 | How new files are written and published | Chosen, not yet carried out |
+| [D-065](D-065-checking-downloaded-files.md) | 2026-11-30 | How deeply files are checked, and what happens when a check cannot run | Chosen, not yet carried out |
+| [D-066](D-066-holding-folder-steps-in-this-release.md) | 2026-11-30 | The file-moving steps of #1448 come into this `alpha` release | Partly superseded by D-067 |
+| [D-067](D-067-two-alpha-releases.md) | 2026-11-30 | Two `alpha` releases: warn-only checking first, the holding folder second | Chosen, not yet carried out |
+| [D-068](D-068-replaced-files-held-30-days.md) | 2026-11-30 | A file replaced by Overwrite is held 30 days, then sent to the Trash | Chosen, not yet carried out |
+| [D-069](D-069-fixed-writing-rules-and-settings.md) | 2026-11-30 | Which writing rules are fixed, what they cover, and what people can change | Chosen, not yet carried out |
+| [D-070](D-070-drives-with-limits.md) | 2026-11-30 | Drives and saves with limits: carry on with a warning where it is safe | Partly superseded by D-076 |
+| [D-071](D-071-clean-up-of-temporary-files.md) | 2026-11-30 | What the clean-up of temporary files may delete | Chosen, not yet carried out |
+| [D-072](D-072-replaced-cover-picture-held.md) | 2026-11-30 | A replaced cover picture is held 30 days | Partly superseded by D-073, D-074 |
+| [D-073](D-073-first-release-replaces-cover-pictures.md) | 2026-11-30 | In the first `alpha` release, cover pictures are replaced as now | Partly superseded by D-074 |
+| [D-074](D-074-cover-pictures-while-holding-is-off.md) | 2026-11-30 | While the holding folder is off, cover pictures are replaced without being held | Chosen, not yet carried out |
+| [D-075](D-075-cloud-only-files-setting.md) | 2026-11-30 | Opening or replacing cloud-only files becomes a setting, off by default | Chosen, not yet carried out |
+| [D-076](D-076-hard-links-need-file-locks.md) | 2026-11-30 | A file with several names on a drive that cannot lock files is left unchanged | Chosen, not yet carried out |
