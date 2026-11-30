@@ -247,7 +247,16 @@ jobs:
           # tools set. Apply it (footer-preserving + idempotent) and exit. This is
           # the mechanism that makes stable release notes user-friendly, and makes
           # committed backfill notes self-heal if a build re-runs.
-          if gh release view "$TAG" --repo "$REPO" &>/dev/null; then
+          #
+          # "Does it exist?" has three answers: yes, no, and could not tell.
+          # A failed `gh release view` used to count as "no".
+          EXISTS_RC=0
+          bash scripts/release/release-exists.sh "$TAG" "$REPO" || EXISTS_RC=$?
+          if [ "$EXISTS_RC" != "0" ] && [ "$EXISTS_RC" != "3" ]; then
+            echo "::error::Could not find out whether a release already exists for $TAG. Nothing was created or changed. Re-run this job once GitHub is answering again."
+            exit 1
+          fi
+          if [ "$EXISTS_RC" = "0" ]; then
             if [ -f "$NOTES_FILE" ]; then
               echo "::notice::Release $TAG exists; applying curated tier-1 notes (overwrite, footer-preserving)"
               bash scripts/release-notes/apply-notes.sh "$TAG" "$REPO"
