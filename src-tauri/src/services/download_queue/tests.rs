@@ -8399,3 +8399,37 @@ fn clean_exit_with_new_files_points_at_the_found_folder() {
     let status = &q.get_status()[0];
     assert!(status.output_path.as_deref().unwrap().ends_with("Album"));
 }
+
+// ==========================================================
+// #1466 — no extra-format copies after a wrapper problem
+// ==========================================================
+
+/// Which failures stop the extra copies, and which let them run.
+#[test]
+fn extra_copies_are_skipped_after_wrapper_failures_that_would_stop_them() {
+    use super::processing::{extra_copies_skip_line, wrapper_copies_skip_line};
+    for category in [
+        "wrapper_version_mismatch",
+        "wrapper_session_failed",
+        "wrapper_sign_in_needed",
+    ] {
+        assert!(wrapper_copies_skip_line(category).is_some(), "{category}");
+        assert!(extra_copies_skip_line(category).is_some(), "{category}");
+    }
+    // Only some formats need the wrapper's decryptor.
+    assert!(extra_copies_skip_line("wrapper_decrypt_unavailable").is_none());
+    assert!(extra_copies_skip_line("codec").is_none());
+    // These two are skipped on the error path only, as before.
+    for category in ["network", "rate_limit"] {
+        assert!(extra_copies_skip_line(category).is_some(), "{category}");
+        assert!(wrapper_copies_skip_line(category).is_none(), "{category}");
+    }
+}
+
+/// Both failure paths ask before starting the copies.
+#[test]
+fn both_failure_paths_ask_before_starting_extra_copies() {
+    let src = include_str!("processing.rs");
+    assert!(src.contains("wrapper_copies_skip_line(error_category)"));
+    assert!(src.contains("= extra_copies_skip_line(error_category)"));
+}

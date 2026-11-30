@@ -1797,21 +1797,33 @@ pub fn process_queue(
 
                                 // Spawn companion downloads even on failure —
                                 // the companion codec may succeed where the primary
-                                // format was unavailable.
-                                let traits = read_audio_traits(&queue_clone, &dl_id).await;
-                                let companions = spawn_companion_downloads(
-                                    &app_clone,
-                                    &queue_clone,
-                                    &attempt,
-                                    &urls,
-                                    &primary_codec_for_companions,
-                                    &companion_base_options,
-                                    &shutdown_clone,
-                                    uses_native_priority,
-                                    &traits,
-                                    None,
-                                    PrimaryNaming::of(&download_options, primary_appended_suffix),
-                                );
+                                // format was unavailable. Not after a wrapper
+                                // problem that would stop them too (#1466). The
+                                // network and rate-limit skips apply only on the
+                                // other failure path, so they are not asked here.
+                                let companions =
+                                    if let Some(line) = wrapper_copies_skip_line(error_category) {
+                                        emit_download_log(&app_clone, &dl_id, line);
+                                        None
+                                    } else {
+                                        let traits = read_audio_traits(&queue_clone, &dl_id).await;
+                                        spawn_companion_downloads(
+                                            &app_clone,
+                                            &queue_clone,
+                                            &attempt,
+                                            &urls,
+                                            &primary_codec_for_companions,
+                                            &companion_base_options,
+                                            &shutdown_clone,
+                                            uses_native_priority,
+                                            &traits,
+                                            None,
+                                            PrimaryNaming::of(
+                                                &download_options,
+                                                primary_appended_suffix,
+                                            ),
+                                        )
+                                    };
 
                                 // The slot is held until those copies end
                                 // (#1432), then given back and the queue moves
@@ -6269,35 +6281,29 @@ pub fn process_queue(
                                 .await;
                         }
 
-                        // Spawn companion downloads on failure — unless the error
-                        // is network-related (network is down, so companions would
-                        // also fail and just waste time + clutter the Activity Log)
-                        // or a rate limit (companions would fire more license
-                        // requests into an active 429 — gamdl#306).
-                        let companions =
-                            if error_category != "network" && error_category != "rate_limit" {
-                                let traits = read_audio_traits(&queue_clone, &dl_id).await;
-                                spawn_companion_downloads(
-                                    &app_clone,
-                                    &queue_clone,
-                                    &attempt,
-                                    &urls,
-                                    &primary_codec_for_companions,
-                                    &companion_base_options,
-                                    &shutdown_clone,
-                                    uses_native_priority,
-                                    &traits,
-                                    None,
-                                    PrimaryNaming::of(&download_options, primary_appended_suffix),
-                                )
-                            } else {
-                                emit_download_log(
-                                    &app_clone,
-                                    &dl_id,
-                                    "Companion downloads skipped — network unavailable",
-                                );
-                                None
-                            };
+                        // Spawn companion downloads on failure, unless this
+                        // kind of failure would stop them too (see
+                        // `extra_copies_skip_line`).
+                        let companions = if let Some(line) = extra_copies_skip_line(error_category)
+                        {
+                            emit_download_log(&app_clone, &dl_id, line);
+                            None
+                        } else {
+                            let traits = read_audio_traits(&queue_clone, &dl_id).await;
+                            spawn_companion_downloads(
+                                &app_clone,
+                                &queue_clone,
+                                &attempt,
+                                &urls,
+                                &primary_codec_for_companions,
+                                &companion_base_options,
+                                &shutdown_clone,
+                                uses_native_priority,
+                                &traits,
+                                None,
+                                PrimaryNaming::of(&download_options, primary_appended_suffix),
+                            )
+                        };
 
                         // Cascade on error path (#455): the slot is held until
                         // the extra-format copies end (#1432), then given back
@@ -6392,6 +6398,37 @@ pub(super) fn recover_clean_exit_output(
     item.status.output_path = Some(found);
     item.status.output_is_directory = true;
     true
+}
+
+/// The activity-log line for extra-format copies that are skipped because
+/// the main download hit a wrapper problem that would stop them too
+/// (#1466), or `None` when the copies may still run.
+///
+/// The copies use the same wrapper, so a wrapper of the wrong version, one
+/// that does not answer as expected, or one that is not signed in would
+/// fail each of them the same way. `wrapper_decrypt_unavailable` is not in
+/// the list: only some formats need the wrapper's decryptor (AAC
+/// downloads without it), so a copy in another format may still succeed.
+pub(super) fn wrapper_copies_skip_line(category: &str) -> Option<&'static str> {
+    match category {
+        "wrapper_version_mismatch" | "wrapper_session_failed" | "wrapper_sign_in_needed" => {
+            Some("Companion downloads skipped — the same wrapper problem would stop them")
+        }
+        _ => None,
+    }
+}
+
+/// The activity-log line for extra-format copies skipped after a failure
+/// that reaches the error path, or `None` when they may run. A network
+/// failure would stop the copies too, and after a rate limit they would
+/// only send more requests into it (gamdl#306). The wrapper cases are
+/// [`wrapper_copies_skip_line`].
+pub(super) fn extra_copies_skip_line(category: &str) -> Option<&'static str> {
+    match category {
+        "network" => Some("Companion downloads skipped — network unavailable"),
+        "rate_limit" => Some("Companion downloads skipped — Apple Music asked to slow down"),
+        _ => wrapper_copies_skip_line(category),
+    }
 }
 
 /// Extracts the actual Python exception message from raw stderr lines.
