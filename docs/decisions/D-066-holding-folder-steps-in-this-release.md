@@ -7,4 +7,4 @@
 - **Implemented in:** Not carried out; replaced the same day.
 - **Issue:** #1448, #1508
 - **Supersedes:** D-047, only in its statement that the file-moving steps follow in a later pull request.
-- **Superseded by:** D-067 (the steps move to the following `alpha` release)
+- **Superseded in part by:** D-067 (the steps move to the following `alpha` release)

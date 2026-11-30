@@ -7,4 +7,4 @@
 - **Implemented in:** Commits `2bf1c8e8`, `4de754ac`, `f83212d6`, `19761b0a` on `next-alpha`, not merged.
 - **Issue:** #1448, #1508
 - **Supersedes:** D-040, only in its statement that #1448 as a whole goes into this pull request.
-- **Superseded in part by:** D-066 (the file-moving steps following in a later pull request). No longer in effect: D-067 replaced D-066, so this record is in force again, with those steps in the following `alpha` release.
+- **Superseded in part by:** D-066 (the file-moving steps following in a later pull request; D-067 then moved them to the following `alpha` release)

@@ -6,5 +6,5 @@
 - **Rules out:** Gathering those three sets of results into one save.
 - **Implemented in:** No change made for this decision: the three are already separate stages in the code. The warning and clean-up of temporary files are not carried out.
 - **Issue:** #1444
-- **Supersedes:** D-060, only in its statement that tag changes are gathered into one save per file, and only for these three result kinds.
+- **Supersedes:** D-060, only in its statement that tag changes are gathered into one save per file.
 - **Superseded in part by:** D-063 (saving in place and the automatic repair; saving results one by one was not withdrawn)

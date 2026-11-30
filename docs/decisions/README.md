@@ -52,7 +52,7 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-044](D-044-one-real-machine-test-on-1460.md) | 2026-11-30 | Real-machine checks for #1457, #1458 and #1213 | In force |
 | [D-045](D-045-carry-the-linux-update-fix-to-the-other-channels.md) | 2026-11-30 | The Linux in-app update fix on the other branches | Chosen, not yet carried out |
 | [D-046](D-046-usage-statistics-design-answers.md) | 2026-11-30 | Usage statistics: where they go, the ID, and asking first | Chosen, not yet carried out |
-| [D-047](D-047-only-the-first-four-steps-of-1448.md) | 2026-11-30 | Only the first four steps of #1448 go into this pull request | In force again (D-066 was replaced by D-067); carried out on a work branch (not merged) |
+| [D-047](D-047-only-the-first-four-steps-of-1448.md) | 2026-11-30 | Only the first four steps of #1448 go into this pull request | In force again (see D-099); carried out on a work branch (not merged) |
 | [D-048](D-048-failed-download-keeps-cancelled-discards.md) | 2026-11-30 | Finished songs of a failed or cancelled download | Chosen, not yet carried out |
 | [D-049](D-049-existing-album-folder-keeps-its-name.md) | 2026-11-30 | An existing album folder is used under its existing name | Carried out on a work branch (not merged) |
 | [D-050](D-050-cloud-only-files-are-never-opened.md) | 2026-11-30 | Files that are only in the cloud | Partly superseded by D-075 |
@@ -71,7 +71,7 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-063](D-063-no-file-edited-in-place.md) | 2026-11-30 | No file is edited in place and no backup copy is made | Chosen, not yet carried out |
 | [D-064](D-064-writing-new-files.md) | 2026-11-30 | How new files are written and published | Partly superseded by D-088 |
 | [D-065](D-065-checking-downloaded-files.md) | 2026-11-30 | How deeply files are checked, and what happens when a check cannot run | Chosen, not yet carried out |
-| [D-066](D-066-holding-folder-steps-in-this-release.md) | 2026-11-30 | The file-moving steps of #1448 come into this `alpha` release | Superseded by D-067 |
+| [D-066](D-066-holding-folder-steps-in-this-release.md) | 2026-11-30 | The file-moving steps of #1448 come into this `alpha` release | Superseded by D-067 (see D-099) |
 | [D-067](D-067-two-alpha-releases.md) | 2026-11-30 | Two `alpha` releases: warn-only checking first, the holding folder second | Chosen, not yet carried out |
 | [D-068](D-068-replaced-files-held-30-days.md) | 2026-11-30 | A file replaced by Overwrite is held 30 days, then sent to the Trash | Partly superseded by D-077, D-078, D-079 |
 | [D-069](D-069-fixed-writing-rules-and-settings.md) | 2026-11-30 | Which writing rules are fixed, what they cover, and what people can change | Partly superseded by D-089 |
@@ -104,3 +104,4 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-096](D-096-file-writing-standard-frozen.md) | 2026-11-30 | The file-writing standard is frozen after the current update | In force |
 | [D-097](D-097-first-alpha-still-waits.md) | 2026-11-30 | The first `alpha` release still waits for tag changes, safe saving and warn-only checking | In force |
 | [D-098](D-098-ask-well-and-design-for-real-users.md) | 2026-11-30 | Ask well, and design for real users, on every AI tool | In force |
+| [D-099](D-099-status-notes-of-d047-d060-d062-d066.md) | 2026-11-30 | How the status notes of D-047, D-060, D-062 and D-066 are to be read | In force |
