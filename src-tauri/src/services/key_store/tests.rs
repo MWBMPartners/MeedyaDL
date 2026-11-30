@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tempfile::TempDir;
 
@@ -679,6 +679,89 @@ fn waiting_key_reads_are_not_called_from_other_files() {
         &mut found,
     );
     assert!(found.is_empty(), "{found:#?}");
+}
+
+/// Holds the key thread, as an unanswered request to unlock would, until the
+/// returned sender is used.
+fn hold_the_key_thread(store: &KeyStore) -> std::sync::mpsc::Sender<()> {
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let _ = store.worker.call(Duration::from_millis(200), move || {
+        let _ = held.recv();
+    });
+    assert!(store.worker.running_job().is_some());
+    release
+}
+
+fn until_the_key_thread_is_idle(store: &KeyStore) {
+    for _ in 0..1000 {
+        if store.worker.running_job().is_none() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("the key thread stayed busy");
+}
+
+#[test]
+fn several_reads_of_a_store_that_does_not_answer_cost_one_wait() {
+    let world = World::new();
+    let mut store = world.start();
+    world.keyring.put(Place::Current, MUSIC, "music");
+    store.read_wait = Duration::from_millis(600);
+    let release = hold_the_key_thread(&store);
+
+    let started = Instant::now();
+    for account in [MUSIC, WEB, MUSIC, WEB, MUSIC, WEB] {
+        assert_eq!(store.get(account).unwrap_err().kind, KeyErrorKind::Busy);
+    }
+    let took = started.elapsed();
+    assert!(took >= store.read_wait, "{took:?}");
+    assert!(took < store.read_wait * 2, "{took:?}");
+
+    // The job holding the store ends: reads work again, with no save between.
+    release.send(()).unwrap();
+    until_the_key_thread_is_idle(&store);
+    assert_eq!(store.get(MUSIC).unwrap().as_deref(), Some("music"));
+    assert!(store.env.memory().silent.is_none());
+}
+
+#[test]
+fn saving_still_waits_while_the_store_does_not_answer_and_success_clears_it() {
+    let world = World::new();
+    let mut store = world.start();
+    store.read_wait = Duration::from_millis(50);
+    let release = hold_the_key_thread(&store);
+    assert!(store.get(MUSIC).is_err());
+    assert!(store.env.memory().silent.is_some());
+
+    let answer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(150));
+        release.send(()).unwrap();
+    });
+    let started = Instant::now();
+    store.set(WEB, "saved").unwrap();
+    assert!(started.elapsed() >= Duration::from_millis(100));
+    answer.join().unwrap();
+    assert!(store.env.memory().silent.is_none());
+    assert_eq!(store.get(WEB).unwrap().as_deref(), Some("saved"));
+}
+
+#[test]
+fn the_silent_period_ends_and_a_missing_key_never_starts_one() {
+    let world = World::new();
+    let mut store = world.start();
+    assert_eq!(store.get(MUSIC).unwrap(), None);
+    assert!(store.env.memory().silent.is_none());
+
+    store.read_wait = Duration::from_millis(100);
+    store.silent_for = Duration::from_millis(20);
+    let release = hold_the_key_thread(&store);
+    assert!(store.get(MUSIC).is_err());
+    std::thread::sleep(Duration::from_millis(40));
+    let started = Instant::now();
+    assert!(store.get(MUSIC).is_err());
+    assert!(started.elapsed() >= store.read_wait, "it waited again");
+    release.send(()).unwrap();
 }
 
 #[test]

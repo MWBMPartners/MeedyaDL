@@ -202,7 +202,7 @@ MeedyaDL can keep keys (such as your MusicKit private key) in one of two places:
 
 **If saving a key says your keyring is locked**, unlock it and try again. If you sign in to your computer automatically, the keyring often stays locked until you type its password. If you would rather not be asked, you can use the file instead.
 
-**If a saved key cannot be read** (for example while your computer is waiting for you to unlock it), MeedyaDL waits a short while. If it still cannot read the key, it carries on without what needs it and says so once in the activity log.
+**If a saved key cannot be read** (for example while your computer is waiting for you to unlock it), MeedyaDL waits a short while, then carries on without what needs it and says so once in the activity log. While your computer is still not answering, it does not wait again for about two minutes, so a download is not held up at every step. Saving or removing a key still waits for you.
 
 **Changing your mind.** **Where keys are saved**, in **Settings > Advanced > API Credentials**, shows which place is in use:
 

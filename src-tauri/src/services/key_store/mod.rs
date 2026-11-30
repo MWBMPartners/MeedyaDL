@@ -66,6 +66,11 @@ const READ_WAIT: Duration = Duration::from_secs(20);
 /// How long a save or a move that the person started may take.
 const PERSON_WAIT: Duration = Duration::from_secs(120);
 
+/// How long, after a read finds that the store is not answering, later reads
+/// fail at once instead of each waiting again. It ends sooner when the job
+/// that held the store up finishes, or when the store answers.
+const SILENT_FOR: Duration = Duration::from_secs(2 * 60);
+
 /// How long a key that was read stays in memory.
 const KEEP_IN_MEMORY: Duration = Duration::from_secs(10 * 60);
 
@@ -212,6 +217,18 @@ struct Memory {
     said_no_keyring: bool,
     /// Keys the activity log has already been told could not be read.
     said_unreadable: HashSet<Account>,
+    /// Set while the store is known not to be answering. A key that is merely
+    /// not saved never sets it.
+    silent: Option<Silent>,
+}
+
+/// A read found that the store was not answering.
+struct Silent {
+    since: Instant,
+    /// The job that was holding the store up, when the read gave up waiting.
+    /// `None` when the store itself said it got no answer.
+    held_by: Option<u64>,
+    kind: KeyErrorKind,
 }
 
 /// Everything the operations work with.
@@ -476,6 +493,7 @@ struct KeyStore {
     worker: Worker,
     read_wait: Duration,
     person_wait: Duration,
+    silent_for: Duration,
 }
 
 impl KeyStore {
@@ -510,6 +528,7 @@ impl KeyStore {
             worker,
             read_wait: READ_WAIT,
             person_wait: PERSON_WAIT,
+            silent_for: SILENT_FOR,
         }
     }
 
@@ -519,17 +538,66 @@ impl KeyStore {
         work: impl FnOnce(&Env) -> Result<T, KeyError> + Send + 'static,
     ) -> Result<T, KeyError> {
         let env = self.env.clone();
-        self.worker
+        let result = self
+            .worker
             .call(wait, move || work(&env))
-            .unwrap_or_else(|_| Err(KeyError::busy(self.env.on_linux)))
+            .unwrap_or_else(|_| Err(KeyError::busy(self.env.on_linux)));
+        if result.is_ok() {
+            self.env.memory().silent = None;
+        }
+        result
+    }
+
+    /// The failure a read should give at once, without joining the queue,
+    /// because the store is still not answering.
+    fn still_silent(&self) -> Option<KeyErrorKind> {
+        let mut memory = self.env.memory();
+        let silent = memory.silent.as_ref()?;
+        let over = silent.since.elapsed() >= self.silent_for
+            || silent
+                .held_by
+                .is_some_and(|job| self.worker.running_job() != Some(job));
+        if over {
+            memory.silent = None;
+            return None;
+        }
+        Some(silent.kind)
+    }
+
+    /// Remembers a failed read that shows the store is not answering: it
+    /// timed out behind a job that is still running, or the store said so.
+    fn note_silence(&self, kind: KeyErrorKind) {
+        let held_by = match kind {
+            KeyErrorKind::Busy => match self.worker.running_job() {
+                Some(job) => Some(job),
+                // The job ended just as the wait did.
+                None => return,
+            },
+            KeyErrorKind::NotAnswering => None,
+            _ => return,
+        };
+        self.env.memory().silent = Some(Silent {
+            since: Instant::now(),
+            held_by,
+            kind,
+        });
     }
 
     fn get(&self, account: Account) -> Result<Option<String>, KeyError> {
         if let Some(value) = self.env.remembered(account) {
             return Ok(Some(value));
         }
+        if let Some(kind) = self.still_silent() {
+            self.env.say_unreadable(account, kind);
+            return Err(if kind == KeyErrorKind::NotAnswering {
+                KeyError::not_answering(&format!("read {}", account.phrase()))
+            } else {
+                KeyError::busy(self.env.on_linux)
+            });
+        }
         let result = self.run(self.read_wait, move |env| env.read(account));
         if let Err(error) = &result {
+            self.note_silence(error.kind);
             self.env.say_unreadable(account, error.kind);
         }
         result
@@ -610,7 +678,9 @@ fn store() -> Result<&'static KeyStore, KeyError> {
 ///
 /// Waits up to 20 seconds, including any wait behind other key work, so
 /// async code must call it through a blocking task and never on the main
-/// thread. The first failure for a key is also written to the activity log.
+/// thread. After a read finds the store not answering, later reads fail at
+/// once for up to two minutes, or until the store answers or the job holding
+/// it ends. The first failure for a key is also written to the activity log.
 ///
 /// # Errors
 ///

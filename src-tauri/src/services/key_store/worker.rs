@@ -12,7 +12,9 @@
 //! request to unlock is answered or dismissed.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Sender};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// One piece of work. Past its deadline it is dropped without running.
@@ -30,12 +32,16 @@ pub struct Busy;
 /// A handle to the worker thread.
 pub struct Worker {
     jobs: Sender<Job>,
+    /// The number of the job now running, or 0 when none is.
+    running: Arc<AtomicU64>,
 }
 
 impl Worker {
     /// Starts the thread, with `first` already at the head of its queue.
     pub fn start(first: impl FnOnce() + Send + 'static) -> Self {
         let (jobs, queue) = channel::<Job>();
+        let running = Arc::new(AtomicU64::new(0));
+        let mark = running.clone();
         // Cannot fail to send: `queue` is still in this function.
         let _ = jobs.send(Job {
             deadline: None,
@@ -44,16 +50,20 @@ impl Worker {
         let started = std::thread::Builder::new()
             .name("meedyadl-keys".to_string())
             .spawn(move || {
+                let mut number = 0;
                 for job in queue {
                     if job.deadline.is_some_and(|d| Instant::now() >= d) {
                         // Dropping the job closes its reply channel.
                         continue;
                     }
+                    number += 1;
+                    mark.store(number, Ordering::Release);
                     // A job that panics must not take the thread, and every
                     // later key operation, with it.
                     if catch_unwind(AssertUnwindSafe(job.run)).is_err() {
                         log::error!("A saved-key operation stopped unexpectedly.");
                     }
+                    mark.store(0, Ordering::Release);
                 }
             });
         if let Err(e) = started {
@@ -61,7 +71,13 @@ impl Worker {
             // `Busy`.
             log::error!("Could not start the saved-key thread: {e}");
         }
-        Self { jobs }
+        Self { jobs, running }
+    }
+
+    /// Which job is running now, if any. Each job has its own number, so a
+    /// caller that gave up can tell when the job that held it up has ended.
+    pub fn running_job(&self) -> Option<u64> {
+        Some(self.running.load(Ordering::Acquire)).filter(|n| *n != 0)
     }
 
     /// Runs `work` on the thread and waits up to `wait` for its result,
@@ -93,8 +109,7 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
 
     const LONG: Duration = Duration::from_secs(30);
 
