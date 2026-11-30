@@ -35,3 +35,7 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-027](D-027-when-the-linux-key-file-is-used.md) | 2026-11-30 | When MeedyaDL starts using the Linux key file | Chosen, not yet carried out |
 | [D-028](D-028-move-keys-into-a-keyring-that-appears.md) | 2026-11-30 | What happens to the key file when a keyring appears later | Chosen, not yet carried out |
 | [D-029](D-029-gamdl-4-1-0-to-4-1-2-not-refused-for-the-hang.md) | 2026-11-30 | Refuse GAMDL 4.1.0 to 4.1.2 for the wrapper-download hang | In force |
+| [D-030](D-030-next-alpha-pull-request-holds-smaller-items.md) | 2026-11-30 | The contents of the next `alpha` pull request | In force |
+| [D-031](D-031-remove-the-offline-installer.md) | 2026-11-30 | The offline installer | Carried out on a work branch (not merged) |
+| [D-032](D-032-usage-statistics-design-first.md) | 2026-11-30 | Usage statistics: implement, design first | Chosen, not yet carried out |
+| [D-033](D-033-main-safety-check-fixes-own-pull-request.md) | 2026-11-30 | How the `main` safety-check fixes land | Chosen, not yet carried out |
