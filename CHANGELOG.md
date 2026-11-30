@@ -16,6 +16,45 @@ This changelog is automatically generated from [conventional commits](https://ww
 - Update CHANGELOG.md [skip ci]
 - Update CHANGELOG.md [skip ci]
 - Update CHANGELOG.md [skip ci]
+- Update CHANGELOG.md [skip ci]
+
+### 🔄 CI/CD
+
+- Bring main's release and security safety checks up to date (#1511)
+
+## Summary
+
+  Brings `main`'s safety checks up to date (maintainer's decisions of 30
+  Nov 2026, including "merge once checks and review pass").
+
+  - Removes out-of-date security exceptions from `deny.toml` (#1482,
+  #1464).
+  - The branch-protection step now only creates and updates rules; it
+  never deletes one. The retired cron ruleset file is removed (#1241,
+  #1219).
+  - A failed read of release notes can no longer overwrite them, and a
+  failed release lookup is no longer read as "no release yet" (#1241,
+  #1218).
+  - The old release-drafts workflow is retired.
+  - Developer-access and crash-report build values reach all three build
+  steps, with a check and its own test (`VITE_SENTRY_DSN` deliberately not
+  wired).
+  - Corrects false statements about release machinery in
+  `.claude/CLAUDE.md` (approved by the maintainer).
+
+  ## What happens on merge
+
+  "Apply Branch Rulesets" runs and sends one update to
+  `protected-stable-branches`, identical to what is live. Nothing is
+  deleted. The next build from `main` gets `DEV_ACCESS_HASH`.
+
+  ## Review and tests
+
+  Two independent Claude Opus reviews: nothing blocking; two inaccurate
+  lines in the notes file fixed afterwards (that last small commit was not
+  re-reviewed). Codex was out of credit. Tested locally with stand-ins; no
+  release build was run. Follow-ups: #1510.
+
 
 ### 🧹 Maintenance
 
