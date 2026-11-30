@@ -700,6 +700,7 @@ mod tests {
         AlbumMetadata {
             album_id: "1".to_string(),
             album_name: Some("Test Album".to_string()),
+            default_language_names: None,
             upc: None,
             content_rating: None,
             genre_names: vec![],

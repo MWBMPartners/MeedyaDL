@@ -114,6 +114,13 @@ pub struct AlbumMetadata {
     pub album_id: String,
     /// Album title
     pub album_name: Option<String>,
+    /// The album's and artist's names in the storefront's default language,
+    /// kept when the details were asked for in the chosen Metadata Language
+    /// (#1252). Used only to recognise a file as this album's; no tag is
+    /// written from them. `None` when no language was sent or the second
+    /// request gave nothing.
+    #[serde(default)]
+    pub default_language_names: Option<AlbumNames>,
     /// UPC/EAN barcode (GTIN), if available
     pub upc: Option<String>,
     /// Album-level content rating ("explicit", "clean", or None)
@@ -190,6 +197,16 @@ pub struct AlbumMetadata {
     /// Contains all album attributes and relationships as returned by the API.
     #[serde(default = "default_json_null")]
     pub raw_json: serde_json::Value,
+}
+
+/// An album's name and album artist as one catalogue answer gave them. The
+/// two are kept together so they are never mixed across languages.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AlbumNames {
+    /// Album title
+    pub album_name: Option<String>,
+    /// Album artist display name
+    pub artist_name: Option<String>,
 }
 
 /// Default for raw_json field — null when not populated (backwards compat).
@@ -970,6 +987,15 @@ fn apply_apple_music_headers(
     }
 }
 
+/// The address asked for one album's details, with the chosen language when
+/// there is a usable one (see [`locale_query_suffix`]).
+fn album_metadata_url(storefront: &str, album_id: &str, language: Option<&str>) -> String {
+    format!(
+        "https://api.music.apple.com/v1/catalog/{storefront}/albums/{album_id}?include=tracks,artists&extend=editorialVideo,audioTraits{}",
+        locale_query_suffix(language)
+    )
+}
+
 /// Fetch comprehensive album metadata from the Apple Music catalog API.
 ///
 /// Makes a single enriched API call that returns:
@@ -984,6 +1010,9 @@ fn apply_apple_music_headers(
 /// * `jwt` - `MusicKit` Developer Token (signed JWT)
 /// * `storefront` - Two-letter country code (e.g., "us")
 /// * `album_id` - Numeric album identifier
+/// * `language` - The chosen Metadata Language, sent as `&l=` (#1252). Apple
+///   answers in the storefront's default language when it is `None`, not a
+///   usable tag, or one the storefront does not offer.
 ///
 /// # Errors
 ///
@@ -998,6 +1027,7 @@ pub async fn fetch_album_metadata(
     jwt: &str,
     storefront: &str,
     album_id: &str,
+    language: Option<&str>,
 ) -> Result<Option<AlbumMetadata>, String> {
     // Enriched API call: include tracks and artists, extend with
     // editorialVideo (animated artwork) + audioTraits (#1011). amp-api
@@ -1005,9 +1035,7 @@ pub async fn fetch_album_metadata(
     // `extend=audioTraits`; `extend` is comma-separated and applies to
     // every resource in the response, covering the album object and the
     // include=tracks relationship.
-    let url = format!(
-        "https://api.music.apple.com/v1/catalog/{storefront}/albums/{album_id}?include=tracks,artists&extend=editorialVideo,audioTraits"
-    );
+    let url = album_metadata_url(storefront, album_id, language);
 
     log::debug!("Querying Apple Music API for album metadata: {url}");
 
@@ -1241,6 +1269,7 @@ pub async fn fetch_album_metadata(
     Ok(Some(AlbumMetadata {
         album_id: album_id.to_string(),
         album_name,
+        default_language_names: None,
         upc,
         content_rating,
         genre_names,
@@ -2401,9 +2430,10 @@ pub async fn fetch_album_metadata_with_fallback(
     jwt: &str,
     primary_storefront: &str,
     album_id: &str,
+    language: Option<&str>,
 ) -> Result<Option<AlbumMetadata>, String> {
     // Try primary storefront first.
-    match fetch_album_metadata(jwt, primary_storefront, album_id).await {
+    match fetch_album_metadata(jwt, primary_storefront, album_id, language).await {
         Ok(Some(metadata)) => return Ok(Some(metadata)),
         Ok(None) => {
             log::debug!(
@@ -2431,7 +2461,7 @@ pub async fn fetch_album_metadata_with_fallback(
 
     for sf in &fallbacks {
         log::debug!("Trying fallback storefront '{sf}' for album {album_id}");
-        match fetch_album_metadata(jwt, sf, album_id).await {
+        match fetch_album_metadata(jwt, sf, album_id, language).await {
             Ok(Some(mut metadata)) => {
                 log::info!(
                     "Album {album_id} found via fallback storefront '{sf}' (primary was '{primary_storefront}')"
@@ -3255,6 +3285,19 @@ pub async fn fetch_artist_promo_video(
 
 #[cfg(test)]
 mod tests {
+    /// The album request carries the chosen language, in standard form, and
+    /// nothing when there is no usable one (#1252).
+    #[test]
+    fn the_album_request_carries_the_chosen_language() {
+        let url = super::album_metadata_url("hk", "123", Some("zh_Hant_TW"));
+        assert!(url.ends_with("&l=zh-Hant-TW"), "{url}");
+        assert!(url.contains("/catalog/hk/albums/123?"), "{url}");
+        for none in [None, Some(""), Some("und"), Some("en&x=1")] {
+            let url = super::album_metadata_url("hk", "123", none);
+            assert!(!url.contains("&l="), "{url}");
+        }
+    }
+
     use super::*;
 
     // ----------------------------------------------------------
@@ -4040,6 +4083,7 @@ FJPkH0mNKDTBHi2UUm8qku8mDfB7vmFMjIbzhMqurhYu6/mjzGKIADEv";
         let metadata = AlbumMetadata {
             album_id: "12345".to_string(),
             album_name: Some("Midnights".to_string()),
+            default_language_names: None,
             upc: Some("00602445790258".to_string()),
             content_rating: Some("explicit".to_string()),
             genre_names: vec!["Pop".to_string(), "Music".to_string()],

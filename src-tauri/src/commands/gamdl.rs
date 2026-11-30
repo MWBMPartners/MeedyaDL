@@ -3415,7 +3415,9 @@ pub async fn check_library_scan_freshness(
     };
 
     // Fetch current metadata from Apple's Catalog API.
-    match fetch_album_metadata_with_fallback(&jwt, &storefront, &album_id).await {
+    match fetch_album_metadata_with_fallback(&jwt, &storefront, &album_id, Some(&settings.language))
+        .await
+    {
         Ok(Some(metadata)) => match metadata.last_modified_date {
             Some(current_date) => {
                 if current_date == manifest_date {

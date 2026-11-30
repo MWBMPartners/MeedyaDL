@@ -1281,13 +1281,40 @@ pub(crate) enum AlbumPick {
 /// " - EP" wording must also agree on the artist (see [`album_names_match`]).
 /// A file with no album name falls back to comparing artists; a file with
 /// neither is let through.
+///
+/// When the details were fetched in the chosen Metadata Language, the same
+/// album's names in the storefront's default language also count (#1252), so
+/// a translated name does not cause tagging to be skipped.
 pub(crate) fn file_matches_album(
     file_album: Option<&str>,
     file_artist: Option<&str>,
     album: &AlbumMetadata,
 ) -> bool {
-    let api_album = album.album_name.as_deref();
-    let api_artist = album.artist_name.as_deref();
+    names_agree(
+        file_album,
+        file_artist,
+        album.album_name.as_deref(),
+        album.artist_name.as_deref(),
+    ) || album.default_language_names.as_ref().is_some_and(|names| {
+        // Only a real name counts: a missing one would let any file in.
+        names.album_name.is_some()
+            && names_agree(
+                file_album,
+                file_artist,
+                names.album_name.as_deref(),
+                names.artist_name.as_deref(),
+            )
+    })
+}
+
+/// The comparison of [`file_matches_album`] against one language's pair of
+/// album and artist names.
+fn names_agree(
+    file_album: Option<&str>,
+    file_artist: Option<&str>,
+    api_album: Option<&str>,
+    api_artist: Option<&str>,
+) -> bool {
     match (file_album, api_album) {
         (Some(file_name), Some(api_name)) => {
             // An exact match (bar capitalisation) needs nothing more.
@@ -3481,12 +3508,40 @@ pub(crate) async fn try_fetch_metadata_with_token(
     let Some(jwt) = resolve_enrichment_jwt(app, event_context).await else {
         return (None, TokenOutcome::Unavailable);
     };
-    let album =
-        match fetch_one_album(&jwt, &parsed.storefront, &parsed.album_id, event_context).await {
-            AlbumFetch::Found(metadata) => Some(*metadata),
-            AlbumFetch::NotFound | AlbumFetch::Failed => None,
-        };
+    let language = metadata_language(app);
+    let album = match fetch_one_album(
+        &jwt,
+        &parsed.storefront,
+        &parsed.album_id,
+        &language,
+        event_context,
+    )
+    .await
+    {
+        AlbumFetch::Found(metadata) => Some(*metadata),
+        AlbumFetch::NotFound | AlbumFetch::Failed => None,
+    };
     (album, TokenOutcome::Resolved(jwt))
+}
+
+/// The chosen Metadata Language, as saved.
+fn metadata_language(app: &AppHandle) -> String {
+    config_service::load_settings(app)
+        .unwrap_or_default()
+        .language
+}
+
+/// Adds the album's default-language names, taken from a second answer
+/// fetched without a language, for [`file_matches_album`] (#1252). An answer
+/// about any other album is ignored, so one album's names can never make
+/// another album's file match (#452).
+fn keep_default_language_names(album: &mut AlbumMetadata, default: AlbumMetadata) {
+    if default.album_id == album.album_id {
+        album.default_language_names = Some(apple_music_api::AlbumNames {
+            album_name: default.album_name,
+            artist_name: default.artist_name,
+        });
+    }
 }
 
 /// Finds the Apple Music developer token enrichment uses for catalogue
@@ -3574,6 +3629,7 @@ pub(crate) async fn fetch_one_album(
     jwt: &str,
     storefront: &str,
     album_id: &str,
+    language: &str,
     event_context: Option<(&tauri::AppHandle, &str)>,
 ) -> AlbumFetch {
     let log_event = |msg: &str| {
@@ -3581,8 +3637,32 @@ pub(crate) async fn fetch_one_album(
             crate::utils::activity_log::emit_download_log(app_handle, dl_id, msg);
         }
     };
-    match apple_music_api::fetch_album_metadata_with_fallback(jwt, storefront, album_id).await {
-        Ok(Some(metadata)) => {
+    match apple_music_api::fetch_album_metadata_with_fallback(
+        jwt,
+        storefront,
+        album_id,
+        Some(language),
+    )
+    .await
+    {
+        Ok(Some(mut metadata)) => {
+            // When a language was sent, also learn what the album is called
+            // in the default language of the storefront that answered
+            // (#1252). Failing to is not an error: only these extra names
+            // are then missing.
+            if crate::utils::language::localisation_tag(language).is_some() {
+                let served = metadata
+                    .fallback_storefront
+                    .as_deref()
+                    .unwrap_or(storefront);
+                match apple_music_api::fetch_album_metadata(jwt, served, album_id, None).await {
+                    Ok(Some(default)) => keep_default_language_names(&mut metadata, default),
+                    Ok(None) => {}
+                    Err(e) => {
+                        log::debug!("Default-language names for album {album_id} not fetched: {e}")
+                    }
+                }
+            }
             log_event(&format!(
                 "Apple Music API: fetched metadata ({} track(s), artist: {}, UPC: {})",
                 metadata.tracks.len(),
@@ -3652,12 +3732,13 @@ pub(crate) async fn try_fetch_other_albums(
             jwt
         }
     };
+    let language = metadata_language(app);
     let mut found = Vec::new();
     for (storefront, album_id) in refs {
         if shutdown.is_triggered() {
             break;
         }
-        match fetch_one_album(&jwt, storefront, album_id, event_context).await {
+        match fetch_one_album(&jwt, storefront, album_id, &language, event_context).await {
             AlbumFetch::Found(metadata) => found.push(*metadata),
             AlbumFetch::NotFound => {}
             AlbumFetch::Failed => break,
@@ -4899,6 +4980,48 @@ mod tests {
             })
             .collect();
         meta
+    }
+
+    /// A file named in the default language still matches an album whose
+    /// details came back translated (#1252), and the added names never let
+    /// a different album's file in.
+    #[test]
+    fn default_language_names_count_but_never_cross_albums() {
+        let translated = |id: &str, name: &str| fixture_album(id, name, "歌手", None, "L", &[]);
+        let mut album = translated("1", "專輯");
+        assert!(!file_matches_album(Some("Album"), Some("Singer"), &album));
+        // An answer about another album is ignored.
+        keep_default_language_names(&mut album, translated("2", "Album"));
+        assert!(!file_matches_album(Some("Album"), Some("Singer"), &album));
+        keep_default_language_names(
+            &mut album,
+            fixture_album("1", "Album", "Singer", None, "L", &[]),
+        );
+        assert!(file_matches_album(Some("Album"), Some("Singer"), &album));
+        assert!(file_matches_album(Some("專輯"), Some("歌手"), &album));
+        assert!(file_matches_album(None, Some("Singer"), &album));
+        assert!(!file_matches_album(Some("Other"), Some("Singer"), &album));
+        assert!(!file_matches_album(None, Some("Someone else"), &album));
+        // Names are compared as pairs: a " - Single" match needs the artist
+        // from the same language.
+        assert!(!file_matches_album(
+            Some("Album - Single"),
+            Some("歌手"),
+            &album
+        ));
+        // A second answer with no album name lets nothing extra in.
+        let mut bare = translated("3", "專輯");
+        let mut nameless = translated("3", "x");
+        nameless.album_name = None;
+        keep_default_language_names(&mut bare, nameless);
+        assert!(!file_matches_album(Some("Album"), Some("Singer"), &bare));
+    }
+
+    /// The enrichment fetch asks for the extra names.
+    #[test]
+    fn the_enrichment_fetch_keeps_the_default_language_names() {
+        let src = include_str!("metadata_tag_service.rs");
+        assert!(src.contains("keep_default_language_names(&mut metadata, default)"));
     }
 
     /// A tag as GAMDL leaves it: album, album artist, disc and track, and

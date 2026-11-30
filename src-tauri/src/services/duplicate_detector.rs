@@ -214,6 +214,7 @@ pub async fn plan_artist_deduplication(
                     &jwt,
                     storefront,
                     &album.album_id,
+                    Some(&settings.language),
                 )
                 .await
                 {
@@ -643,6 +644,7 @@ pub async fn plan_album_deduplication(
         &jwt,
         &parsed.storefront,
         &parsed.album_id,
+        Some(&settings.language),
     )
     .await
     {
@@ -873,6 +875,7 @@ pub async fn plan_batch_deduplication(
             &jwt,
             &p.storefront,
             &p.album_id,
+            Some(&settings.language),
         )
         .await
         {
