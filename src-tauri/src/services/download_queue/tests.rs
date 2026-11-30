@@ -8310,3 +8310,92 @@ fn the_wrapper_address_named_in_the_log_is_the_one_in_use() {
         |v: &str| crate::services::gamdl_capabilities::GamdlFeature::WrapperUrl.is_available_on(v);
     assert!(uses("3.9.1") && uses("3.6") && !uses("3.5.2"));
 }
+
+// ==========================================================
+// #1452 — an earlier attempt's saved files do not count
+// ==========================================================
+
+/// A first attempt saves a file and fails; the retried attempt must not be
+/// read as having saved anything, although the folder is still remembered.
+#[test]
+fn an_earlier_attempts_saved_file_does_not_count_for_a_retry() {
+    let mut q = DownloadQueue::new();
+    let id = enqueue_one(&mut q);
+    let a = q.next_pending().unwrap().attempt;
+    q.update_item_progress(
+        &a,
+        &process::GamdlOutputEvent::Complete {
+            path: "/music/Artist/Album".to_string(),
+        },
+    );
+    assert!(q.attempt_saved_files(&a));
+    assert!(q.set_error(&a, "failed"));
+    q.release_slot(&a);
+    assert!(q.retry(&id, &AppSettings::default()));
+    let b = q.next_pending().unwrap().attempt;
+    assert!(!q.attempt_saved_files(&b));
+    assert!(!q.attempt_saved_files(&a));
+}
+
+/// The clean-exit check asks about this attempt, not the kept folder.
+#[test]
+fn clean_exit_check_uses_the_per_attempt_flag() {
+    let src = include_str!("processing.rs");
+    assert!(src.contains("let has_output = q.attempt_saved_files(&attempt);"));
+}
+
+/// An item whose download folder holds an album from before this run, with
+/// `output_path` still naming an earlier attempt's folder.
+fn item_with_an_earlier_folder(base: &std::path::Path) -> (DownloadQueue, String) {
+    let album = base.join("Artist").join("Album");
+    std::fs::create_dir_all(&album).unwrap();
+    std::fs::write(album.join("01 Old.m4a"), b"old").unwrap();
+    let mut q = DownloadQueue::new();
+    let id = enqueue_one(&mut q);
+    let item = q.items.iter_mut().find(|i| i.status.id == id).unwrap();
+    item.merged_options.output_path = Some(base.to_string_lossy().into_owned());
+    item.status.output_path = Some("/earlier/attempt".to_string());
+    item.status.output_is_directory = true;
+    (q, id)
+}
+
+/// Nothing new on disk: not a success, and "Open Folder" keeps the earlier
+/// folder.
+#[test]
+fn clean_exit_with_no_new_files_fails_and_keeps_the_earlier_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut q, id) = item_with_an_earlier_folder(dir.path());
+    let base = dir.path().to_string_lossy().into_owned();
+    for (codec, io) in [(false, false), (true, false), (false, true)] {
+        assert!(!super::processing::recover_clean_exit_output(
+            &mut q,
+            &id,
+            codec,
+            io,
+            Some(&base),
+            1,
+        ));
+        assert_eq!(
+            q.get_status()[0].output_path.as_deref(),
+            Some("/earlier/attempt")
+        );
+    }
+}
+
+/// A new file landed: a success, pointing at the folder found now.
+#[test]
+fn clean_exit_with_new_files_points_at_the_found_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut q, id) = item_with_an_earlier_folder(dir.path());
+    let base = dir.path().to_string_lossy().into_owned();
+    assert!(super::processing::recover_clean_exit_output(
+        &mut q,
+        &id,
+        false,
+        false,
+        Some(&base),
+        0,
+    ));
+    let status = &q.get_status()[0];
+    assert!(status.output_path.as_deref().unwrap().ends_with("Album"));
+}

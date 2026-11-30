@@ -1265,14 +1265,12 @@ pub fn process_queue(
                             return;
                         }
 
-                        // Check if GAMDL emitted a "Saved to:" line during the run.
-                        // If not, no files were produced despite a clean exit.
-                        let has_output = q
-                            .items
-                            .iter()
-                            .find(|i| i.status.id == dl_id)
-                            .and_then(|i| i.status.output_path.as_ref())
-                            .is_some();
+                        // Did GAMDL report a saved file during THIS attempt?
+                        // If not, no files were reported despite a clean exit.
+                        // Not judged by `output_path`: that is kept across a
+                        // retry for "Open Folder", so it can name a folder an
+                        // earlier attempt saved into (#1452).
+                        let has_output = q.attempt_saved_files(&attempt);
 
                         if !has_output {
                             // No "Saved to:" line was emitted by GAMDL despite exit 0.
@@ -1552,159 +1550,16 @@ pub fn process_queue(
                                 }
                             }
 
-                            // Partial-success recovery: GAMDL exited 0 with codec
-                            // skip warnings, meaning some tracks were unavailable in
-                            // the requested format but others downloaded successfully.
-                            // Find the actual album directory (not the base output dir)
-                            // containing audio files. This handles GAMDL 2.9.1+ which
-                            // doesn't emit "Saved to:" lines for album downloads.
-                            if has_codec_error && !has_io_error {
-                                if let Some(item) =
-                                    q.items.iter_mut().find(|i| i.status.id == dl_id)
-                                {
-                                    if let Some(ref base_dir) =
-                                        item.merged_options.output_path.clone()
-                                    {
-                                        let base_path = std::path::Path::new(base_dir);
-                                        // Use artist/album names from the queue item for targeted search (#452)
-                                        let artist_hint = item.status.artist_name.as_deref();
-                                        let album_hint = item.status.album_name.as_deref();
-                                        // Find the actual album directory within the base output dir
-                                        if let Some(album_dir) =
-                                            find_album_directory(base_path, artist_hint, album_hint)
-                                        {
-                                            item.status.output_path = Some(album_dir);
-                                            item.status.output_is_directory = true;
-                                            log::info!(
-                                                "Download {dl_id} partial success: found album \
-                                             directory with files despite codec skip warnings"
-                                            );
-                                        }
-                                    }
-                                }
-                            }
-
-                            if has_io_error && !has_codec_error {
-                                // Filesystem I/O error recovery: GAMDL exited 0 with IO
-                                // errors (e.g., cloud storage timeout writing Cover.jpg)
-                                // but no codec errors. Audio files were likely downloaded
-                                // to the output directory despite the IO errors on
-                                // ancillary operations (cover art, lyrics sidecar).
-                                //
-                                // Find the actual album directory so "Open Folder" works.
-                                if let Some(item) =
-                                    q.items.iter_mut().find(|i| i.status.id == dl_id)
-                                {
-                                    if let Some(ref base_dir) =
-                                        item.merged_options.output_path.clone()
-                                    {
-                                        let base_path = std::path::Path::new(base_dir);
-                                        let artist_hint = item.status.artist_name.as_deref();
-                                        let album_hint = item.status.album_name.as_deref();
-                                        if let Some(album_dir) =
-                                            find_album_directory(base_path, artist_hint, album_hint)
-                                        {
-                                            item.status.output_path = Some(album_dir);
-                                            item.status.output_is_directory = true;
-                                        } else {
-                                            // Fallback: use base dir if no album subdir found
-                                            item.status.output_path = Some(base_dir.clone());
-                                            item.status.output_is_directory = true;
-                                        }
-                                    }
-                                }
-                                log::warn!(
-                                    "Download {dl_id} completed with IO errors — recovering with \
-                                 configured output path"
-                                );
-                                // Fall through to normal completion with IO warnings
-                            }
-
-                            // General fallback: GAMDL 2.9.x with native
-                            // --song-codec-priority doesn't emit "Saved to:"
-                            // for album downloads. Scan the output directory
-                            // for audio files as a last resort before declaring
-                            // failure.
-                            if let Some(item) = q.items.iter_mut().find(|i| i.status.id == dl_id) {
-                                if item.status.output_path.is_none() {
-                                    if let Some(ref base_dir) =
-                                        item.merged_options.output_path.clone()
-                                    {
-                                        let base_path = std::path::Path::new(base_dir);
-                                        let artist_hint = item.status.artist_name.as_deref();
-                                        let album_hint = item.status.album_name.as_deref();
-                                        if let Some(album_dir) =
-                                            find_album_directory(base_path, artist_hint, album_hint)
-                                        {
-                                            item.status.output_path = Some(album_dir);
-                                            item.status.output_is_directory = true;
-                                            log::info!(
-                                                "Download {dl_id} recovered: \
-                                                 found album directory on disk \
-                                                 despite no 'Saved to:' output \
-                                                 from GAMDL"
-                                            );
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Re-check output: partial-success, IO recovery,
-                            // or disk-scan fallback may have set output_path.
-                            let has_output_now = q
-                                .items
-                                .iter()
-                                .find(|i| i.status.id == dl_id)
-                                .and_then(|i| i.status.output_path.as_ref())
-                                .is_some();
-
-                            // #831: even if `has_output_now` is true, verify
-                            // that this run actually produced NEW audio files.
-                            // The `find_album_directory` recovery above can
-                            // pick up a previously-downloaded album folder
-                            // from an earlier run and set `output_path` to
-                            // it — making the rest of the pipeline treat
-                            // this run as a success even though zero new
-                            // tracks landed. Without this check, retrying a
-                            // failed item with the same (unavailable) codec
-                            // chain endlessly produces "Complete" badges on
-                            // items where every track was actually Skipped.
-                            //
-                            // Compare against the pre-run snapshot taken at
-                            // the top of this spawn (line ~7155). If the
-                            // count hasn't moved, treat the run as a
-                            // no-files-produced failure regardless of what
-                            // the recovery path set `output_path` to.
-                            let new_files_landed = if has_output_now {
-                                let post_run_count = download_options
-                                    .output_path
-                                    .as_deref()
-                                    .map(std::path::Path::new)
-                                    .map(count_audio_files_in_directory)
-                                    .unwrap_or(0);
-                                if post_run_count <= pre_run_audio_count {
-                                    log::info!(
-                                        "Download {dl_id}: output_path set but no new \
-                                         audio files landed (pre={pre_run_audio_count}, \
-                                         post={post_run_count}) — treating as \
-                                         no-files-produced failure (#831)"
-                                    );
-                                    // Clear the misleading output_path so the
-                                    // post-error UI doesn't open a folder that
-                                    // was actually pre-existing.
-                                    if let Some(item) =
-                                        q.items.iter_mut().find(|i| i.status.id == dl_id)
-                                    {
-                                        item.status.output_path = None;
-                                        item.status.output_is_directory = false;
-                                    }
-                                    false
-                                } else {
-                                    true
-                                }
-                            } else {
-                                false
-                            };
+                            // GAMDL reported nothing, so look on disk for what
+                            // this run may have saved.
+                            let new_files_landed = recover_clean_exit_output(
+                                &mut q,
+                                &dl_id,
+                                has_codec_error,
+                                has_io_error,
+                                download_options.output_path.as_deref(),
+                                pre_run_audio_count,
+                            );
 
                             if !new_files_landed {
                                 // Terminal: no output, no IO recovery, no files on
@@ -6460,6 +6315,83 @@ pub fn process_queue(
             }
         });
     }) // close Box::pin(async move {
+}
+
+/// For a clean GAMDL exit where this attempt reported no saved file: looks
+/// on disk for the album folder and says whether this run really produced new
+/// music files.
+///
+/// The folder search is used because GAMDL 2.9.1 and later does not report a
+/// saved path for albums. It can find a folder from an earlier run, so the
+/// result counts only if the number of music files under the download folder
+/// went up from `pre_run_audio_count`, taken before GAMDL started (#831).
+///
+/// `status.output_path` is set to the folder found when the answer is yes.
+/// Otherwise it is left as it was before the search, so "Open Folder" still
+/// opens what an earlier attempt saved (#1452).
+pub(super) fn recover_clean_exit_output(
+    q: &mut DownloadQueue,
+    dl_id: &str,
+    has_codec_error: bool,
+    has_io_error: bool,
+    download_folder: Option<&str>,
+    pre_run_audio_count: usize,
+) -> bool {
+    let Some(item) = q.items.iter_mut().find(|i| i.status.id == dl_id) else {
+        return false;
+    };
+    let earlier = (
+        item.status.output_path.clone(),
+        item.status.output_is_directory,
+    );
+    let base_dir = item.merged_options.output_path.clone();
+    // The album folder under the download folder, found by the artist and
+    // album names when the item has them (#452).
+    let album_dir = base_dir.as_deref().and_then(|base| {
+        find_album_directory(
+            std::path::Path::new(base),
+            item.status.artist_name.as_deref(),
+            item.status.album_name.as_deref(),
+        )
+    });
+    let found = if let Some(album_dir) = album_dir {
+        log::info!(
+            "Download {dl_id}: found an album folder on disk although GAMDL \
+             reported no saved file"
+        );
+        Some(album_dir)
+    } else if has_io_error && !has_codec_error {
+        // Filesystem errors (e.g., a cloud folder timing out while writing
+        // Cover.jpg) with no format errors: the music was likely saved, so
+        // fall back to the download folder itself.
+        log::warn!(
+            "Download {dl_id} completed with IO errors — recovering with configured output path"
+        );
+        base_dir
+    } else {
+        None
+    };
+    let Some(found) = found else {
+        return false;
+    };
+    // Even with a folder found, check that this run actually produced NEW
+    // music files (#831). Without this, retrying a failed item with the same
+    // unavailable format would show "Complete" for an older album folder.
+    let post_run_count = download_folder
+        .map(std::path::Path::new)
+        .map(count_audio_files_in_directory)
+        .unwrap_or(0);
+    if post_run_count <= pre_run_audio_count {
+        log::info!(
+            "Download {dl_id}: no new audio files landed (pre={pre_run_audio_count}, \
+             post={post_run_count}) — treating as no-files-produced failure (#831)"
+        );
+        (item.status.output_path, item.status.output_is_directory) = earlier;
+        return false;
+    }
+    item.status.output_path = Some(found);
+    item.status.output_is_directory = true;
+    true
 }
 
 /// Extracts the actual Python exception message from raw stderr lines.

@@ -326,10 +326,11 @@ pub(crate) struct QueueItem {
     /// owns the item, and by the reports of a run the stall check marked
     /// failed. Cleared whenever the item gets a new attempt number, so files
     /// an EARLIER attempt saved (the output path is kept for "Open Folder")
-    /// never count. Read only for a stalled run: a late clean exit counts as
-    /// "finished after all" only when files were really saved; a run that
-    /// ends without saving anything is not queued again.
-    pub stalled_run_saved_files: bool,
+    /// never count. Read in two places: a clean exit with no report of this
+    /// attempt's own goes to the "nothing was saved" handling (#1452), and a
+    /// stalled run's late clean exit counts as "finished after all" only
+    /// when files were really saved.
+    pub attempt_saved_files: bool,
     /// Set when MeedyaDL queued this item again by itself because a run the
     /// stall check had marked failed finished after all (#1432 review).
     /// While set, a second "stalled, then finished after all" only writes a
@@ -432,7 +433,7 @@ fn retire_running_attempt(
     }
     item.attempt = take_attempt_number(next);
     item.stalled_attempt = None;
-    item.stalled_run_saved_files = false;
+    item.attempt_saved_files = false;
 }
 
 /// Finds the item `attempt` may still change (#1432): the same item, still
@@ -1037,7 +1038,7 @@ impl DownloadQueue {
             // A fresh attempt number for a new item (#1432).
             attempt: take_attempt_number(&mut self.next_attempt),
             stalled_attempt: None,
-            stalled_run_saved_files: false,
+            attempt_saved_files: false,
             auto_retried_after_stall: false,
             stall_failure_to_withdraw: false,
         };
@@ -1621,7 +1622,7 @@ impl DownloadQueue {
                     && i.attempt == attempt.number
                     && i.stalled_attempt == Some(attempt.number)
             }) {
-                item.stalled_run_saved_files = true;
+                item.attempt_saved_files = true;
                 return;
             }
         }
@@ -1684,7 +1685,7 @@ impl DownloadQueue {
                     item.status.progress = 100.0;
                     // This attempt has saved a file (#1432 review). Read only
                     // if the stall check later marks this attempt failed.
-                    item.stalled_run_saved_files = true;
+                    item.attempt_saved_files = true;
                     // Also remember every path, not just the last: a download
                     // can write to several album folders (#1446).
                     push_reported_path(&mut item.reported_paths, path);
@@ -2604,7 +2605,7 @@ impl DownloadQueue {
         item.status.state = DownloadState::Error;
         item.status.error = Some(error.to_string());
         item.stalled_attempt = Some(attempt.number);
-        // `stalled_run_saved_files` already says whether THIS attempt
+        // `attempt_saved_files` already says whether THIS attempt
         // reported a saved file before the stall (it is cleared whenever the
         // item gets a new attempt number, so an earlier attempt's files do
         // not count); the run's later reports are added as they come in.
@@ -2628,6 +2629,20 @@ impl DownloadQueue {
         true
     }
 
+    /// Has this `attempt`, while it still owns the item, reported saving at
+    /// least one file (#1452)? `false` for any other attempt, including one
+    /// the stall check marked failed (see
+    /// [`Self::stalled_run_saved_files`]).
+    #[must_use]
+    pub(crate) fn attempt_saved_files(&self, attempt: &Attempt) -> bool {
+        self.items.iter().any(|i| {
+            i.status.id == attempt.id
+                && i.attempt == attempt.number
+                && i.stalled_attempt != Some(attempt.number)
+                && i.attempt_saved_files
+        })
+    }
+
     /// Has the run the stall check marked failed (this `attempt`) saved at
     /// least one file (#1432 review)? `false` for any other attempt.
     #[must_use]
@@ -2636,7 +2651,7 @@ impl DownloadQueue {
             i.status.id == attempt.id
                 && i.attempt == attempt.number
                 && i.stalled_attempt == Some(attempt.number)
-                && i.stalled_run_saved_files
+                && i.attempt_saved_files
         })
     }
 
@@ -2728,7 +2743,7 @@ impl DownloadQueue {
         item.status.eta = None;
         // No longer "stopped as stuck": it finished.
         item.stalled_attempt = None;
-        item.stalled_run_saved_files = false;
+        item.attempt_saved_files = false;
         SpotifyLateFinish::Completed { summarised }
     }
 
@@ -3336,7 +3351,7 @@ impl DownloadQueue {
                 // A fresh attempt number for a restored item (#1432).
                 attempt: take_attempt_number(&mut self.next_attempt),
                 stalled_attempt: None,
-                stalled_run_saved_files: false,
+                attempt_saved_files: false,
                 auto_retried_after_stall: false,
                 stall_failure_to_withdraw: false,
             };
