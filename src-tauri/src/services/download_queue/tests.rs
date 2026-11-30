@@ -7476,7 +7476,7 @@ fn begin_run_clears_reported_paths_and_gap_fill_does_not() {
     assert_eq!(processing.matches("begin_run(").count(), 1);
     let begin = processing.find("begin_run(").unwrap();
     let primary = processing
-        .find("let result = run_download_with_events(")
+        .find("let result: Result<(Vec<String>, RunFolder), String>")
         .expect("the primary run");
     let gap_fill = processing
         .find("&gapfill_options,")
@@ -8690,4 +8690,19 @@ fn a_search_started_inside_a_working_folder_still_works() {
     let (base, _) = library_with_working_folders();
     let run = base.path().join(".MeedyaDL_temp.nosync");
     assert_eq!(super::lyrics_pass::files_before_run(&run).0, 2);
+}
+
+/// The finishing passes work on the run's own place when it has one (#1448),
+/// and on `status.output_path` otherwise (every run today).
+#[test]
+fn the_finishing_passes_use_the_runs_own_place_when_it_has_one() {
+    let mut queue = DownloadQueue::new();
+    enqueue_one(&mut queue);
+    let item = &mut queue.items[0];
+    assert_eq!(item.work_path(), None);
+    item.status.output_path = Some("/library/Album".to_string());
+    assert_eq!(item.work_path().as_deref(), Some("/library/Album"));
+    item.run_output = Some("/elsewhere/Album".to_string());
+    assert_eq!(item.work_path().as_deref(), Some("/elsewhere/Album"));
+    assert_eq!(item.status.output_path.as_deref(), Some("/library/Album"));
 }

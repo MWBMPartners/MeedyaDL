@@ -313,11 +313,7 @@ pub fn process_queue(
                 // Output path writability check — verify the resolved output directory
                 // is accessible before starting downloads. Catches disconnected cloud
                 // mounts, full disks, and permission issues.
-                let output_path_for_check = if settings.output_path.is_empty() {
-                    crate::services::config_service::get_default_output_path().ok()
-                } else {
-                    Some(settings.output_path.clone())
-                };
+                let output_path_for_check = super::run_folder::folder_for_write_check(&settings);
                 let output_path_future = output_path_for_check
                     .as_ref()
                     .map(|path| crate::services::health_check_service::check_output_path(path));
@@ -1113,8 +1109,12 @@ pub fn process_queue(
             // it runs only on the same version and in the same folder, and
             // the extra-format copies are pointed at that folder too.
             let primary_gamdl_version = gamdl_capabilities::detected_version();
-            let primary_download_folder =
-                gamdl_service::resolved_download_folder(&app_clone, &download_options);
+            let run_folder = RunFolder::resolve(&app_clone, &download_options);
+            let primary_download_folder: Option<String> = run_folder
+                .as_ref()
+                .ok()
+                .and_then(RunFolder::dir_text)
+                .map(str::to_string);
 
             // Snapshot the audio-file count in the configured output base
             // BEFORE spawning GAMDL (#831). This is the primary-path twin
@@ -1213,18 +1213,25 @@ pub fn process_queue(
             // Run the GAMDL download with real-time event forwarding.
             // This function handles subprocess spawning, output parsing,
             // and cancellation polling. See run_download_with_events() below.
-            let result = run_download_with_events(
-                &app_clone,
-                &attempt,
-                &urls,
-                &download_options,
-                &queue_clone,
-            )
-            .await;
+            // A folder MeedyaDL refuses fails the run here, with the reason.
+            // A successful run hands on the folder it wrote into.
+            let result: Result<(Vec<String>, RunFolder), String> = match run_folder {
+                Ok(folder) => run_download_with_events(
+                    &app_clone,
+                    &attempt,
+                    &urls,
+                    &download_options,
+                    &folder,
+                    &queue_clone,
+                )
+                .await
+                .map(|warnings| (warnings, folder)),
+                Err(why) => Err(why),
+            };
 
             // Handle the result of the download attempt
             match result {
-                Ok(warnings) => {
+                Ok((warnings, run_folder)) => {
                     // === Success path ===
                     // GAMDL exited with code 0. Check whether output files were
                     // actually produced before declaring success.
@@ -1347,6 +1354,7 @@ pub fn process_queue(
                                             &attempt,
                                             &urls,
                                             &gapfill_options,
+                                            &run_folder,
                                             &queue_clone,
                                         )
                                         .await
@@ -2026,6 +2034,7 @@ pub fn process_queue(
                         let enrich_primary_clean = warnings.is_empty();
                         let enrich_primary_version = primary_gamdl_version.clone();
                         let enrich_download_folder = primary_download_folder.clone();
+                        let enrich_run_folder = run_folder.clone();
                         let enrich_gate = companion_gate;
                         let enrich_advisory_scope = advisory_scope.clone();
                         let enrich_pending_main = pending_main_lyrics.clone();
@@ -2605,9 +2614,9 @@ pub fn process_queue(
                             if super::lyrics_pass::should_run_word_lyrics_pass(&pass_conditions) {
                                 // Checked right before the run: GAMDL would
                                 // download again any track whose file moved.
-                                if let (true, Some(folder)) = (
+                                if let (true, true) = (
                                     super::lyrics_pass::primary_files_unmoved(&primary_files),
-                                    enrich_download_folder.as_deref(),
+                                    enrich_download_folder.is_some(),
                                 ) {
                                     set_label(
                                         "Adding word-level lyrics…",
@@ -2615,13 +2624,14 @@ pub fn process_queue(
                                     );
                                     let pass_options = super::lyrics_pass::plan_word_lyrics_pass(
                                         &enrich_primary_options,
-                                        folder,
+                                        &enrich_run_folder,
                                     );
                                     super::lyrics_pass::run_word_lyrics_pass(
                                         &enrich_app,
                                         &enrich_attempt,
                                         &enrich_urls,
                                         &pass_options,
+                                        &enrich_run_folder,
                                         &enrich_queue,
                                         &enrich_shutdown,
                                         &album_dir,
@@ -3319,9 +3329,8 @@ pub fn process_queue(
                                     &lyrics_targets,
                                     &enrich_urls,
                                     &enrich_settings,
-                                    enrich_download_folder
-                                        .as_deref()
-                                        .map(|folder| (&enrich_primary_options, folder)),
+                                    &enrich_primary_options,
+                                    &enrich_run_folder,
                                 )
                                 .await;
                             }
@@ -3689,6 +3698,9 @@ pub fn process_queue(
                                         if let Some(item) =
                                             q.items.iter_mut().find(|i| i.status.id == enrich_dl_id)
                                         {
+                                            if item.run_output.is_some() {
+                                                item.run_output = Some(new_dir.clone());
+                                            }
                                             item.status.output_path = Some(new_dir);
                                         }
                                     }
@@ -4489,12 +4501,16 @@ pub fn process_queue(
                             // generous when the album has only a few MVs and
                             // tight when it has more than 30.
                             //
-                            // Empty `output_path` ⇒ user is on the OS default;
-                            // skip tracking (the heuristic estimate at the
-                            // completion-task site stays in effect for those
-                            // items).
-                            let mv_pre_count = (!enrich_settings.output_path.is_empty())
-                                .then(|| snapshot_video_files(&enrich_settings.output_path).len());
+                            // Nothing set anywhere with GAMDL 3 ⇒ where it
+                            // saves is not known; skip tracking (the heuristic
+                            // estimate at the completion-task site stays in
+                            // effect for those items).
+                            let mv_root = enrich_run_folder
+                                .folder_for_installed_gamdl()
+                                .map(|p| p.to_string_lossy().into_owned());
+                            let mv_pre_count = mv_root
+                                .as_deref()
+                                .map(|root| snapshot_video_files(root).len());
 
                             // --- Step 6: Music video companion downloads via MusicKit (opt-in) ---
                             // When `music_video_companion` is enabled, queries the Apple Music
@@ -4522,6 +4538,7 @@ pub fn process_queue(
                                     album_metadata.as_ref(),
                                     &enrich_settings,
                                     &enrich_shutdown,
+                                    &enrich_run_folder,
                                     Some(album_dir.as_str()),
                                 )
                                 .await;
@@ -4568,6 +4585,7 @@ pub fn process_queue(
                                             &video.url,
                                             label,
                                             &enrich_settings,
+                                            &enrich_run_folder,
                                             Some(album_dir.as_str()),
                                         )
                                         .await;
@@ -4580,12 +4598,11 @@ pub fn process_queue(
                             // completion task's companion-wait deadline can
                             // size against the real number of MV downloads
                             // instead of the conservative estimate (#776).
-                            // Skipped when `output_path` is empty (no
-                            // tracking root) — the heuristic estimate at
-                            // the completion-task site applies in that
-                            // case.
-                            if let Some(pre) = mv_pre_count {
-                                let post = snapshot_video_files(&enrich_settings.output_path).len();
+                            // Skipped when the folder is not known — the
+                            // heuristic estimate at the completion-task site
+                            // applies in that case.
+                            if let (Some(pre), Some(root)) = (mv_pre_count, mv_root.as_deref()) {
+                                let post = snapshot_video_files(root).len();
                                 let mv_count = post.saturating_sub(pre);
                                 let mut q = enrich_queue.lock().await;
                                 if let Some(item) =
@@ -4869,7 +4886,7 @@ pub fn process_queue(
                         &companion_traits,
                         Some(CompanionHold {
                             waiter: companion_gate_waiter,
-                            download_root: primary_download_folder.clone(),
+                            run_folder: run_folder.clone(),
                             advisory_scope: advisory_scope.clone(),
                             pending_main_lyrics: pending_main_lyrics.clone(),
                             in_flight_writes: in_flight_writes.clone(),
@@ -5252,7 +5269,7 @@ pub fn process_queue(
                                         q.items
                                             .iter()
                                             .find(|i| i.status.id == completion_dl_id)
-                                            .and_then(|i| i.status.output_path.clone())
+                                            .and_then(QueueItem::work_path)
                                     };
                                     if let Some(output_dir) = advisory_path {
                                         // Make the long, otherwise-silent advisory
@@ -5389,7 +5406,7 @@ pub fn process_queue(
                                     q.items
                                         .iter()
                                         .find(|i| i.status.id == completion_dl_id)
-                                        .and_then(|i| i.status.output_path.clone())
+                                        .and_then(QueueItem::work_path)
                                 };
                                 match output_path_for_integrity {
                                     Some(path) => {
@@ -6669,7 +6686,7 @@ pub(crate) async fn run_spotify_dispatch_arm(
     // running votify. Mirrors the GAMDL primary-path snapshot
     // (#831) — used to detect partial / total failure via the
     // post-run count delta.
-    let output_path = settings.output_path.clone();
+    let output_path = super::run_folder::spotify_count_folder(&settings);
     let pre_run_audio_count = count_audio_files_in_directory(std::path::Path::new(&output_path));
 
     // Build VotifyOptions from settings (per-download overrides are
@@ -7219,6 +7236,7 @@ pub(crate) async fn run_download_with_events(
     attempt: &Attempt,
     urls: &[String],
     options: &GamdlOptions,
+    folder: &RunFolder,
     queue: &QueueHandle,
 ) -> Result<Vec<String>, String> {
     // The run belongs to one attempt of the item (#1432): its output only
@@ -7232,7 +7250,7 @@ pub(crate) async fn run_download_with_events(
     );
 
     // Build the command with all arguments
-    let mut cmd = gamdl_service::build_gamdl_command_public(app, urls, options)?;
+    let mut cmd = gamdl_service::build_gamdl_command_public(app, urls, options, folder)?;
     let requested_format_context = requested_format_cli_values(options);
     // Verbose: log CLI args for debugging
     emit_verbose_download_log(

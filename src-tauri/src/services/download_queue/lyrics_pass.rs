@@ -742,8 +742,8 @@ where
 /// The options for the GAMDL pass: the primary run's own options (same
 /// sign-in, formats, folder and file templates), with:
 ///
-/// - `download_folder`: the folder the primary run really used, given
-///   explicitly so nothing is re-read from settings when the pass starts;
+/// - `folder`: the folder the primary run really used, given explicitly so
+///   nothing is re-read from settings when the pass starts;
 /// - overwrite off, so every track whose file already exists is skipped
 ///   rather than downloaded again — GAMDL still refreshes its `.ttml`;
 /// - no saved cover, no playlist file, lyrics files on;
@@ -755,9 +755,9 @@ where
 ///
 /// Never sends `--overwrite`, `--save-cover`, `--file-cover-size`,
 /// `--save-playlist` or `--no-lyrics-file` (tested).
-pub(crate) fn plan_word_lyrics_pass(primary: &GamdlOptions, download_folder: &str) -> GamdlOptions {
+pub(crate) fn plan_word_lyrics_pass(primary: &GamdlOptions, folder: &RunFolder) -> GamdlOptions {
     let mut options = primary.clone();
-    options.output_path = Some(download_folder.to_string());
+    options.output_path = folder.dir_text().map(str::to_string);
     options.overwrite = Some(false);
     options.save_cover = Some(false);
     options.save_playlist = None;
@@ -773,7 +773,7 @@ pub(crate) fn plan_word_lyrics_pass(primary: &GamdlOptions, download_folder: &st
 /// file templates, including any format label MeedyaDL added to the file
 /// names), with:
 ///
-/// - `download_folder`: the folder the primary run really used;
+/// - `folder`: the folder the primary run really used;
 /// - lyrics only, in `format`;
 /// - overwrite OFF, whatever the primary run had. A lyrics-only run with
 ///   overwrite on rewrites the lyrics file of every track, which would
@@ -793,11 +793,11 @@ pub(crate) fn plan_word_lyrics_pass(primary: &GamdlOptions, download_folder: &st
 /// newer wrapper settings, so lyrics could land beside the wrong name.
 pub(crate) fn plan_lyrics_recovery_run(
     primary: &GamdlOptions,
-    download_folder: &str,
+    folder: &RunFolder,
     format: LyricsFormat,
 ) -> GamdlOptions {
     let mut options = primary.clone();
-    options.output_path = Some(download_folder.to_string());
+    options.output_path = folder.dir_text().map(str::to_string);
     options.overwrite = Some(false);
     options.save_cover = Some(false);
     options.save_playlist = None;
@@ -1805,6 +1805,7 @@ pub(crate) async fn run_word_lyrics_pass(
     attempt: &Attempt,
     urls: &[String],
     options: &GamdlOptions,
+    folder: &RunFolder,
     queue: &QueueHandle,
     shutdown: &ShutdownSignal,
     album_dir: &str,
@@ -1816,13 +1817,14 @@ pub(crate) async fn run_word_lyrics_pass(
     let audio_before = audio_files_in(Path::new(album_dir));
 
     let end = 'run: {
-        let mut cmd = match gamdl_service::build_gamdl_command_public(app, urls, options) {
-            Ok(c) => c,
-            Err(e) => {
-                log::debug!("Word-level lyrics pass could not be built for {dl_id}: {e}");
-                break 'run PassEnd::Stopped;
-            }
-        };
+        let mut cmd =
+            match gamdl_service::build_gamdl_command_public(app, urls, options, &folder.stated()) {
+                Ok(c) => c,
+                Err(e) => {
+                    log::debug!("Word-level lyrics pass could not be built for {dl_id}: {e}");
+                    break 'run PassEnd::Stopped;
+                }
+            };
         // Its output is not needed: what counts is the files it leaves.
         cmd.stdout(std::process::Stdio::null());
         cmd.stderr(std::process::Stdio::null());
@@ -2753,6 +2755,10 @@ mod tests {
 
     // ---------------- the GAMDL pass: options ----------------
 
+    fn run_folder(folder: &str) -> RunFolder {
+        RunFolder::choose(Some(folder), None, || None).unwrap()
+    }
+
     fn primary() -> GamdlOptions {
         GamdlOptions {
             song_codec_priority: Some("atmos,alac".into()),
@@ -2772,7 +2778,7 @@ mod tests {
 
     #[test]
     fn the_pass_keeps_names_and_never_overwrites_or_saves_extras() {
-        let plan = plan_word_lyrics_pass(&primary(), "/Resolved/Music");
+        let plan = plan_word_lyrics_pass(&primary(), &run_folder("/Resolved/Music"));
         // The primary run's resolved folder, given explicitly.
         assert_eq!(plan.output_path.as_deref(), Some("/Resolved/Music"));
         assert_eq!(plan.overwrite, Some(false));
@@ -2827,7 +2833,7 @@ mod tests {
     fn the_pass_keeps_the_primarys_own_folder_templates() {
         // It runs before the album folder is renamed, so no suffix is
         // added to any template.
-        let plan = plan_word_lyrics_pass(&primary(), "/Music");
+        let plan = plan_word_lyrics_pass(&primary(), &run_folder("/Music"));
         assert_eq!(
             plan.album_folder_template.as_deref(),
             Some("{album_artist}/{album}")
@@ -2843,7 +2849,11 @@ mod tests {
         // #1436: built from the primary run, not from Settings, so a format
         // label MeedyaDL added to the file names is kept and the lyrics
         // land beside the files the primary run really wrote.
-        let plan = plan_lyrics_recovery_run(&primary(), "/Resolved/Music", LyricsFormat::Srt);
+        let plan = plan_lyrics_recovery_run(
+            &primary(),
+            &run_folder("/Resolved/Music"),
+            LyricsFormat::Srt,
+        );
         assert_eq!(plan.output_path.as_deref(), Some("/Resolved/Music"));
         assert_eq!(
             plan.single_disc_file_template.as_deref(),

@@ -1034,6 +1034,7 @@ pub(crate) fn plain_codec_name(codec: &SongCodec) -> &str {
 /// - `settings.music_video_companion` must be `true`
 /// - MusicKit developer token required (user credentials or embedded build token)
 /// - `album_metadata` provides song IDs (reused from enrichment Step 1)
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn spawn_music_video_companion_inner(
     app: &tauri::AppHandle,
     dl_id: &str,
@@ -1041,6 +1042,7 @@ pub(crate) async fn spawn_music_video_companion_inner(
     album_metadata: Option<&super::apple_music_api::AlbumMetadata>,
     settings: &crate::models::settings::AppSettings,
     shutdown: &ShutdownSignal,
+    folder: &RunFolder,
     parent_album_path: Option<&str>,
 ) {
     // Early exit if the original URL is already a music-video URL
@@ -1186,15 +1188,14 @@ pub(crate) async fn spawn_music_video_companion_inner(
     // "{N} video(s)" when GAMDL silently failed every download (#774-class
     // false-positive that mirrors Phase 3.5h for audio companions).
     //
-    // Empty `output_path` ⇒ user is on the default (per-OS resolution
-    // happens inside GAMDL) — skip the snapshot in that case and fall
-    // back to the count-of-attempts message. Better than emitting a
-    // misleading "0 of N downloaded" when we just don't have visibility.
-    let video_count_tracking = (!settings.output_path.is_empty()).then(|| {
-        (
-            settings.output_path.clone(),
-            snapshot_video_files(&settings.output_path).len(),
-        )
+    // Nothing set anywhere with GAMDL 3 ⇒ where it saves is not known —
+    // skip the snapshot in that case and fall back to the count-of-attempts
+    // message. Better than emitting a misleading "0 of N downloaded" when we
+    // just don't have visibility.
+    let video_count_tracking = folder.folder_for_installed_gamdl().map(|root| {
+        let root = root.to_string_lossy().into_owned();
+        let count = snapshot_video_files(&root).len();
+        (root, count)
     });
 
     // Download each music video using the shared helper
@@ -1226,8 +1227,16 @@ pub(crate) async fn spawn_music_video_companion_inner(
 
         emit_download_log(app, dl_id, &format!("Downloading music video: {mv_name}"));
 
-        download_music_video_by_url(app, dl_id, &mv_url, mv_name, settings, parent_album_path)
-            .await;
+        download_music_video_by_url(
+            app,
+            dl_id,
+            &mv_url,
+            mv_name,
+            settings,
+            folder,
+            parent_album_path,
+        )
+        .await;
     }
 
     // Honest completion summary (#774-class false-positive fix). When
@@ -1928,6 +1937,7 @@ pub(crate) async fn download_music_video_by_url(
     video_url: &str,
     video_label: &str,
     settings: &crate::models::settings::AppSettings,
+    folder: &RunFolder,
     parent_album_path: Option<&str>,
 ) -> bool {
     // M9-7 belt-and-braces: this function is only called from Apple
@@ -2038,7 +2048,8 @@ pub(crate) async fn download_music_video_by_url(
     };
 
     let opts = crate::models::gamdl_options::GamdlOptions {
-        output_path: crate::services::config_service::usable_download_folder(&settings.output_path),
+        // The folder is set by the command builder, from the download's own
+        // run folder.
         // The overwrite setting, on the command line (config.ini no longer
         // carries it; this run used to inherit it from there).
         overwrite: Some(settings.overwrite),
@@ -2113,7 +2124,8 @@ pub(crate) async fn download_music_video_by_url(
     }
 
     let urls = vec![video_url.to_string()];
-    let mut cmd = match super::gamdl_service::build_gamdl_command_public(app, &urls, &opts) {
+    let mut cmd = match super::gamdl_service::build_gamdl_command_public(app, &urls, &opts, folder)
+    {
         Ok(c) => c,
         Err(e) => {
             log::debug!("Music video download command build failed for {dl_id}: {e}");
@@ -2152,7 +2164,11 @@ pub(crate) async fn download_music_video_by_url(
     // Snapshot the set of video files under the output directory BEFORE
     // GAMDL runs so we can identify exactly which files were freshly
     // produced for this music video (#483). Used for subtitle extraction.
-    let pre_existing_videos = snapshot_video_files(&settings.output_path);
+    let video_root = folder
+        .folder_for_installed_gamdl()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let pre_existing_videos = snapshot_video_files(&video_root);
 
     // Stream stdout/stderr line-by-line (with `\r` splitting) instead of
     // buffering the entire process output with `wait_with_output()`.
@@ -2225,7 +2241,7 @@ pub(crate) async fn download_music_video_by_url(
             // Checked by looking for a new file rather than by reading the
             // tool's message, because the message is worded identically for
             // songs and videos and only the format list inside it differs.
-            let new_videos = snapshot_video_files(&settings.output_path)
+            let new_videos = snapshot_video_files(&video_root)
                 .difference(&pre_existing_videos)
                 .count();
             if new_videos == 0 {
@@ -2255,7 +2271,7 @@ pub(crate) async fn download_music_video_by_url(
             extract_music_video_subtitles_for_new_files(
                 app,
                 dl_id,
-                &settings.output_path,
+                &video_root,
                 &pre_existing_videos,
             )
             .await;
@@ -2306,7 +2322,8 @@ pub(crate) async fn run_lyrics_fallback(
     targets: &[std::path::PathBuf],
     urls: &[String],
     settings: &crate::models::settings::AppSettings,
-    primary: Option<(&GamdlOptions, &str)>,
+    primary: &GamdlOptions,
+    folder: &RunFolder,
 ) {
     // M9-7 belt-and-braces: lyrics fallback uses GAMDL's
     // `synced_lyrics_only` flag which only accepts Apple Music URLs.
@@ -2388,15 +2405,12 @@ pub(crate) async fn run_lyrics_fallback(
         // The primary run's own options when they are known (#1436), so the
         // lyrics land beside the files exactly as the primary named them.
         // Otherwise, minimal options built from Settings, as before.
-        let opts = if let Some((primary_options, folder)) = primary {
-            super::lyrics_pass::plan_lyrics_recovery_run(primary_options, folder, format.clone())
+        let opts = if folder.dir_text().is_some() {
+            super::lyrics_pass::plan_lyrics_recovery_run(primary, folder, format.clone())
         } else {
             GamdlOptions {
                 synced_lyrics_format: Some(format.clone()),
                 synced_lyrics_only: Some(true),
-                output_path: crate::services::config_service::usable_download_folder(
-                    &settings.output_path,
-                ),
                 temp_path: Some(if settings.temp_path.is_empty() {
                     std::env::temp_dir()
                         .join("MeedyaDL")
@@ -2425,7 +2439,12 @@ pub(crate) async fn run_lyrics_fallback(
         };
 
         // Build and run GAMDL command
-        let mut cmd = match super::gamdl_service::build_gamdl_command_public(app, urls, &opts) {
+        let mut cmd = match super::gamdl_service::build_gamdl_command_public(
+            app,
+            urls,
+            &opts,
+            &folder.stated(),
+        ) {
             Ok(c) => c,
             Err(e) => {
                 log::debug!("Lyrics fallback command build failed for {dl_id}: {e}");
@@ -3087,8 +3106,8 @@ pub(crate) fn force_suffixes_for_unrenamed_primary(
 pub(crate) struct CompanionHold {
     /// The companion task's end of the gate.
     pub waiter: super::lyrics_pass::CompanionGateWaiter,
-    /// The primary run's resolved download folder.
-    pub download_root: Option<String>,
+    /// The folder the primary run wrote into.
+    pub run_folder: RunFolder,
     /// What the final advisory pass may touch, filled by enrichment right
     /// before it opens the gate. The companion task reads it afterwards to
     /// find this download's new copies and give them their lyrics
@@ -3366,7 +3385,7 @@ pub(crate) fn spawn_companion_downloads(
                 // Only when the companion saves under the same download
                 // folder the primary run used.
                 if let (Some(dir), Some(root)) =
-                    (state.album_dir.as_deref(), hold.download_root.as_deref())
+                    (state.album_dir.as_deref(), hold.run_folder.dir_text())
                 {
                     let own_root = comp_base_opts
                         .output_path
@@ -3703,11 +3722,14 @@ pub(crate) fn spawn_companion_downloads(
                     // have clean (unsuffixed) templates.
 
                     // Build the GAMDL CLI command for the companion
-                    let mut cmd = match gamdl_service::build_gamdl_command_public(
-                        &comp_app,
-                        &attempt_urls,
-                        &opts,
-                    ) {
+                    let mut cmd = match RunFolder::resolve(&comp_app, &opts).and_then(|folder| {
+                        gamdl_service::build_gamdl_command_public(
+                            &comp_app,
+                            &attempt_urls,
+                            &opts,
+                            &folder,
+                        )
+                    }) {
                         Ok(c) => c,
                         Err(e) => {
                             log::debug!(
@@ -4427,7 +4449,14 @@ pub(crate) fn spawn_companion_downloads(
                 let mut opts = lyrics_base_opts.clone();
                 opts.synced_lyrics_format = Some(format.clone());
                 opts.synced_lyrics_only = Some(true);
-                gamdl_service::build_gamdl_command_public(&lyrics_app, &lyrics_urls, &opts)
+                RunFolder::resolve(&lyrics_app, &opts).and_then(|folder| {
+                    gamdl_service::build_gamdl_command_public(
+                        &lyrics_app,
+                        &lyrics_urls,
+                        &opts,
+                        &folder,
+                    )
+                })
             };
             let report = |format: Option<&LyricsFormat>, step: ExtraLyricsStep| {
                 let name = format.map(LyricsFormat::to_cli_string).unwrap_or_default();

@@ -517,7 +517,9 @@ impl EngineCommandBuilder for GamdlCommandBuilder {
         // for now; this adapter enables future callers to use the trait.
         use crate::models::gamdl_options::GamdlOptions;
         let options = GamdlOptions::default();
-        super::gamdl_service::build_gamdl_command_public(app, urls, &options)
+        let folder =
+            crate::services::download_queue::run_folder::RunFolder::resolve(app, &options)?;
+        super::gamdl_service::build_gamdl_command_public(app, urls, &options, &folder)
     }
 }
 

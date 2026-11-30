@@ -204,6 +204,8 @@ mod notifications;
 mod options;
 mod persistence;
 mod processing;
+pub(crate) mod run_folder;
+use run_folder::RunFolder;
 
 // Flatten each submodule's items back into the `download_queue` namespace
 // so intra-crate references and the `#[cfg(test)] mod tests` block resolve
@@ -309,6 +311,12 @@ pub(crate) struct QueueItem {
     /// starts empty. Cleared where a main download attempt starts
     /// ([`DownloadQueue::begin_run`]), never before the gap-fill run.
     pub reported_paths: Vec<PathBuf>,
+    /// Where this run's files are while they are being worked on, when that
+    /// is not `status.output_path` (#1448). Always `None` today, because
+    /// every run writes straight into the library; read it through
+    /// [`QueueItem::work_path`]. In memory only. `status.output_path` stays
+    /// the one "Open Folder" and History use.
+    pub run_output: Option<String>,
     /// The number of the attempt that is allowed to change this item now
     /// (#1432). A new number is given whenever the item starts, is put back
     /// in the queue, or is cancelled, so a run that belongs to an earlier
@@ -342,6 +350,17 @@ pub(crate) struct QueueItem {
     /// failure is taken back first, so one item is counted once (#1432
     /// review). Cleared once used, and by the person's Retry.
     pub stall_failure_to_withdraw: bool,
+}
+
+impl QueueItem {
+    /// The folder or file the finishing passes (the content-advisory names
+    /// and the integrity check) work on: the run's own place if it has one,
+    /// else what `status.output_path` says.
+    pub(crate) fn work_path(&self) -> Option<String> {
+        self.run_output
+            .clone()
+            .or_else(|| self.status.output_path.clone())
+    }
 }
 
 /// What happens when a run that the stall check marked failed comes to an
@@ -1033,6 +1052,7 @@ impl DownloadQueue {
             storefront_fallback_attempted: false,
             added_template_suffixes: Vec::new(),
             reported_paths: Vec::new(),
+            run_output: None,
             // A fresh attempt number for a new item (#1432).
             attempt: take_attempt_number(&mut self.next_attempt),
             stalled_attempt: None,
@@ -3346,6 +3366,7 @@ impl DownloadQueue {
                 storefront_fallback_attempted: false,
                 added_template_suffixes: Vec::new(),
                 reported_paths: Vec::new(),
+                run_output: None,
                 // A fresh attempt number for a restored item (#1432).
                 attempt: take_attempt_number(&mut self.next_attempt),
                 stalled_attempt: None,
