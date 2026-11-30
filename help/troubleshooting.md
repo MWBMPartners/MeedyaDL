@@ -189,13 +189,40 @@ The Python setup or GAMDL itself is damaged or missing.
 
 ### Saving a Key on Linux
 
-On Linux, MeedyaDL keeps keys (such as your MusicKit private key) in your desktop's keyring, for example **GNOME Keyring** or **KWallet**. If saving a key fails:
+MeedyaDL can keep keys (such as your MusicKit private key) in one of two places:
 
-- Check that a keyring is installed and running. GNOME and KDE Plasma normally include one; a minimal desktop or window manager may not.
-- Unlock it if it asks. If you have no default keyring yet, create one in your keyring app (for example **Passwords and Keys**, or **KWalletManager**).
-- Then save the key again in **Settings > Advanced**.
+- **Your desktop's keyring**, for example **GNOME Keyring** or **KWallet**. This is the normal choice, and the keyring locks your keys with a password.
+- **A file in MeedyaDL's own folder**, for computers with no keyring. Only your user account can open the file, but it isn't locked with a password: programs you run, and backups of your home folder, can read it.
+
+**If saving a key says there is no keyring**, MeedyaDL asks whether to save it in a file instead. Choose **Save in a file** to do that, or **Cancel** to set up a keyring first:
+
+1. Install and start a keyring. GNOME and KDE Plasma normally include one; a minimal desktop or window manager may not.
+2. Open your keyring app (for example **Passwords and Keys**, or **KWalletManager**) and create a default keyring if you have none.
+3. Save the key again in **Settings > Advanced > API Credentials**.
+
+**If saving a key says your keyring is locked**, unlock it and try again. If you sign in to your computer automatically, the keyring often stays locked until you type its password. If you would rather not be asked, you can use the file instead.
+
+**Changing your mind.** **Where keys are saved**, in **Settings > Advanced > API Credentials**, shows which place is in use:
+
+- **Use a file instead** moves your keys into the file. MeedyaDL then keeps using the file until you move them back.
+- **Move keys into the keyring** moves them back.
+
+If you chose the file because there was no keyring, MeedyaDL moves your keys into a keyring by itself the next time it starts and finds one that is already unlocked, and tells you it has. If the keyring and the file hold different copies of a key, nothing is moved: choose which copy to keep under **Where keys are saved**.
 
 If you saved a key in an earlier version of MeedyaDL and it is gone after a restart, enter it once more.
+
+<details>
+<summary>More detail: the key file</summary>
+
+- It is normally `~/.local/share/com.meedyasuite.meedyadl/saved-keys.json`. **Where keys are saved** shows the exact place.
+- Only your user account (and the computer's administrator) can open it. It is not encrypted, so anything running as you can read it, and so can anyone who gets a copy of your home folder or of a disk that is not encrypted.
+- MeedyaDL's own backups, settings exports and diagnostic reports do not include it.
+- A full copy of MeedyaDL (**Export Full Copy**) that you choose to include credentials in does contain your keys, locked with the password you set for it.
+- Deleting MeedyaDL's folder deletes the file and the keys in it.
+- Keys saved in a keyring that isn't running when you switch to the file stay in that keyring.
+- If MeedyaDL cannot read the file, it keeps a copy beside it with `.damaged` in the name, tells you in the activity log, and you need to save your keys again.
+
+</details>
 
 ---
 

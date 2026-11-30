@@ -65,6 +65,7 @@ use url::Url;
 
 use crate::services::config_service;
 use crate::services::cookie_service::CookieImportResult;
+use crate::services::key_store::{self, Account, KeyErrorKind};
 use crate::utils::platform;
 
 // ============================================================
@@ -776,14 +777,15 @@ const DEVTOKEN_CLEANUP_JS: &str =
     "try { document.cookie = 'meedyadl_devtoken=; path=/; max-age=0'; } catch(e) {}";
 
 /// Attempts to extract the web player developer token from the login window
-/// WebView and store it in the OS keychain.
+/// WebView and save it.
 ///
 /// This is called opportunistically after successful cookie detection. The
 /// flow is:
 /// 1. Inject JS to read `MusicKit.getInstance().developerToken` and store
 ///    it in a temporary cookie
 /// 2. Read the cookie back via `cookies_for_url()`
-/// 3. Store the token in the OS keychain
+/// 3. Save the token, on a thread of its own because the store may stop to
+///    ask to be unlocked
 /// 4. Clean up the temporary cookie
 ///
 /// Failures are logged but never propagated — this is a best-effort
@@ -817,18 +819,22 @@ fn extract_webplayer_token(app: &AppHandle) {
         .find(|c| c.name() == DEVTOKEN_TRANSPORT_COOKIE)
         .map(|c| c.value().to_string());
 
-    // Step 3: Store in keychain if found.
-    if let Some(ref token) = token {
-        if !token.is_empty() {
-            match super::apple_music_api::store_webplayer_token_in_keychain(token) {
-                Ok(()) => {
-                    log::info!("Web player developer token extracted and stored");
-                }
+    // Step 3: Save it if found.
+    if let Some(token) = token.filter(|t| !t.is_empty()) {
+        std::thread::spawn(
+            move || match key_store::set(Account::WebPlayerKey, &token) {
+                Ok(()) => log::info!("Web player developer token extracted and stored"),
                 Err(e) => {
                     log::warn!("Failed to store web player developer token: {e}");
+                    if e.kind == KeyErrorKind::NoKeyring {
+                        key_store::notify(
+                            "The Apple Music web player key wasn't saved. Choose where MeedyaDL \
+                         saves keys in Settings > Advanced.",
+                        );
+                    }
                 }
-            }
-        }
+            },
+        );
     }
 
     // Step 4: Clean up the transport cookie.

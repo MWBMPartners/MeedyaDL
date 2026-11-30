@@ -122,9 +122,14 @@ pub fn build_diagnostic_bundle(
         app.package_info().version
     ));
     body.push_str(&format!(
-        "**OS:** {} ({})\n\n",
+        "**OS:** {} ({})\n",
         std::env::consts::OS,
         std::env::consts::ARCH
+    ));
+    // Which store only; nothing in either store is read.
+    body.push_str(&format!(
+        "**Keys are kept in:** {}\n\n",
+        crate::services::key_store::kept_in_words()
     ));
 
     // --- Component versions ---

@@ -11,7 +11,9 @@
 // rename silently orphaned every existing user's on-disk settings, queue,
 // history, logs, crash reports, portable Python runtime, external tools --
 // AND every keychain-stored credential (MusicKit private key, web player
-// developer token, dev-access sentinel).
+// developer token, dev-access sentinel). This module copies the files and
+// says whether the keys need copying; `services::key_store` copies the keys,
+// off the main thread, as the first thing its thread does.
 //
 // This module runs once, early in `lib.rs::run()`'s `.setup()` hook
 // (before anything else reads/writes the new app-data directory or the
@@ -22,9 +24,9 @@
 //     directory and old keychain entries are left fully intact as a
 //     safety net -- if this migration has a bug, the user's original
 //     data is still sitting exactly where it always was.
-//     (The separate Linux key move, `move_linux_kernel_keys`, is different:
-//     it runs at every start, has no marker file, and removes the old copy
-//     once the new place holds the key.)
+//     (The separate Linux key move, which uses `move_key` below, is
+//     different: it runs at every start, has no marker file, and removes the
+//     old copy once the new place holds the key.)
 //   - **Idempotent**: gated by a marker file written into the NEW app
 //     data directory once the migration has been attempted. Re-running
 //     the app never re-copies anything.
@@ -68,27 +70,16 @@ const MERGED_DIRS: &[&str] = &["logs", "crashes"];
 /// leave a broken hybrid).
 const RUNTIME_DIRS: &[&str] = &["python", "tools"];
 
-/// Keychain accounts (the `keyring::Entry` "account" half of the
-/// (service, account) pair -- see `commands::credentials::SERVICE_NAME`
-/// and `services::apple_music_api::SERVICE_NAME`) that this app has ever
-/// written under the shared `SERVICE_NAME` keychain service. Enumerated
-/// by grepping every `keyring::Entry::new(SERVICE_NAME, ...)` call site
-/// in the codebase as of the 2026-07-24 rename:
-/// - `musickit_private_key` (`apple_music_api::get/store_private_key_from/in_keychain`,
-///   also reachable via `commands::credentials`'s generic store/get/delete
-///   allowlist)
-/// - `webplayer_developer_token` (`apple_music_api::get/store/clear_webplayer_token_*`)
-/// - `dev_access_token` (`commands::credentials`'s Konami-code dev access
-///   sentinel)
-///
-/// If a future PR adds another `keyring::Entry::new(SERVICE_NAME, ...)`
-/// call site, add its account key here too -- this list does NOT update
-/// itself.
-const KEYCHAIN_ACCOUNTS: &[&str] = &[
-    "musickit_private_key",
-    "webplayer_developer_token",
-    "dev_access_token",
-];
+/// What [`run`] did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Migration {
+    /// A short human-readable line for each thing copied (empty if nothing
+    /// was), for the activity log.
+    pub summary: Vec<String>,
+    /// True on the launch that did the migration: keys saved under the old
+    /// identifier should now be copied (`services::key_store::init`).
+    pub move_old_keys: bool,
+}
 
 /// Runs the one-time first-launch migration. Must be called from
 /// `lib.rs::run()`'s `.setup()` hook, as early as possible -- specifically
@@ -102,9 +93,8 @@ const KEYCHAIN_ACCOUNTS: &[&str] = &[
 /// `std::fs::create_dir_all` call and log line stay the single source of
 /// truth for "the new directory exists".
 ///
-/// Returns a short human-readable summary of what was migrated (empty if
-/// nothing was), so the caller can optionally surface it via the activity
-/// log. Never panics; every fallible step is individually logged and
+/// Returns a [`Migration`]: what was copied, and whether the keys still need
+/// copying. Never panics; every fallible step is individually logged and
 /// skipped on error.
 ///
 /// # Fresh-install fast path
@@ -114,15 +104,15 @@ const KEYCHAIN_ACCOUNTS: &[&str] = &[
 /// common case, both for brand new installs and for every launch after
 /// the first on an upgraded machine once the marker exists -- the
 /// function returns immediately: no marker file is written, no directory
-/// is created, and NO keychain probing happens. A fresh install must be a
+/// is created, and no keys are asked to be copied. A fresh install must be a
 /// true no-op, paying only the cost of a couple of `stat` calls per
 /// launch.
 ///
 /// Only when that check passes (there is real legacy data to consider)
 /// do we go on to check the migration marker and, if genuinely needed,
-/// perform the filesystem copy + keychain migration.
+/// perform the filesystem copy and ask for the keys to be copied.
 #[must_use]
-pub fn run(new_app_data_dir: &Path) -> Vec<String> {
+pub fn run(new_app_data_dir: &Path) -> Migration {
     run_inner(legacy_app_data_dir(), new_app_data_dir)
 }
 
@@ -131,15 +121,15 @@ pub fn run(new_app_data_dir: &Path) -> Vec<String> {
 /// This lets unit tests exercise every branch (fresh install / legacy
 /// data present with no marker / legacy data present with marker) with a
 /// synthetic temp directory instead of depending on -- or risking
-/// mutating -- whatever the real OS data directory and OS keychain
-/// happen to contain on the machine running the tests.
-fn run_inner(old_app_data_dir: Option<PathBuf>, new_app_data_dir: &Path) -> Vec<String> {
+/// mutating -- whatever the real OS data directory happens to contain on the
+/// machine running the tests.
+fn run_inner(old_app_data_dir: Option<PathBuf>, new_app_data_dir: &Path) -> Migration {
     // --- Fast path: nothing to migrate -----------------------------------
     // This MUST be the first thing the function does, and must not create
     // any directories, files, or touch the keychain. See doc comment.
     let Some(old_app_data_dir) = old_app_data_dir else {
         log::debug!("Could not determine the OS data directory -- skipping migration check.");
-        return Vec::new();
+        return Migration::default();
     };
     if !old_app_data_dir.join("settings.json").is_file() {
         log::debug!(
@@ -147,7 +137,7 @@ fn run_inner(old_app_data_dir: Option<PathBuf>, new_app_data_dir: &Path) -> Vec<
              the user), migration is a no-op.",
             old_app_data_dir.display()
         );
-        return Vec::new();
+        return Migration::default();
     }
 
     // From here on we know there is genuinely legacy data on disk, so
@@ -156,7 +146,7 @@ fn run_inner(old_app_data_dir: Option<PathBuf>, new_app_data_dir: &Path) -> Vec<
     if marker_path.exists() {
         // Already attempted on a previous launch (regardless of outcome).
         // Filesystem copies are one-shot by design -- see module doc.
-        return Vec::new();
+        return Migration::default();
     }
 
     log::info!(
@@ -168,7 +158,6 @@ fn run_inner(old_app_data_dir: Option<PathBuf>, new_app_data_dir: &Path) -> Vec<
     let mut summary: Vec<String> = Vec::new();
 
     migrate_filesystem_data(&old_app_data_dir, new_app_data_dir, &mut summary);
-    migrate_keychain_entries(&mut summary);
 
     // Write the marker LAST and unconditionally (best-effort), so this
     // function never runs its (potentially slow, e.g. copying a portable
@@ -205,7 +194,10 @@ fn run_inner(old_app_data_dir: Option<PathBuf>, new_app_data_dir: &Path) -> Vec<
         );
     }
 
-    summary
+    Migration {
+        summary,
+        move_old_keys: true,
+    }
 }
 
 /// Filesystem half of the migration: settings/queue/history, logs,
@@ -306,80 +298,45 @@ fn migrate_filesystem_data(
     }
 }
 
-/// Keychain half of the migration. For each known account, copies the
-/// secret from the OLD service name to the NEW one, but only when the NEW
-/// entry doesn't already exist (never overwrite) and the OLD entry does
-/// (nothing to migrate otherwise). The OLD entry is left in place.
+/// Copies one key saved under the old identifier (`old`) to its new place
+/// (`new`), but only when the new place is empty (never overwrite) and the old
+/// one is not. The old copy is left in place.
 ///
-/// Only called from `run()` after it has already confirmed the legacy
-/// FILESYSTEM directory genuinely contains our data. This is a deliberate
-/// trade-off: it means the rare case of a user who deleted the legacy
-/// app-data directory (or never had one, e.g. a synced/scripted install)
-/// but still has leftover legacy keychain entries won't get those
-/// migrated automatically. That's judged acceptable in exchange for the
-/// stronger guarantee that a fresh install performs ZERO keychain
-/// probing -- see `run()`'s doc comment for the fast-path rationale.
-fn migrate_keychain_entries(summary: &mut Vec<String>) {
-    for account in KEYCHAIN_ACCOUNTS {
-        match migrate_single_keychain_entry(account) {
-            Ok(true) => {
-                log::info!("Migrated keychain entry '{account}' to the new app identifier");
-                summary.push(format!("migrated keychain entry '{account}'"));
-            }
-            Ok(false) => {
-                // Nothing to do: either no legacy entry existed, or the
-                // new entry was already present.
-            }
-            Err(e) => {
-                log::warn!(
-                    "Keychain migration for '{account}' failed (non-fatal -- the user may need \
-                     to re-enter this credential): {e}"
-                );
-            }
-        }
-    }
-}
-
-/// Migrates a single (service, account) keychain entry from the OLD
-/// service name to the NEW one. Returns `Ok(true)` if a value was
-/// actually copied, `Ok(false)` if there was nothing to do (no legacy
-/// value, or a new value already present), and `Err` on an unexpected
-/// keychain backend error (locked, permission denied, unavailable).
-fn migrate_single_keychain_entry(account: &str) -> Result<bool, String> {
+/// Returns `Ok(true)` if a value was copied, `Ok(false)` if there was nothing
+/// to do, and `Err` on a failure of either store (locked, permission denied,
+/// unavailable). The error text never includes the key.
+pub(crate) fn copy_old_identifier_key(
+    old: &keyring::Entry,
+    new: &keyring::Entry,
+) -> Result<bool, String> {
     // Check the NEW entry first -- if it already has a value we must not
     // overwrite it (the user may have re-entered credentials manually).
-    let new_entry = keyring::Entry::new(CURRENT_BUNDLE_IDENTIFIER, account)
-        .map_err(|e| format!("failed to open new keychain entry: {e}"))?;
-    match new_entry.get_password() {
+    match new.get_password() {
         Ok(_) => return Ok(false),
         Err(keyring::Error::NoEntry) => {}
         Err(e) => return Err(format!("failed to check new keychain entry: {e}")),
     }
 
-    let old_entry = keyring::Entry::new(OLD_BUNDLE_IDENTIFIER, account)
-        .map_err(|e| format!("failed to open legacy keychain entry: {e}"))?;
-    let value = match old_entry.get_password() {
+    let value = match old.get_password() {
         Ok(v) => v,
         // Nothing stored under the old identifier -- nothing to migrate.
         Err(keyring::Error::NoEntry) => return Ok(false),
         Err(e) => return Err(format!("failed to read legacy keychain entry: {e}")),
     };
 
-    // Deliberately does NOT delete `old_entry` -- see module doc
+    // Deliberately does NOT delete `old` -- see module doc
     // "non-destructive" guarantee. A stale-but-harmless duplicate in the
     // old service namespace is an acceptable trade for never being able
     // to lose a credential to a migration bug.
-    new_entry
-        .set_password(&value)
+    new.set_password(&value)
         .map_err(|e| format!("failed to write new keychain entry: {e}"))?;
 
     Ok(true)
 }
 
 /// What happened to one key in [`move_key`].
-#[cfg(any(target_os = "linux", test))]
 #[derive(Debug, PartialEq, Eq)]
-enum KeyMove {
+pub(crate) enum KeyMove {
     /// The old place holds no key.
     Nothing,
     /// The key was saved in the new place, read back, and removed from the old.
@@ -397,8 +354,7 @@ enum KeyMove {
 /// when the key just saved there reads back the same. A value already in the
 /// new place is never overwritten. The text in [`KeyMove::Failed`] is the
 /// keyring error's `Display` text, which does not include the key.
-#[cfg(any(target_os = "linux", test))]
-fn move_key(from: &keyring::Entry, to: &keyring::Entry) -> KeyMove {
+pub(crate) fn move_key(from: &keyring::Entry, to: &keyring::Entry) -> KeyMove {
     let failed = |step: &str, e: keyring::Error| KeyMove::Failed(format!("{step}: {e}"));
 
     let value = match from.get_password() {
@@ -431,66 +387,6 @@ fn move_key(from: &keyring::Entry, to: &keyring::Entry) -> KeyMove {
     match from.delete_credential() {
         Ok(()) => KeyMove::Moved,
         Err(e) => failed("removing the old copy", e),
-    }
-}
-
-/// The words used in the log for one of the [`KEYCHAIN_ACCOUNTS`], so that
-/// the storage name itself is never written there (the code scanner treats
-/// those names as if they were the secrets).
-#[cfg(any(target_os = "linux", test))]
-fn log_label(name: &str) -> &'static str {
-    match name {
-        "musickit_private_key" => "the MusicKit key",
-        "webplayer_developer_token" => "the Apple Music web player key",
-        "dev_access_token" => "the developer tools marker",
-        _ => "an unnamed entry",
-    }
-}
-
-/// Moves keys that earlier Linux builds saved in the kernel keyring (which is
-/// emptied at restart) into the desktop's keyring (Secret Service).
-///
-/// Only keys saved under the current bundle identifier are looked for, and
-/// only ones the kernel still holds can be found: after a restart there is
-/// nothing left to move. It runs at every start and logs what it did. The
-/// desktop keyring is contacted only for a key that is found, and may ask the
-/// person to unlock it, so call this from its own thread.
-#[cfg(target_os = "linux")]
-pub fn move_linux_kernel_keys() {
-    for account in KEYCHAIN_ACCOUNTS {
-        let label = log_label(account);
-        // With no explicit target, this names the kernel key
-        // "keyring-rs:{account}@{service}", the same name keyring gave it when
-        // the kernel keyring was its default store.
-        let from = match keyring::keyutils::KeyutilsCredential::new_with_target(
-            None,
-            CURRENT_BUNDLE_IDENTIFIER,
-            account,
-        ) {
-            Ok(credential) => keyring::Entry::new_with_credential(Box::new(credential)),
-            Err(e) => {
-                log::warn!("Could not look for {label} in the Linux kernel keyring: {e}");
-                continue;
-            }
-        };
-        let to = match keyring::Entry::new(CURRENT_BUNDLE_IDENTIFIER, account) {
-            Ok(entry) => entry,
-            Err(e) => {
-                log::warn!("Could not open the desktop keyring entry for {label}: {e}");
-                continue;
-            }
-        };
-        match move_key(&from, &to) {
-            KeyMove::Nothing => log::debug!("Nothing to move from the kernel keyring for {label}"),
-            KeyMove::Moved => log::info!("Moved {label} into the desktop keyring"),
-            KeyMove::AlreadyThere => log::info!(
-                "The desktop keyring already had {label}; removed the kernel keyring copy"
-            ),
-            KeyMove::Failed(reason) => log::warn!(
-                "Could not move {label} into the desktop keyring ({reason}); \
-                 it will be tried again at the next start if the kernel still holds the key"
-            ),
-        }
     }
 }
 
@@ -548,15 +444,6 @@ fn copy_dir_recursive(src: &Path, dst: &Path, skip_existing_files: bool) -> std:
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn every_keychain_entry_has_its_own_log_wording() {
-        for name in KEYCHAIN_ACCOUNTS {
-            let label = log_label(name);
-            assert_ne!(label, "an unnamed entry");
-            assert!(!label.contains(name));
-        }
-    }
-
     use super::*;
 
     /// Builds a minimal legacy-style app-data tree under a fresh temp dir
@@ -632,12 +519,9 @@ mod tests {
     // whatever the real OS data directory happens to contain on the
     // machine running the tests.
     //
-    // None of these tests exercise `migrate_keychain_entries` end-to-end
-    // (i.e. none reach the "legacy dir has settings.json AND no marker"
-    // branch), matching this codebase's existing convention (see
-    // `commands::credentials::tests`) of not exercising real OS-keychain
-    // I/O from unit tests -- CI/sandboxed runners may have no Secret
-    // Service / Credential Manager / Keychain backend available at all.
+    // `run_inner` copies files only. Copying the keys is the key store's
+    // job (`services::key_store`), tested there with a stand-in store, so
+    // these tests never touch a real one.
     // ------------------------------------------------------------------
 
     #[test]
@@ -648,9 +532,9 @@ mod tests {
         let new_dir = tmp.join("new");
         std::fs::create_dir_all(&new_dir).unwrap();
 
-        let summary = run_inner(Some(old_dir), &new_dir);
+        let done = run_inner(Some(old_dir), &new_dir);
 
-        assert!(summary.is_empty());
+        assert_eq!(done, Migration::default());
         // Fresh-install fast path: must not create the marker file, and
         // must not create anything else inside the new directory either.
         assert!(!new_dir.join(MIGRATION_MARKER_FILENAME).exists());
@@ -671,9 +555,9 @@ mod tests {
         std::fs::create_dir_all(&old_dir).unwrap();
         std::fs::create_dir_all(&new_dir).unwrap();
 
-        let summary = run_inner(Some(old_dir), &new_dir);
+        let done = run_inner(Some(old_dir), &new_dir);
 
-        assert!(summary.is_empty());
+        assert_eq!(done, Migration::default());
         assert!(!new_dir.join(MIGRATION_MARKER_FILENAME).exists());
         assert_eq!(std::fs::read_dir(&new_dir).unwrap().count(), 0);
 
@@ -695,13 +579,38 @@ mod tests {
         std::fs::create_dir_all(&new_dir).unwrap();
         std::fs::write(new_dir.join(MIGRATION_MARKER_FILENAME), "already ran").unwrap();
 
-        let summary = run_inner(Some(old_dir), &new_dir);
+        let done = run_inner(Some(old_dir), &new_dir);
 
-        assert!(summary.is_empty());
+        assert_eq!(done, Migration::default());
         assert!(!new_dir.join("settings.json").exists());
         assert!(!new_dir.join("queue.json").exists());
 
         std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    #[test]
+    fn run_inner_asks_for_the_keys_to_be_copied_only_once() {
+        let tmp =
+            std::env::temp_dir().join(format!("meedyadl-migration-test-{}", uuid::Uuid::new_v4()));
+        let old_dir = tmp.join("old");
+        let new_dir = tmp.join("new");
+        std::fs::create_dir_all(&old_dir).unwrap();
+        std::fs::write(old_dir.join("settings.json"), "{}").unwrap();
+        std::fs::create_dir_all(&new_dir).unwrap();
+
+        assert!(run_inner(Some(old_dir.clone()), &new_dir).move_old_keys);
+        assert!(!run_inner(Some(old_dir), &new_dir).move_old_keys);
+
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    #[test]
+    fn the_saved_key_files_are_never_copied() {
+        let names = DATA_FILES.iter().chain(MERGED_DIRS).chain(RUNTIME_DIRS);
+        for name in names {
+            assert!(!name.starts_with("saved-keys"), "{name}");
+            assert_ne!(*name, crate::services::key_store::CHOICE_FILE);
+        }
     }
 
     #[test]

@@ -228,7 +228,7 @@ pub async fn process_album_artwork(
     }
 
     // Team ID / Key ID are non-sensitive settings fields. Private key is
-    // sensitive and read from OS keychain. If these are incomplete, we may
+    // sensitive and read from the saved keys. If these are incomplete, we may
     // still continue if a build-time embedded MusicKit token is available.
     let team_id = settings.musickit_team_id.as_deref();
     let key_id = settings.musickit_key_id.as_deref();

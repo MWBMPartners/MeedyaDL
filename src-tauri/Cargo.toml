@@ -723,6 +723,13 @@ libc = "0.2"
 # `renameat2(…, RENAME_NOREPLACE)`. Already in the dependency tree.
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+# The library `keyring` itself uses to reach the desktop keyring (Secret
+# Service), so already in the dependency tree. Named here for two things in
+# `services/key_store`: reading the exact error inside a `keyring` error
+# (locked, no default keyring, or nothing running) and looking at the keyring
+# without ever raising a request to unlock it. No features of its own are
+# needed; `keyring` turns on the encryption it uses.
+dbus-secret-service = { version = "4.2", default-features = false }
 
 # Windows: the Windows form of that step, `MoveFileExW` WITHOUT
 # `MOVEFILE_REPLACE_EXISTING` (Rust's own rename passes that flag, so it

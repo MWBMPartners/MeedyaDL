@@ -3610,6 +3610,7 @@ dependencies = [
  "arboard",
  "base64 0.22.1",
  "cookie",
+ "dbus-secret-service",
  "dirs",
  "flate2",
  "fs2",

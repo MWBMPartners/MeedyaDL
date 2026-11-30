@@ -116,6 +116,30 @@ fn next_available_name(path: &Path) -> Option<PathBuf> {
 ///   "Your history looks empty" — said plainly, because that is the thing they
 ///   are about to see and be alarmed by.
 pub fn report_damaged_file(app: &AppHandle, what: &str, kept_at: Option<&Path>, consequence: &str) {
+    let mut message = damaged_message(what, kept_at, consequence);
+    message.push_str(
+        " You can restore an earlier copy from Settings, under Backups. Nothing has been \
+         restored automatically, because an older copy could undo changes you made since.",
+    );
+    crate::utils::activity_log::emit_app_log(app, &message);
+}
+
+/// Like [`report_damaged_file`], for a file that backups do not include, so
+/// the message must not send anyone to Settings to look for an earlier copy.
+pub fn report_damaged_file_without_backup(
+    app: &AppHandle,
+    what: &str,
+    kept_at: Option<&Path>,
+    consequence: &str,
+) {
+    let mut message = damaged_message(what, kept_at, consequence);
+    message.push_str(" Backups do not include it, so there is no earlier copy to restore.");
+    crate::utils::activity_log::emit_app_log(app, &message);
+}
+
+/// The part both reports share: what could not be read, what the person will
+/// notice, and where the unreadable file went.
+fn damaged_message(what: &str, kept_at: Option<&Path>, consequence: &str) -> String {
     let mut message = format!("Your saved {what} could not be read. {consequence}");
     if let Some(path) = kept_at {
         // Naming the file matters: it is the difference between "your history
@@ -125,11 +149,7 @@ pub fn report_damaged_file(app: &AppHandle, what: &str, kept_at: Option<&Path>, 
             path.display()
         ));
     }
-    message.push_str(
-        " You can restore an earlier copy from Settings, under Backups. Nothing has been \
-         restored automatically, because an older copy could undo changes you made since.",
-    );
-    crate::utils::activity_log::emit_app_log(app, &message);
+    message
 }
 
 #[cfg(test)]

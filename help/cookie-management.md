@@ -246,7 +246,7 @@ See also [Troubleshooting](troubleshooting.md).
 
 - Cookies are saved as a **plain text file** in MeedyaDL's private data folder on your computer.
 - **Settings > Cookies** shows the exact path and lets you copy it.
-- Sign-in details for other services are kept in your computer's **secure store** instead (macOS Keychain, Windows Credential Manager, Linux Secret Service).
+- Sign-in details for other services are kept in your computer's **secure store** instead (macOS Keychain, Windows Credential Manager or the Linux desktop keyring). On Linux you can choose a file instead; see [Saving a Key on Linux](troubleshooting.md#saving-a-key-on-linux).
 
 ### Good Habits
 

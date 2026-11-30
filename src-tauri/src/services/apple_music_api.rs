@@ -17,7 +17,7 @@
 //
 //   - `generate_musickit_jwt()` -- ES256-signed JWT for MusicKit API auth
 //   - `parse_apple_music_url()` -- Regex URL parser for album/song URLs
-//   - `get_private_key_from_keychain()` -- OS keychain access for private key
+//   - `get_private_key_from_keychain()` -- the saved private key
 //
 // ## New Functionality
 //
@@ -30,7 +30,7 @@
 // The Apple Music catalog API (api.music.apple.com) requires a MusicKit
 // Developer Token (JWT) signed with an ES256 private key. Credentials:
 //   - Team ID + Key ID: stored in AppSettings (non-sensitive)
-//   - Private key (.p8 PEM): stored in OS keychain under "musickit_private_key"
+//   - Private key (.p8 PEM): saved through `services::key_store`
 //
 // @see animated_artwork_service.rs -- Consumes artwork URLs from AlbumMetadata
 // @see metadata_tag_service.rs -- Consumes track metadata from AlbumMetadata
@@ -42,29 +42,12 @@ use base64::Engine;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use crate::utils::secure_store::describe_keyring_error;
+use crate::services::key_store::{self, Account};
 
 /// The cookie name used by Apple Music's web client to store the subscriber
 /// authentication token. Shared across modules that need to detect or extract
 /// this cookie (login window webview, Netscape cookie file parsing).
 pub const MEDIA_USER_TOKEN_COOKIE_NAME: &str = "media-user-token";
-
-/// Keychain account name for the web player developer token extracted from
-/// the Apple Music login window WebView.
-const WEBPLAYER_TOKEN_KEYCHAIN_KEY: &str = "webplayer_developer_token";
-
-/// Keychain service name (shared with `credentials.rs`).
-///
-/// **Not** derived from `tauri.conf.json`'s `identifier` field at compile
-/// time -- this has always been a manually-maintained value that
-/// historically just happened to equal the bundle identifier. Points at
-/// `crate::utils::platform::CURRENT_BUNDLE_IDENTIFIER` (rather than
-/// duplicating the literal) so there is exactly one place to update if the
-/// bundle identifier ever changes again. Entries written under the OLD
-/// value (`crate::utils::platform::OLD_BUNDLE_IDENTIFIER`) before the
-/// 2026-07-24 rename are migrated forward by `services::bundle_migration`
-/// on first launch -- see that module for the full account list.
-const SERVICE_NAME: &str = crate::utils::platform::CURRENT_BUNDLE_IDENTIFIER;
 
 /// Identifies which mechanism provided the MusicKit developer token.
 ///
@@ -751,56 +734,37 @@ pub fn has_embedded_musickit_developer_token() -> bool {
 }
 
 // ============================================================
-// Keychain Integration
+// Saved keys
 // ============================================================
+//
+// Where a key is kept (the system's secure store, or on Linux optionally the
+// key file) is decided by `services::key_store`. The names below say
+// "keychain" for historical reasons.
 
-/// Retrieve the `MusicKit` private key from the OS keychain.
+/// Retrieve the `MusicKit` private key.
 ///
-/// Uses the `keyring` crate with the same service name as the rest of
-/// `MeedyaDL`'s credential system. The key is stored under:
-///   Service: "com.meedyasuite.meedyadl"
-///   Account: "`musickit_private_key`"
+/// Waits up to 20 seconds for the key store, so call it off the main thread.
 ///
 /// # Errors
 ///
-/// Returns `Err(String)` if the OS keychain is inaccessible (locked, permission
-/// denied, or backend unavailable).
+/// Returns `Err(String)`, a plain sentence, if the store is locked, does not
+/// answer or otherwise fails.
 ///
 /// # Returns
 /// * `Ok(Some(String))` - Private key PEM content found
-/// * `Ok(None)` - No key stored (user hasn't configured it yet)
-/// * `Err(String)` - Keychain access error (locked, permission denied, etc.)
+/// * `Ok(None)` - No key stored (user hasn't configured it yet), or on Linux
+///   there is no keyring to hold one
 pub fn get_private_key_from_keychain() -> Result<Option<String>, String> {
-    // Name of the keychain entry (the "account" half of the service/account pair).
-    // Every function that reads, writes or deletes this key must use the same name.
-    const KEY_NAME: &str = "musickit_private_key";
-
-    let entry = keyring::Entry::new(SERVICE_NAME, KEY_NAME)
-        .map_err(|e| describe_keyring_error("read your MusicKit private key", &e))?;
-
-    match entry.get_password() {
-        Ok(password) => Ok(Some(password)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(describe_keyring_error("read your MusicKit private key", &e)),
-    }
+    key_store::get(Account::MusicKitKey).map_err(|e| e.to_string())
 }
 
-/// Store the MusicKit private key in the OS keychain (#876 P4
-/// import path). Called by the profile-bundle import flow after
-/// decrypting the encrypted credentials blob.
+/// Store the MusicKit private key (#876 P4 import path). Called by the
+/// profile-bundle import flow after decrypting the encrypted credentials blob.
 ///
-/// A failure is returned as a plain sentence saying what is wrong with
-/// the secure store (see `utils::secure_store`); the technical detail
-/// goes to the log.
+/// A failure is returned as a plain sentence saying what is wrong with the
+/// store; the technical detail goes to the log.
 pub fn store_private_key_in_keychain(pem: &str) -> Result<(), String> {
-    // Same keychain entry name as in `get_private_key_from_keychain`.
-    const KEY_NAME: &str = "musickit_private_key";
-
-    let entry = keyring::Entry::new(SERVICE_NAME, KEY_NAME)
-        .map_err(|e| describe_keyring_error("save your MusicKit private key", &e))?;
-    entry
-        .set_password(pem)
-        .map_err(|e| describe_keyring_error("save your MusicKit private key", &e))
+    key_store::set(Account::MusicKitKey, pem).map_err(|e| e.to_string())
 }
 
 /// Extract the `exp` (expiry) Unix timestamp from a JWT's payload
@@ -841,7 +805,7 @@ fn webplayer_token_is_stale(token: &str, now_unix: i64) -> bool {
     }
 }
 
-/// Retrieve the web player developer token from the OS keychain.
+/// Retrieve the saved web player developer token.
 ///
 /// This token is extracted opportunistically from the Apple Music login
 /// window WebView during cookie import. It serves as a last-resort fallback
@@ -851,89 +815,62 @@ fn webplayer_token_is_stale(token: &str, now_unix: i64) -> bool {
 /// # Expiry check (#1010)
 ///
 /// The stored token is a JWT with a short lifetime. Previously this
-/// function returned whatever was in the keychain unconditionally,
+/// function returned whatever was saved unconditionally,
 /// so once the token expired every premium-feature call using it
 /// would silently 401 forever until the user happened to re-login.
 /// Now the token's `exp` claim is checked against the current time
 /// (with a 5-minute safety margin) before it's handed back; a stale
 /// token is treated the same as "no token" so
 /// `resolve_premium_feature_token()` correctly falls through past
-/// this tier instead of returning a dead token. The keychain entry
+/// this tier instead of returning a dead token. The saved entry
 /// itself is **not** deleted on staleness — a fresh login overwrites
 /// it naturally via `store_webplayer_token_in_keychain`, and deleting
 /// it here would just add another failure mode for no benefit.
 ///
 /// # Returns
-/// * `Ok(Some(String))` - Web player token found in keychain and not stale
+/// * `Ok(Some(String))` - A saved web player token that is not stale
 /// * `Ok(None)` - No token stored (user hasn't logged in via the login window,
 ///   the token was cleared, or the stored token is stale)
-/// * `Err(String)` - Keychain access error
+/// * `Err(String)` - The key store is locked, does not answer or fails
 pub fn get_webplayer_token_from_keychain() -> Result<Option<String>, String> {
-    let entry = keyring::Entry::new(SERVICE_NAME, WEBPLAYER_TOKEN_KEYCHAIN_KEY)
-        .map_err(|e| describe_keyring_error("read the saved Apple Music web player key", &e))?;
-
-    match entry.get_password() {
-        Ok(token) if token.trim().is_empty() => Ok(None),
-        Ok(token) => {
-            let now = crate::utils::time_compat::now_utc().unix_timestamp();
-            if webplayer_token_is_stale(&token, now) {
-                log::warn!(
-                    "Web player developer token in keychain is stale (expired or expiring \
-                     within 5 minutes) — treating as absent. Re-login via the Apple Music \
-                     login window to refresh it."
-                );
-                return Ok(None);
-            }
-            Ok(Some(token))
-        }
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(describe_keyring_error(
-            "read the saved Apple Music web player key",
-            &e,
-        )),
+    let Some(token) = key_store::get(Account::WebPlayerKey).map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+    if token.trim().is_empty() {
+        return Ok(None);
     }
+    let now = crate::utils::time_compat::now_utc().unix_timestamp();
+    if webplayer_token_is_stale(&token, now) {
+        log::warn!(
+            "The saved web player developer token is stale (expired or expiring \
+             within 5 minutes) — treating as absent. Re-login via the Apple Music \
+             login window to refresh it."
+        );
+        return Ok(None);
+    }
+    Ok(Some(token))
 }
 
-/// Store a web player developer token in the OS keychain.
+/// Store a web player developer token, replacing any saved before.
 ///
-/// Called by the login window service after successfully extracting the token
-/// from the Apple Music web player. Overwrites any previously stored token.
+/// Called when a profile bundle is imported. The login window saves through
+/// `services::key_store` itself, to tell a missing keyring apart.
 ///
 /// # Security Note
-/// The token value is never logged — only the key name for auditability.
+/// The token value is never logged.
 pub fn store_webplayer_token_in_keychain(token: &str) -> Result<(), String> {
-    let entry = keyring::Entry::new(SERVICE_NAME, WEBPLAYER_TOKEN_KEYCHAIN_KEY)
-        .map_err(|e| describe_keyring_error("save the Apple Music web player key", &e))?;
-
-    entry
-        .set_password(token)
-        .map_err(|e| describe_keyring_error("save the Apple Music web player key", &e))?;
-
-    log::info!("Web player developer token stored securely");
-    Ok(())
+    key_store::set(Account::WebPlayerKey, token).map_err(|e| e.to_string())
 }
 
-/// Delete the web player developer token from the OS keychain.
+/// Delete the saved web player developer token.
 ///
-/// Idempotent — returns `Ok(())` even if no token was stored.
+/// Idempotent — returns `Ok(())` if no token was stored. On Linux with no
+/// keyring it is an error, because a key saved there may still be there.
 pub fn clear_webplayer_token_from_keychain() -> Result<(), String> {
-    let entry = keyring::Entry::new(SERVICE_NAME, WEBPLAYER_TOKEN_KEYCHAIN_KEY)
-        .map_err(|e| describe_keyring_error("remove the saved Apple Music web player key", &e))?;
-
-    match entry.delete_credential() {
-        Ok(()) => {
-            log::info!("Web player developer token cleared");
-            Ok(())
-        }
-        Err(keyring::Error::NoEntry) => Ok(()),
-        Err(e) => Err(describe_keyring_error(
-            "remove the saved Apple Music web player key",
-            &e,
-        )),
-    }
+    key_store::delete(Account::WebPlayerKey).map_err(|e| e.to_string())
 }
 
-/// Returns true when a web player developer token is stored in the keychain.
+/// Returns true when a usable web player developer token is saved.
 #[must_use]
 pub fn has_webplayer_token() -> bool {
     get_webplayer_token_from_keychain().ok().flatten().is_some()
@@ -954,13 +891,13 @@ pub fn has_webplayer_token() -> bool {
 ///
 /// # Priority
 /// 1. User-provided Team ID + Key ID + private key → self-generated JWT
-/// 2. Web player token from OS keychain (last resort)
+/// 2. Saved web player token (last resort)
 /// 3. `None` (premium features unavailable)
 ///
 /// There is deliberately no compile-time embedded fallback tier — a bearer
 /// token baked into the binary is trivially `strings`-extractable, so this
-/// resolver relies only on the user's own credentials plus the web-player
-/// keychain fallback.
+/// resolver relies only on the user's own credentials plus the saved
+/// web-player token.
 ///
 /// Returns an error only if user credentials are present but invalid.
 pub fn resolve_premium_feature_token(
@@ -978,14 +915,14 @@ pub fn resolve_premium_feature_token(
         return Ok(Some((jwt, TokenSource::UserCredentials)));
     }
 
-    // Priority 2: Web player token from keychain (last resort)
+    // Priority 2: the saved web player token (last resort)
     match get_webplayer_token_from_keychain() {
         Ok(Some(token)) => Ok(Some((token, TokenSource::WebPlayerExtracted))),
         Ok(None) => Ok(None),
         Err(e) => {
-            // Keychain errors for the fallback path are non-fatal — log and
+            // Key store errors for the fallback path are non-fatal — log and
             // continue as if no token is available.
-            log::warn!("Web player token keychain error (non-fatal): {e}");
+            log::warn!("Could not read the saved web player token (non-fatal): {e}");
             Ok(None)
         }
     }

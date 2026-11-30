@@ -78,7 +78,8 @@
  *   - **MusicKit (Apple Developer)** -- Team ID, Key ID, and private key
  *     for Apple Music API access. Used by animated artwork, metadata
  *     enrichment, and music video companion downloads. Private key stored
- *     in the OS keychain via `storeCredential` / `getCredential` IPC.
+ *     through `storeCredential` / `getCredential` IPC. Where it is kept
+ *     (and the choice Linux has) is in `KeyStorage.tsx`.
  *   - **AcoustID** -- Optional API key override. Release builds ship with
  *     a built-in key; users can provide their own if desired.
  *   - **song.link (Odesli)** -- Access key for the "Links on Other Music
@@ -109,7 +110,6 @@ import { useId, useState, useEffect, useCallback, useMemo, useRef, type FormEven
 // wizard reset and DevToolsSection's deactivate flow). Per-field
 // reads/writes go through `useSettingsField` (audit v2 #6).
 import { useSettingsStore } from '@/stores/settingsStore';
-import { withErrorToast } from '@/lib/withErrorToast';
 import { useSettingsField } from '@/hooks/useSettingsField';
 
 // Shared form components: Select for mode dropdowns, Toggle for boolean switches,
@@ -159,6 +159,7 @@ import {
   wrapperAuthStatus,
   storeCredential,
   getCredential,
+  switchKeyStore,
   validateMusicKitCredentialsWithInput,
   hasEmbeddedAcoustidKey,
   auditApiFields,
@@ -200,8 +201,11 @@ import {
   WRAPPER_SIGN_IN_FAILED,
   explainError,
   rawError,
+  showBackendError,
   showError,
 } from '@/lib/errorMessages';
+import { hasNoKeyring, keyPlace, useKeyStoreStatus } from '@/lib/keyStore';
+import { KeyStoreSettings, NoKeyringDialog } from './KeyStorage';
 
 /**
  * Download mode dropdown options.
@@ -356,14 +360,23 @@ export function AdvancedTab() {
   const [testResult, setTestResult] = useState<WrapperTestResult | null>(null);
 
   // ── MusicKit credential state ──
-  /** Whether a private key is stored in the OS keychain */
+  /** Whether a private key is saved */
   const [keyStored, setKeyStored] = useState(false);
   /** Current private key textarea input */
   const [keyInput, setKeyInput] = useState('');
-  /** Status message after saving key to keychain */
+  /** Status message after saving the key */
   const [keyStatus, setKeyStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   /** What saving the key threw, if it failed (shown with InlineError). */
   const [keySaveError, setKeySaveError] = useState<unknown>(null);
+  /** Where keys are kept; Linux has a choice (see KeyStorage.tsx). */
+  const keyStore = useKeyStoreStatus();
+  const refreshKeyStore = keyStore.refresh;
+  /** Whether the "no keyring" question is open. */
+  const [askAboutFile, setAskAboutFile] = useState(false);
+  /** True while the file is being set up and the key saved in it. */
+  const [savingInFile, setSavingInFile] = useState(false);
+  /** What went wrong when saving in the file. */
+  const [fileSaveError, setFileSaveError] = useState<unknown>(null);
   /** Whether a credential validation test is in progress */
   const [validating, setValidating] = useState(false);
   /** Result message from the credential validation test */
@@ -484,12 +497,17 @@ export function AdvancedTab() {
     setTestResult(null);
   }, [testAddress]);
 
-  // Check for stored MusicKit private key on mount
-  useEffect(() => {
+  /** Asks whether a MusicKit private key is saved. */
+  const checkKeyStored = useCallback(() => {
     getCredential('musickit_private_key')
       .then((val) => setKeyStored(!!val))
       .catch(() => setKeyStored(false));
   }, []);
+
+  // Check for a saved MusicKit private key on mount
+  useEffect(() => {
+    checkKeyStored();
+  }, [checkKeyStored]);
 
   // Check for built-in AcoustID key on mount
   useEffect(() => {
@@ -529,7 +547,11 @@ export function AdvancedTab() {
     }
   };
 
-  /** Saves the MusicKit private key to the OS keychain. */
+  /**
+   * Saves the MusicKit private key. If that fails on Linux because there is
+   * no keyring, asks whether to save it in a file instead. A locked keyring
+   * only ever shows the backend's "unlock it" message.
+   */
   const handleSaveKey = useCallback(async () => {
     if (!keyInput.trim()) return;
     setKeyStatus('saving');
@@ -538,13 +560,43 @@ export function AdvancedTab() {
       setKeyStatus('saved');
       setKeyStored(true);
       setKeyInput('');
+      await refreshKeyStore();
     } catch (err) {
       // The backend says what is wrong with the secure store (locked, not
       // running and so on), so keep it to show under the button.
       setKeySaveError(err);
       setKeyStatus('error');
+      if (hasNoKeyring(await refreshKeyStore())) {
+        setFileSaveError(null);
+        setAskAboutFile(true);
+      }
     }
-  }, [keyInput]);
+  }, [keyInput, refreshKeyStore]);
+
+  /** Chooses the key file, then saves the key the person typed in it. */
+  const handleSaveInFile = useCallback(async () => {
+    setSavingInFile(true);
+    setFileSaveError(null);
+    try {
+      await switchKeyStore('file');
+      await storeCredential('musickit_private_key', keyInput.trim());
+      setAskAboutFile(false);
+      setKeyStatus('saved');
+      setKeyStored(true);
+      setKeyInput('');
+    } catch (err) {
+      setFileSaveError(err);
+    } finally {
+      setSavingInFile(false);
+      await refreshKeyStore();
+    }
+  }, [keyInput, refreshKeyStore]);
+
+  /** After keys are moved: ask again what is saved and where. */
+  const handleKeysMoved = useCallback(() => {
+    checkKeyStored();
+    void refreshKeyStore();
+  }, [checkKeyStored, refreshKeyStore]);
 
   /** Tests MusicKit credentials by generating a JWT and hitting the Apple Music API. */
   const handleTestCredentials = useCallback(async () => {
@@ -1146,8 +1198,8 @@ export function AdvancedTab() {
             </label>
             <p className="text-xs text-content-secondary">
               {keyStored
-                ? 'A private key is stored in your OS keychain. Paste a new key below to replace it.'
-                : 'Paste the contents of your .p8 private key file. Stored securely in the OS keychain, not in settings files.'}
+                ? `A private key is saved in ${keyPlace(keyStore.status)}. Paste a new key below to replace it.`
+                : `Paste the contents of your .p8 private key file. It is saved in ${keyPlace(keyStore.status)}, not in settings files.`}
             </p>
             <textarea
               id={musicKitPrivateKeyId}
@@ -1167,24 +1219,32 @@ export function AdvancedTab() {
                 onClick={handleSaveKey}
                 disabled={!keyInput.trim() || keyStatus === 'saving'}
               >
-                {keyStatus === 'saving' ? 'Saving…' : 'Save to Keychain'}
+                {keyStatus === 'saving' ? 'Saving…' : 'Save key'}
               </Button>
               {/* Fix 13 (a11y audit): same as Test Connection above. */}
               {keyStatus === 'saved' && (
                 <span role="status" className="text-xs text-status-success-text">
-                  Saved to keychain
+                  Saved in {keyPlace(keyStore.status)}
                 </span>
               )}
               {keyStored && keyStatus === 'idle' && (
-                <span className="text-xs text-status-success-text">Key stored in keychain</span>
+                <span className="text-xs text-status-success-text">Key saved</span>
               )}
             </div>
-            {keyStatus === 'error' && (
+            {keyStatus === 'error' && !askAboutFile && (
               <InlineError
                 {...explainError('MeedyaDL could not save the key. Try again.', keySaveError)}
               />
             )}
+            <NoKeyringDialog
+              open={askAboutFile}
+              busy={savingInFile}
+              error={fileSaveError}
+              onSaveInFile={handleSaveInFile}
+              onCancel={() => setAskAboutFile(false)}
+            />
           </div>
+          <KeyStoreSettings status={keyStore.status} onChanged={handleKeysMoved} />
           <div className="flex items-start gap-2">
             <Button
               className="shrink-0"
@@ -1644,7 +1704,7 @@ function IntegrityScanSection() {
  * Shows token status, web player token management, and a deactivate button.
  * The GAMDL log-level dropdown changes the page's copy of the settings
  * (through `useSettingsField`) and is written to disk when the person saves.
- * The Clear button removes the web player token from the keychain straight
+ * The Clear button removes the saved web player token straight
  * away, and Deactivate turns developer access off and saves that straight
  * away. The MusicKit fields are only read here.
  */
@@ -1677,25 +1737,28 @@ function DevToolsSection() {
   const hasUserCreds = !!musickitTeamId.value?.trim() && !!musickitKeyId.value?.trim();
 
   const handleClearWebplayerToken = async () => {
-    await clearWebplayerToken();
-    setWebplayerStatus(false);
+    // The backend refuses when it cannot tell that the key is gone, and says
+    // why; the tick stays in that case.
+    try {
+      await clearWebplayerToken();
+      setWebplayerStatus(false);
+    } catch (err) {
+      showBackendError('MeedyaDL could not remove the saved key. Try again.', err);
+    }
   };
 
   const handleDeactivate = async () => {
-    // A failure (the keychain entry or the setting could not be changed) is
-    // shown to the person, and the page's copy is left as it is (#1439).
-    const ok = await withErrorToast(
-      async () => {
-        await deactivateDevAccess();
-        return true;
-      },
-      {
-        errorMsg:
-          'MeedyaDL could not turn off developer access. Try again; if it keeps happening, restart MeedyaDL.',
-      }
-    );
-    if (ok) {
+    // A failure (the saved marker or the setting could not be changed) is
+    // shown to the person, in the backend's own words when they are plain,
+    // and the page's copy is left as it is (#1439).
+    try {
+      await deactivateDevAccess();
       syncSaved({ dev_access_enabled: false });
+    } catch (err) {
+      showBackendError(
+        'MeedyaDL could not turn off developer access. Try again; if it keeps happening, restart MeedyaDL.',
+        err
+      );
     }
   };
 
@@ -1865,8 +1928,8 @@ function DiagnosticBundleSection() {
       <p className="text-xs text-content-secondary mb-2">
         Captures the last 200 activity-log entries, component versions, a redacted settings
         snapshot, and your output-directory tree into a Markdown bundle suitable for pasting into a
-        GitHub issue. Credentials, file contents, and keychain material are never included. Username
-        paths are redacted to <code>/Users/{'{user}'}</code>.
+        GitHub issue. Credentials, file contents, and saved keys are never included. Username paths
+        are redacted to <code>/Users/{'{user}'}</code>.
       </p>
       <Input
         value={summary}

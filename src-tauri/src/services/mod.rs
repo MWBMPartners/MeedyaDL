@@ -130,6 +130,10 @@ pub mod update_checker;
 /// DPAPI decryption, and Linux D-Bus Secret Service integration.
 pub mod cookie_service;
 
+/// Reading, saving, removing and moving the keys MeedyaDL keeps, in the
+/// computer's secure store or (on Linux) the key file.
+pub mod key_store;
+
 /// Embedded Apple Music login window service.
 ///
 /// Manages a secondary webview window where users can sign in to Apple
@@ -148,12 +152,12 @@ pub mod login_window_service;
 ///
 /// Saves `FrontCover.mp4` (square, 1:1) and `FrontCoverPortrait.mp4`
 /// (portrait, 3:4) alongside downloaded album files. Requires user-provided
-/// `MusicKit` credentials (Team ID, Key ID, private key in OS keychain).
+/// `MusicKit` credentials (Team ID, Key ID and a saved private key).
 pub mod animated_artwork_service;
 
 /// Shared Apple Music (`MusicKit`) API client and authentication module.
 ///
-/// Provides JWT generation, URL parsing, keychain access, and the enriched
+/// Provides JWT generation, URL parsing, the saved Apple Music keys, and the enriched
 /// catalog API call that returns album metadata (ISRC, UPC, genre, advisory,
 /// artist IDs) plus animated artwork URLs in a single request.
 ///

@@ -115,6 +115,9 @@ vi.mock('@/lib/tauri-commands', () => ({
   testWrapperConnection: vi.fn().mockResolvedValue({ reachable: false }),
   storeCredential: vi.fn().mockResolvedValue(undefined),
   getCredential: vi.fn().mockResolvedValue(null),
+  getKeyStoreStatus: vi.fn().mockResolvedValue(null),
+  switchKeyStore: vi.fn(),
+  resolveKeyConflict: vi.fn(),
   validateMusicKitCredentialsWithInput: vi.fn().mockResolvedValue('OK'),
   hasEmbeddedMusicKitToken: vi.fn().mockResolvedValue(false),
   hasEmbeddedAcoustidKey: vi.fn().mockResolvedValue(false),
@@ -715,7 +718,7 @@ describe('AdvancedTab', () => {
       target: { value: 'not a real key' },
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Save to Keychain' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save key' }));
     });
 
     // Other parts of this screen have alerts of their own, so find ours by

@@ -1317,6 +1317,10 @@ pub fn run() {
             commands::credentials::store_credential,
             commands::credentials::get_credential,
             commands::credentials::delete_credential,
+            commands::credentials::get_key_store_status,
+            commands::credentials::switch_key_store,
+            commands::credentials::resolve_key_conflict,
+            commands::credentials::take_key_store_notices,
             commands::credentials::validate_musickit_credentials,
             commands::credentials::has_embedded_musickit_token,
             commands::credentials::has_webplayer_token,
@@ -1538,27 +1542,20 @@ pub fn run() {
             // anything below reads `settings.json` / `queue.json` /
             // `history.json` from it (queue recovery, activity log dir
             // resolution, the download index first-startup ingest, etc. all
-            // happen later in this closure). Copies legacy data + keychain
-            // entries forward; see `services::bundle_migration` for the
-            // full non-destructive, idempotent design.
-            let migration_summary = services::bundle_migration::run(&app_data_dir);
-            if !migration_summary.is_empty() {
+            // happen later in this closure). Copies legacy data forward; see
+            // `services::bundle_migration` for the full non-destructive,
+            // idempotent design.
+            let migration = services::bundle_migration::run(&app_data_dir);
+            if !migration.summary.is_empty() {
                 utils::activity_log::emit_app_log(
                     app.handle(),
                     &format!(
                         "First-launch migration from legacy app identifier '{}': {}",
                         utils::platform::OLD_BUNDLE_IDENTIFIER,
-                        migration_summary.join("; ")
+                        migration.summary.join("; ")
                     ),
                 );
             }
-
-            // Linux: earlier builds saved keys in the kernel keyring, which
-            // is emptied at restart. Move any it still holds into the desktop's
-            // keyring. On its own thread, because the desktop keyring may stop
-            // to ask for it to be unlocked.
-            #[cfg(target_os = "linux")]
-            std::thread::spawn(services::bundle_migration::move_linux_kernel_keys);
 
             // macOS self-relocation eligibility check (#1057). Deliberately
             // placed immediately AFTER the bundle-identifier migration
@@ -1707,6 +1704,16 @@ pub fn run() {
                 activity_log_dir.display(),
                 services::activity_log_writer::ACTIVITY_LOG_RETENTION_DAYS
             );
+
+            // Start the thread that does all reading and saving of keys. Its
+            // first job, off this thread because the secure store may stop to
+            // ask to be unlocked, is the start-up moves: keys saved under the
+            // old identifier, and on Linux keys left in the kernel keyring or
+            // waiting for a keyring to appear. Anything that wants a key
+            // queues behind that job. It starts after the activity log's file
+            // writer, so that what it says is kept, and before anything below
+            // that could want a key.
+            services::key_store::init(app.handle(), &app_data_dir, migration.move_old_keys);
 
             // Restore any persisted queue items and schedule delayed processing
             setup_queue_recovery(app);

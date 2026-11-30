@@ -211,5 +211,5 @@ pub mod time_compat;
 /// Plain wording for failures of the computer's secure store (macOS
 /// Keychain, Windows Credential Manager, the Linux desktop keyring).
 ///
-/// Used by: `commands::credentials`, `services::apple_music_api`
+/// Used by: `services::key_store`
 pub mod secure_store;

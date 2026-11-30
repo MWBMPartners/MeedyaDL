@@ -61,6 +61,7 @@ exact number.
 | arboard | 3.7 | MIT/Apache-2.0 | Cross-platform clipboard access |
 | base64 | 0.22 | MIT/Apache-2.0 | Base64 encoding/decoding (animated artwork, API payloads) |
 | cookie | 0.18 | MIT/Apache-2.0 | HTTP cookie parsing |
+| dbus-secret-service | 4.2 | MIT/Apache-2.0 | Linux only: tells a locked desktop keyring from a missing one, and looks at the keyring without asking it to unlock. Already part of the dependency tree through `keyring`; listed because the app calls it directly |
 | dirs | 7.0 | MIT/Apache-2.0 | Platform-standard directories |
 | flate2 | 1.1 | MIT/Apache-2.0 | Gzip compression/decompression |
 | fs2 | 0.4 | MIT/Apache-2.0 | Filesystem free-space + advisory locking (disk-space preflight) |

@@ -5,7 +5,9 @@
 //!
 //! `MeedyaDL` keeps keys in the macOS Keychain, the Windows Credential
 //! Manager or, on Linux, the desktop's keyring (Secret Service), all through
-//! the `keyring` crate. The crate's own error text is technical ("Platform
+//! the `keyring` crate; on Linux the person can choose a key file instead
+//! (`services::key_store`, which words a locked or missing Linux keyring
+//! itself). The crate's own error text is technical ("Platform
 //! secure storage failure: DBus error: ..."), so it goes to the log and the
 //! person is shown one of the sentences below.
 

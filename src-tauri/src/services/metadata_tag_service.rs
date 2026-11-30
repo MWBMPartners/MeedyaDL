@@ -3465,7 +3465,7 @@ pub(crate) async fn try_fetch_metadata_with_token(
 /// configured, or resolving it failed).
 ///
 /// Uses the 3-tier premium-feature resolver (user MusicKit JWT -> embedded
-/// build token -> web-player token from the OS keychain) rather than the
+/// build token -> saved web-player token) rather than the
 /// 2-tier basic-catalog resolver. Without this, a user who authenticated only
 /// via the Apple Music web player (no MusicKit developer credentials and no
 /// embedded build token) received `None` album metadata during enrichment,
@@ -3489,8 +3489,8 @@ pub(crate) async fn resolve_enrichment_jwt(
     let team_id = settings.musickit_team_id.as_deref();
     let key_id = settings.musickit_key_id.as_deref();
 
-    // Private key is stored in the OS keychain (sensitive credential).
-    // Missing keychain credentials may still be okay when a build-time
+    // The private key is a saved key (see `services::key_store`).
+    // A missing key may still be okay when a build-time
     // embedded token is available.
     let private_key = match apple_music_api::get_private_key_from_keychain() {
         Ok(Some(key)) => Some(key),

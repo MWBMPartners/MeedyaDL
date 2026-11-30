@@ -1245,7 +1245,7 @@ pub struct AppSettings {
     ///
     /// 1. **Apple Music API** (Step 6) — queries music video relationships
     ///    for each track. Requires MusicKit credentials (Team ID, Key ID,
-    ///    and private key in OS keychain). Gracefully skipped when
+    ///    and a saved private key). Gracefully skipped when
     ///    credentials are not configured.
     /// 2. **MusicBrainz ISRC lookup** (Step 6b) — discovers videos via
     ///    ISRC codes. No credentials required. Apple Music URLs found
@@ -1496,7 +1496,7 @@ pub struct AppSettings {
     /// 3:4) alongside the audio files, if animated artwork is available.
     ///
     /// Requires valid `MusicKit` credentials (`musickit_team_id`,
-    /// `musickit_key_id`, and a private key stored in the OS keychain).
+    /// `musickit_key_id`, and a saved private key).
     pub animated_artwork_enabled: bool,
 
     /// Whether to set the OS "hidden" attribute on downloaded animated
@@ -1567,8 +1567,9 @@ pub struct AppSettings {
     /// `animated_artwork_enabled` is `true`.
     ///
     /// **Note:** The private key itself (`.p8` file content) is stored
-    /// securely in the OS keychain under the key `"musickit_private_key"`,
-    /// NOT in this settings struct.
+    /// through `services::key_store` (the system's secure store, or on Linux
+    /// optionally the key file) under the name `"musickit_private_key"`, NOT
+    /// in this settings struct.
     pub musickit_key_id: Option<String>,
 
     // ================================================================

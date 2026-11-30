@@ -275,6 +275,7 @@ import { initI18n, changeUiLanguage, systemLanguageOrEnglish } from './lib/i18n'
 import type { GamdlProgress, ActivityLogEntry, ComponentUpdate } from './types';
 import { showBackendError, showError } from '@/lib/errorMessages';
 import { showAppNotification, type AppNotificationEvent } from '@/lib/appNotifications';
+import { showKeyStoreNotices } from '@/lib/keyStoreNotices';
 
 /**
  * The root component that serves as the entry point for the application UI.
@@ -1446,6 +1447,29 @@ function App() {
         buffer = [];
       }
     };
+  }, []);
+
+  /*
+   * Messages about saved keys (for example, that they were moved into the
+   * keyring at start-up). Some happen before the page is listening, so the
+   * backend keeps them: fetch once now and again on each event. This sits
+   * after the activity-log listener above, so that the log line the backend
+   * writes while handing a message over is received.
+   */
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    const setup = async () => {
+      try {
+        unlisten = await listen('key-store-notice', () => {
+          void showKeyStoreNotices();
+        });
+        await showKeyStoreNotices();
+      } catch {
+        /* Tauri API unavailable in test/browser environment */
+      }
+    };
+    setup();
+    return () => unlisten?.();
   }, []);
 
   /*

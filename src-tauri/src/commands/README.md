@@ -22,7 +22,7 @@ does not exist.
 | `clipboard.rs` | Read the clipboard for the link monitor |
 | `cookies.rs` | Cookie file import and checks |
 | `crash_reports.rs` | Error reports and the pre-filled GitHub issue link |
-| `credentials.rs` | Store and read credentials in the system keychain; developer access |
+| `credentials.rs` | Save and read keys (through `services::key_store`), choose where they are kept on Linux; developer access |
 | `dependencies.rs` | Python, GAMDL and helper programs: status, install, update |
 | `download_index.rs` | The searchable index of finished downloads |
 | `feature_flags.rs` | Read and refresh remote feature availability |
@@ -140,9 +140,9 @@ prefix via the `context_err!` macro (audit v2 #7):
 ```rust
 use crate::context_err;
 
-let entry = context_err!(
-    keyring::Entry::new(SERVICE_NAME, &key),
-    "Failed to create keyring entry"
+let text = context_err!(
+    std::fs::read_to_string(&path),
+    "Failed to read {what}"
 )?;
 ```
 

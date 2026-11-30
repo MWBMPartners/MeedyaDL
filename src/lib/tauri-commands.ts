@@ -2117,8 +2117,9 @@ export function scanForBundles(): Promise<DiscoveredBundle[]> {
 // ============================================================
 
 /**
- * Stores a credential securely in the OS keychain (Keychain on macOS,
- * Credential Manager on Windows, Secret Service on Linux).
+ * Saves a credential: in the Keychain on macOS, Credential Manager on
+ * Windows, and on Linux the desktop's keyring or, if the person chose it,
+ * MeedyaDL's key file.
  *
  * Rust handler: `store_credential()` in `src-tauri/src/commands/credentials.rs`
  * Arguments: `key` - credential identifier, `value` - secret value
@@ -2135,7 +2136,7 @@ export function storeCredential(key: string, value: string): Promise<void> {
 }
 
 /**
- * Retrieves a credential from the OS keychain.
+ * Reads a saved credential.
  *
  * Rust handler: `get_credential()` in `src-tauri/src/commands/credentials.rs`
  * Argument: `key` - credential identifier to look up
@@ -2149,7 +2150,7 @@ export function getCredential(key: string): Promise<string | null> {
 }
 
 /**
- * Deletes a credential from the OS keychain.
+ * Deletes a saved credential.
  *
  * Rust handler: `delete_credential()` in `src-tauri/src/commands/credentials.rs`
  * Argument: `key` - credential identifier to delete
@@ -2159,6 +2160,95 @@ export function getCredential(key: string): Promise<string | null> {
  */
 export function deleteCredential(key: string): Promise<void> {
   return invoke<void>('delete_credential', { key });
+}
+
+// ============================================================
+// Where saved keys are kept (a choice on Linux only)
+// ============================================================
+
+/** The two places keys can be kept: the system's store, or the key file. */
+export type KeyStoreKind = 'keyring' | 'file';
+
+/** The state of the Linux desktop keyring. */
+export type KeyringState = 'ready' | 'locked' | 'no_default' | 'not_running' | 'other';
+
+/** One saved key, named without its value. */
+export interface SavedKeyRef {
+  /** The name to send back to `resolveKeyConflict`. */
+  account: string;
+  /** The words to show, for example "your MusicKit private key". */
+  label: string;
+}
+
+/** Mirrors `KeyStoreStatus` in `src-tauri/src/services/key_store/mod.rs`. */
+export interface KeyStoreStatus {
+  /** True on Linux, the only system with a choice. */
+  supported: boolean;
+  /** The chosen place. */
+  store: KeyStoreKind;
+  /** The file was chosen while a keyring was there, so keys stay in it. */
+  keep_file: boolean;
+  /** The keyring right now. */
+  keyring: KeyringState;
+  /** Keys the keyring holds, as far as can be seen without unlocking it. */
+  keyring_has: SavedKeyRef[];
+  /** The keyring is chosen, but the key file still holds keys. */
+  stray_key_file: boolean;
+  /** Keys saved by an earlier version are still waiting to be moved. */
+  old_keys_waiting: boolean;
+  /** Keys whose two copies differ, waiting for the person to pick one. */
+  conflicts: SavedKeyRef[];
+  /** Where the key file is (or would be). */
+  key_file_path: string;
+}
+
+/** Mirrors `MoveReport` in `src-tauri/src/services/key_store/moves.rs`. */
+export interface KeyMoveReport {
+  store: KeyStoreKind;
+  moved: SavedKeyRef[];
+  /** Keys whose copies differ. When there are any, nothing was changed. */
+  conflicts: SavedKeyRef[];
+  /** The keyring could not be reached, so anything saved there stays there. */
+  left_in_keyring: boolean;
+  /** Keys moved whose old copy could not be removed. */
+  left_behind: SavedKeyRef[];
+}
+
+/**
+ * Where keys are kept and what state both places are in. Never returns a key.
+ *
+ * Rust handler: `get_key_store_status()` in `src-tauri/src/commands/credentials.rs`
+ */
+export function getKeyStoreStatus(): Promise<KeyStoreStatus> {
+  return invoke<KeyStoreStatus>('get_key_store_status');
+}
+
+/**
+ * Moves the saved keys to `store` and remembers it (Linux).
+ *
+ * Rust handler: `switch_key_store()` in `src-tauri/src/commands/credentials.rs`
+ */
+export function switchKeyStore(store: KeyStoreKind): Promise<KeyMoveReport> {
+  return invoke<KeyMoveReport>('switch_key_store', { store });
+}
+
+/**
+ * Keeps the copy of one key that is in `keep`, for a key listed in
+ * `conflicts` (Linux).
+ *
+ * Rust handler: `resolve_key_conflict()` in `src-tauri/src/commands/credentials.rs`
+ */
+export function resolveKeyConflict(key: string, keep: KeyStoreKind): Promise<KeyMoveReport> {
+  return invoke<KeyMoveReport>('resolve_key_conflict', { key, keep });
+}
+
+/**
+ * Messages about saved keys not yet shown in the app; each is returned once.
+ *
+ * Rust handler: `take_key_store_notices()` in `src-tauri/src/commands/credentials.rs`
+ */
+export function takeKeyStoreNotices(): Promise<string[]> {
+  return invoke<string[]>('take_key_store_notices');
 }
 
 /**
@@ -2203,7 +2293,7 @@ export function hasEmbeddedMusicKitToken(): Promise<boolean> {
 // ============================================================
 
 /**
- * Returns true if a web player developer token is stored in the OS keychain.
+ * Returns true if a usable web player developer token is saved.
  *
  * Rust handler: `has_webplayer_token()` in `src-tauri/src/commands/credentials.rs`
  */
@@ -2212,7 +2302,7 @@ export function hasWebplayerToken(): Promise<boolean> {
 }
 
 /**
- * Deletes the web player developer token from the OS keychain.
+ * Deletes the saved web player developer token.
  *
  * Rust handler: `clear_webplayer_token()` in `src-tauri/src/commands/credentials.rs`
  */
