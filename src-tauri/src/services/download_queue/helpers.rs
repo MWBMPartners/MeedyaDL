@@ -275,6 +275,27 @@ where
     }
 }
 
+/// Waits for one of an attempt's background tasks like
+/// [`wait_while_attempt_runs`], and stops the task unless it finished: the
+/// time limit passed, or the item was cancelled, retried or removed.
+///
+/// Stopping the task drops whatever it was waiting on, so a program it
+/// started with `kill_on_drop` (a music-video or lyrics download inside the
+/// tidying-up) is ended too (#1238).
+pub(crate) async fn wait_for_task_or_stop<T>(
+    queue: &QueueHandle,
+    attempt: &Attempt,
+    limit: std::time::Duration,
+    task: &mut tokio::task::JoinHandle<T>,
+) -> AttemptWait {
+    let waited = wait_while_attempt_runs(queue, attempt, limit, task).await;
+    if waited != AttemptWait::Done {
+        task.abort();
+        let _ = task.await;
+    }
+    waited
+}
+
 /// The last step for an attempt that failed (#1432, maintainer decision 5).
 ///
 /// A failed item may still start extra-format copies (the other format may

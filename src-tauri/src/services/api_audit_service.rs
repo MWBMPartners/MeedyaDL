@@ -114,6 +114,7 @@ pub async fn audit_album_fields(
         &jwt,
         &parsed.storefront,
         &parsed.album_id,
+        Some(&settings.language),
     )
     .await?
     .ok_or("Album not found in Apple Music catalog")?;

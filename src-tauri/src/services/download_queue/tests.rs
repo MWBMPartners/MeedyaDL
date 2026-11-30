@@ -8310,3 +8310,290 @@ fn the_wrapper_address_named_in_the_log_is_the_one_in_use() {
         |v: &str| crate::services::gamdl_capabilities::GamdlFeature::WrapperUrl.is_available_on(v);
     assert!(uses("3.9.1") && uses("3.6") && !uses("3.5.2"));
 }
+
+// ==========================================================
+// #1452 — an earlier attempt's saved files do not count
+// ==========================================================
+
+/// A first attempt saves a file and fails; the retried attempt must not be
+/// read as having saved anything, although the folder is still remembered.
+#[test]
+fn an_earlier_attempts_saved_file_does_not_count_for_a_retry() {
+    let mut q = DownloadQueue::new();
+    let id = enqueue_one(&mut q);
+    let a = q.next_pending().unwrap().attempt;
+    q.update_item_progress(
+        &a,
+        &process::GamdlOutputEvent::Complete {
+            path: "/music/Artist/Album".to_string(),
+        },
+    );
+    assert!(q.attempt_saved_files(&a));
+    assert!(q.set_error(&a, "failed"));
+    q.release_slot(&a);
+    assert!(q.retry(&id, &AppSettings::default()));
+    let b = q.next_pending().unwrap().attempt;
+    assert!(!q.attempt_saved_files(&b));
+    assert!(!q.attempt_saved_files(&a));
+}
+
+/// The clean-exit check asks about this attempt, not the kept folder.
+#[test]
+fn clean_exit_check_uses_the_per_attempt_flag() {
+    let src = include_str!("processing.rs");
+    assert!(src.contains("let has_output = q.attempt_saved_files(&attempt);"));
+}
+
+/// An item whose download folder holds an album from before this run, with
+/// `output_path` still naming an earlier attempt's folder.
+fn item_with_an_earlier_folder(base: &std::path::Path) -> (DownloadQueue, String) {
+    let album = base.join("Artist").join("Album");
+    std::fs::create_dir_all(&album).unwrap();
+    std::fs::write(album.join("01 Old.m4a"), b"old").unwrap();
+    let mut q = DownloadQueue::new();
+    let id = enqueue_one(&mut q);
+    let item = q.items.iter_mut().find(|i| i.status.id == id).unwrap();
+    item.merged_options.output_path = Some(base.to_string_lossy().into_owned());
+    item.status.output_path = Some("/earlier/attempt".to_string());
+    item.status.output_is_directory = true;
+    (q, id)
+}
+
+/// Nothing new on disk: not a success, and "Open Folder" keeps the earlier
+/// folder.
+#[test]
+fn clean_exit_with_no_new_files_fails_and_keeps_the_earlier_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut q, id) = item_with_an_earlier_folder(dir.path());
+    let base = dir.path().to_string_lossy().into_owned();
+    for (codec, io) in [(false, false), (true, false), (false, true)] {
+        assert!(!super::processing::recover_clean_exit_output(
+            &mut q,
+            &id,
+            codec,
+            io,
+            Some(&base),
+            1,
+        ));
+        assert_eq!(
+            q.get_status()[0].output_path.as_deref(),
+            Some("/earlier/attempt")
+        );
+    }
+}
+
+/// A new file landed: a success, pointing at the folder found now.
+#[test]
+fn clean_exit_with_new_files_points_at_the_found_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut q, id) = item_with_an_earlier_folder(dir.path());
+    let base = dir.path().to_string_lossy().into_owned();
+    assert!(super::processing::recover_clean_exit_output(
+        &mut q,
+        &id,
+        false,
+        false,
+        Some(&base),
+        0,
+    ));
+    let status = &q.get_status()[0];
+    assert!(status.output_path.as_deref().unwrap().ends_with("Album"));
+}
+
+// ==========================================================
+// #1466 — no extra-format copies after a wrapper problem
+// ==========================================================
+
+/// Which failures stop the extra copies, and which let them run.
+#[test]
+fn extra_copies_are_skipped_after_wrapper_failures_that_would_stop_them() {
+    use super::processing::{extra_copies_skip_line, wrapper_copies_skip_line};
+    for category in [
+        "wrapper_version_mismatch",
+        "wrapper_session_failed",
+        "wrapper_sign_in_needed",
+    ] {
+        assert!(wrapper_copies_skip_line(category).is_some(), "{category}");
+        assert!(extra_copies_skip_line(category).is_some(), "{category}");
+    }
+    // Only some formats need the wrapper's decryptor.
+    assert!(extra_copies_skip_line("wrapper_decrypt_unavailable").is_none());
+    assert!(extra_copies_skip_line("codec").is_none());
+    // These two are skipped on the error path only, as before.
+    for category in ["network", "rate_limit"] {
+        assert!(extra_copies_skip_line(category).is_some(), "{category}");
+        assert!(wrapper_copies_skip_line(category).is_none(), "{category}");
+    }
+}
+
+/// Both failure paths ask before starting the copies.
+#[test]
+fn both_failure_paths_ask_before_starting_extra_copies() {
+    let src = include_str!("processing.rs");
+    assert!(src.contains("wrapper_copies_skip_line(error_category)"));
+    assert!(src.contains("= extra_copies_skip_line(error_category)"));
+}
+
+// ==========================================================
+// #1238 — Cancel ends extra work that is already running
+// ==========================================================
+
+/// Has the process with this number ended? A process that has ended but not
+/// yet been collected by its parent still shows, with a state of `Z`.
+#[cfg(unix)]
+async fn process_ends(pid: u32) -> bool {
+    for _ in 0..100 {
+        let out = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .unwrap();
+        let state = String::from_utf8_lossy(&out.stdout);
+        if state.trim().is_empty() || state.trim_start().starts_with('Z') {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    false
+}
+
+/// A program that runs far longer than the test, standing in for GAMDL.
+#[cfg(unix)]
+fn long_running_program() -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new("sleep");
+    cmd.arg("60");
+    cmd
+}
+
+/// Cancel during an extra lyrics download ends the running program and
+/// starts no further format.
+#[cfg(unix)]
+#[tokio::test]
+async fn cancel_ends_a_running_extra_lyrics_download() {
+    use crate::models::gamdl_options::LyricsFormat;
+    let queue = new_queue_handle();
+    let (attempt, id) = {
+        let mut q = queue.lock().await;
+        let id = enqueue_one(&mut q);
+        (q.next_pending().unwrap().attempt, id)
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<u32>();
+    let stopped = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let run = tokio::spawn({
+        let (queue, stopped) = (queue.clone(), stopped.clone());
+        async move {
+            super::companions::run_extra_lyrics_downloads(
+                &queue,
+                &attempt,
+                &ShutdownSignal::new(),
+                &[LyricsFormat::Lrc, LyricsFormat::Srt],
+                |_| Ok(long_running_program()),
+                |_, step| match step {
+                    super::companions::ExtraLyricsStep::Starting { pid } => {
+                        tx.send(pid.unwrap()).unwrap();
+                    }
+                    super::companions::ExtraLyricsStep::Stopped => {
+                        stopped.store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
+                    _ => panic!("the program should neither fail nor finish"),
+                },
+            )
+            .await;
+        }
+    });
+    let pid = rx.recv().await.unwrap();
+    assert!(queue.lock().await.cancel(&id));
+    tokio::time::timeout(std::time::Duration::from_secs(15), run)
+        .await
+        .expect("the downloads stop after Cancel")
+        .unwrap();
+    assert!(stopped.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(rx.try_recv().is_err(), "the second format never started");
+    assert!(process_ends(pid).await, "the running program was ended");
+}
+
+/// Cancel while the tidying-up waits on a download of its own (as for a
+/// music video) stops the task, which ends that program.
+#[cfg(unix)]
+#[tokio::test]
+async fn cancel_ends_a_program_the_tidying_up_is_waiting_for() {
+    let queue = new_queue_handle();
+    let (attempt, id) = {
+        let mut q = queue.lock().await;
+        let id = enqueue_one(&mut q);
+        (q.next_pending().unwrap().attempt, id)
+    };
+    let mut cmd = long_running_program();
+    cmd.kill_on_drop(true);
+    let mut child = cmd.spawn().unwrap();
+    let pid = child.id().unwrap();
+    let mut task = tokio::spawn(async move {
+        let _ = child.wait().await;
+    });
+    assert!(queue.lock().await.cancel(&id));
+    let waited = tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        super::helpers::wait_for_task_or_stop(
+            &queue,
+            &attempt,
+            std::time::Duration::from_secs(600),
+            &mut task,
+        ),
+    )
+    .await
+    .expect("the wait ends after Cancel");
+    assert_eq!(waited, AttemptWait::Replaced);
+    assert!(process_ends(pid).await, "the program was ended");
+}
+
+/// The completion task waits for the tidying-up through the helper that
+/// stops it.
+#[test]
+fn completion_task_stops_the_tidying_up_through_the_helper() {
+    let src = include_str!("processing.rs");
+    assert!(src.contains("let waited = wait_for_task_or_stop("));
+}
+
+// ==========================================================
+// #1239 — a Spotify failure shows why it failed
+// ==========================================================
+
+/// The stored error keeps votify's own line, from either kind of exit, and
+/// an engine error line already stored is not replaced by a bare exit code.
+#[test]
+fn a_spotify_failure_keeps_the_real_cause() {
+    use super::processing::{spotify_no_files_message, spotify_notification_category};
+    let cause = "httpx.ConnectError: Connection refused";
+    let mut q = DownloadQueue::new();
+    enqueue_one(&mut q);
+    let a = q.next_pending().unwrap().attempt;
+    q.update_item_progress(
+        &a,
+        &process::GamdlOutputEvent::Error {
+            message: cause.to_string(),
+        },
+    );
+    let message = crate::services::engine_runner::engine_exit_result(
+        "votify",
+        false,
+        1,
+        Some(cause.to_string()),
+    )
+    .unwrap_err();
+    assert!(q.set_error(&a, &message));
+    assert!(q.get_status()[0].error.as_deref().unwrap().contains(cause));
+    assert!(spotify_no_files_message(Some(cause)).contains(cause));
+    assert_eq!(spotify_notification_category(&message), "network");
+    // The sign-in line of the notification names Apple Music, so it is not
+    // used for Spotify.
+    assert_eq!(
+        spotify_notification_category("Could not authenticate with the provided cookies"),
+        "unknown"
+    );
+}
+
+/// The Spotify path shows the line the engine run handed back.
+#[test]
+fn the_spotify_path_uses_the_engines_error_line() {
+    let src = include_str!("processing.rs");
+    assert!(src.contains("spotify_no_files_message(cause.as_deref())"));
+}

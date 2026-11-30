@@ -1265,14 +1265,12 @@ pub fn process_queue(
                             return;
                         }
 
-                        // Check if GAMDL emitted a "Saved to:" line during the run.
-                        // If not, no files were produced despite a clean exit.
-                        let has_output = q
-                            .items
-                            .iter()
-                            .find(|i| i.status.id == dl_id)
-                            .and_then(|i| i.status.output_path.as_ref())
-                            .is_some();
+                        // Did GAMDL report a saved file during THIS attempt?
+                        // If not, no files were reported despite a clean exit.
+                        // Not judged by `output_path`: that is kept across a
+                        // retry for "Open Folder", so it can name a folder an
+                        // earlier attempt saved into (#1452).
+                        let has_output = q.attempt_saved_files(&attempt);
 
                         if !has_output {
                             // No "Saved to:" line was emitted by GAMDL despite exit 0.
@@ -1552,159 +1550,16 @@ pub fn process_queue(
                                 }
                             }
 
-                            // Partial-success recovery: GAMDL exited 0 with codec
-                            // skip warnings, meaning some tracks were unavailable in
-                            // the requested format but others downloaded successfully.
-                            // Find the actual album directory (not the base output dir)
-                            // containing audio files. This handles GAMDL 2.9.1+ which
-                            // doesn't emit "Saved to:" lines for album downloads.
-                            if has_codec_error && !has_io_error {
-                                if let Some(item) =
-                                    q.items.iter_mut().find(|i| i.status.id == dl_id)
-                                {
-                                    if let Some(ref base_dir) =
-                                        item.merged_options.output_path.clone()
-                                    {
-                                        let base_path = std::path::Path::new(base_dir);
-                                        // Use artist/album names from the queue item for targeted search (#452)
-                                        let artist_hint = item.status.artist_name.as_deref();
-                                        let album_hint = item.status.album_name.as_deref();
-                                        // Find the actual album directory within the base output dir
-                                        if let Some(album_dir) =
-                                            find_album_directory(base_path, artist_hint, album_hint)
-                                        {
-                                            item.status.output_path = Some(album_dir);
-                                            item.status.output_is_directory = true;
-                                            log::info!(
-                                                "Download {dl_id} partial success: found album \
-                                             directory with files despite codec skip warnings"
-                                            );
-                                        }
-                                    }
-                                }
-                            }
-
-                            if has_io_error && !has_codec_error {
-                                // Filesystem I/O error recovery: GAMDL exited 0 with IO
-                                // errors (e.g., cloud storage timeout writing Cover.jpg)
-                                // but no codec errors. Audio files were likely downloaded
-                                // to the output directory despite the IO errors on
-                                // ancillary operations (cover art, lyrics sidecar).
-                                //
-                                // Find the actual album directory so "Open Folder" works.
-                                if let Some(item) =
-                                    q.items.iter_mut().find(|i| i.status.id == dl_id)
-                                {
-                                    if let Some(ref base_dir) =
-                                        item.merged_options.output_path.clone()
-                                    {
-                                        let base_path = std::path::Path::new(base_dir);
-                                        let artist_hint = item.status.artist_name.as_deref();
-                                        let album_hint = item.status.album_name.as_deref();
-                                        if let Some(album_dir) =
-                                            find_album_directory(base_path, artist_hint, album_hint)
-                                        {
-                                            item.status.output_path = Some(album_dir);
-                                            item.status.output_is_directory = true;
-                                        } else {
-                                            // Fallback: use base dir if no album subdir found
-                                            item.status.output_path = Some(base_dir.clone());
-                                            item.status.output_is_directory = true;
-                                        }
-                                    }
-                                }
-                                log::warn!(
-                                    "Download {dl_id} completed with IO errors — recovering with \
-                                 configured output path"
-                                );
-                                // Fall through to normal completion with IO warnings
-                            }
-
-                            // General fallback: GAMDL 2.9.x with native
-                            // --song-codec-priority doesn't emit "Saved to:"
-                            // for album downloads. Scan the output directory
-                            // for audio files as a last resort before declaring
-                            // failure.
-                            if let Some(item) = q.items.iter_mut().find(|i| i.status.id == dl_id) {
-                                if item.status.output_path.is_none() {
-                                    if let Some(ref base_dir) =
-                                        item.merged_options.output_path.clone()
-                                    {
-                                        let base_path = std::path::Path::new(base_dir);
-                                        let artist_hint = item.status.artist_name.as_deref();
-                                        let album_hint = item.status.album_name.as_deref();
-                                        if let Some(album_dir) =
-                                            find_album_directory(base_path, artist_hint, album_hint)
-                                        {
-                                            item.status.output_path = Some(album_dir);
-                                            item.status.output_is_directory = true;
-                                            log::info!(
-                                                "Download {dl_id} recovered: \
-                                                 found album directory on disk \
-                                                 despite no 'Saved to:' output \
-                                                 from GAMDL"
-                                            );
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Re-check output: partial-success, IO recovery,
-                            // or disk-scan fallback may have set output_path.
-                            let has_output_now = q
-                                .items
-                                .iter()
-                                .find(|i| i.status.id == dl_id)
-                                .and_then(|i| i.status.output_path.as_ref())
-                                .is_some();
-
-                            // #831: even if `has_output_now` is true, verify
-                            // that this run actually produced NEW audio files.
-                            // The `find_album_directory` recovery above can
-                            // pick up a previously-downloaded album folder
-                            // from an earlier run and set `output_path` to
-                            // it — making the rest of the pipeline treat
-                            // this run as a success even though zero new
-                            // tracks landed. Without this check, retrying a
-                            // failed item with the same (unavailable) codec
-                            // chain endlessly produces "Complete" badges on
-                            // items where every track was actually Skipped.
-                            //
-                            // Compare against the pre-run snapshot taken at
-                            // the top of this spawn (line ~7155). If the
-                            // count hasn't moved, treat the run as a
-                            // no-files-produced failure regardless of what
-                            // the recovery path set `output_path` to.
-                            let new_files_landed = if has_output_now {
-                                let post_run_count = download_options
-                                    .output_path
-                                    .as_deref()
-                                    .map(std::path::Path::new)
-                                    .map(count_audio_files_in_directory)
-                                    .unwrap_or(0);
-                                if post_run_count <= pre_run_audio_count {
-                                    log::info!(
-                                        "Download {dl_id}: output_path set but no new \
-                                         audio files landed (pre={pre_run_audio_count}, \
-                                         post={post_run_count}) — treating as \
-                                         no-files-produced failure (#831)"
-                                    );
-                                    // Clear the misleading output_path so the
-                                    // post-error UI doesn't open a folder that
-                                    // was actually pre-existing.
-                                    if let Some(item) =
-                                        q.items.iter_mut().find(|i| i.status.id == dl_id)
-                                    {
-                                        item.status.output_path = None;
-                                        item.status.output_is_directory = false;
-                                    }
-                                    false
-                                } else {
-                                    true
-                                }
-                            } else {
-                                false
-                            };
+                            // GAMDL reported nothing, so look on disk for what
+                            // this run may have saved.
+                            let new_files_landed = recover_clean_exit_output(
+                                &mut q,
+                                &dl_id,
+                                has_codec_error,
+                                has_io_error,
+                                download_options.output_path.as_deref(),
+                                pre_run_audio_count,
+                            );
 
                             if !new_files_landed {
                                 // Terminal: no output, no IO recovery, no files on
@@ -1942,21 +1797,33 @@ pub fn process_queue(
 
                                 // Spawn companion downloads even on failure —
                                 // the companion codec may succeed where the primary
-                                // format was unavailable.
-                                let traits = read_audio_traits(&queue_clone, &dl_id).await;
-                                let companions = spawn_companion_downloads(
-                                    &app_clone,
-                                    &queue_clone,
-                                    &attempt,
-                                    &urls,
-                                    &primary_codec_for_companions,
-                                    &companion_base_options,
-                                    &shutdown_clone,
-                                    uses_native_priority,
-                                    &traits,
-                                    None,
-                                    PrimaryNaming::of(&download_options, primary_appended_suffix),
-                                );
+                                // format was unavailable. Not after a wrapper
+                                // problem that would stop them too (#1466). The
+                                // network and rate-limit skips apply only on the
+                                // other failure path, so they are not asked here.
+                                let companions =
+                                    if let Some(line) = wrapper_copies_skip_line(error_category) {
+                                        emit_download_log(&app_clone, &dl_id, line);
+                                        None
+                                    } else {
+                                        let traits = read_audio_traits(&queue_clone, &dl_id).await;
+                                        spawn_companion_downloads(
+                                            &app_clone,
+                                            &queue_clone,
+                                            &attempt,
+                                            &urls,
+                                            &primary_codec_for_companions,
+                                            &companion_base_options,
+                                            &shutdown_clone,
+                                            uses_native_priority,
+                                            &traits,
+                                            None,
+                                            PrimaryNaming::of(
+                                                &download_options,
+                                                primary_appended_suffix,
+                                            ),
+                                        )
+                                    };
 
                                 // The slot is held until those copies end
                                 // (#1432), then given back and the queue moves
@@ -5122,7 +4989,10 @@ pub fn process_queue(
                             // normal end counts.
                             let mut tidy_up_cut_short = false;
                             if let Some(mut handle) = enrichment_handle {
-                                let waited = wait_while_attempt_runs(
+                                // Stops the tidying-up at once if the item
+                                // is cancelled, retried or removed (#1432),
+                                // rather than at its next check.
+                                let waited = wait_for_task_or_stop(
                                     &completion_queue,
                                     &completion_attempt,
                                     enrichment_timeout,
@@ -5132,13 +5002,7 @@ pub fn process_queue(
                                 if waited != AttemptWait::Done {
                                     tidy_up_cut_short = true;
                                 }
-                                if waited == AttemptWait::Replaced {
-                                    // Cancelled, retried or removed while the
-                                    // tidying-up ran (#1432): stop it now
-                                    // rather than at its next check.
-                                    handle.abort();
-                                    let _ = handle.await;
-                                } else if waited == AttemptWait::TimedOut {
+                                if waited == AttemptWait::TimedOut {
                                     log::warn!(
                                         "Enrichment timed out after {} minutes for {} ({} track(s) in output) — some files may be missing ReplayGain / AcoustID / MusicBrainz tags",
                                         timeout_mins,
@@ -5152,8 +5016,6 @@ pub fn process_queue(
                                             "⚠ Enrichment timed out after {timeout_mins} minutes for {content_label} ({track_count} track(s) in output) — some files may be missing ReplayGain / AcoustID / MusicBrainz tags"
                                         ),
                                     );
-                                    handle.abort();
-                                    let _ = handle.await;
                                 }
                             }
                             // Wait for companion downloads with a timeout that
@@ -6414,35 +6276,29 @@ pub fn process_queue(
                                 .await;
                         }
 
-                        // Spawn companion downloads on failure — unless the error
-                        // is network-related (network is down, so companions would
-                        // also fail and just waste time + clutter the Activity Log)
-                        // or a rate limit (companions would fire more license
-                        // requests into an active 429 — gamdl#306).
-                        let companions =
-                            if error_category != "network" && error_category != "rate_limit" {
-                                let traits = read_audio_traits(&queue_clone, &dl_id).await;
-                                spawn_companion_downloads(
-                                    &app_clone,
-                                    &queue_clone,
-                                    &attempt,
-                                    &urls,
-                                    &primary_codec_for_companions,
-                                    &companion_base_options,
-                                    &shutdown_clone,
-                                    uses_native_priority,
-                                    &traits,
-                                    None,
-                                    PrimaryNaming::of(&download_options, primary_appended_suffix),
-                                )
-                            } else {
-                                emit_download_log(
-                                    &app_clone,
-                                    &dl_id,
-                                    "Companion downloads skipped — network unavailable",
-                                );
-                                None
-                            };
+                        // Spawn companion downloads on failure, unless this
+                        // kind of failure would stop them too (see
+                        // `extra_copies_skip_line`).
+                        let companions = if let Some(line) = extra_copies_skip_line(error_category)
+                        {
+                            emit_download_log(&app_clone, &dl_id, line);
+                            None
+                        } else {
+                            let traits = read_audio_traits(&queue_clone, &dl_id).await;
+                            spawn_companion_downloads(
+                                &app_clone,
+                                &queue_clone,
+                                &attempt,
+                                &urls,
+                                &primary_codec_for_companions,
+                                &companion_base_options,
+                                &shutdown_clone,
+                                uses_native_priority,
+                                &traits,
+                                None,
+                                PrimaryNaming::of(&download_options, primary_appended_suffix),
+                            )
+                        };
 
                         // Cascade on error path (#455): the slot is held until
                         // the extra-format copies end (#1432), then given back
@@ -6460,6 +6316,114 @@ pub fn process_queue(
             }
         });
     }) // close Box::pin(async move {
+}
+
+/// For a clean GAMDL exit where this attempt reported no saved file: looks
+/// on disk for the album folder and says whether this run really produced new
+/// music files.
+///
+/// The folder search is used because GAMDL 2.9.1 and later does not report a
+/// saved path for albums. It can find a folder from an earlier run, so the
+/// result counts only if the number of music files under the download folder
+/// went up from `pre_run_audio_count`, taken before GAMDL started (#831).
+///
+/// `status.output_path` is set to the folder found when the answer is yes.
+/// Otherwise it is left as it was before the search, so "Open Folder" still
+/// opens what an earlier attempt saved (#1452).
+pub(super) fn recover_clean_exit_output(
+    q: &mut DownloadQueue,
+    dl_id: &str,
+    has_codec_error: bool,
+    has_io_error: bool,
+    download_folder: Option<&str>,
+    pre_run_audio_count: usize,
+) -> bool {
+    let Some(item) = q.items.iter_mut().find(|i| i.status.id == dl_id) else {
+        return false;
+    };
+    let earlier = (
+        item.status.output_path.clone(),
+        item.status.output_is_directory,
+    );
+    let base_dir = item.merged_options.output_path.clone();
+    // The album folder under the download folder, found by the artist and
+    // album names when the item has them (#452).
+    let album_dir = base_dir.as_deref().and_then(|base| {
+        find_album_directory(
+            std::path::Path::new(base),
+            item.status.artist_name.as_deref(),
+            item.status.album_name.as_deref(),
+        )
+    });
+    let found = if let Some(album_dir) = album_dir {
+        log::info!(
+            "Download {dl_id}: found an album folder on disk although GAMDL \
+             reported no saved file"
+        );
+        Some(album_dir)
+    } else if has_io_error && !has_codec_error {
+        // Filesystem errors (e.g., a cloud folder timing out while writing
+        // Cover.jpg) with no format errors: the music was likely saved, so
+        // fall back to the download folder itself.
+        log::warn!(
+            "Download {dl_id} completed with IO errors — recovering with configured output path"
+        );
+        base_dir
+    } else {
+        None
+    };
+    let Some(found) = found else {
+        return false;
+    };
+    // Even with a folder found, check that this run actually produced NEW
+    // music files (#831). Without this, retrying a failed item with the same
+    // unavailable format would show "Complete" for an older album folder.
+    let post_run_count = download_folder
+        .map(std::path::Path::new)
+        .map(count_audio_files_in_directory)
+        .unwrap_or(0);
+    if post_run_count <= pre_run_audio_count {
+        log::info!(
+            "Download {dl_id}: no new audio files landed (pre={pre_run_audio_count}, \
+             post={post_run_count}) — treating as no-files-produced failure (#831)"
+        );
+        (item.status.output_path, item.status.output_is_directory) = earlier;
+        return false;
+    }
+    item.status.output_path = Some(found);
+    item.status.output_is_directory = true;
+    true
+}
+
+/// The activity-log line for extra-format copies that are skipped because
+/// the main download hit a wrapper problem that would stop them too
+/// (#1466), or `None` when the copies may still run.
+///
+/// The copies use the same wrapper, so a wrapper of the wrong version, one
+/// that does not answer as expected, or one that is not signed in would
+/// fail each of them the same way. `wrapper_decrypt_unavailable` is not in
+/// the list: only some formats need the wrapper's decryptor (AAC
+/// downloads without it), so a copy in another format may still succeed.
+pub(super) fn wrapper_copies_skip_line(category: &str) -> Option<&'static str> {
+    match category {
+        "wrapper_version_mismatch" | "wrapper_session_failed" | "wrapper_sign_in_needed" => {
+            Some("Companion downloads skipped — the same wrapper problem would stop them")
+        }
+        _ => None,
+    }
+}
+
+/// The activity-log line for extra-format copies skipped after a failure
+/// that reaches the error path, or `None` when they may run. A network
+/// failure would stop the copies too, and after a rate limit they would
+/// only send more requests into it (gamdl#306). The wrapper cases are
+/// [`wrapper_copies_skip_line`].
+pub(super) fn extra_copies_skip_line(category: &str) -> Option<&'static str> {
+    match category {
+        "network" => Some("Companion downloads skipped — network unavailable"),
+        "rate_limit" => Some("Companion downloads skipped — Apple Music asked to slow down"),
+        _ => wrapper_copies_skip_line(category),
+    }
 }
 
 /// Extracts the actual Python exception message from raw stderr lines.
@@ -6828,16 +6792,15 @@ pub(crate) async fn run_spotify_dispatch_arm(
         }
 
         match result {
-            Ok(()) => {
+            Ok(cause) => {
                 if new_files == 0 {
                     // Zero new files despite a clean exit — partial-
                     // success critique-amendment case. Mark Error so
                     // the user sees the failure rather than a "Complete"
                     // badge on an empty folder.
-                    let msg = "votify exited cleanly but produced no new audio \
-                               files — every track failed (likely auth, region \
-                               lock, or premium-only content)"
-                        .to_string();
+                    // votify's own error line is shown when it printed one
+                    // (#1239).
+                    let msg = spotify_no_files_message(cause.as_deref());
                     emit_download_log(&app_clone, &dl_id, &msg);
                     let mut q = queue_clone.lock().await;
                     // Announced and counted like any failed download, and
@@ -6854,7 +6817,10 @@ pub(crate) async fn run_spotify_dispatch_arm(
                     drop(q);
                     // The lock is dropped first: the label lookup takes it.
                     if newly_failed {
-                        notify_item_failed(&app_clone, &queue_clone, &dl_id, "unknown").await;
+                        let category = cause
+                            .as_deref()
+                            .map_or("unknown", spotify_notification_category);
+                        notify_item_failed(&app_clone, &queue_clone, &dl_id, category).await;
                     }
                 } else {
                     emit_download_log(
@@ -6928,7 +6894,7 @@ pub(crate) async fn run_spotify_dispatch_arm(
                         &app_clone,
                         &queue_clone,
                         &dl_id,
-                        process::classify_error(&msg),
+                        spotify_notification_category(&msg),
                     )
                     .await;
                 }
@@ -6950,6 +6916,29 @@ pub(crate) async fn run_spotify_dispatch_arm(
             process_queue(app_clone, queue_clone).await;
         });
     });
+}
+
+/// What a Spotify item shows when votify exited cleanly but no new music
+/// appeared: votify's own error line when it printed one (#1239).
+pub(crate) fn spotify_no_files_message(cause: Option<&str>) -> String {
+    cause.map_or_else(
+        || {
+            "votify exited cleanly but produced no new audio files — every track failed \
+             (likely auth, region lock, or premium-only content)"
+                .to_string()
+        },
+        |cause| format!("votify produced no new audio files: {cause}"),
+    )
+}
+
+/// The error category used for a failed Spotify download's notification.
+/// Only categories whose notification line does not mention Apple Music are
+/// passed on; any other gives the general line.
+pub(crate) fn spotify_notification_category(message: &str) -> &'static str {
+    match process::classify_error(message) {
+        category @ ("network" | "io" | "tool") => category,
+        _ => "unknown",
+    }
 }
 
 /// Helper for `run_spotify_dispatch_arm`: handle the inline

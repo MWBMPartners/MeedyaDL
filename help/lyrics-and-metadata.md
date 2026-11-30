@@ -157,7 +157,7 @@ These are all in **Settings > Lyrics** and are off unless noted:
 - **Generate WebVTT Subtitles** makes `.vtt` files, used by web video players and media servers such as Plex and Jellyfin.
 - **Generate Rich SRT from TTML** (on by default) makes SRT files with bold, italic and colours.
 - **Generate ASS Subtitles** makes `.ass` files with colours and positions, used by VLC, mpv and MPC-HC.
-- **Embed Subtitles in Media Files** stores SRT and WebVTT text inside MP4, M4A and M4V files.
+- **Embed Subtitles in Media Files** stores SRT and WebVTT text inside MP4, M4A and M4V files. Beside each it records the language of the lyrics (marked as unknown when the lyrics do not say) and that the text is lyrics. Most players do not show this text as a subtitle track.
 
 ### Which songs get lyric files
 

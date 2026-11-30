@@ -851,7 +851,7 @@ fn build_gamdl_command(
     // Inject managed tool paths (FFmpeg, mp4decrypt, etc.) if the user hasn't
     // specified custom paths. This auto-detection allows the app to work
     // out-of-the-box with the tools installed by dependency_manager.rs.
-    inject_tool_paths(app, &mut cmd, options);
+    let tool_path_args = inject_tool_paths(app, &mut cmd, options);
 
     // Re-sync the managed config.ini immediately before each GAMDL invocation.
     // GAMDL 2.9.3 may overwrite config.ini with its own defaults when run,
@@ -869,15 +869,31 @@ fn build_gamdl_command(
         cmd.arg(config_path);
     }
 
-    // Remove anything secret before this goes into a log. One shared
-    // rule, keyed on the shape of a value rather than a list of option
-    // names — the list that used to live here knew about one address
-    // option and not the second one added later, so that one was logged
-    // whole, token and all.
-    let redacted_args = crate::utils::process::redact_cli_args(&cli_args);
-    log::info!("GAMDL command: python -m gamdl {urls:?} {redacted_args:?}");
+    log::info!(
+        "{}",
+        gamdl_command_log_line(urls, &cli_args, &tool_path_args)
+    );
 
     Ok(cmd)
+}
+
+/// The log line naming everything GAMDL 3.x was given: the links, the
+/// options built from the download's settings, and the helper-program paths
+/// added afterwards by `inject_tool_paths` (#1214). `--config-path`, added
+/// last, is not included.
+///
+/// Secrets are removed by the one shared rule, keyed on the shape of a value
+/// rather than a list of option names — the list that used to live here knew
+/// about one address option and not the second one added later, so that one
+/// was logged whole, token and all.
+fn gamdl_command_log_line(
+    urls: &[String],
+    cli_args: &[String],
+    tool_path_args: &[String],
+) -> String {
+    let all: Vec<String> = cli_args.iter().chain(tool_path_args).cloned().collect();
+    let redacted = crate::utils::process::redact_cli_args(&all);
+    format!("GAMDL command: python -m gamdl {urls:?} {redacted:?}")
 }
 
 /// The Python one-liner that starts GAMDL 4.x.
@@ -1050,7 +1066,10 @@ fn build_gamdl_v4_command(
 /// * `app` - The Tauri app handle (for resolving tool installation paths)
 /// * `cmd` - The command to add arguments to (mutated in place)
 /// * `options` - The user's options (checked for custom path overrides)
-fn inject_tool_paths(app: &AppHandle, cmd: &mut Command, options: &GamdlOptions) {
+///
+/// # Returns
+/// The options and paths that were added, so they can be logged.
+fn inject_tool_paths(app: &AppHandle, cmd: &mut Command, options: &GamdlOptions) -> Vec<String> {
     use crate::services::gamdl_capabilities::{detected_version, GamdlFeature};
 
     // Which of these four options the installed GAMDL actually accepts
@@ -1080,6 +1099,15 @@ fn inject_tool_paths(app: &AppHandle, cmd: &mut Command, options: &GamdlOptions)
     // KNOWN, and known to be one that accepts them.
     let tool_paths_accepted = tool_paths_accepted_on(detected_version().as_deref());
 
+    // What was added, as text, for the log.
+    let mut added = Vec::new();
+    let mut add = |cmd: &mut Command, option: &str, path: &std::path::Path| {
+        cmd.arg(option);
+        cmd.arg(path);
+        added.push(option.to_string());
+        added.push(path.to_string_lossy().into_owned());
+    };
+
     // FFmpeg: accepted before 3.6, dropped in 3.6.x, then brought back in
     // 3.7 because N_m3u8DL-RE needs it.
     //
@@ -1100,8 +1128,7 @@ fn inject_tool_paths(app: &AppHandle, cmd: &mut Command, options: &GamdlOptions)
     if options.ffmpeg_path.is_none() && !ffmpeg_path_rejected {
         let ffmpeg_bin = dependency_manager::get_tool_binary_path(app, "ffmpeg");
         if ffmpeg_bin.exists() {
-            cmd.arg("--ffmpeg-path");
-            cmd.arg(&ffmpeg_bin);
+            add(cmd, "--ffmpeg-path", &ffmpeg_bin);
         }
     }
 
@@ -1111,8 +1138,7 @@ fn inject_tool_paths(app: &AppHandle, cmd: &mut Command, options: &GamdlOptions)
     if options.mp4decrypt_path.is_none() && tool_paths_accepted {
         let mp4decrypt_bin = dependency_manager::get_tool_binary_path(app, "mp4decrypt");
         if mp4decrypt_bin.exists() {
-            cmd.arg("--mp4decrypt-path");
-            cmd.arg(&mp4decrypt_bin);
+            add(cmd, "--mp4decrypt-path", &mp4decrypt_bin);
         }
     }
 
@@ -1120,8 +1146,7 @@ fn inject_tool_paths(app: &AppHandle, cmd: &mut Command, options: &GamdlOptions)
     if options.mp4box_path.is_none() && tool_paths_accepted {
         let mp4box_bin = dependency_manager::get_tool_binary_path(app, "mp4box");
         if mp4box_bin.exists() {
-            cmd.arg("--mp4box-path");
-            cmd.arg(&mp4box_bin);
+            add(cmd, "--mp4box-path", &mp4box_bin);
         }
     }
 
@@ -1133,10 +1158,11 @@ fn inject_tool_paths(app: &AppHandle, cmd: &mut Command, options: &GamdlOptions)
     if options.nm3u8dlre_path.is_none() {
         let nm3u8dlre_bin = dependency_manager::get_tool_binary_path(app, "nm3u8dlre");
         if nm3u8dlre_bin.exists() {
-            cmd.arg("--nm3u8dlre-path");
-            cmd.arg(&nm3u8dlre_bin);
+            add(cmd, "--nm3u8dlre-path", &nm3u8dlre_bin);
         }
     }
+
+    added
 }
 
 /// Does this engine release still accept `--mp4decrypt-path` and
@@ -1603,6 +1629,34 @@ pub fn newest_release_up_to_major(json: &serde_json::Value, max_major: u32) -> O
 
 #[cfg(test)]
 mod tests {
+    /// The logged command shows the helper-program paths added after the
+    /// other options, and still removes secrets from addresses (#1214).
+    #[test]
+    fn the_logged_command_includes_the_added_tool_paths() {
+        let line = super::gamdl_command_log_line(
+            &["https://music.apple.com/x".to_string()],
+            &[
+                "--wrapper-url".to_string(),
+                "http://127.0.0.1/?token=SECRET".to_string(),
+            ],
+            &["--mp4box-path".to_string(), "/tools/MP4Box".to_string()],
+        );
+        assert!(
+            line.contains("--mp4box-path") && line.contains("/tools/MP4Box"),
+            "{line}"
+        );
+        assert!(line.contains("--wrapper-url"), "{line}");
+        assert!(!line.contains("SECRET"), "{line}");
+    }
+
+    /// The builder logs what the injection step reports having added.
+    #[test]
+    fn the_command_builder_logs_what_was_injected() {
+        let src = include_str!("gamdl_service.rs");
+        assert!(src.contains("let tool_path_args = inject_tool_paths(app, &mut cmd, options);"));
+        assert!(src.contains("gamdl_command_log_line(urls, &cli_args, &tool_path_args)"));
+    }
+
     use super::*;
 
     #[test]

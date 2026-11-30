@@ -680,6 +680,10 @@ pub fn short_failure_reason(category: &str) -> &'static str {
         "codec" | "license_declined" => "The chosen format is not available for it.",
         "tool" => "A helper program needs attention in Settings > Tools.",
         "stalled" => "It stopped making progress. You can retry it from History.",
+        "wrapper_version_mismatch" => "GAMDL and the wrapper versions do not match.",
+        "wrapper_session_failed" => "The wrapper did not answer as expected.",
+        "wrapper_sign_in_needed" => "The wrapper needs you to sign in to Apple Music again.",
+        "wrapper_decrypt_unavailable" => "The wrapper is not ready for this format. Restart it.",
         _ => DEFAULT_FAILURE_REASON,
     }
 }
@@ -1266,6 +1270,22 @@ fn windows_beep() {
 
 #[cfg(test)]
 mod tests {
+    /// Every wrapper category has its own line, not the "open MeedyaDL" one
+    /// (#1466).
+    #[test]
+    fn wrapper_failures_have_their_own_notification_line() {
+        for category in [
+            "wrapper_version_mismatch",
+            "wrapper_session_failed",
+            "wrapper_sign_in_needed",
+            "wrapper_decrypt_unavailable",
+        ] {
+            let line = super::short_failure_reason(category);
+            assert_ne!(line, super::DEFAULT_FAILURE_REASON, "{category}");
+            assert!(line.contains("wrapper"), "{category}: {line}");
+        }
+    }
+
     use super::*;
 
     const ALL_KINDS: [NotifyKind; 9] = [

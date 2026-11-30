@@ -9,6 +9,92 @@
 
 use super::*;
 
+/// One thing that happened while fetching the extra lyrics formats; see
+/// [`run_extra_lyrics_downloads`].
+pub(crate) enum ExtraLyricsStep {
+    /// The command for this format could not be built.
+    BuildFailed(String),
+    /// GAMDL could not be started.
+    SpawnFailed(std::io::Error),
+    /// GAMDL was started, with this process number.
+    Starting { pid: Option<u32> },
+    /// GAMDL ended; the output says whether it worked.
+    Finished(std::process::Output),
+    /// Waiting for GAMDL failed.
+    WaitFailed(std::io::Error),
+    /// The item was cancelled, retried or removed, so nothing more is
+    /// fetched, and a program that was running has been ended.
+    Stopped,
+}
+
+/// A time limit long enough never to be reached: the extra lyrics downloads
+/// have none of their own.
+const NO_LYRICS_TIME_LIMIT: std::time::Duration =
+    std::time::Duration::from_secs(60 * 60 * 24 * 365);
+
+/// Fetches the extra lyrics formats one after another, one GAMDL run each.
+///
+/// Stops between formats when the app is shutting down. Stops, and ends the
+/// running program, when this attempt should no longer run (#1238): the item
+/// was cancelled, retried or removed. The program is ended by dropping the
+/// wait for it, with `kill_on_drop` set. Noticed within
+/// [`ATTEMPT_CHECK_INTERVAL`].
+///
+/// `build` makes the command for a format; `report` is told what happened.
+/// Both are passed in so this can be tested without the app.
+pub(crate) async fn run_extra_lyrics_downloads(
+    queue: &QueueHandle,
+    attempt: &Attempt,
+    shutdown: &ShutdownSignal,
+    formats: &[LyricsFormat],
+    build: impl Fn(&LyricsFormat) -> Result<tokio::process::Command, String>,
+    report: impl Fn(Option<&LyricsFormat>, ExtraLyricsStep),
+) {
+    for format in formats {
+        if shutdown.is_triggered() {
+            log::info!("Lyrics companion downloads stopping early (app shutting down)");
+            return;
+        }
+        if !queue.lock().await.should_keep_running(attempt) {
+            report(None, ExtraLyricsStep::Stopped);
+            return;
+        }
+        let mut cmd = match build(format) {
+            Ok(c) => c,
+            Err(e) => {
+                report(Some(format), ExtraLyricsStep::BuildFailed(e));
+                continue;
+            }
+        };
+        cmd.stdout(std::process::Stdio::piped());
+        cmd.stderr(std::process::Stdio::piped());
+        // Ends the program when the wait below is dropped.
+        cmd.kill_on_drop(true);
+        let child = match cmd.spawn() {
+            Ok(child) => child,
+            Err(e) => {
+                report(Some(format), ExtraLyricsStep::SpawnFailed(e));
+                continue;
+            }
+        };
+        report(Some(format), ExtraLyricsStep::Starting { pid: child.id() });
+        let mut output = None;
+        let mut wait = Box::pin(async { output = Some(child.wait_with_output().await) });
+        let waited = wait_while_attempt_runs(queue, attempt, NO_LYRICS_TIME_LIMIT, &mut wait).await;
+        drop(wait);
+        match output {
+            Some(Ok(output)) => report(Some(format), ExtraLyricsStep::Finished(output)),
+            Some(Err(e)) => report(Some(format), ExtraLyricsStep::WaitFailed(e)),
+            None => {
+                if waited != AttemptWait::Done {
+                    report(None, ExtraLyricsStep::Stopped);
+                }
+                return;
+            }
+        }
+    }
+}
+
 /// A planned companion download tier. Each tier represents one additional
 /// GAMDL invocation to download the same content in a different codec.
 pub(crate) struct CompanionTier {
@@ -2049,24 +2135,18 @@ pub(crate) async fn download_music_video_by_url(
     // have always done this; this one was missed. Found by a full review
     // of the codebase.
     //
-    // When that actually happens here: this download runs inside the
-    // enrichment step (Step 6 / 6b), which has a deadline. When the
-    // deadline passes, the step is aborted, this task is dropped with
-    // it, and this setting stops the program. That is the only case.
+    // When that happens here: this download runs inside the enrichment
+    // step (Step 6 / 6b). The completion task aborts that step when its
+    // time limit passes, or when the item is cancelled, retried or removed
+    // (`wait_for_task_or_stop`, #1432 and #1238). This task is then dropped
+    // with it, and this setting stops the program.
     //
-    // What it does NOT do — an earlier version of this comment said it
-    // did, and it was wrong (checked 27 Sept 2026, #1215 finding 5):
-    //
-    // - Cancel does not stop it. Cancelling marks the item cancelled,
-    //   but nothing ends or aborts the enrichment step, and the loops
-    //   that call this look only at whether the app is shutting down,
-    //   and only between videos. A video already downloading carries on
-    //   to the end after Cancel. Making Cancel stop it is a change of
-    //   behaviour, raised as its own issue.
-    // - Quitting the app does not trigger it either. The app ends its
-    //   whole process at once without dropping running tasks, so this
-    //   setting never fires then. What becomes of a program still
-    //   running at that moment has not been checked.
+    // What it does NOT do: this function and the loops that call it do not
+    // look at the item's state themselves. Quitting the app does not
+    // trigger it either: the app ends its whole process at once without
+    // dropping running tasks. What becomes of a program still running at
+    // that moment, and of any program GAMDL itself started, has not been
+    // checked.
     cmd.kill_on_drop(true);
 
     // Snapshot the set of video files under the output directory BEFORE
@@ -2362,26 +2442,18 @@ pub(crate) async fn run_lyrics_fallback(
         // companion runs have always done this; this one was missed.
         // Found by a full review of the codebase.
         //
-        // When that actually happens here: this lyrics fallback runs
-        // inside the enrichment step (Step 2b), which has a deadline.
-        // When the deadline passes, the step is aborted, this task is
-        // dropped with it, and this setting stops the program. That is
-        // the only case.
+        // When that happens here: this lyrics fallback runs inside the
+        // enrichment step (Step 2b). The completion task aborts that step
+        // when its time limit passes, or when the item is cancelled, retried
+        // or removed (`wait_for_task_or_stop`, #1432 and #1238). This task
+        // is then dropped with it, and this setting stops the program.
         //
-        // What it does NOT do — an earlier version of this comment said
-        // it did, and it was wrong (checked 27 Sept 2026, #1215 finding
-        // 5):
-        //
-        // - Cancel does not stop it. Cancelling marks the item cancelled,
-        //   but nothing ends or aborts the enrichment step, and this loop
-        //   does not look at the item's state at all — the app-shutdown
-        //   check is made once, by the caller, before the fallback
-        //   starts. Making Cancel stop it is a change of behaviour,
-        //   raised as its own issue.
-        // - Quitting the app does not trigger it either. The app ends its
-        //   whole process at once without dropping running tasks, so this
-        //   setting never fires then. What becomes of a program still
-        //   running at that moment has not been checked.
+        // What it does NOT do: this loop does not look at the item's state
+        // itself (the app-shutdown check is made once, by the caller, before
+        // the fallback starts). Quitting the app does not trigger it either:
+        // the app ends its whole process at once without dropping running
+        // tasks. What becomes of a program still running at that moment, and
+        // of any program GAMDL itself started, has not been checked.
         cmd.kill_on_drop(true);
 
         match cmd.spawn() {
@@ -4348,131 +4420,67 @@ pub(crate) fn spawn_companion_downloads(
             ),
         );
 
+        let lyrics_queue = queue.clone();
+        let lyrics_attempt = attempt.clone();
         tokio::spawn(async move {
-            for format in &lyrics_formats {
-                // Check for app shutdown between lyrics format iterations
-                if lyrics_shutdown.is_triggered() {
-                    log::info!("Lyrics companion downloads stopping early (app shutting down)");
-                    return;
-                }
+            let build = |format: &LyricsFormat| {
                 let mut opts = lyrics_base_opts.clone();
                 opts.synced_lyrics_format = Some(format.clone());
                 opts.synced_lyrics_only = Some(true);
-
-                let mut cmd = match gamdl_service::build_gamdl_command_public(
-                    &lyrics_app,
-                    &lyrics_urls,
-                    &opts,
-                ) {
-                    Ok(c) => c,
-                    Err(e) => {
+                gamdl_service::build_gamdl_command_public(&lyrics_app, &lyrics_urls, &opts)
+            };
+            let report = |format: Option<&LyricsFormat>, step: ExtraLyricsStep| {
+                let name = format.map(LyricsFormat::to_cli_string).unwrap_or_default();
+                match step {
+                    ExtraLyricsStep::Starting { pid } => {
                         log::debug!(
-                            "Lyrics companion ({}) command error: {e}",
-                            format.to_cli_string()
+                            "Lyrics companion ({name}) for {lyrics_dl_id}: process {pid:?}"
                         );
-                        continue;
+                        emit_download_log(
+                            &lyrics_app,
+                            &lyrics_dl_id,
+                            &format!("Lyrics companion: downloading {name}..."),
+                        );
                     }
-                };
-
-                cmd.stdout(std::process::Stdio::piped());
-                cmd.stderr(std::process::Stdio::piped());
-
-                // Stop the program if the task waiting for it is dropped.
-                // The supervised companion runs have always done this;
-                // this one was missed. Found by a full review of the
-                // codebase.
-                //
-                // Today this never actually fires here, and an earlier
-                // version of this comment claimed it did — "when the item
-                // is cancelled, a deadline fires, or the app quits". None
-                // of those is true (checked 27 Sept 2026, #1215 finding 5):
-                //
-                // - This task is started and let go of (the `tokio::spawn`
-                //   above keeps no handle), so nothing can ever abort it.
-                //   Not Cancel, which does not reach it; not the companion
-                //   deadline, which aborts the separate supervised run,
-                //   not this task.
-                // - Between formats it looks only at whether the app is
-                //   shutting down. A format already downloading always
-                //   runs to the end.
-                // - Quitting the app ends its whole process at once
-                //   without dropping running tasks, so this setting does
-                //   not fire then either. What becomes of a program still
-                //   running at that moment has not been checked.
-                //
-                // It stays because it costs nothing and is the right
-                // setting the day this task is given a handle something
-                // can abort. Making Cancel stop these downloads is a
-                // change of behaviour, raised as its own issue.
-                cmd.kill_on_drop(true);
-
-                emit_download_log(
-                    &lyrics_app,
-                    &lyrics_dl_id,
-                    &format!(
-                        "Lyrics companion: downloading {}...",
-                        format.to_cli_string()
-                    ),
-                );
-
-                match cmd.spawn() {
-                    Ok(child) => match child.wait_with_output().await {
-                        Ok(output) if output.status.success() => {
-                            log::info!(
-                                "Lyrics companion ({}) \
-                                     downloaded for {}",
-                                format.to_cli_string(),
-                                lyrics_dl_id
-                            );
-                            emit_download_log(
-                                &lyrics_app,
-                                &lyrics_dl_id,
-                                &format!(
-                                    "Lyrics companion ({}) downloaded",
-                                    format.to_cli_string(),
-                                ),
-                            );
-                            let _ = lyrics_app.emit(
-                                "lyrics-companion-downloaded",
-                                serde_json::json!({
-                                    "download_id": lyrics_dl_id,
-                                    "format": format.to_cli_string(),
-                                }),
-                            );
-                        }
-                        Ok(output) => {
-                            let stderr = String::from_utf8_lossy(&output.stderr);
-                            let last_line = stderr.lines().last().unwrap_or("");
-                            log::debug!(
-                                "Lyrics companion ({}) \
-                                     failed for {}: {}",
-                                format.to_cli_string(),
-                                lyrics_dl_id,
-                                last_line
-                            );
-                            emit_download_log(
-                                &lyrics_app,
-                                &lyrics_dl_id,
-                                &format!(
-                                    "Lyrics companion ({}) failed: {}",
-                                    format.to_cli_string(),
-                                    last_line,
-                                ),
-                            );
-                        }
-                        Err(e) => {
-                            log::debug!(
-                                "Lyrics companion process \
-                                     error: {e}"
-                            );
-                            emit_download_log(
-                                &lyrics_app,
-                                &lyrics_dl_id,
-                                &format!("Lyrics companion process error: {e}"),
-                            );
-                        }
-                    },
-                    Err(e) => {
+                    ExtraLyricsStep::Finished(output) if output.status.success() => {
+                        log::info!("Lyrics companion ({name}) downloaded for {lyrics_dl_id}");
+                        emit_download_log(
+                            &lyrics_app,
+                            &lyrics_dl_id,
+                            &format!("Lyrics companion ({name}) downloaded"),
+                        );
+                        let _ = lyrics_app.emit(
+                            "lyrics-companion-downloaded",
+                            serde_json::json!({
+                                "download_id": lyrics_dl_id,
+                                "format": name,
+                            }),
+                        );
+                    }
+                    ExtraLyricsStep::Finished(output) => {
+                        let stderr = String::from_utf8_lossy(&output.stderr);
+                        let last_line = stderr.lines().last().unwrap_or("");
+                        log::debug!(
+                            "Lyrics companion ({name}) failed for {lyrics_dl_id}: {last_line}"
+                        );
+                        emit_download_log(
+                            &lyrics_app,
+                            &lyrics_dl_id,
+                            &format!("Lyrics companion ({name}) failed: {last_line}"),
+                        );
+                    }
+                    ExtraLyricsStep::BuildFailed(e) => {
+                        log::debug!("Lyrics companion ({name}) command error: {e}");
+                    }
+                    ExtraLyricsStep::WaitFailed(e) => {
+                        log::debug!("Lyrics companion process error: {e}");
+                        emit_download_log(
+                            &lyrics_app,
+                            &lyrics_dl_id,
+                            &format!("Lyrics companion process error: {e}"),
+                        );
+                    }
+                    ExtraLyricsStep::SpawnFailed(e) => {
                         log::debug!("Failed to spawn lyrics companion: {e}");
                         emit_download_log(
                             &lyrics_app,
@@ -4480,12 +4488,28 @@ pub(crate) fn spawn_companion_downloads(
                             &format!("Failed to spawn lyrics companion: {e}"),
                         );
                     }
+                    ExtraLyricsStep::Stopped => emit_download_log(
+                        &lyrics_app,
+                        &lyrics_dl_id,
+                        "Extra lyrics formats stopped — the download was cancelled, retried or \
+                         removed",
+                    ),
                 }
-            }
+            };
+            run_extra_lyrics_downloads(
+                &lyrics_queue,
+                &lyrics_attempt,
+                &lyrics_shutdown,
+                &lyrics_formats,
+                build,
+                report,
+            )
+            .await;
         });
     }
 
     // Return the codec companion handle if it exists.
-    // (Lyrics companions are fire-and-forget — they're fast and non-critical.)
+    // (Nothing waits for the lyrics companions; they stop by themselves when the item
+    // is cancelled, retried or removed.)
     codec_handle
 }

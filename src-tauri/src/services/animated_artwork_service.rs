@@ -276,6 +276,7 @@ pub async fn process_album_artwork(
         &jwt,
         &parsed.storefront,
         &parsed.album_id,
+        Some(&settings.language),
     )
     .await?;
 
