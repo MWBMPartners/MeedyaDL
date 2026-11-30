@@ -1,7 +1,7 @@
 {
   "name": "meedyadl",
   "private": true,
-  "version": "1.13.0-alpha.92",
+  "version": "1.13.0-alpha.93",
   "description": "A multiplatform media downloader",
   "author": "MeedyaSuite",
   "license": "MIT",
