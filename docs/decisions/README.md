@@ -45,10 +45,19 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-037](D-037-label-embedded-subtitles-with-language-and-purpose.md) | 2026-11-30 | Language and purpose labels for embedded subtitles | Carried out on a work branch (not merged) |
 | [D-038](D-038-help-note-for-wrapper-address-after-rollback.md) | 2026-11-30 | Going back to an older MeedyaDL after the Wrapper URL became automatic | Carried out on a work branch (not merged) |
 | [D-039](D-039-tag-names-from-the-meedyasuite-library.md) | 2026-11-30 | Which tag names are used, and where the master list lives | Chosen, not yet carried out |
-| [D-040](D-040-1448-and-1437-go-into-the-next-alpha-pull-request.md) | 2026-11-30 | Staging downloads (#1448) and the second-copy fault (#1437) join the next `alpha` pull request | Chosen, not yet carried out |
+| [D-040](D-040-1448-and-1437-go-into-the-next-alpha-pull-request.md) | 2026-11-30 | Staging downloads (#1448) and the second-copy fault (#1437) join the next `alpha` pull request | Partly superseded by D-047 |
 | [D-041](D-041-ruleset-step-never-deletes.md) | 2026-11-30 | The step that applies branch protection rules never deletes one | Chosen, not yet merged |
 | [D-042](D-042-main-claude-md-false-statements-may-be-corrected.md) | 2026-11-30 | False statements in `main`'s project instructions | Carried out on a work branch (not merged) |
 | [D-043](D-043-always-commit-and-push-finished-work.md) | 2026-11-30 | Committing and pushing finished work | In force |
 | [D-044](D-044-one-real-machine-test-on-1460.md) | 2026-11-30 | Real-machine checks for #1457, #1458 and #1213 | In force |
 | [D-045](D-045-carry-the-linux-update-fix-to-the-other-channels.md) | 2026-11-30 | The Linux in-app update fix on the other branches | Chosen, not yet carried out |
 | [D-046](D-046-usage-statistics-design-answers.md) | 2026-11-30 | Usage statistics: where they go, the ID, and asking first | Chosen, not yet carried out |
+| [D-047](D-047-only-the-first-four-steps-of-1448.md) | 2026-11-30 | Only the first four steps of #1448 go into this pull request | In force |
+| [D-048](D-048-failed-download-keeps-cancelled-discards.md) | 2026-11-30 | Finished songs of a failed or cancelled download | Chosen, not yet carried out |
+| [D-049](D-049-existing-album-folder-keeps-its-name.md) | 2026-11-30 | An existing album folder is used under its existing name | Carried out on a work branch (not merged) |
+| [D-050](D-050-cloud-only-files-are-never-opened.md) | 2026-11-30 | Files that are only in the cloud | Carried out on a work branch (not merged) |
+| [D-051](D-051-1437-fixed-through-the-library-check.md) | 2026-11-30 | How the second-copy fault is fixed while the holding folder does not exist yet | Carried out on a work branch (not merged) |
+| [D-052](D-052-removing-a-finished-item-keeps-its-lyrics-downloads.md) | 2026-11-30 | Removing a finished download while its extra lyrics are still downloading | Carried out on a work branch (not merged) |
+| [D-053](D-053-embedded-subtitle-purpose-for-lyrics-is-lyrics.md) | 2026-11-30 | The purpose recorded for embedded song lyrics | Carried out on a work branch (not merged) |
+| [D-054](D-054-main-audio-track-by-the-language-policy.md) | 2026-11-30 | Which audio track counts as the main one | Carried out on a work branch (not merged) |
+| [D-055](D-055-cancel-on-the-key-file-question-asks-again.md) | 2026-11-30 | Pressing Cancel on the question about saving keys in a file | Carried out on a work branch (not merged) |

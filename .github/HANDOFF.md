@@ -1,6 +1,6 @@
 # MeedyaDL — Session Handoff
 
-**Last updated:** 2026-11-30 — see ★★★★★★★★★★★★ LATEST below
+**Last updated:** 2026-11-30 — see ★★★★★★★★★★★★★ LATEST below
 **Working branch:** `next-alpha` (pushed; no pull request yet). `alpha` was at `8e479439` when it was brought together. **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
 
 **Channel versions:** `main` **1.10.14** · `alpha` **1.13.0-alpha.93** · `beta` **1.9.4-beta.26** · `release-candidate` **1.0.0-rc.53** — read from each branch's `package.json` on 30 Nov.
@@ -11,7 +11,23 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ---
 
-## ★★★★★★★★★★★★ LATEST — 2026-11-30 (afternoon): next-alpha holds the four finished work branches — START HERE
+## ★★★★★★★★★★★★★ LATEST — 2026-11-30 (later): #1448 steps S0 to S3, #1437 and #1238 built on next-alpha — START HERE
+
+**Where the work is:** branch `next-alpha`, pushed, for the next pull request into `alpha` (#1508). **Not opened; nothing merged.**
+
+**New since the section below:** `2bf1c8e8` working folders hidden from searches; `4de754ac` one source for a run's folder; `f83212d6` library check, compare only; `19761b0a` "download only what is missing" (setting, default compare only; settings schema v15); `dab943e5` removing a finished item lets its extra lyrics finish. Records D-047 to D-055. #1512 filed (blank download folder with GAMDL 3). Nothing past step S3 is built.
+
+**Checked on one Mac only:** fmt, clippy, full Rust tests, cargo deny, type check, frontend tests, lint, format, build, licence checks, audit checks. See the commit messages.
+
+**Not verified:** none of it independently reviewed. No real download, lookup, cloud folder or app launch. Risks to review: in a re-used labelled folder the tidying-up updates tags of existing songs; a narrowed GAMDL 3 run where everything asked for is skipped may be reported as "no files"; "download nothing" is blocked whenever extra downloads could be missing.
+
+**Next:** independent review of the whole branch (`codex review --base alpha`, and Opus); documentation sweep; then ask before opening the pull request. Then the Linux in-app update fix to the other channels (D-045). Later pull request: #1448 steps S4 onwards.
+
+**Waits on others:** #1511 open. About 7 December Tauri 2.13 (#1502) with the Arch package (#1504). Also open: #1509, #1444 (D-039), #1295.
+
+---
+
+## ★★★★★★★★★★★★ Previous — 2026-11-30 (afternoon): next-alpha holds the four finished work branches
 
 **Where the work is:** branch `next-alpha`, for the next pull request into `alpha` (#1508). **Not opened as a pull request; nothing merged.** It already held the Linux key and GAMDL 4.1.3 document work; `work/cleanup`, `work/wrapper`, `work/polish` and `work/backend` were merged into it (one conflict, in `help/settings.md`; both changes kept).
 
