@@ -3099,6 +3099,9 @@ pub async fn execute_legacy_folder_merge(
         if report.source_folder_removed { "removed" } else { "left in place" },
     );
     emit_app_log(&app, &summary);
+    if let Some(notice) = crate::services::legacy_folder_merge::temporary_files_notice(&report) {
+        emit_app_log(&app, &notice);
+    }
     for w in &report.warnings {
         log::warn!("Legacy folder merge warning: {w}");
         emit_app_log(&app, &format!("Legacy folder merge: {w}"));
