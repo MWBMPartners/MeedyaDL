@@ -760,12 +760,13 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage
 # and Windows. Opening a `.meedyadl` file or a `meedyadl://` link while
 # MeedyaDL runs starts the program again there; without this the second copy
 # stayed open and restored and processed the same saved queue. The second copy
-# now hands its arguments to the running one and ends. The `deep-link` feature
-# passes a link on to the deep link plugin. Not used on macOS, which sends the
-# running app an event instead (see `register_single_instance` in lib.rs).
+# now hands its arguments to the running one and ends. Do not switch on its
+# `deep-link` feature: `second_launch` in lib.rs opens links and files itself,
+# and with the feature each link would be handled twice. Not used on macOS,
+# which sends the running app an event instead.
 # License: MIT / Apache-2.0
 [target.'cfg(any(target_os = "linux", windows))'.dependencies]
-tauri-plugin-single-instance = { version = "2.5.5", features = ["deep-link"] }
+tauri-plugin-single-instance = "2.5.5"
 
 # ============================================================
 # [patch.crates-io] -- our own copy of rookie (#1413)

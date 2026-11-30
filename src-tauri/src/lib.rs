@@ -2111,6 +2111,9 @@ mod second_launch_tests {
             .find("[target.'cfg(any(target_os = \"linux\", windows))'.dependencies]")
             .unwrap();
         assert!(manifest.find("\ntauri-plugin-single-instance").unwrap() > table);
+        // With the plugin's own link feature on, it would handle a second
+        // launch's link as well as `second_launch`.
+        assert!(manifest.contains("\ntauri-plugin-single-instance = \"2.5.5\"\n"));
     }
 }
 
