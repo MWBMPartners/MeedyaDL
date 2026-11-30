@@ -17,7 +17,7 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 **New since the section below:** `2bf1c8e8` working folders hidden from searches; `4de754ac` one source for a run's folder; `f83212d6` library check, compare only; `19761b0a` "download only what is missing" (setting, default compare only; settings schema v15); `dab943e5` removing a finished item lets its extra lyrics finish. Records D-047 to D-055. #1512 filed (blank download folder with GAMDL 3). Nothing past step S3 is built.
 
-**Review fixes (same day):** an independent review of `933e31ac` found eight points; fixed in `1a5f4584` and the commits after it on this branch (stale format tags, existing-folder choice, recording-code matching, compare only no longer delays, finish folder and narrowed lyrics runs, remembered removals, help text). These fixes have not been re-reviewed.
+**Review fixes (same day):** an independent review of `933e31ac` found eight points; fixed in `1a5f4584` and the commits after it on this branch (stale format tags, existing-folder choice, recording-code matching, compare only no longer delays, finish folder and narrowed lyrics runs, remembered removals, help text). The re-review passed those eight and found one more (store tags depended on timing), fixed by always asking the link's store (D-056); that last fix is not re-reviewed. Low points left are listed on #1448.
 
 **Checked on one Mac only:** fmt, clippy, full Rust tests, cargo deny, type check, frontend tests, lint, format, build, licence checks, audit checks. See the commit messages.
 

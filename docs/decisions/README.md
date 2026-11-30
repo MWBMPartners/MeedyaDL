@@ -61,3 +61,4 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-053](D-053-embedded-subtitle-purpose-for-lyrics-is-lyrics.md) | 2026-11-30 | The purpose recorded for embedded song lyrics | Carried out on a work branch (not merged) |
 | [D-054](D-054-main-audio-track-by-the-language-policy.md) | 2026-11-30 | Which audio track counts as the main one | Carried out on a work branch (not merged) |
 | [D-055](D-055-cancel-on-the-key-file-question-asks-again.md) | 2026-11-30 | Pressing Cancel on the question about saving keys in a file | Carried out on a work branch (not merged) |
+| [D-056](D-056-store-tags-from-the-links-own-store.md) | 2026-11-30 | Country and store-link tags come from the link's own store | Carried out on a work branch (not merged) |
