@@ -2254,7 +2254,7 @@ The `meedyadl-v2` branch (24 commits, Feb 20–25 2026) was an early prototype f
 
 1. **Don't cherry-pick from `meedyadl-v2`** — the code targets a different architecture (bundled deps, different settings schema, different type definitions). Create fresh feature branches from current `main`.
 2. **The v2 URL parser pattern is useful reference** — `9bcf848` has the multi-service detection logic (Apple Music, YouTube, BBC iPlayer, Spotify) with content type classification. Adapt the pattern, don't copy the code.
-3. **The v2 `bundled-deps` approach is obsolete** — main uses mirror-based tool management via MeedyaDL-Tools repo. New service engines (yt-dlp, votify) should be installed via pip (like GAMDL) or downloaded from mirrors, not bundled in the installer.
+3. **The v2 approach of packaging engines with the app is obsolete** — main uses mirror-based tool management via MeedyaDL-Tools repo. New service engines (yt-dlp, votify) should be installed via pip (like GAMDL) or downloaded from mirrors, not bundled in the installer.
 4. **The `DownloadOptions` refactor in v2** (commit `96266e3`) has a useful `service_id` field pattern for routing downloads to the correct engine. Worth adapting when implementing #107.
 5. **Start each service milestone on a fresh branch** — `feat/bbc-iplayer` from `main` for M8, `feat/spotify` for M9, `feat/youtube` for M10. Keep PRs focused and mergeable.
 
@@ -2307,7 +2307,6 @@ Each engine has a `bundled` field that determines how it's distributed:
 
 **Bundled engines (`bundled = true`):**
 - Installed via `pip install` into the managed Python environment during setup
-- Read by the optional offline-installer step in `release.yml` (see below; its files do not currently reach the installer)
 - No custom path setting in Settings > Tools — always uses the managed version
 - Updated via the in-app update checker (PyPI version comparison)
 - Must not be installed separately by the user
@@ -2329,27 +2328,13 @@ The columns below are what `engines.toml` declares. "Bundled" is a distribution 
 | yt-dlp | Yes (planned) | pip | YouTube, YouTube Music, BBC iPlayer (fallback) | No | No — `enabled = false`, M10 not yet implemented |
 | get_iplayer | Yes (planned) | binary (mirror) | BBC iPlayer (primary) | No | No — `enabled = false`, M8 not yet implemented |
 
-### CI Packaging — Tiny vs Offline Installers
+### CI Packaging
 
-`release.yml` has a `workflow_dispatch` input for choosing between two kinds of installer. Only the first currently works as described:
+There is one kind of installer. It contains MeedyaDL itself (about 30MB); the setup wizard downloads the download engines and helper tools on first launch, so a newly enabled engine in `engines.toml` needs no workflow change.
 
-**Tiny installer (default):**
-- App binary only (~30MB)
-- Engines and tools downloaded on first launch via setup wizard
-- Produced by every tag-push release and the default manual trigger
+`release.yml` used to offer a second "offline installer" through a `bundle_engines` input. It was removed in [#1503](https://github.com/MWBMPartners/MeedyaDL/issues/1503): the files it gathered never reached the installer (`tauri.conf.json` lists only `../help/*` as resources, and the app never read them), and several packages it would have needed cannot be redistributed by the project. See `docs/decisions/` for the record.
 
-**Offline installer (manual trigger) — not working as described by its name:**
-- Triggered manually: `gh workflow run "Release" -f tag=vX.X.X -f bundle_engines=true`
-- It gathers pip engines and binary tools into `src-tauri/bundled-deps/` (no Python runtime is gathered; the pip packages are installed with the build machine's own Python)
-- As checked on 30 November 2026, the files do not reach the installer: `tauri.conf.json` lists only `../help/*` as resources, no build step passes another configuration, and the app never reads `bundled-deps` or `manifest.json`. On macOS a signed `bundled-deps.tar.gz` is also made and is not uploaded or packaged
-- Step 8.5 in `release.yml` reads `engines.toml` to determine what to install:
-  - `bundled=true, enabled=true, install_method=pip` → `pip install` into bundled-deps
-  - `bundled=true, enabled=true, install_method=binary` → download from MeedyaDL-Tools mirror
-- Binary tools (FFmpeg, mp4decrypt, etc.) also downloaded from mirror
-- Every file taken from the mirror is checked against the checksum the mirror publishes for it (a `<asset>.sha256` file, `checksums.txt`, or the `SHA256SUMS` file the mirror actually uses today). A missing checksum or a mismatch stops the build rather than bundling an unchecked file (#984). Before this, the build only looked for the first two names, so no bundled tool had ever really been checked
-- Writes `manifest.json` with `offline_installer: true`; nothing in the app reads it, so the setup wizard behaves as usual
-
-When a new engine is enabled in `engines.toml`, the offline-installer step picks it up automatically — no workflow YAML changes needed.
+---
 
 ### Editing Guide
 
