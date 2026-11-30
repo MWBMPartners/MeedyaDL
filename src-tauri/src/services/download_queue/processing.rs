@@ -5662,9 +5662,23 @@ pub fn process_queue(
                                 }
                             }
 
+                            // Changes that could not be saved into this
+                            // download's files: the item finishes with
+                            // warnings. The queue runs one item at a time, so
+                            // what was recorded since the last item finished
+                            // belongs to this one.
+                            let save_problems = crate::utils::tag_save::take_problems();
+                            for problem in &save_problems {
+                                emit_download_warn(
+                                    &completion_app,
+                                    &completion_dl_id,
+                                    &problem.detail,
+                                );
+                            }
+
                             // What to announce once the lock is released
                             // (#1431); `None` when nothing really changed.
-                            let mut result_to_announce = None;
+                            let result_to_announce;
 
                             // Mark as complete (or errored, when every
                             // probed file came back suspect) and release
@@ -5708,28 +5722,15 @@ pub fn process_queue(
                                     .await;
                                     return;
                                 }
-                                // #1431: announce and count only a REAL change,
-                                // and count it here, before the slot is
-                                // released, so the queue summary cannot miss it.
-                                use crate::services::notification_service::NotifyKind;
-                                if let Some(ref msg) = integrity_failure {
-                                    if q.set_error(&completion_attempt, msg) {
-                                        count_attempt_result(
-                                            &mut q,
-                                            &completion_attempt,
-                                            NotifyKind::DownloadFailed,
-                                        );
-                                        result_to_announce = Some(NotifyKind::DownloadFailed);
-                                    }
-                                } else if q.set_complete(&completion_attempt) {
-                                    let kind = if finished_with_warnings {
-                                        NotifyKind::DownloadWarnings
-                                    } else {
-                                        NotifyKind::DownloadComplete
-                                    };
-                                    count_attempt_result(&mut q, &completion_attempt, kind);
-                                    result_to_announce = Some(kind);
+                                if add_save_warnings(&mut q, &completion_attempt, &save_problems) {
+                                    finished_with_warnings = true;
                                 }
+                                result_to_announce = finish_item(
+                                    &mut q,
+                                    &completion_attempt,
+                                    integrity_failure.as_deref(),
+                                    finished_with_warnings,
+                                );
                                 // Only this attempt's slot (#1432).
                                 q.release_slot(&completion_attempt);
                                 drop(q);

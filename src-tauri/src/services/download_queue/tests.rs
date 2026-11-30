@@ -9044,3 +9044,36 @@ fn only_the_owning_attempt_sets_the_library_folder() {
         Some("/lib/Artist/Album")
     );
 }
+
+/// What could not be saved into a download's files becomes warnings on its
+/// item, and the item is announced as finished with warnings.
+#[test]
+fn save_problems_finish_an_item_with_warnings() {
+    use crate::services::notification_service::NotifyKind;
+    use crate::utils::tag_save::{ProblemKind, SaveProblem, SaveWhat};
+    let problem = SaveProblem {
+        path: std::path::PathBuf::from("/music/01.m4a"),
+        what: SaveWhat::Details,
+        kind: ProblemKind::NoSpace,
+        detail: "no room".to_string(),
+    };
+    for (problems, expected) in [
+        (vec![problem], NotifyKind::DownloadWarnings),
+        (Vec::new(), NotifyKind::DownloadComplete),
+    ] {
+        let mut queue = DownloadQueue::new();
+        enqueue_one(&mut queue);
+        let attempt = queue.next_pending().unwrap().attempt;
+
+        let warned = super::helpers::add_save_warnings(&mut queue, &attempt, &problems);
+        let announced = super::helpers::finish_item(&mut queue, &attempt, None, warned);
+
+        assert_eq!(announced, Some(expected));
+        let status = &queue.get_status()[0];
+        assert_eq!(status.state, DownloadState::Complete);
+        assert_eq!(status.warnings.len(), problems.len());
+        if !problems.is_empty() {
+            assert!(status.warnings[0].starts_with("Not enough free disk space"));
+        }
+    }
+}

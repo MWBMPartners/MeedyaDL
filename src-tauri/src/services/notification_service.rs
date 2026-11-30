@@ -60,7 +60,7 @@ pub enum NotifyKind {
     DownloadComplete,
     /// A download failed.
     DownloadFailed,
-    /// A download finished, but some files may need downloading again.
+    /// A download finished with warnings (listed on its queue item).
     DownloadWarnings,
     /// Everything in the queue is done.
     QueueFinished,
@@ -653,7 +653,7 @@ pub fn single_result_text(kind: NotifyKind, label: &str, reason: Option<&str>) -
         ),
         NotifyKind::DownloadWarnings => (
             "Download finished with warnings".to_string(),
-            format!("{label} finished, but some files may need downloading again."),
+            format!("{label} finished with warnings. See the queue for details."),
         ),
         _ => (
             "Download finished".to_string(),
@@ -988,7 +988,7 @@ pub fn notify_download_failed(app: &AppHandle, label: &str, category: &str) {
     );
 }
 
-/// A download finished, but some files may need downloading again.
+/// A download finished with warnings (listed on its queue item).
 pub fn notify_download_warnings(app: &AppHandle, label: &str) {
     let (title, body) = single_result_text(NotifyKind::DownloadWarnings, label, None);
     notify(

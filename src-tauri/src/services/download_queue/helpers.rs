@@ -217,6 +217,46 @@ pub(crate) fn count_attempt_result(
     crate::services::notification_service::count_result(kind);
 }
 
+/// Puts what could not be saved into the item's warnings, as one plain line
+/// for each kind of trouble. Returns whether there was anything.
+pub(crate) fn add_save_warnings(
+    q: &mut DownloadQueue,
+    attempt: &Attempt,
+    problems: &[crate::utils::tag_save::SaveProblem],
+) -> bool {
+    if problems.is_empty() {
+        return false;
+    }
+    q.add_warnings(attempt, &crate::utils::tag_save::describe(problems));
+    true
+}
+
+/// Marks the attempt's item complete, or failed when every probed file came
+/// back suspect. Only a REAL change is counted and returned for announcing
+/// (#1431); `None` when nothing changed. Call with the slot still held, so
+/// the queue summary cannot miss the count.
+pub(crate) fn finish_item(
+    q: &mut DownloadQueue,
+    attempt: &Attempt,
+    integrity_failure: Option<&str>,
+    finished_with_warnings: bool,
+) -> Option<crate::services::notification_service::NotifyKind> {
+    use crate::services::notification_service::NotifyKind;
+    let kind = if let Some(message) = integrity_failure {
+        q.set_error(attempt, message)
+            .then_some(NotifyKind::DownloadFailed)
+    } else {
+        let done = if finished_with_warnings {
+            NotifyKind::DownloadWarnings
+        } else {
+            NotifyKind::DownloadComplete
+        };
+        q.set_complete(attempt).then_some(done)
+    }?;
+    count_attempt_result(q, attempt, kind);
+    Some(kind)
+}
+
 /// Did an attempt's tidying-up genuinely finish (#1432 review)? Only when
 /// nothing in it was cut short (a time limit, or the attempt being
 /// replaced) and the files passed the integrity check. Anything less must
