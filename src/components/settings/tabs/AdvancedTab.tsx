@@ -708,7 +708,7 @@ export function AdvancedTab() {
       >
         <Select
           label="Check Your Library Before Downloading"
-          description="Compare only: downloads work as before, and the activity log notes how the check compares. Download only what is missing is still being tested: it leaves out songs you already have under labelled names, such as [Lossless]. Neither does anything when Overwrite Existing Files is on."
+          description="Compare only: downloads start as before; the check runs alongside, may add up to two seconds afterwards, and notes in the activity log how it compares. Download only what is missing is still being tested: it checks first (up to 30 seconds), then leaves out songs you already have under labelled names, such as [Lossless]. AAC downloads are never narrowed. Neither does anything when Overwrite Existing Files is on."
           options={LIBRARY_CHECK_OPTIONS}
           value={libraryCheckMode.value}
           onChange={(e) => libraryCheckMode.set(e.target.value as LibraryCheckMode)}

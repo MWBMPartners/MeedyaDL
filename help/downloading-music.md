@@ -291,13 +291,13 @@ Press **Re-download** on a row to fix it:
 
 Before it downloads an album, or one song from an album, MeedyaDL can look at what is already in your download folder. Choose what it does in **Settings > Advanced > Library Check**:
 
-- **Compare only (default):** downloads work as before. After each one, the activity log has a line saying how many songs the check agreed on with what was skipped as already there.
-- **Download only what is missing (testing):** this is still being tested, so try it only if you are happy to look over the results. Songs you already have under a labelled name, such as `01 Song [Lossless]`, are not downloaded again. If every song is already there, nothing is downloaded and the activity log says so.
+- **Compare only (default):** downloads work as before and start straight away. The check runs alongside: it asks Apple for the album's song list and reads that album's folder. Afterwards MeedyaDL may wait up to two seconds for it, and then the activity log has a line saying how many songs the check agreed on with what was skipped as already there. If it had not finished, there is no line.
+- **Download only what is missing (testing):** this is still being tested, so try it only if you are happy to look over the results. Songs you already have under a labelled name, such as `01 Song [Lossless]`, are not downloaded again. MeedyaDL checks before the download starts, which can take up to 30 seconds. AAC downloads are never narrowed. If every song is already there, nothing is downloaded, none of your files are changed (including their details, lyrics and artwork), and the activity log says so.
 - **Off:** no check.
 
 <details><summary>More detail</summary>
 
-- A song counts as already there only when the details saved inside the file show it is that song, in the format you are asking for first. A file name on its own never counts.
+- A song counts as already there only when the details saved inside the file show it is that song, in the format you are asking for first. A file name on its own never counts. If a file's name label, its saved details and its sound disagree about its format, it does not count.
 - **AAC downloads are never narrowed.** An AAC copy's name carries no format label, so MeedyaDL cannot tell which kind of AAC it is, and downloads as before. The same goes for any file whose format cannot be told for sure.
 - Whenever MeedyaDL cannot be sure, it downloads as before. This includes playlists, artist pages, your own library, and files that are stored only in the cloud (those are never opened).
 - If songs are being left out, the album has one labelled folder, every music file in it is labelled, and it holds nothing at the place of a song being downloaded, the missing songs are added to that folder under its existing name. MeedyaDL then updates the details inside the songs in that folder, as it does after any download into an album folder.
