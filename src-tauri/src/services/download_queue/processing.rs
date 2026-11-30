@@ -4989,7 +4989,10 @@ pub fn process_queue(
                             // normal end counts.
                             let mut tidy_up_cut_short = false;
                             if let Some(mut handle) = enrichment_handle {
-                                let waited = wait_while_attempt_runs(
+                                // Stops the tidying-up at once if the item
+                                // is cancelled, retried or removed (#1432),
+                                // rather than at its next check.
+                                let waited = wait_for_task_or_stop(
                                     &completion_queue,
                                     &completion_attempt,
                                     enrichment_timeout,
@@ -4999,13 +5002,7 @@ pub fn process_queue(
                                 if waited != AttemptWait::Done {
                                     tidy_up_cut_short = true;
                                 }
-                                if waited == AttemptWait::Replaced {
-                                    // Cancelled, retried or removed while the
-                                    // tidying-up ran (#1432): stop it now
-                                    // rather than at its next check.
-                                    handle.abort();
-                                    let _ = handle.await;
-                                } else if waited == AttemptWait::TimedOut {
+                                if waited == AttemptWait::TimedOut {
                                     log::warn!(
                                         "Enrichment timed out after {} minutes for {} ({} track(s) in output) — some files may be missing ReplayGain / AcoustID / MusicBrainz tags",
                                         timeout_mins,
@@ -5019,8 +5016,6 @@ pub fn process_queue(
                                             "⚠ Enrichment timed out after {timeout_mins} minutes for {content_label} ({track_count} track(s) in output) — some files may be missing ReplayGain / AcoustID / MusicBrainz tags"
                                         ),
                                     );
-                                    handle.abort();
-                                    let _ = handle.await;
                                 }
                             }
                             // Wait for companion downloads with a timeout that

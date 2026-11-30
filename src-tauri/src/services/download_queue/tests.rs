@@ -8433,3 +8433,122 @@ fn both_failure_paths_ask_before_starting_extra_copies() {
     assert!(src.contains("wrapper_copies_skip_line(error_category)"));
     assert!(src.contains("= extra_copies_skip_line(error_category)"));
 }
+
+// ==========================================================
+// #1238 — Cancel ends extra work that is already running
+// ==========================================================
+
+/// Has the process with this number ended? A process that has ended but not
+/// yet been collected by its parent still shows, with a state of `Z`.
+#[cfg(unix)]
+async fn process_ends(pid: u32) -> bool {
+    for _ in 0..100 {
+        let out = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .unwrap();
+        let state = String::from_utf8_lossy(&out.stdout);
+        if state.trim().is_empty() || state.trim_start().starts_with('Z') {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    false
+}
+
+/// A program that runs far longer than the test, standing in for GAMDL.
+#[cfg(unix)]
+fn long_running_program() -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new("sleep");
+    cmd.arg("60");
+    cmd
+}
+
+/// Cancel during an extra lyrics download ends the running program and
+/// starts no further format.
+#[cfg(unix)]
+#[tokio::test]
+async fn cancel_ends_a_running_extra_lyrics_download() {
+    use crate::models::gamdl_options::LyricsFormat;
+    let queue = new_queue_handle();
+    let (attempt, id) = {
+        let mut q = queue.lock().await;
+        let id = enqueue_one(&mut q);
+        (q.next_pending().unwrap().attempt, id)
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<u32>();
+    let stopped = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let run = tokio::spawn({
+        let (queue, stopped) = (queue.clone(), stopped.clone());
+        async move {
+            super::companions::run_extra_lyrics_downloads(
+                &queue,
+                &attempt,
+                &ShutdownSignal::new(),
+                &[LyricsFormat::Lrc, LyricsFormat::Srt],
+                |_| Ok(long_running_program()),
+                |_, step| match step {
+                    super::companions::ExtraLyricsStep::Starting { pid } => {
+                        tx.send(pid.unwrap()).unwrap();
+                    }
+                    super::companions::ExtraLyricsStep::Stopped => {
+                        stopped.store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
+                    _ => panic!("the program should neither fail nor finish"),
+                },
+            )
+            .await;
+        }
+    });
+    let pid = rx.recv().await.unwrap();
+    assert!(queue.lock().await.cancel(&id));
+    tokio::time::timeout(std::time::Duration::from_secs(15), run)
+        .await
+        .expect("the downloads stop after Cancel")
+        .unwrap();
+    assert!(stopped.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(rx.try_recv().is_err(), "the second format never started");
+    assert!(process_ends(pid).await, "the running program was ended");
+}
+
+/// Cancel while the tidying-up waits on a download of its own (as for a
+/// music video) stops the task, which ends that program.
+#[cfg(unix)]
+#[tokio::test]
+async fn cancel_ends_a_program_the_tidying_up_is_waiting_for() {
+    let queue = new_queue_handle();
+    let (attempt, id) = {
+        let mut q = queue.lock().await;
+        let id = enqueue_one(&mut q);
+        (q.next_pending().unwrap().attempt, id)
+    };
+    let mut cmd = long_running_program();
+    cmd.kill_on_drop(true);
+    let mut child = cmd.spawn().unwrap();
+    let pid = child.id().unwrap();
+    let mut task = tokio::spawn(async move {
+        let _ = child.wait().await;
+    });
+    assert!(queue.lock().await.cancel(&id));
+    let waited = tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        super::helpers::wait_for_task_or_stop(
+            &queue,
+            &attempt,
+            std::time::Duration::from_secs(600),
+            &mut task,
+        ),
+    )
+    .await
+    .expect("the wait ends after Cancel");
+    assert_eq!(waited, AttemptWait::Replaced);
+    assert!(process_ends(pid).await, "the program was ended");
+}
+
+/// The completion task waits for the tidying-up through the helper that
+/// stops it.
+#[test]
+fn completion_task_stops_the_tidying_up_through_the_helper() {
+    let src = include_str!("processing.rs");
+    assert!(src.contains("let waited = wait_for_task_or_stop("));
+}
