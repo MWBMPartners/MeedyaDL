@@ -6792,16 +6792,15 @@ pub(crate) async fn run_spotify_dispatch_arm(
         }
 
         match result {
-            Ok(()) => {
+            Ok(cause) => {
                 if new_files == 0 {
                     // Zero new files despite a clean exit — partial-
                     // success critique-amendment case. Mark Error so
                     // the user sees the failure rather than a "Complete"
                     // badge on an empty folder.
-                    let msg = "votify exited cleanly but produced no new audio \
-                               files — every track failed (likely auth, region \
-                               lock, or premium-only content)"
-                        .to_string();
+                    // votify's own error line is shown when it printed one
+                    // (#1239).
+                    let msg = spotify_no_files_message(cause.as_deref());
                     emit_download_log(&app_clone, &dl_id, &msg);
                     let mut q = queue_clone.lock().await;
                     // Announced and counted like any failed download, and
@@ -6818,7 +6817,10 @@ pub(crate) async fn run_spotify_dispatch_arm(
                     drop(q);
                     // The lock is dropped first: the label lookup takes it.
                     if newly_failed {
-                        notify_item_failed(&app_clone, &queue_clone, &dl_id, "unknown").await;
+                        let category = cause
+                            .as_deref()
+                            .map_or("unknown", spotify_notification_category);
+                        notify_item_failed(&app_clone, &queue_clone, &dl_id, category).await;
                     }
                 } else {
                     emit_download_log(
@@ -6892,7 +6894,7 @@ pub(crate) async fn run_spotify_dispatch_arm(
                         &app_clone,
                         &queue_clone,
                         &dl_id,
-                        process::classify_error(&msg),
+                        spotify_notification_category(&msg),
                     )
                     .await;
                 }
@@ -6914,6 +6916,29 @@ pub(crate) async fn run_spotify_dispatch_arm(
             process_queue(app_clone, queue_clone).await;
         });
     });
+}
+
+/// What a Spotify item shows when votify exited cleanly but no new music
+/// appeared: votify's own error line when it printed one (#1239).
+pub(crate) fn spotify_no_files_message(cause: Option<&str>) -> String {
+    cause.map_or_else(
+        || {
+            "votify exited cleanly but produced no new audio files — every track failed \
+             (likely auth, region lock, or premium-only content)"
+                .to_string()
+        },
+        |cause| format!("votify produced no new audio files: {cause}"),
+    )
+}
+
+/// The error category used for a failed Spotify download's notification.
+/// Only categories whose notification line does not mention Apple Music are
+/// passed on; any other gives the general line.
+pub(crate) fn spotify_notification_category(message: &str) -> &'static str {
+    match process::classify_error(message) {
+        category @ ("network" | "io" | "tool") => category,
+        _ => "unknown",
+    }
 }
 
 /// Helper for `run_spotify_dispatch_arm`: handle the inline

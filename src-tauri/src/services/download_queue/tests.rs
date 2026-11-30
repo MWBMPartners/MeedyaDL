@@ -8552,3 +8552,48 @@ fn completion_task_stops_the_tidying_up_through_the_helper() {
     let src = include_str!("processing.rs");
     assert!(src.contains("let waited = wait_for_task_or_stop("));
 }
+
+// ==========================================================
+// #1239 — a Spotify failure shows why it failed
+// ==========================================================
+
+/// The stored error keeps votify's own line, from either kind of exit, and
+/// an engine error line already stored is not replaced by a bare exit code.
+#[test]
+fn a_spotify_failure_keeps_the_real_cause() {
+    use super::processing::{spotify_no_files_message, spotify_notification_category};
+    let cause = "httpx.ConnectError: Connection refused";
+    let mut q = DownloadQueue::new();
+    enqueue_one(&mut q);
+    let a = q.next_pending().unwrap().attempt;
+    q.update_item_progress(
+        &a,
+        &process::GamdlOutputEvent::Error {
+            message: cause.to_string(),
+        },
+    );
+    let message = crate::services::engine_runner::engine_exit_result(
+        "votify",
+        false,
+        1,
+        Some(cause.to_string()),
+    )
+    .unwrap_err();
+    assert!(q.set_error(&a, &message));
+    assert!(q.get_status()[0].error.as_deref().unwrap().contains(cause));
+    assert!(spotify_no_files_message(Some(cause)).contains(cause));
+    assert_eq!(spotify_notification_category(&message), "network");
+    // The sign-in line of the notification names Apple Music, so it is not
+    // used for Spotify.
+    assert_eq!(
+        spotify_notification_category("Could not authenticate with the provided cookies"),
+        "unknown"
+    );
+}
+
+/// The Spotify path shows the line the engine run handed back.
+#[test]
+fn the_spotify_path_uses_the_engines_error_line() {
+    let src = include_str!("processing.rs");
+    assert!(src.contains("spotify_no_files_message(cause.as_deref())"));
+}

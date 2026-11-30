@@ -214,13 +214,11 @@ pub(crate) use notifications::*;
 pub(crate) use options::*;
 pub(crate) use persistence::*;
 
-// `processing`'s only cross-module symbol used by non-test code is
-// `process_queue` (re-exported `pub` below). Its remaining `pub(crate)`
-// helpers are exercised only by the `#[cfg(test)] mod tests` submodule,
-// so re-export the two the tests reach for under `cfg(test)` alone — a
-// plain `pub(crate) use processing::*;` glob would be an unused import in
-// the lib build.
-#[cfg(test)]
+// Outside this module, non-test code uses `process_queue` (re-exported `pub`
+// below) and the two helpers here, which the engine runner uses to find a
+// failed engine's error line (#1239). They are named one by one: a plain
+// `pub(crate) use processing::*;` glob would be an unused import in the lib
+// build.
 pub(crate) use processing::{extract_python_exception, is_structlog_line_start};
 
 // Sibling `services::*` modules the moved code reaches via `super::` (the
