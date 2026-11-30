@@ -86,7 +86,7 @@
  *     Services" option in Settings &gt; Metadata. Required since Odesli
  *     closed free public access to song.link in 2026.
  *   - **API Field Audit** -- Developer tool: fetch an album from the
- *     Apple Music API and compare its fields against tags.toml.
+ *     Apple Music API and compare its fields against the shared tag list.
  *
  * ## Section 7: Setup
  *
@@ -1514,7 +1514,7 @@ export function AdvancedTab() {
           </DisclosureButton>
           <p className="text-xs text-content-tertiary leading-relaxed mb-4">
             Developer tool: fetch an album from the Apple Music API and compare its fields against
-            the known tag definitions in tags.toml. Discovers new or unknown API fields.
+            the shared tag list. Discovers new or unknown API fields.
           </p>
 
           {auditExpanded && (
@@ -1579,7 +1579,7 @@ export function AdvancedTab() {
                   {auditResult.unknown_fields.length > 0 && (
                     <div>
                       <h3 className="text-sm font-medium text-amber-400 mb-1">
-                        Unknown Fields (not in tags.toml)
+                        Unknown Fields (not in the tag list)
                       </h3>
                       <div className="max-h-48 overflow-y-auto bg-surface-secondary rounded-platform-sm p-2 space-y-1">
                         {auditResult.unknown_fields.map((field) => (
@@ -1606,7 +1606,7 @@ export function AdvancedTab() {
                   {auditResult.missing_fields.length > 0 && (
                     <div>
                       <h3 className="text-sm font-medium text-gray-400 mb-1">
-                        Missing Fields (in tags.toml but not in API response)
+                        Missing Fields (in the tag list but not in API response)
                       </h3>
                       <div className="text-xs font-mono text-content-tertiary">
                         {auditResult.missing_fields.join(', ')}

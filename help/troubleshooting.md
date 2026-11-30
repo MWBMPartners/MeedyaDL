@@ -156,6 +156,39 @@ If you turn on the option that saves a playlist file (`.m3u8`), the **first** tr
 
 ---
 
+### When MeedyaDL Could Not Save Changes to a File
+
+After a download, MeedyaDL adds details to your files (track information, lyrics, loudness values and so on). Each change is made on a copy of the file, which takes the file's place only once it has been checked. If a change cannot be saved, the download finishes **with warnings**, and the queue item says why. The **Activity** page lists each file. Apart from the "stopped part-way" case below, the file is left exactly as it was.
+
+| Message | What to do |
+|---|---|
+| "Not enough free disk space to save …" | Free up space. Each change needs room for a full copy of the file. MeedyaDL tries again the next time it saves that file. |
+| "… other names (hard links) MeedyaDL could not find …" | The file also appears under other names in folders MeedyaDL does not search. Add those folders under **Settings > Advanced > Saving Changes to Files**, then download again. |
+| "… an earlier save is unfinished …" | Restart MeedyaDL, or the other MeedyaSuite app that began that save, so it can finish it. |
+| "… stopped part-way …" | Every name of the file still opens a whole file. MeedyaDL finishes the change when it next starts. |
+| "… busy or the drive did not answer …" | Close programs that may be using the file and check the drive is connected. MeedyaDL tries again the next time it saves that file. |
+| "… only in the cloud …" | MeedyaDL does not open a file that is only stored online. Download it to this computer first (for example with your cloud drive's "keep on this device" choice). |
+| "… could not be saved …" | The activity log gives the reason, for example a file that is read-only or damaged. |
+
+You may also see a note about the drive itself, for example that it cannot lock files. The change was saved; the note explains what the drive could not promise.
+
+MeedyaDL does not repeat a failed change on its own. It happens again when MeedyaDL next saves that file, for example when you retry the download. How many times it keeps trying is set under **Settings > Advanced > Saving Changes to Files**.
+
+A message called **Unfinished file changes** when MeedyaDL starts means a change from an earlier run needs your attention. The Activity page names the files.
+
+**FLAC files with no spare room for tags** are left untouched. Adding details to such a file today would risk damaging the music.
+
+<details>
+<summary>More detail: temporary files beside your music</summary>
+
+While saving, MeedyaDL may briefly create files beside your music whose names begin with `.meedya-save-`, `.meedya-link-` or `.meedya-kept-` and end in `.tmp`, with matching files ending in `.lock`. They are normally removed straight away. Ones left behind are cleared up after seven days, but only when nothing could be lost by removing them. A file kept because it may be the only good copy of something is reported to you and is not removed.
+
+Never delete a `.lock` file that holds a save number unless you have checked every name of the file it belongs to: it is what tells MeedyaSuite apps that a save is unfinished.
+
+</details>
+
+---
+
 ### Helper Tool Errors
 
 #### Missing tools

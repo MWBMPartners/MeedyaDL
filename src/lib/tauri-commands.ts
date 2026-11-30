@@ -2883,7 +2883,7 @@ export function resolveRevealPath(filePath: string): Promise<string> {
 //
 // Diagnostic tool that fetches an Apple Music album and compares
 // the raw API response fields against the known tag definitions
-// in tags.toml. Reports known/unknown/missing fields.
+// in the shared tag list. Reports known/unknown/missing fields.
 //
 // See: src-tauri/src/commands/api_audit.rs
 

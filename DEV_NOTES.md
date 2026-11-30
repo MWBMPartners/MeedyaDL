@@ -44,7 +44,7 @@ Defines all Rust crates used by the Tauri backend. These are compiled into the n
 - **Async runtime** (tokio) — concurrent I/O for downloads and subprocess management
 - **HTTP client** (reqwest) — downloading tools, querying APIs
 - **Cryptography** (sha2, jsonwebtoken) — checksum verification, MusicKit JWT signing
-- **Audio** (mp4ameta, lofty, meedya-fingerprint) — metadata tagging, fingerprinting
+- **Audio** (mp4ameta, meedya-metadata, meedya-fingerprint) — metadata tagging, fingerprinting
 - **Logging** (tracing, sentry) — structured diagnostics, optional error tracking
 
 Version bumped automatically by release-please. Do not edit the version manually.
@@ -1785,51 +1785,26 @@ The only exceptions that need code changes:
 
 The tag registry defines which Apple Music API JSON fields are extracted and embedded as MP4 freeform atoms in downloaded files.
 
-**The list that is used is the one compiled into the shared `meedya-metadata` crate** (MWBMPartners/MeedyaSuite-core, file `crates/meedya-metadata/config/tags.toml`, at the revision pinned in `src-tauri/Cargo.toml`). `src-tauri/tags.toml` in this repository is **not read by any code**, and its names differ from the ones written. Editing it changes nothing (#1444; whether to delete it is still to be decided).
+**The list is the one compiled into the shared `meedya-metadata` crate** (MWBMPartners/MeedyaSuite-core, file `crates/meedya-metadata/tags.toml`, at the revision pinned in `src-tauri/Cargo.toml`). This repository has no tag list of its own. The names, old names and the rules for moving old names are described in core's `docs/tags.md`; `help/metadata-mapping.md` is the user-facing list, and a test in `src-tauri/src/utils/tag_save.rs` checks every name it gives.
 
-MeedyaDL sets one shared entry aside, `last_modified_date`, because the pinned version reads the wrong field (`NOT_USED_FROM_SHARED_REGISTRY` in `src-tauri/src/models/tag_registry.rs`). MeedyaDL writes the date itself.
+Entries the shared list marks `auto_write = false` (the last-updated date and Apple Music's own numbers) are written by MeedyaDL itself, only into files the current download wrote. Tags from a platform are written only for an item that platform itself returned (`PlatformItem`).
 
-### Names written from the shared list
+### Saving changes into files
 
-| Source field | `com.apple.iTunes` | `MeedyaMeta` |
-| --- | --- | --- |
-| Album `upc` | `UPC`, `Barcode` | `AppleUPC` |
-| Album `recordLabel` | `Label` | `RecordLabel` |
-| Album `copyright` | `Copyright` | `Copyright` |
-| Album `releaseDate` | `ReleaseDate` | `AlbumReleaseDate` |
-| Album `isCompilation`, `isSingle`, `isComplete` | `IsCompilation`, `IsSingle`, `IsComplete` | the same names |
-| Album `isMasteredForItunes` | `IsAppleDigitalMaster` | `IsAppleDigitalMaster` |
-| Album `trackCount` | `TrackCount` | `TrackCount` |
-| Album `contentRating` | `AlbumAdvisory` | `AlbumContentRating` |
-| Album artist ID | `ArtistID` | `AppleArtistID` |
-| Album `artistName` | `ArtistName` | `AlbumArtistName` |
-| Album `genreNames` (first) | `Genre` | `AlbumGenre` |
-| Album `editorialNotes.standard` | `EditorialNotes` | `EditorialNotes` |
-| Album animated artwork links | none | `MotionArtworkSquareURL`, `MotionArtworkTallURL` |
-| Track `isrc` | `ISRC` | `ISRC` |
-| Track `contentRating` | `iTunesAdvisory` | `ContentRating` |
-| Track artist ID | `ArtistID` | `AppleArtistID` |
-| Track `id` | `CatalogID` | `AppleSongID` |
-| Track `isAppleDigitalMaster` | `IsAppleDigitalMaster` | `IsAppleDigitalMaster` |
-| Track `releaseDate` | `ReleaseDate` | `TrackReleaseDate` |
-| Track `composerName` | `Composer` | `Composer` |
-| Track `genreNames` | `Genre` | `Genres` |
-| Track `audioTraits`, `durationInMillis`, `hasLyrics` | none | `AudioTraits`, `DurationMs`, `HasLyrics` |
-| Track `playParams.id`, `url`, preview address | none | `PlayParamsID`, `AppleMusicURL`, `PreviewURL` |
-
-Album tags are written first and track tags second, so where both use one atom name the track's value wins. Tags written outside this list (quality marks, source tags, the last-updated date, Apple Music numbers, loudness, fingerprint, subtitles, links on other services) are written directly by their services; `help/metadata-mapping.md` lists them.
+Every change to a file's tags goes through `src-tauri/src/utils/tag_save.rs`, the only caller of the shared library's save functions: the change is made on a checked copy that replaces the file. Records of saves of hard-linked files and the files to try again are kept in the app data folder under `saving/`. A guard test refuses any other writer.
 
 ### Adding a new tag
 
-Add it to the shared list in MeedyaSuite-core, then move the pinned revision in `src-tauri/Cargo.toml` here. A guard test in `tag_registry.rs` stops the shared list from writing the names MeedyaDL writes itself.
+Add it to the shared list in MeedyaSuite-core, then move the pinned revision in `src-tauri/Cargo.toml` here.
 
 ### Key Files
 
 | File | Purpose |
 |------|---------|
-| `src-tauri/src/models/tag_registry.rs` | Loads the shared list and converts it to MeedyaDL's types |
-| `src-tauri/src/services/metadata_tag_service.rs` | `write_tags_from_registry()` — the generic tag-writing loop |
-| `src-tauri/src/services/apple_music_api.rs` | `raw_json` fields on `AlbumMetadata`/`TrackMetadata` |
+| `src-tauri/src/models/tag_registry.rs` | Re-exports the shared list and names |
+| `src-tauri/src/services/metadata_tag_service.rs` | Puts each file's layers of tags together in one save |
+| `src-tauri/src/utils/tag_save.rs` | Saves changes into files |
+| `src-tauri/src/services/apple_music_api.rs` | `raw_json` fields on `AlbumMetadata`/`TrackMetadata`/`ItunesTrackResult` |
 
 ### API Field Audit Tool
 

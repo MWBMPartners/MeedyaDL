@@ -1213,4 +1213,121 @@ mod tests {
             lines[0]
         );
     }
+
+    // ----------------------------------------------------------
+    // Guards (#1444)
+    // ----------------------------------------------------------
+
+    fn crate_dir() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    }
+
+    fn rust_files(folder: &Path, found: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                rust_files(&path, found);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                found.push(path);
+            }
+        }
+    }
+
+    /// The file without its comment lines, up to its first test module.
+    fn production_code(source: &str) -> String {
+        let end = source
+            .match_indices("#[cfg(test)]")
+            .find(|(at, marker)| {
+                let after = source[at + marker.len()..].trim_start();
+                ["mod ", "pub mod ", "pub(crate) mod "]
+                    .iter()
+                    .any(|m| after.starts_with(m))
+            })
+            .map_or(source.len(), |(at, _)| at);
+        source[..end]
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// This module is the only code that saves tags into a file.
+    #[test]
+    fn nothing_else_saves_tags_into_files() {
+        let src = crate_dir().join("src");
+        let this = src.join("utils").join("tag_save.rs");
+        let mut files = Vec::new();
+        rust_files(&src, &mut files);
+        assert!(files.len() > 50 && files.contains(&this));
+        for file in files {
+            let name = file.file_name().unwrap().to_string_lossy().into_owned();
+            if file == this || name == "tests.rs" || name.ends_with("_tests.rs") {
+                continue;
+            }
+            let code = production_code(&std::fs::read_to_string(&file).unwrap());
+            for forbidden in [
+                ".write_to_path(",
+                ".write_to(",
+                "save_to_path(",
+                ".save_to(",
+                "edit_tags_with",
+                "write_tags_with",
+                "edit_tags(",
+                "write_registry_tags",
+            ] {
+                assert!(
+                    !code.contains(forbidden),
+                    "{} saves tags itself (`{forbidden}`); use utils::tag_save",
+                    file.display()
+                );
+            }
+        }
+    }
+
+    /// Every tag name the help page gives is a current one, except under
+    /// "Older names", where each must be an old one.
+    #[test]
+    fn the_help_page_gives_current_tag_names() {
+        let page =
+            std::fs::read_to_string(crate_dir().join("../help/metadata-mapping.md")).unwrap();
+        let atoms = mm::registry::all_atoms();
+        let mut older = false;
+        let (mut current_seen, mut older_seen) = (0, 0);
+        for line in page.lines() {
+            if let Some(heading) = line.strip_prefix("## ") {
+                older = heading.trim() == "Older names";
+            }
+            // Every second piece between backticks is inside a pair.
+            for quoted in line.split('`').skip(1).step_by(2) {
+                let Some((group, name)) = quoted.split_once(':') else {
+                    continue;
+                };
+                if !matches!(group, "MeedyaMeta" | "com.apple.iTunes") || name.is_empty() {
+                    continue;
+                }
+                let listed = atoms
+                    .iter()
+                    .any(|a| a.namespace == group && a.name == name && a.is_alias == older);
+                assert!(
+                    listed,
+                    "{quoted} is not {} name",
+                    if older { "an old" } else { "a current" }
+                );
+                if older {
+                    older_seen += 1;
+                } else {
+                    current_seen += 1;
+                }
+            }
+        }
+        assert!(
+            current_seen > 20 && older_seen > 20,
+            "{current_seen} {older_seen}"
+        );
+    }
+
+    #[test]
+    fn there_is_no_second_tag_list() {
+        assert!(!crate_dir().join("tags.toml").exists());
+    }
 }

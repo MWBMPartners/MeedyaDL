@@ -98,8 +98,8 @@ pub mod spotify_anti_ban;
 /// list.
 ///
 /// Defines which Apple Music API JSON fields map to which MP4 freeform atoms.
-/// The list is compiled into the shared `meedya-metadata` crate. This
-/// project's `src-tauri/tags.toml` is not read by any code.
+/// The list is compiled into the shared `meedya-metadata` crate; this module
+/// re-exports it.
 pub mod tag_registry;
 
 /// Content matching models for Smart Download cross-platform search.

@@ -2343,7 +2343,7 @@ export interface ArtworkResult {
 // API Field Audit Types
 // ============================================================
 
-/** Result of auditing an Apple Music API response against the tag registry (tags.toml). */
+/** Result of auditing an Apple Music API response against the shared tag list. */
 export interface ApiAuditResult {
   /** Apple Music album ID that was audited */
   album_id: string;
@@ -2353,11 +2353,11 @@ export interface ApiAuditResult {
   total_album_fields: number;
   /** Total unique JSON attribute paths found in the first track's response */
   total_track_fields: number;
-  /** Fields that are mapped to tags in tags.toml */
+  /** Fields that are mapped to tags in the shared tag list */
   known_fields: AuditField[];
-  /** Fields in the API response but NOT in tags.toml */
+  /** Fields in the API response but NOT in the shared tag list */
   unknown_fields: AuditField[];
-  /** Tag IDs defined in tags.toml but not found in this API response */
+  /** Tag IDs defined in the shared tag list but not found in this API response */
   missing_fields: string[];
   /** Number of tracks in the album */
   track_count: number;
@@ -2373,6 +2373,6 @@ export interface AuditField {
   value_type: string;
   /** Sample value (truncated to 200 chars) */
   sample_value: string | null;
-  /** Which tag ID in tags.toml maps to this field (null for unknown fields) */
+  /** Which tag ID in the shared tag list maps to this field (null for unknown fields) */
   mapped_tag_id: string | null;
 }

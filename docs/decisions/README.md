@@ -62,30 +62,30 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-054](D-054-main-audio-track-by-the-language-policy.md) | 2026-11-30 | Which audio track counts as the main one | Carried out on a work branch (not merged) |
 | [D-055](D-055-cancel-on-the-key-file-question-asks-again.md) | 2026-11-30 | Pressing Cancel on the question about saving keys in a file | Carried out on a work branch (not merged) |
 | [D-056](D-056-store-tags-from-the-links-own-store.md) | 2026-11-30 | Country and store-link tags come from the link's own store | Carried out on a work branch (not merged) |
-| [D-057](D-057-old-tag-names-move-to-new-names.md) | 2026-11-30 | Old tag names are moved to the new names | Chosen, not yet carried out |
+| [D-057](D-057-old-tag-names-move-to-new-names.md) | 2026-11-30 | Old tag names are moved to the new names | Carried out on a work branch (not merged) |
 | [D-058](D-058-tags-in-the-same-alpha-merge.md) | 2026-11-30 | The tag work joins the same `alpha` merge, which waits for the library change | Partly superseded by D-067 |
 | [D-059](D-059-download-only-missing-refreshes-tags.md) | 2026-11-30 | Download only what is missing may refresh the tags of songs already there | Carried out on a work branch (not merged) |
 | [D-060](D-060-safe-saving-first-answer.md) | 2026-11-30 | Saving tag changes: copy, check, replace, with hard-linked files saved in place | Partly superseded by D-062, D-063 |
-| [D-061](D-061-shared-tag-names.md) | 2026-11-30 | How the shared tag names are made up | Chosen, not yet carried out |
-| [D-062](D-062-save-results-one-by-one.md) | 2026-11-30 | Fingerprint, loudness and link results are saved one by one | Partly superseded by D-063 |
-| [D-063](D-063-no-file-edited-in-place.md) | 2026-11-30 | No file is edited in place and no backup copy is made | Chosen, not yet carried out |
+| [D-061](D-061-shared-tag-names.md) | 2026-11-30 | How the shared tag names are made up | Partly carried out on a work branch (not merged) |
+| [D-062](D-062-save-results-one-by-one.md) | 2026-11-30 | Fingerprint, loudness and link results are saved one by one | Partly superseded by D-063; the rest carried out on a work branch (not merged) |
+| [D-063](D-063-no-file-edited-in-place.md) | 2026-11-30 | No file is edited in place and no backup copy is made | Carried out on a work branch for changes to existing files (not merged) |
 | [D-064](D-064-writing-new-files.md) | 2026-11-30 | How new files are written and published | Partly superseded by D-088 |
 | [D-065](D-065-checking-downloaded-files.md) | 2026-11-30 | How deeply files are checked, and what happens when a check cannot run | Chosen, not yet carried out |
 | [D-066](D-066-holding-folder-steps-in-this-release.md) | 2026-11-30 | The file-moving steps of #1448 come into this `alpha` release | Superseded by D-067 (see D-099) |
 | [D-067](D-067-two-alpha-releases.md) | 2026-11-30 | Two `alpha` releases: warn-only checking first, the holding folder second | Chosen, not yet carried out |
 | [D-068](D-068-replaced-files-held-30-days.md) | 2026-11-30 | A file replaced by Overwrite is held 30 days, then sent to the Trash | Partly superseded by D-077, D-078, D-079 |
-| [D-069](D-069-fixed-writing-rules-and-settings.md) | 2026-11-30 | Which writing rules are fixed, what they cover, and what people can change | Partly superseded by D-089 |
-| [D-070](D-070-drives-with-limits.md) | 2026-11-30 | Drives and saves with limits: carry on with a warning where it is safe | Partly superseded by D-076, D-080 |
-| [D-071](D-071-clean-up-of-temporary-files.md) | 2026-11-30 | What the clean-up of temporary files may delete | Chosen, not yet carried out |
+| [D-069](D-069-fixed-writing-rules-and-settings.md) | 2026-11-30 | Which writing rules are fixed, what they cover, and what people can change | Partly superseded by D-089; carried out on a work branch for changes to existing files (not merged) |
+| [D-070](D-070-drives-with-limits.md) | 2026-11-30 | Drives and saves with limits: carry on with a warning where it is safe | Partly superseded by D-076, D-080; carried out on a work branch (not merged) |
+| [D-071](D-071-clean-up-of-temporary-files.md) | 2026-11-30 | What the clean-up of temporary files may delete | Carried out on a work branch (not merged) |
 | [D-072](D-072-replaced-cover-picture-held.md) | 2026-11-30 | A replaced cover picture is held 30 days | Partly superseded by D-073, D-074 |
 | [D-073](D-073-first-release-replaces-cover-pictures.md) | 2026-11-30 | In the first `alpha` release, cover pictures are replaced as now | Partly superseded by D-074 |
 | [D-074](D-074-cover-pictures-while-holding-is-off.md) | 2026-11-30 | While the holding folder is off, cover pictures are replaced without being held | Chosen, not yet carried out |
 | [D-075](D-075-cloud-only-files-setting.md) | 2026-11-30 | Opening or replacing cloud-only files becomes a setting, off by default | Chosen, not yet carried out |
-| [D-076](D-076-hard-links-need-file-locks.md) | 2026-11-30 | A file with several names on a drive that cannot lock files is left unchanged | Chosen, not yet carried out |
+| [D-076](D-076-hard-links-need-file-locks.md) | 2026-11-30 | A file with several names on a drive that cannot lock files is left unchanged | Carried out on a work branch (not merged) |
 | [D-077](D-077-hold-on-another-drive.md) | 2026-11-30 | When holding needs another drive, the old file is copied there and confirmed first | Chosen, not yet carried out |
 | [D-078](D-078-delete-held-only-after-confirming.md) | 2026-11-30 | Without a Trash, a held file is deleted only after the new file is confirmed | Chosen, not yet carried out |
 | [D-079](D-079-any-hold-period.md) | 2026-11-30 | The hold period may be any value, including zero | Chosen, not yet carried out |
-| [D-080](D-080-no-counts-and-no-locks.md) | 2026-11-30 | A drive that can neither count a file's names nor lock files: files are left unchanged | Chosen, not yet carried out |
+| [D-080](D-080-no-counts-and-no-locks.md) | 2026-11-30 | A drive that can neither count a file's names nor lock files: files are left unchanged | Carried out on a work branch (not merged) |
 | [D-081](D-081-weak-drive-rules-only-stricter.md) | 2026-11-30 | The name-count and file-lock rules may only be made stricter | Chosen, not yet carried out |
 | [D-082](D-082-hold-just-outside-synced-folder.md) | 2026-11-30 | A library in a synced folder: replaced files are held just outside it | Chosen, not yet carried out |
 | [D-083](D-083-windows-junctions.md) | 2026-11-30 | A Windows junction at a new file's final name is left alone | Chosen, not yet carried out |
@@ -105,3 +105,4 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-097](D-097-first-alpha-still-waits.md) | 2026-11-30 | The first `alpha` release still waits for tag changes, safe saving and warn-only checking | In force |
 | [D-098](D-098-ask-well-and-design-for-real-users.md) | 2026-11-30 | Ask well, and design for real users, on every AI tool | In force |
 | [D-099](D-099-status-notes-of-d047-d060-d062-d066.md) | 2026-11-30 | How the status notes of D-047, D-060, D-062 and D-066 are to be read | In force |
+| [D-100](D-100-tag-adoption-applied-from-principles.md) | 2026-11-30 | The points settled from principles while adopting the shared tag list and safe saving | Carried out on a work branch (not merged) |
