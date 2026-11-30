@@ -1446,7 +1446,7 @@ pub struct AppSettings {
     /// the same album on disk. Applied during metadata enrichment after
     /// download completes (requires MusicKit credentials for API access).
     /// Only affects file/folder naming — embedded metadata tags are
-    /// written separately via tags.toml (`AlbumAdvisory`, `iTunesAdvisory`).
+    /// written separately from the tag registry (`AlbumAdvisory`, `iTunesAdvisory`).
     #[serde(default = "default_true")]
     pub content_advisory_in_filenames: bool,
 

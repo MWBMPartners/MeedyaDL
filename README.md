@@ -44,8 +44,7 @@
 - **Lyrics embed + sidecar** — embed lyrics in file metadata AND save as separate LRC, SRT, or TTML files
 - **Cover art** — save artwork as JPG, PNG, or raw format at full resolution. Optional cross-service upgrade (off by default) checks Deezer's public catalogue, matched by the release barcode, and swaps in Deezer's picture only when it has more pixels than the one already saved
 - **Rich metadata tagging**
-- **Comprehensive metadata enrichment** — 30+ freeform atoms per file including: codec/source/channel tags, ISRC, UPC, genre, advisory ratings, artist IDs, record label, copyright, release dates, Apple Digital Master flag, composer, editorial notes, and animated artwork URLs. All sourced from the Apple Music API and written in dual namespaces (`com.apple.iTunes` for player compatibility + `MeedyaMeta` for MeedyaDL attribution) with industry-standard alternative names (`LABEL`, `COPYRIGHT`, `COMPILATION`, `TOTALTRACKS`)
-- **Config-driven tag system** — tag definitions live in `tags.toml`; adding new metadata tags requires only editing the TOML file — zero code changes
+- **Comprehensive metadata enrichment** — extra tags in each music file, including quality, source and speaker-layout marks, ISRC, barcode, genre, content advisory, artist ID, record label, copyright, release dates, Apple Digital Master flag, composer, editorial notes and links to animated artwork. Details from Apple Music need your developer credentials. Tags are written in two groups, `com.apple.iTunes` and `MeedyaMeta`; the full list of names is in the [Metadata Mapping Reference](help/metadata-mapping.md)
 - **AcoustID fingerprinting** (opt-in) — Chromaprint audio fingerprints with acoustid.org lookup for MusicBrainz identification. Built-in API key included in release builds; no registration required
 - **ReplayGain analysis** (opt-in) — non-destructive loudness metadata for volume normalisation in compatible players
 - **Rich SRT subtitles** (opt-in, default: on) — converts TTML to SRT with styling tags (`<b>`, `<i>`, `<u>`, `<font color>`)
@@ -279,7 +278,7 @@ MeedyaDL is built with a modern, performance-first tech stack:
 │  Commands · Models · Services · Utils   │
 ├─────────────────────────────────────────┤
 │          Engine Registry (TOML)         │  ← Per-platform routing
-│  engines.toml · codecs.toml · tags.toml │
+│      engines.toml · codecs.toml         │
 ├─────────────────────────────────────────┤
 │       Embedded Python + pip Engines     │  ← Download Engines
 │     GAMDL (more services planned)       │

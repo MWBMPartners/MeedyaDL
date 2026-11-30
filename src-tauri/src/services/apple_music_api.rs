@@ -186,7 +186,7 @@ pub struct AlbumMetadata {
     pub artwork_width: Option<u32>,
     /// Maximum native height of the static cover image.
     pub artwork_height: Option<u32>,
-    /// Raw API JSON object (data[0]) for config-driven tag extraction via tags.toml.
+    /// Raw API JSON object (data[0]) for tag extraction via the tag registry.
     /// Contains all album attributes and relationships as returned by the API.
     #[serde(default = "default_json_null")]
     pub raw_json: serde_json::Value,
@@ -241,7 +241,7 @@ pub struct TrackMetadata {
     pub preview_url: Option<String>,
     /// Genre names for this track (first entry is primary genre)
     pub genre_names: Vec<String>,
-    /// Raw API JSON object for this track, for config-driven tag extraction via tags.toml.
+    /// Raw API JSON object for this track, for tag extraction via the tag registry.
     #[serde(default = "default_json_null")]
     pub raw_json: serde_json::Value,
 }

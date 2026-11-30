@@ -6,10 +6,10 @@
 //
 // Exposes the API field audit service as a Tauri IPC command. Used from the
 // Settings > Metadata tab to compare Apple Music API responses against the
-// known tag definitions in tags.toml.
+// tag definitions in the tag registry.
 //
 // @see services/api_audit_service.rs — Business logic
-// @see models/tag_registry.rs — Tag definitions from tags.toml
+// @see models/tag_registry.rs — Tag definitions
 
 use tauri::AppHandle;
 
@@ -18,7 +18,7 @@ use crate::services::api_audit_service::{self, ApiAuditResult};
 /// Audit an Apple Music album's API fields against the tag registry.
 ///
 /// Fetches the album from the Apple Music API, flattens all JSON attribute
-/// paths, and compares them against the known tag definitions in tags.toml.
+/// paths, and compares them against the tag definitions in the tag registry.
 /// Reports known (mapped), unknown (new/unmapped), and missing (expected
 /// but absent) fields.
 ///
