@@ -203,6 +203,10 @@ pub mod language;
 /// into host and port (#1433).
 pub mod wrapper_address;
 
+/// MeedyaDL's own working folders (#1448): the two folder names every search
+/// through the download folder must step over.
+pub mod working_folders;
+
 /// Date and time helpers (#1449): the one place that writes and reads
 /// stored dates, so their text form never drifts from what older versions
 /// of the app wrote.

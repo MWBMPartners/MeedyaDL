@@ -483,7 +483,10 @@ pub(crate) fn find_album_directory(
     // GAMDL's default template creates: base_dir/Artist/Album/
     if let (Some(artist), Some(album)) = (artist_hint, album_hint) {
         let targeted = base_dir.join(artist).join(album);
-        if targeted.is_dir() && has_direct_audio_files(&targeted) {
+        let in_working_folder = [artist, album]
+            .iter()
+            .any(|n| crate::utils::working_folders::is_working_folder(n.as_ref()));
+        if !in_working_folder && targeted.is_dir() && has_direct_audio_files(&targeted) {
             log::info!(
                 "find_album_directory: targeted match at {}",
                 targeted.display()
@@ -535,7 +538,7 @@ pub(crate) fn find_directory_case_insensitive(
 
     for entry in entries.flatten() {
         let path = entry.path();
-        if !path.is_dir() {
+        if !path.is_dir() || crate::utils::working_folders::is_working_folder_path(&path) {
             continue;
         }
         let dir_name = path.file_name()?.to_string_lossy().to_lowercase();
@@ -548,7 +551,9 @@ pub(crate) fn find_directory_case_insensitive(
         };
         for album_entry in album_entries.flatten() {
             let album_path = album_entry.path();
-            if !album_path.is_dir() {
+            if !album_path.is_dir()
+                || crate::utils::working_folders::is_working_folder_path(&album_path)
+            {
                 continue;
             }
             let album_dir_name = album_path.file_name()?.to_string_lossy().to_lowercase();
@@ -590,7 +595,9 @@ pub(crate) fn find_deepest_audio_dir(
 
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_dir() {
+        // MeedyaDL's working folders are often the most recently changed
+        // folders there are, and are never an album (#1448).
+        if path.is_dir() && !crate::utils::working_folders::is_working_folder_path(&path) {
             // If this directory directly contains audio files, it's a candidate
             if has_direct_audio_files(&path) {
                 if let Ok(meta) = std::fs::metadata(&path) {

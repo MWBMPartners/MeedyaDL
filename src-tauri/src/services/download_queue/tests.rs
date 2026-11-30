@@ -8597,3 +8597,97 @@ fn the_spotify_path_uses_the_engines_error_line() {
     let src = include_str!("processing.rs");
     assert!(src.contains("spotify_no_files_message(cause.as_deref())"));
 }
+
+// ----------------------------------------------------------
+// MeedyaDL's working folders are invisible to every search (#1448, step S0)
+// ----------------------------------------------------------
+
+/// A library album, then (so they are the most recently changed folders)
+/// a download being put together and a held folder, each with newer music,
+/// video and manifest files.
+fn library_with_working_folders() -> (tempfile::TempDir, std::path::PathBuf) {
+    let base = tempfile::tempdir().unwrap();
+    let album = base.path().join("Artist").join("Album");
+    std::fs::create_dir_all(&album).unwrap();
+    std::fs::write(album.join("01 Song.m4a"), b"x").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    for working in [".MeedyaDL_temp.nosync", ".meedyadl_held.NOSYNC"] {
+        let inside = base.path().join(working).join("A").join("B");
+        std::fs::create_dir_all(&inside).unwrap();
+        std::fs::write(inside.join("01.m4a"), b"x").unwrap();
+        std::fs::write(inside.join("02.m4v"), b"x").unwrap();
+        std::fs::write(inside.join("01.ttml"), b"x").unwrap();
+    }
+    // One directly under an artist folder too.
+    let nested = base.path().join("Artist").join(".MeedyaDL_temp.nosync");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::write(nested.join("09.m4a"), b"x").unwrap();
+    (base, album)
+}
+
+#[test]
+fn working_folders_are_never_the_album_folder() {
+    let (base, album) = library_with_working_folders();
+    let found = find_album_directory(base.path(), None, None).unwrap();
+    assert_eq!(std::path::PathBuf::from(found), album);
+    // Nor when the hints name a working folder.
+    assert!(super::helpers::find_directory_case_insensitive(
+        base.path(),
+        "Artist",
+        ".meedyadl_temp.nosync"
+    )
+    .is_none());
+    assert!(super::helpers::find_directory_case_insensitive(
+        base.path(),
+        ".meedyadl_temp.nosync",
+        "A"
+    )
+    .is_none());
+    let hinted = find_album_directory(base.path(), Some(".MeedyaDL_temp.nosync"), Some("A/B"));
+    assert_eq!(
+        hinted.map(std::path::PathBuf::from).as_deref(),
+        Some(album.as_path())
+    );
+}
+
+#[test]
+fn working_folders_are_left_out_of_every_before_run_list() {
+    use super::lyrics_pass;
+    let (base, album) = library_with_working_folders();
+    let song = album.join("01 Song.m4a");
+    let (count, videos, music) = lyrics_pass::files_before_run(base.path());
+    assert_eq!(count, 1);
+    assert!(videos.is_empty());
+    assert_eq!(
+        music.unwrap().iter().collect::<Vec<_>>(),
+        vec![&song],
+        "only the library's own file"
+    );
+    assert_eq!(
+        lyrics_pass::audio_files_in(base.path())
+            .into_iter()
+            .collect::<Vec<_>>(),
+        vec![song.clone()]
+    );
+    assert!(lyrics_pass::ttml_files_in(base.path()).is_empty());
+    assert!(lyrics_pass::video_files_to_depth(base.path(), 10).is_empty());
+    assert!(super::companions::snapshot_video_files(&base.path().to_string_lossy()).is_empty());
+    assert_eq!(count_audio_files_in_directory(base.path()), 1);
+    assert_eq!(
+        lyrics_pass::fresh_m4a_under(
+            base.path(),
+            None,
+            Some(std::time::UNIX_EPOCH),
+            true,
+            &|| { false }
+        ),
+        Some(vec![song])
+    );
+}
+
+#[test]
+fn a_search_started_inside_a_working_folder_still_works() {
+    let (base, _) = library_with_working_folders();
+    let run = base.path().join(".MeedyaDL_temp.nosync");
+    assert_eq!(super::lyrics_pass::files_before_run(&run).0, 2);
+}

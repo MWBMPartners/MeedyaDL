@@ -1148,6 +1148,9 @@ pub(crate) fn fresh_m4a_under(
         };
         for entry in entries.flatten() {
             let path = entry.path();
+            if crate::utils::working_folders::is_working_folder_path(&path) {
+                continue;
+            }
             if path.is_dir() {
                 if !walk(&path, depth + 1, before, since, overwrite, stop, found) {
                     return false;

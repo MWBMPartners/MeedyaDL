@@ -3852,4 +3852,20 @@ mod tests {
         ];
         assert!(classify_batch_urls(&urls).is_err());
     }
+
+    /// A manifest inside one of MeedyaDL's working folders is not part of
+    /// the person's library, so the Library page never lists it (#1448).
+    #[test]
+    fn the_library_scan_skips_working_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = r#"{"version":1,"app":"MeedyaDL","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z","sources":[{"platform":"apple-music","url":"https://music.apple.com/us/album/x/1","downloaded_at":"2026-01-01T00:00:00Z","tracks":[]}]}"#;
+        for sub in ["Artist/Album", ".MeedyaDL_temp.nosync/run/Album"] {
+            let folder = dir.path().join(sub);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("manifest.meedyadl"), manifest).unwrap();
+        }
+        let found = scan_for_manifests(dir.path());
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].album_dir.ends_with("Album") && !found[0].album_dir.contains("nosync"));
+    }
 }

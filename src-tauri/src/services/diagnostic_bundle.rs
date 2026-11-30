@@ -375,7 +375,11 @@ fn render_dir_tree(dir: &Path, depth: usize, out: &mut String, count: &mut usize
         Ok(it) => it,
         Err(_) => return,
     };
-    let mut entries: Vec<_> = entries.flatten().collect();
+    // MeedyaDL's working folders are not part of the library (#1448).
+    let mut entries: Vec<_> = entries
+        .flatten()
+        .filter(|e| !crate::utils::working_folders::is_working_folder(&e.file_name()))
+        .collect();
     entries.sort_by_key(|e| e.file_name());
     let prefix = "  ".repeat(depth);
     for entry in entries {
@@ -483,5 +487,16 @@ mod tests {
     fn pipe_chars_in_table_cells_escaped() {
         assert_eq!(escape_pipe("foo|bar"), "foo\\|bar");
         assert_eq!(escape_pipe("no pipes"), "no pipes");
+    }
+
+    #[test]
+    fn the_folder_listing_leaves_working_folders_out() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["Artist", ".MeedyaDL_temp.nosync", ".MeedyaDL_held.nosync"] {
+            std::fs::create_dir(dir.path().join(name)).unwrap();
+        }
+        let mut out = String::new();
+        render_dir_tree(dir.path(), 0, &mut out, &mut 0);
+        assert_eq!(out, "Artist/\n");
     }
 }

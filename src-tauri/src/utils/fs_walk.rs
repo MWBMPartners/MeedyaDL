@@ -27,6 +27,8 @@
 
 use std::path::Path;
 
+use super::working_folders::is_working_folder_path;
+
 /// Depth-limited recursive directory traversal with a visitor closure.
 ///
 /// Walks `base` and every subdirectory up to `max_depth` levels
@@ -59,6 +61,10 @@ use std::path::Path;
 ///   root music library. Generous enough for nested compilation
 ///   structures, capped before unbounded scans.
 ///
+/// MeedyaDL's own working folders (`utils::working_folders`) are never
+/// visited or entered when they are found INSIDE `base` (#1448). `base`
+/// itself may be one, or lie inside one.
+///
 /// Errors are silently swallowed (a single permission-denied dir
 /// shouldn't abort the whole walk). If you need error reporting, the
 /// visitor can side-effect into a logger.
@@ -86,6 +92,9 @@ where
     };
     for entry in entries.flatten() {
         let path = entry.path();
+        if is_working_folder_path(&path) {
+            continue;
+        }
         if let Some(value) = visit(&path) {
             results.push(value);
         }
@@ -143,6 +152,9 @@ fn walk_inner_reporting<T, F>(
             continue;
         };
         let path = entry.path();
+        if is_working_folder_path(&path) {
+            continue;
+        }
         if let Some(value) = visit(&path) {
             results.push(value);
         }
@@ -190,6 +202,9 @@ where
     let entries = std::fs::read_dir(dir).ok()?;
     for entry in entries.flatten() {
         let path = entry.path();
+        if is_working_folder_path(&path) {
+            continue;
+        }
         if let Some(value) = visit(&path) {
             return Some(value);
         }
