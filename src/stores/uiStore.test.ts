@@ -722,3 +722,16 @@ describe('uiStore', () => {
     });
   });
 });
+
+// #1233: an edit nobody saved changes nothing.
+describe('auto-dismiss time', () => {
+  it('follows the saved setting, not the Settings screen edit', () => {
+    useSettingsStore.setState((s) => ({
+      settings: { ...s.settings, notification_auto_dismiss_seconds: 60 },
+      savedSettings: { ...s.savedSettings, notification_auto_dismiss_seconds: 7 },
+    }));
+    useUiStore.getState().addToast('Saved time', 'info');
+    const toast = useUiStore.getState().toasts.find((t) => t.message === 'Saved time');
+    expect(toast?.duration).toBe(7000);
+  });
+});

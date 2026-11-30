@@ -337,7 +337,23 @@ describe('StatusBar', () => {
           after_queue_action: 'do_nothing',
           after_queue_once: null,
         },
+        fileAfterQueueAction: 'do_nothing',
       }));
+    });
+
+    // A damaged settings file or a restored backup: the file says one thing
+    // and the running app will do another, and nobody edited anything
+    // (#1233).
+    it('shows no "(unsaved change)" note when only the file and the running app disagree', () => {
+      useSettingsStore.setState((state) => ({
+        savedSettings: { ...state.savedSettings, after_queue_action: 'shutdown_computer' },
+        settings: { ...state.settings, after_queue_action: 'do_nothing' },
+      }));
+
+      render(<StatusBar />);
+
+      expect(screen.getByText(/after queue: shut down/i)).toBeInTheDocument();
+      expect(screen.queryByText(/unsaved change/i)).not.toBeInTheDocument();
     });
 
     /**
@@ -363,6 +379,7 @@ describe('StatusBar', () => {
         // The Settings screen has an in-progress, unsaved edit setting
         // it back to "do nothing" -- nobody has pressed Save.
         settings: { ...state.settings, after_queue_action: 'do_nothing' },
+        fileAfterQueueAction: 'shutdown_computer',
       }));
 
       render(<StatusBar />);
@@ -381,6 +398,7 @@ describe('StatusBar', () => {
       useSettingsStore.setState((state) => ({
         savedSettings: { ...state.savedSettings, after_queue_action: 'shutdown_computer' },
         settings: { ...state.settings, after_queue_action: 'restart_computer' },
+        fileAfterQueueAction: 'shutdown_computer',
       }));
 
       render(<StatusBar />);
@@ -399,6 +417,7 @@ describe('StatusBar', () => {
       useSettingsStore.setState((state) => ({
         savedSettings: { ...state.savedSettings, after_queue_action: 'play_sound' },
         settings: { ...state.settings, after_queue_action: 'play_sound' },
+        fileAfterQueueAction: 'play_sound',
       }));
 
       render(<StatusBar />);
