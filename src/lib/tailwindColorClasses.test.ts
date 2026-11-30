@@ -345,7 +345,9 @@ describe('Tailwind colour classes actually exist (Fix 4 guard)', () => {
     await loadNodeModules();
     compiledCss = await buildRealTailwindCss();
     candidates = findCandidates(listSourceFiles(SRC_ROOT));
-  }, 30_000);
+    // Compiling the real stylesheet passed 30 seconds on a heavily loaded
+    // machine, with nothing wrong (#1298). Only a stuck build should hit this.
+  }, 120_000);
 
   it('found a non-trivial number of candidate colour classes to check (sanity check on the scanner itself)', () => {
     // If this is ever near zero, the scanner broke, not the app --
