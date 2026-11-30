@@ -600,6 +600,8 @@ The verbatim upstream copyright notices and licence text for the third-party eng
 
 For the full implementation plan, project status, architecture decisions, and development phases, see the [Project Plan](Project_Plan.md).
 
+For planned work on preserving captions, timing, metadata and track relationships, shared with the other MeedyaSuite apps, see the [media preservation requirements](docs/media-preservation-integration.md). These are development requirements, not claims of what MeedyaDL does today.
+
 ---
 
 <p align="center">
