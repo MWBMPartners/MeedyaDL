@@ -1,4 +1,4 @@
-# Copyright (c) 2026 MeedyaSuite
+# Copyright (c) 2024-2026 MeedyaSuite
 # Licensed under the MIT License. See LICENSE file in the project root.
 #
 # Apply Branch Rulesets
@@ -13,14 +13,17 @@
 #   - protected-stable-branches.json
 #       Strict protection for main, release-candidate, beta, alpha. No bypass
 #       actors — these branches must never receive a force-push from automation.
-#   - protected-cron-channels.json
-#       Protection for nightly, weekly, monthly with a RepositoryRole admin
-#       bypass so the cron-driven release workflows can do their integration
-#       force-push using RELEASE_PAT.
 #
-# After applying source-tree rulesets, any ruleset on the repo whose name is
-# NOT present in the source tree is deleted. This is what cleans up the legacy
-# `protected-release-branches` ruleset after the split landed.
+# This workflow CREATES and UPDATES only. It never deletes a ruleset. A
+# ruleset on the repository that no file here names -- one made by hand in
+# the GitHub web page, or one left behind when a file is removed or its
+# `name` is changed -- is left as it is, and the run says so with a warning
+# annotation and a line in the run summary. If it really should go, delete it
+# by hand (Settings > Rules > Rulesets). A ruleset inherited from the
+# organisation is not looked at.
+#
+# (It used to delete them. That could remove protections nobody had asked it
+# to touch, so deletion was taken out altogether on 30 Nov 2026.)
 #
 # Requires: RELEASE_PAT with `administration:write` scope on the repo.
 
@@ -50,16 +53,23 @@ jobs:
         run: |
           set -euo pipefail
 
-          # List existing rulesets (name → id map)
-          EXISTING=$(gh api "repos/$REPO/rulesets" --jq 'map({ (.name): .id }) | add // {}')
+          # Every ruleset that belongs to this repository, whatever it
+          # targets. `includes_parents=false` and the `source_type` filter
+          # both leave out rulesets inherited from the organisation, which
+          # this workflow does not own. `--paginate` so that a long list
+          # cannot hide an existing ruleset from the update lookup below.
+          ALL=$(gh api --paginate "repos/$REPO/rulesets?includes_parents=false&per_page=100" \
+            | jq -s '[add // [] | .[] | select(.source_type == "Repository")]')
 
-          # Collect the set of names defined in the source tree so we can
-          # reconcile (delete unmanaged rulesets) after applying.
-          SOURCE_NAMES=()
+          # name -> id for branch rulesets only: the files here describe
+          # branch rules, so only those can be updated from them.
+          EXISTING=$(echo "$ALL" | jq '[.[] | select(.target == "branch")] | map({ (.name): .id }) | add // {}')
+
+          # The ids this run has a file for; everything else is warned about.
+          MANAGED_IDS=()
 
           for FILE in .github/rulesets/*.json; do
             NAME=$(jq -r '.name' "$FILE")
-            SOURCE_NAMES+=("$NAME")
             echo "::group::$NAME ($FILE)"
 
             # Strip comment-only fields (keys starting with _) before sending
@@ -67,6 +77,7 @@ jobs:
 
             ID=$(echo "$EXISTING" | jq -r --arg n "$NAME" '.[$n] // empty')
             if [ -n "$ID" ]; then
+              MANAGED_IDS+=("$ID")
               echo "Updating existing ruleset id=$ID"
               echo "$PAYLOAD" | gh api -X PUT "repos/$REPO/rulesets/$ID" --input -
             else
@@ -76,20 +87,18 @@ jobs:
             echo "::endgroup::"
           done
 
-          # Reconcile: delete any branch-targeted ruleset on the repo whose
-          # name is not present in the source tree. This cleans up renamed /
-          # split / removed rulesets without manual intervention.
-          # (Rulesets we don't manage — e.g. tag rulesets created via the UI —
-          # would also be deleted here, so all branch rulesets must be
-          # source-controlled.)
-          UNMANAGED=$(echo "$EXISTING" | jq -r --argjson keep "$(printf '%s\n' "${SOURCE_NAMES[@]}" | jq -R . | jq -s .)" \
-            'to_entries | map(select(.key as $k | $keep | index($k) | not)) | .[] | "\(.key)\t\(.value)"')
+          # Say which rulesets no file here describes. Warn only: this
+          # workflow never deletes, and an extra ruleset does not fail it.
+          UNMANAGED=$(echo "$ALL" | jq -r --arg ids "${MANAGED_IDS[*]-}" \
+            '($ids | split(" ")) as $keep
+             | .[] | select((.id | tostring) as $i | $keep | index($i) | not)
+             | "\(.name) (id=\(.id), target=\(.target))"')
           if [ -n "$UNMANAGED" ]; then
-            while IFS=$'\t' read -r NAME ID; do
-              echo "::group::Deleting unmanaged ruleset: $NAME (id=$ID)"
-              gh api -X DELETE "repos/$REPO/rulesets/$ID" || echo "::warning::Failed to delete ruleset $NAME"
-              echo "::endgroup::"
+            while IFS= read -r LINE; do
+              # `%` must be escaped inside a workflow command.
+              echo "::warning title=Ruleset with no file::${LINE//%/%25} has no file in .github/rulesets/. It was left unchanged."
+              echo "- Left unchanged (no file in \`.github/rulesets/\`): $LINE" >> "$GITHUB_STEP_SUMMARY"
             done <<< "$UNMANAGED"
           else
-            echo "No unmanaged rulesets to clean up."
+            echo "Every ruleset on the repository has a file."
           fi

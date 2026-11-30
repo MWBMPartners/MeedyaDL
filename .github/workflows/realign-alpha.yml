@@ -15,8 +15,8 @@
 #   bypass must be removed.
 #
 # Execution order (one time):
-#   1. Apply the new `protected-stable-branches.json` and
-#      `protected-cron-channels.json` via `apply-branch-rulesets.yml`.
+#   1. Apply `protected-stable-branches.json` via
+#      `apply-branch-rulesets.yml`.
 #   2. Manually edit `protected-stable-branches.json` on the GitHub UI to
 #      add a temporary `RepositoryRole` admin bypass actor (id 5).
 #   3. Trigger this workflow with `workflow_dispatch`.
