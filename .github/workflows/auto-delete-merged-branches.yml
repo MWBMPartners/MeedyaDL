@@ -9,15 +9,20 @@
 # "Automatically delete head branches": the setting deletes every merged PR
 # head branch unconditionally, which is usually what we want for `feat/*`
 # and `fix/*` branches but is wrong for cross-channel merges (e.g., merging
-# `nightly` into `weekly` should NOT delete `nightly`).
+# `release-candidate` into `beta` should NOT delete `release-candidate`).
 #
-# The `protected-release-branches` ruleset (applied via
+# The cron-driven nightly/weekly/monthly channels have been removed, along
+# with their branches. The protected channels are the long-lived branches
+# main, release-candidate, beta and alpha.
+#
+# The `protected-stable-branches` ruleset (applied via
 # apply-branch-rulesets.yml) provides the hard guarantee — GitHub will
 # reject the DELETE call on protected branches. This workflow's allowlist
 # is the soft guardrail that avoids even attempting the delete and keeps
 # the Actions log clean.
 #
-# Keep this workflow aligned with .github/rulesets/protected-release-branches.json.
+# Keep this workflow aligned with .github/rulesets/protected-stable-branches.json,
+# the file the case statement in "Delete head branch unless protected" mirrors.
 
 name: Auto-Delete Merged Branches
 
@@ -49,10 +54,9 @@ jobs:
           fi
 
           # Protected branches that must never be auto-deleted. Keep in sync
-          # with .github/rulesets/protected-stable-branches.json (no bypass)
-          # and .github/rulesets/protected-cron-channels.json (admin bypass).
+          # with .github/rulesets/protected-stable-branches.json (no bypass).
           case "$HEAD_REF" in
-            main|release-candidate|beta|alpha|monthly|weekly|nightly)
+            main|release-candidate|beta|alpha)
               echo "Skipping: '$HEAD_REF' is a protected release channel"
               exit 0
               ;;
