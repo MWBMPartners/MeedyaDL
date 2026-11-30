@@ -300,10 +300,10 @@ ${parts.acknowledgementsMd}
 <details>
 <summary><strong>Third-Party Licences</strong></summary>
 
-The verbatim upstream copyright notices and licence text for every external engine and tool MeedyaDL invokes or bundles (GAMDL, FFmpeg, MP4Box, MediaInfo, mp4decrypt, N_m3u8DL-RE, Python, etc.) — plus the LGPL/GPL written offer for source code that applies to the offline-installer build — are reproduced verbatim from upstream in the \`THIRD_PARTY_LICENSES.md\` file bundled inside this build. Expand to read.
+The verbatim upstream copyright notices and licence text for every external engine and tool MeedyaDL uses (GAMDL, FFmpeg, MP4Box, MediaInfo, mp4decrypt, N_m3u8DL-RE, Python, etc.) — plus MeedyaDL's written offer of source code for the LGPL/GPL components it covers — are reproduced verbatim from upstream in the \`THIRD_PARTY_NOTICES.md\` file bundled inside this build. Expand to read.
 
 <details>
-<summary><em>Show full third-party licences (THIRD_PARTY_LICENSES.md)</em></summary>
+<summary><em>Show full third-party licences (THIRD_PARTY_NOTICES.md)</em></summary>
 
 ${parts.thirdPartyLicencesMd}
 

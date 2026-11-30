@@ -1057,7 +1057,7 @@ jobs:
 
           # Where we record the ACTUAL version of each bundled tool, so the
           # manifest.json written at the end of this step names a real
-          # version instead of just a tool name. THIRD_PARTY_LICENSES.md's
+          # version instead of just a tool name. THIRD_PARTY_NOTICES.md's
           # written offer for source points a reader at this manifest for
           # "the exact version shipped" — that promise only means something
           # if a version is actually recorded here.
@@ -1392,7 +1392,7 @@ jobs:
           # Each tool gets its ACTUAL detected version (from
           # detect_tool_version() above, recorded to TOOL_VERSIONS_TSV as
           # the loop ran), not just its name. This is what lets
-          # THIRD_PARTY_LICENSES.md's written offer for source truthfully
+          # THIRD_PARTY_NOTICES.md's written offer for source truthfully
           # say "the version is named in the bundled manifest.json" — a
           # version-less manifest couldn't back that claim up.
           python3 -c "
@@ -1462,7 +1462,7 @@ jobs:
       # binaries it covers — no separate manual step, no risk of forgetting
       # when a new component lands in tool-versions.toml.
       #
-      # The repo-root THIRD_PARTY_LICENSES.md is the source of truth for
+      # The repo-root THIRD_PARTY_NOTICES.md is the source of truth for
       # the textual notices and is embedded into the app binary via
       # include_str!() (src-tauri/src/commands/legal.rs). The bundle copy
       # is additionally useful for downstream packagers and auditors who
@@ -1479,7 +1479,7 @@ jobs:
           echo "::group::Bundle third-party licence notices"
 
           # Copy the repo-root verbatim file in (single source of truth).
-          cp THIRD_PARTY_LICENSES.md "$DEPS_DIR/THIRD_PARTY_LICENSES.md"
+          cp THIRD_PARTY_NOTICES.md "$DEPS_DIR/THIRD_PARTY_NOTICES.md"
           cp ACKNOWLEDGEMENTS.md     "$DEPS_DIR/ACKNOWLEDGEMENTS.md"
 
           # Harvest per-component LICENSE files from pip wheels' dist-info
@@ -1549,7 +1549,7 @@ jobs:
             echo "--- Components covered ---"
             echo ""
             echo "FFmpeg   - treat as GPL for this build (see the FFmpeg entry"
-            echo "           in THIRD_PARTY_LICENSES.md) - https://ffmpeg.org/releases/"
+            echo "           in THIRD_PARTY_NOTICES.md) - https://ffmpeg.org/releases/"
             echo "MP4Box   - LGPL-2.1   - https://github.com/gpac/gpac/releases"
             echo "mp4decrypt (Bento4) - GPL-2.0 w/ linking exception"
             echo "         - https://github.com/axiomatic-systems/Bento4/releases"

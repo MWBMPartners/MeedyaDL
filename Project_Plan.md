@@ -118,7 +118,7 @@ Build the Rust services that power the application: Python management, GAMDL ins
 #### 2.6 Credential Store
 
 - ✅ OS keychain integration via `keyring` crate
-- ✅ Secure storage for the MusicKit private key and the saved Apple Music sign-in token (wrapper addresses and other API keys are kept in the settings file)
+- ✅ Secure storage in the keychain for the MusicKit private key, an Apple Music web player key and a developer-tools marker (the Apple Music sign-in itself is in the cookies file; wrapper addresses and other API keys are in the settings file)
 - ✅ Platform: macOS Keychain, Windows Credential Manager, Linux Secret Service
 
 ---
@@ -588,7 +588,7 @@ These tasks span multiple milestones and should be addressed incrementally:
 
 ## ⚠️ Known Issues / Blockers
 
-As of 30 Nov, the combined pull request #1495 into `alpha` is open and its checks pass. It replaces #1481, #1485, #1486 and #1494. The earlier billing problem that stopped checks from starting (24 Nov) is no longer blocking them. Open follow-ups:
+As of 30 Nov, the combined pull request #1495 into `alpha` is open and its checks pass. It is meant to replace #1481, #1485, #1486 and #1494, which stay open until #1495 merges. The earlier billing problem that stopped checks from starting (24 Nov) is no longer blocking them. Open follow-ups:
 
 | Issue | What |
 |-------|------|

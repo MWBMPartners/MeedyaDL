@@ -23,7 +23,7 @@ MeedyaDL is built on top of many open-source projects. We are grateful to the de
 | [MP4Box / GPAC](https://gpac.io/) | LGPL-2.1 | Media container toolkit |
 | [MediaInfo](https://mediaarea.net/en/MediaInfo) | BSD-2-Clause | Media file analysis and codec detection |
 | [Python](https://www.python.org/) | PSF | Runtime for pip-based download engines |
-| [python-build-standalone](https://github.com/astral-sh/python-build-standalone) | MPL-2.0 (packaging only — the Python it packages is still PSF-licensed) | Portable CPython distribution bundled by the offline installer |
+| [python-build-standalone](https://github.com/astral-sh/python-build-standalone) | MPL-2.0 (packaging only — the Python it packages is still PSF-licensed) | Portable CPython distribution that MeedyaDL downloads on first run |
 | [rclone](https://rclone.org/) | MIT | Planned cloud-storage transport for direct-to-cloud upload; not offered or installed by current releases |
 
 **mp4decrypt / Bento4 is copyleft (GPL-2.0), not permissive — do not read
@@ -32,15 +32,14 @@ it only runs the finished `mp4decrypt` program as a separate process,
 the same way it runs FFmpeg or MP4Box. Because nothing of Bento4 is
 compiled or linked into MeedyaDL, MeedyaDL's own MIT licence is not
 affected by mp4decrypt's GPL terms. The full licence text, and the
-written offer for mp4decrypt's source code (needed because the
-offline-installer build copies the `mp4decrypt` program onto your
-machine), are in
-[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md#mp4decrypt--bento4).
+written offer for mp4decrypt's source code (which applies to any copy
+of the `mp4decrypt` program that MeedyaDL distributes), are in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md#mp4decrypt--bento4).
 
 **FFmpeg**: the FFmpeg project's own default posture is LGPL-2.1+, but
 the specific pre-built copy MeedyaDL downloads (on every platform) is a
 "gpl" build — treat it as GPL. See the FFmpeg entry in
-[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md#ffmpeg) for why, and
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md#ffmpeg) for why, and
 why that's fine for how MeedyaDL uses it.
 
 ---
@@ -150,7 +149,7 @@ same dual licence.
 
 ## Licence Compliance
 
-Rust dependencies (the full transitive tree, not just the direct ones listed above) are checked by `cargo-deny check licenses` against the allowlist in `src-tauri/deny.toml`. The list is mostly permissive licences; it also allows MPL-2.0 (used by a few libraries, including `symphonia`) and one named exception under the LGPL (the `r-efi` library). The check runs in CI on pushes and pull requests for `main`, `alpha`, `beta` and `release-candidate`. The npm side no longer relies on manual review alone: `node scripts/check-acknowledgements.mjs` confirms every direct npm/Rust dependency is named somewhere in this file, and `node scripts/check-upstream-licences.mjs` confirms each direct dependency's actual upstream-declared licence string matches what this file claims (catching a re-licensing upstream before it ships to users). Both run via `npm run check:legal` and are wired into the `Licences` CI workflow. Neither script can see the download engines and external tools in the tables above — those aren't Cargo or npm dependencies, so there's no machine-readable licence metadata to check automatically; their entries are sourced from each project's own upstream LICENSE file and verified by hand.
+Rust dependencies (the full transitive tree, not just the direct ones listed above) are checked by `cargo-deny check licenses` against the allowlist in `src-tauri/deny.toml`. The list is mostly permissive licences; it also allows MPL-2.0 (a licence that asks for changes to its own files to be shared, used by a few libraries including `symphonia`). One library, `r-efi`, is offered under MIT, Apache-2.0 or the LGPL, and MeedyaDL uses it under MIT. The check runs in CI on pushes and pull requests for `main`, `alpha`, `beta` and `release-candidate`. The npm side no longer relies on manual review alone: `node scripts/check-acknowledgements.mjs` confirms every direct npm/Rust dependency is named somewhere in this file, and `node scripts/check-upstream-licences.mjs` confirms each direct dependency's actual upstream-declared licence string matches what this file claims (catching a re-licensing upstream before it ships to users). Both run via `npm run check:legal` and are wired into the `Licences` CI workflow. Neither script can see the download engines and external tools in the tables above — those aren't Cargo or npm dependencies, so there's no machine-readable licence metadata to check automatically; their entries are sourced from each project's own upstream LICENSE file and verified by hand.
 
 For questions about licence compliance, please open an issue on the [GitHub repository](https://github.com/MWBMPartners/MeedyaDL/issues).
 

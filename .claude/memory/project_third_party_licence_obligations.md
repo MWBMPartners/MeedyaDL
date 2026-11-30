@@ -5,6 +5,8 @@ title: Third-party licence obligations in MeedyaDL's bundle chain
 
 # Third-party licence obligations in MeedyaDL's bundle chain
 
+**Checked 30 Nov 2026:** nothing currently adds `src-tauri/bundled-deps/` to the installer (`tauri.conf.json` resources are `../help/*` only) and the app never reads it; the offline-installer step also gathers no Python runtime. Do not tell users anything is inside an offline installer until that is fixed. The obligations below apply once it is, and the written source offers stay.
+
 When a release is built with `bundle_engines=true` (offline-installer mode in
 `release.yml` Step 8.5, ~lines 384–520), we redistribute third-party engines
 and tools inside our signed installer artefacts. The obligation that attaches
@@ -111,12 +113,12 @@ A September 2026 sweep found that **`ACKNOWLEDGEMENTS.md` declared
 mp4decrypt / Bento4 as MIT**. It is not — Bento4 is **GPL-2.0 with a
 linking exception**, genuinely copyleft, and mp4decrypt is one of the
 tools the offline installer bundles onto a user's machine. This repo's own
-`THIRD_PARTY_LICENSES.md` already had the licence right. So two files in
+`THIRD_PARTY_NOTICES.md` already had the licence right. So two files in
 the same repository disagreed with each other about the licence of the
 same component, and the one most people would actually read first —
 `ACKNOWLEDGEMENTS.md`, the short summary table — was the one that was
 wrong. Fixed: `ACKNOWLEDGEMENTS.md` now states GPL-2.0-with-linking-
-exception and points at `THIRD_PARTY_LICENSES.md#mp4decrypt--bento4` for
+exception and points at `THIRD_PARTY_NOTICES.md#mp4decrypt--bento4` for
 the full text.
 
 The same sweep found a second, related problem: the project's documentation
@@ -129,7 +131,7 @@ project's `-gpl` release assets — the file names say so directly
 `src-tauri/src/services/dependency_manager.rs`) — and nothing in this
 project builds FFmpeg itself or checks which compile flags a given build
 used, so there was never an "LGPL-only" build in this pipeline for that
-claim to point to. `THIRD_PARTY_LICENSES.md` now says plainly: treat every
+claim to point to. `THIRD_PARTY_NOTICES.md` now says plainly: treat every
 copy MeedyaDL provides, including the one bundled into the offline
 installer, as GPL — not LGPL-only — and offers the FFmpeg path setting as
 the way for a user who specifically wants an LGPL-only build to substitute
@@ -155,7 +157,7 @@ FFmpeg", that text is the thing that's now stale, not this file.
   general pattern this "two files disagreed, the wrong one got read" defect
   belongs to.
 - Audit reference: `ACKNOWLEDGEMENTS.md` (component table),
-  `THIRD_PARTY_LICENSES.md` (verbatim notices + source offers),
+  `THIRD_PARTY_NOTICES.md` (verbatim notices + source offers),
   `src/components/help/HelpViewer.tsx` (in-app About → Open Source
   Acknowledgements), `.github/workflows/release.yml:384-520` (offline-bundle
   pipeline), `.github/workflows/release.yml::Step 8.6` (licence harvest +

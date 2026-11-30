@@ -119,8 +119,8 @@ MeedyaDL orchestrates several external components (a portable Python runtime, th
 
 | Component | Role | Supported range | Recommended | Source of truth |
 | --- | --- | --- | --- | --- |
-| **[Python](https://www.python.org/)** | Portable runtime that hosts GAMDL. MeedyaDL downloads it on first run, or uses a Python 3.10 or newer you already have; the offline installer includes it. You never need to install it by hand. | 3.10+ | 3.12.x | `src-tauri/src/services/python_manager.rs` (`PYTHON_VERSION`) |
-| **[GAMDL](https://github.com/glomatico/gamdl)** | Apple Music download engine. Installed via `pip` into the bundled Python. GAMDL **v3** (and **4.0.2 and 4.1.0 to 4.1.2 as opt-in, untested trials** — see below) — v3.0–v3.5.x use [wrapper-v1](https://github.com/WorldObservationLog/wrapper), v3.6+ use [wrapper-v2](https://github.com/glomatico/wrapper-v2), and each GAMDL needs its own wrapper-v2 version: 3.6–3.8.1 → 0.0.1, 3.8.2–4.0.x → 0.0.2, 4.1.0–4.1.1 → 1.0.0 only, 4.1.2+ → 1.0.0 or any newer 1.x (all supported; the Settings UI adapts). | **3.0 – 3.9.1**, except 3.9 (Windows on ARM: up to 3.8.5; Linux ARMv7: up to 3.8.1) | 3.9.1 (Windows on ARM: 3.8.5; Linux ARMv7: 3.8.1) | `src-tauri/tool-versions.toml` → `[gamdl]` |
+| **[Python](https://www.python.org/)** | Portable runtime that hosts GAMDL. MeedyaDL downloads it on first run, or uses a Python 3.10 or newer you already have. You never need to install it by hand. | 3.10+ | 3.12.x | `src-tauri/src/services/python_manager.rs` (`PYTHON_VERSION`) |
+| **[GAMDL](https://github.com/glomatico/gamdl)** | Apple Music download engine. Installed via `pip` into MeedyaDL's own Python. GAMDL **v3** (and **4.0.2 and 4.1.0 to 4.1.2 as opt-in, untested trials** — see below) — v3.0–v3.5.x use [wrapper-v1](https://github.com/WorldObservationLog/wrapper), v3.6+ use [wrapper-v2](https://github.com/glomatico/wrapper-v2), and each GAMDL needs its own wrapper-v2 version: 3.6–3.8.1 → 0.0.1, 3.8.2–4.0.x → 0.0.2, 4.1.0–4.1.1 → 1.0.0 only, 4.1.2+ → 1.0.0 or any newer 1.x (all supported; the Settings UI adapts). | **3.0 – 3.9.1**, except 3.9 (Windows on ARM: up to 3.8.5; Linux ARMv7: up to 3.8.1) | 3.9.1 (Windows on ARM: 3.8.5; Linux ARMv7: 3.8.1) | `src-tauri/tool-versions.toml` → `[gamdl]` |
 | **[FFmpeg](https://ffmpeg.org/)** | Audio codec conversion and video remuxing. Still used by MeedyaDL's own pipeline (ReplayGain loudness analysis) regardless of GAMDL version. Also used by N_m3u8DL-RE on GAMDL 3.7+ via `--ffmpeg-path`. | 5.0+ | No set version (minimum only) | `src-tauri/tool-versions.toml` → `[ffmpeg]` |
 | **mp4decrypt** ([Bento4](https://github.com/axiomatic-systems/Bento4)) | Decrypts Widevine-protected streams. Required by GAMDL 3.0 – 3.5.x; **unused** by GAMDL 3.6+ (native decryption) but still shipped while older releases are in the support window. | 1.6.0+ | 1.6.0+ | `src-tauri/tool-versions.toml` → `[mp4decrypt]` |
 | **[N_m3u8DL-RE](https://github.com/nilaoda/N_m3u8DL-RE)** | Alternative HLS/DASH downloader used by some codec paths. Depends on FFmpeg at HLS-stream time. | 0.4.0+ | No set version (minimum only) | `src-tauri/tool-versions.toml` → `[nm3u8dlre]` |
@@ -501,7 +501,7 @@ chore(deps): update dependencies                     # → no bump, hidden from 
 - ✅ Tauri 2.0 + React 19 foundation with platform-adaptive UI
 - ✅ Full Apple Music download workflow with queue, fallback quality, and retry
 - ✅ Automatic dependency management with first-run setup wizard
-- ✅ CI/CD pipeline with release-please, a four-tier channel ladder (Alpha → Beta → RC → Stable), automated tag-and-release per channel, and bundled dependencies
+- ✅ CI/CD pipeline with release-please, a four-tier channel ladder (Alpha → Beta → RC → Stable), and automated tag-and-release per channel
 - ✅ Settings UI with 10 configuration tabs (General, Codec & Resolution, Codec Fallback Order, Tools, Cookies, Lyrics, Cover Art, Metadata, Templates, Advanced); a Spotify tab appears only in the developer-only preview
 - ✅ Cookie import (browser auto-detect, built-in login, manual import)
 - ✅ Auto-update checker with in-app download and install (on a pre-release build, the Updates page also links to the latest stable release; a one-click in-app rollback is not built)
@@ -572,7 +572,7 @@ Copyright (c) 2024-2026 MeedyaSuite
 
 This project is licensed under the **MIT License** — see the [LICENSE](LICENSE) file for full details.
 
-The verbatim upstream copyright notices and licence text for the third-party engines and tools that MeedyaDL invokes or bundles (GAMDL, FFmpeg, MP4Box, MediaInfo, mp4decrypt, N_m3u8DL-RE, Python, etc.) are reproduced in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md), which also carries MeedyaDL's written offer for the complete corresponding source code of the LGPL/GPL components shipped in the offline-installer build. The [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md) file lists the full dependency inventory with versions and one-line purposes.
+The verbatim upstream copyright notices and licence text for the third-party engines and tools that MeedyaDL uses (GAMDL, FFmpeg, MP4Box, MediaInfo, mp4decrypt, N_m3u8DL-RE, Python, etc.) are reproduced in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), which also carries MeedyaDL's written offer for the complete corresponding source code of the LGPL/GPL components it covers. The [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md) file lists the full dependency inventory with versions and one-line purposes.
 
 **The MeedyaDL name, logo, wordmark, and icons are not covered by this MIT licence.** They are copyright MeedyaSuite, all rights reserved, and may not be reused outside this project without written permission — see [assets/brand/LICENSE](assets/brand/LICENSE). Everything else in this repository — all of the application's own source code — is MIT as above.
 
@@ -587,7 +587,7 @@ The verbatim upstream copyright notices and licence text for the third-party eng
 | [**yt-dlp**](https://github.com/yt-dlp/yt-dlp) | YouTube / general-purpose download engine (planned) |
 | [**get_iplayer**](https://github.com/get-iplayer/get_iplayer) | BBC iPlayer specialist engine (planned) |
 | [**Tauri**](https://tauri.app/) | Lightweight, secure framework for building native apps with web tech |
-| [**python-build-standalone**](https://github.com/indygreg/python-build-standalone) | Portable, self-contained Python builds, downloaded on first run (included in the offline installer) |
+| [**python-build-standalone**](https://github.com/indygreg/python-build-standalone) | Portable, self-contained Python builds, downloaded on first run |
 | [**MediaInfo**](https://mediaarea.net/en/MediaInfo) | Accurate codec detection for enrichment pipeline |
 | [**React**](https://react.dev/) | Frontend UI library |
 | [**Zustand**](https://github.com/pmndrs/zustand) | Lightweight state management |

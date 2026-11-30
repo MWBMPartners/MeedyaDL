@@ -39,7 +39,7 @@
 #   - scripts/check-acknowledgements.mjs    -- Check 1 (set-coverage)
 #   - scripts/check-upstream-licences.mjs   -- Check 2 (string drift)
 #   - src-tauri/deny.toml                   -- Check 3 (allowlist)
-#   - THIRD_PARTY_LICENSES.md               -- Verbatim notices (manual)
+#   - THIRD_PARTY_NOTICES.md               -- Verbatim notices (manual)
 #   - ACKNOWLEDGEMENTS.md                   -- Dependency inventory
 #   - .claude/memory/project_third_party_licence_obligations.md -- crib
 

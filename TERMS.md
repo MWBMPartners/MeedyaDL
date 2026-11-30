@@ -31,11 +31,12 @@ You are solely responsible for:
 
 ## 5. Data Collection
 
-MeedyaDL does **not** collect personal data by default. This is what the app and its optional features send:
+MeedyaDL does **not** collect personal data by default. The main things to know about what the app reads and what it contacts are:
 
 - **Crash reporting**: off unless you switch it on. Sends anonymous crash data to help fix bugs. No personal data, download history, or music library information is collected. Toggle in Settings > Advanced.
 - **Clipboard monitoring**: when enabled, checks clipboard text for URL patterns only. Clipboard contents are never stored or transmitted.
 - **Update and feature-availability checks**: from time to time the app checks whether a newer version of MeedyaDL is available (on GitHub, where releases are published) and asks our servers whether any feature has been temporarily switched off. The update check identifies the app and its version. The availability check sends the app version, the operating system and its version, and the processor type. **No install identifier, account, locale or settings data is sent** with either. As with any internet request, the receiving service can see your internet address. If a check fails (for example, you are offline), the app simply continues with its last known state.
+- **Setting up and updating**: during setup, and when you install or update a part, the app downloads Python, GAMDL and the helper tools from where they are published (GitHub, the Python Package Index, our tools mirror, the tool makers' own download sites, or a package manager such as Homebrew or apt). Those services receive an ordinary download request, including your internet address.
 - **Connection check before downloads**: to tell whether you are online, the app contacts Cloudflare (and Google if that does not answer), then the service you are downloading from (Apple Music, or Spotify in the developer-only preview). Nothing about you, your account or your library is added to these checks.
 - **Apple**: downloading, and adding details to your files, means asking Apple about the items you choose, using the sign-in details or developer keys you provide where they are needed.
 - **Checks for newer versions of the download engine and helper tools**: when the app checks for updates, it also asks the public places where GAMDL and the helper tools it installed for you are published (their public release pages, and our own tools mirror) whether a newer version exists. These requests identify themselves either as MeedyaDL with its version number or as an ordinary web browser, and carry nothing about you, your account or your library.

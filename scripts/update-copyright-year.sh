@@ -16,7 +16,7 @@
 # and Entitlements.plist.
 #
 # Deliberately NOT covered, on purpose:
-#   - THIRD_PARTY_LICENSES.md — holds VERBATIM upstream copyright
+#   - THIRD_PARTY_NOTICES.md — holds VERBATIM upstream copyright
 #     notices (GAMDL's "Copyright (c) 2024 Glomatico", GPAC's
 #     "Copyright (c) Telecom ParisTech 2000-2025", etc.). Those are not
 #     MeedyaDL's own copyright and must never be rewritten by this
@@ -103,7 +103,7 @@ fi
 #     project, all of which currently use one of these two shapes,
 #     would have been silently skipped.
 # Neither pattern requires "MeedyaSuite" to follow a RANGE header
-# (matching THIRD_PARTY_LICENSES.md's need to leave third-party ranges
+# (matching THIRD_PARTY_NOTICES.md's need to leave third-party ranges
 # like "Copyright (c) 2002-2024 Axiomatic Systems, LLC" untouched is
 # handled by never pointing this script at that file at all — see the
 # "deliberately NOT covered" note above, not by a smarter regex).

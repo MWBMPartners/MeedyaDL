@@ -300,7 +300,7 @@ export function HelpViewer() {
    */
   const [acknowledgementsMd, setAcknowledgementsMd] = useState('*Loading…*');
   /**
-   * Verbatim content of `THIRD_PARTY_LICENSES.md` (#802) — the actual
+   * Verbatim content of `THIRD_PARTY_NOTICES.md` (#802) — the actual
    * MIT/BSD/LGPL/GPL/PSF licence text + source offers for bundled
    * components. Fed into `buildAboutBuildSection()` below to fill in the
    * About topic's "Third-Party Licences" section at render time.
@@ -332,7 +332,7 @@ export function HelpViewer() {
           })
           .catch(() => setComponentVersions('*Unable to load component versions.*'));
 
-        // #802: load the embedded ACKNOWLEDGEMENTS.md + THIRD_PARTY_LICENSES.md
+        // #802: load the embedded ACKNOWLEDGEMENTS.md + THIRD_PARTY_NOTICES.md
         getAcknowledgementsText()
           .then(setAcknowledgementsMd)
           .catch(() => setAcknowledgementsMd('*Unable to load acknowledgements.*'));
