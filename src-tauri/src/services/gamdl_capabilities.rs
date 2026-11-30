@@ -116,6 +116,24 @@ struct GamdlSupportToml {
     /// hand-edited `tool-versions.toml` without it still parses.
     #[serde(default)]
     platform_ceilings: std::collections::HashMap<String, String>,
+    /// Optional `[gamdl.wrapper_requirements]` sub-table: which version of
+    /// the wrapper each wrapper era needs. GAMDL up to 4.1.1 checks the
+    /// wrapper's version for an EXACT match; 4.1.2 and newer accept any
+    /// stable 1.x (see [`WrapperRequirement`]). Absent entries fall back to
+    /// the values compiled in below.
+    #[serde(default)]
+    wrapper_requirements: WrapperRequirementsToml,
+}
+
+/// The `[gamdl.wrapper_requirements]` table (see [`wrapper_requirement_of`]).
+// A misspelt key must fail loudly, not quietly fall back to the built-in value.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WrapperRequirementsToml {
+    v2_http: Option<String>,
+    v2_socket: Option<String>,
+    v2_session: Option<String>,
+    v2_session_any_1x_from: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -142,6 +160,37 @@ pub struct GamdlSupportWindow {
     pub maximum_tested: String,
     pub recommended: String,
     pub platform_ceilings: std::collections::HashMap<String, String>,
+    /// Wrapper versions per era (v2 over HTTP, v2 with a separate
+    /// decryption socket, v2 session interface). Already filled in with the
+    /// compiled-in fallbacks where `tool-versions.toml` leaves one out.
+    pub wrapper_requirements: WrapperRequirements,
+}
+
+/// The wrapper version each Wrapper v2 era is paired with, and the GAMDL
+/// release from which the session era stopped asking for one exact version.
+/// MeedyaDL must pair the same way GAMDL does. Read it through
+/// [`wrapper_requirement_of`], which knows which rule applies.
+#[derive(Debug, Clone)]
+pub struct WrapperRequirements {
+    pub v2_http: String,
+    pub v2_socket: String,
+    pub v2_session: String,
+    /// First GAMDL release that accepts any stable 1.x wrapper.
+    pub v2_session_any_1x_from: String,
+}
+
+/// Turns the parsed `[gamdl.wrapper_requirements]` table into the final
+/// values, using the built-in fallback for any key the file leaves out.
+fn wrapper_requirements_from(t: &WrapperRequirementsToml) -> WrapperRequirements {
+    WrapperRequirements {
+        v2_http: t.v2_http.clone().unwrap_or_else(|| "0.0.1".to_string()),
+        v2_socket: t.v2_socket.clone().unwrap_or_else(|| "0.0.2".to_string()),
+        v2_session: t.v2_session.clone().unwrap_or_else(|| "1.0.0".to_string()),
+        v2_session_any_1x_from: t
+            .v2_session_any_1x_from
+            .clone()
+            .unwrap_or_else(|| "4.1.2".to_string()),
+    }
 }
 
 /// Parses the embedded `tool-versions.toml` once and caches the
@@ -157,6 +206,7 @@ static SUPPORT_WINDOW: LazyLock<GamdlSupportWindow> = LazyLock::new(|| {
         maximum_tested: parsed.gamdl.maximum_tested_version,
         recommended: parsed.gamdl.recommended_version,
         platform_ceilings: parsed.gamdl.platform_ceilings,
+        wrapper_requirements: wrapper_requirements_from(&parsed.gamdl.wrapper_requirements),
     }
 });
 
@@ -1352,6 +1402,11 @@ pub enum GamdlFeature {
     /// `0.0.2` — it exact-matches the `version` field returned by
     /// `GET /me` at CLI startup and aborts on any mismatch.
     ///
+    /// **Removed again in GAMDL 4.1.0**, which needs Wrapper v2 1.0.0: that
+    /// wrapper has no separate decryption socket, so the options are gone
+    /// and an unknown-option error would stop the run. The gate is
+    /// therefore true only for 3.8.2 up to (not including) 4.1.0.
+    ///
     /// This capability applies only inside the wrapper-v2
     /// ([`Self::WrapperUrl`]) family — wrapper-v1 keeps using the
     /// combined `--wrapper-decrypt-ip` flag unconditionally. Emitting
@@ -1359,6 +1414,11 @@ pub enum GamdlFeature {
     /// wrapper-v2 release older than 3.8.2 (3.6 .. 3.8.1) would crash
     /// Click with "no such option" — the flags didn't exist yet.
     WrapperDecryptHostPort,
+
+    /// Wrapper v2 1.0.0's "session" interface (GAMDL 4.1.0 and newer): one
+    /// wrapper address only (no separate decryption address), sign-in
+    /// through `/session/*`, and the wrapper checked through `/info`.
+    WrapperSessionApi,
 
     // ---------------------------------------------------------------------
     // GAMDL v3.8 capability gates (#962, #963, #1002)
@@ -1500,7 +1560,13 @@ impl GamdlFeature {
             Self::StorefrontIniKeyStripped => is_version_at_least(version, "2.9.1"),
             // Added in v3.8.2 — wrapper-v2 decrypt moved from HTTP
             // (riding `--wrapper-url`) to a separate TCP host/port.
-            Self::WrapperDecryptHostPort => is_version_at_least(version, "3.8.2"),
+            // Only 3.8.2 up to 4.0.x: 4.1.0 dropped the options (it needs
+            // Wrapper v2 1.0.0, which has no decryption socket).
+            Self::WrapperDecryptHostPort => {
+                is_version_at_least(version, "3.8.2") && !is_version_at_least(version, "4.1.0")
+            }
+            // GAMDL 4.1.0+: Wrapper v2 1.0.0 session interface.
+            Self::WrapperSessionApi => is_version_at_least(version, "4.1.0"),
             // GAMDL v3.8 family (#962, #963, #1002):
             // `/v1/play/assets` unlocked every non-web codec except ALAC
             // for wrapper-less downloads.
@@ -1510,6 +1576,164 @@ impl GamdlFeature {
             Self::GamdlFourSharedAlbumCover => is_version_at_least(version, "4.0.2"),
             Self::GamdlFourWordTimedLyricsFile => is_version_at_least(version, "4.0.2"),
         }
+    }
+}
+
+/// Which kind of wrapper a GAMDL release needs (the "era").
+///
+/// | GAMDL        | Wrapper it needs          | Era        |
+/// |--------------|---------------------------|------------|
+/// | 3.0 - 3.5.x  | wrapper v1                | `V1`       |
+/// | 3.6 - 3.8.1  | Wrapper v2 0.0.1          | `V2Http`   |
+/// | 3.8.2 - 4.0.x| Wrapper v2 0.0.2          | `V2Socket` |
+/// | 4.1.0 - 4.1.1| Wrapper v2 1.0.0 exactly  | `V2Session`|
+/// | 4.1.2 +      | any stable Wrapper v2 1.x | `V2Session`|
+///
+/// The era says how GAMDL talks to the wrapper. Which wrapper VERSIONS it
+/// accepts is a separate question: see [`WrapperRequirement`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WrapperEra {
+    /// The original three-socket wrapper (GAMDL 3.0 to 3.5.x).
+    V1,
+    /// Wrapper v2 0.0.1, decryption over the same web address (3.6 to 3.8.1).
+    V2Http,
+    /// Wrapper v2 0.0.2, decryption on its own port (3.8.2 to 4.0.x).
+    V2Socket,
+    /// Wrapper v2 1.x, one address and a session interface (4.1.0 and newer).
+    V2Session,
+}
+
+/// The wrapper era a GAMDL version belongs to, or `None` when the version
+/// cannot be read (unknown means "assume nothing").
+#[must_use]
+pub fn wrapper_era_of(version: &str) -> Option<WrapperEra> {
+    // An unreadable version is not guessed at.
+    if !is_parseable_semver(version) {
+        return None;
+    }
+    Some(if is_version_at_least(version, "4.1.0") {
+        WrapperEra::V2Session
+    } else if is_version_at_least(version, "3.8.2") {
+        WrapperEra::V2Socket
+    } else if is_version_at_least(version, "3.6") {
+        WrapperEra::V2Http
+    } else {
+        WrapperEra::V1
+    })
+}
+
+/// The wrapper era of the GAMDL version detected on this machine.
+#[must_use]
+pub fn detected_wrapper_era() -> Option<WrapperEra> {
+    detected_version().and_then(|v| wrapper_era_of(&v))
+}
+
+/// Which Wrapper v2 versions a GAMDL release accepts. Only GAMDL 3.8.2 and
+/// later enforce it (GAMDL 3.6 to 3.8.1 never compare versions), so do not
+/// warn about a wrapper on the older releases on the strength of this alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WrapperRequirement {
+    /// One version, written exactly like this.
+    Exact(String),
+    /// Any stable 1.x release (GAMDL 4.1.2 and newer).
+    StableOneX,
+}
+
+/// One later part of a stable version: `0`, or ASCII digits that do not
+/// start with `0`. Any length: GAMDL compares text and never converts it to
+/// a number.
+fn is_plain_version_part(part: &str) -> bool {
+    part == "0"
+        || (!part.is_empty() && !part.starts_with('0') && part.bytes().all(|b| b.is_ascii_digit()))
+}
+
+impl WrapperRequirement {
+    /// Would GAMDL accept a wrapper reporting `version`? Compared as text,
+    /// with no trimming and no tidying, because that is what GAMDL does.
+    /// `StableOneX` mirrors GAMDL 4.1.2's full match of
+    /// `1\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)` (ASCII digits only).
+    #[must_use]
+    pub fn accepts(&self, version: &str) -> bool {
+        match self {
+            Self::Exact(exact) => version == exact,
+            Self::StableOneX => {
+                let mut parts = version.split('.');
+                parts.next() == Some("1")
+                    && parts.next().is_some_and(is_plain_version_part)
+                    && parts.next().is_some_and(is_plain_version_part)
+                    && parts.next().is_none()
+            }
+        }
+    }
+
+    /// The requirement in words, to follow "Wrapper v2 ".
+    #[must_use]
+    pub fn label(&self) -> String {
+        match self {
+            Self::Exact(exact) => exact.clone(),
+            Self::StableOneX => "1.0.0 or a newer 1.x release".to_string(),
+        }
+    }
+
+    /// The oldest wrapper version that satisfies the requirement.
+    #[must_use]
+    pub fn lowest(&self) -> String {
+        match self {
+            Self::Exact(exact) => exact.clone(),
+            Self::StableOneX => "1.0.0".to_string(),
+        }
+    }
+
+    /// Is every wrapper that satisfies `other` also accepted here?
+    #[must_use]
+    pub fn includes(&self, other: &Self) -> bool {
+        match other {
+            Self::Exact(exact) => self.accepts(exact),
+            Self::StableOneX => *self == Self::StableOneX,
+        }
+    }
+}
+
+/// The wrapper versions a GAMDL release accepts. `None` for the original
+/// wrapper (it reports no such version) and for a GAMDL version that cannot
+/// be read, including a pre-release such as `4.1.2rc1`.
+#[must_use]
+pub fn wrapper_requirement_of(gamdl_version: &str) -> Option<WrapperRequirement> {
+    let req = &support_window().wrapper_requirements;
+    let exact = |v: &String| Some(WrapperRequirement::Exact(v.clone()));
+    match wrapper_era_of(gamdl_version)? {
+        WrapperEra::V1 => None,
+        WrapperEra::V2Http => exact(&req.v2_http),
+        WrapperEra::V2Socket => exact(&req.v2_socket),
+        WrapperEra::V2Session => {
+            // A later release nobody has looked at yet follows the newest rule.
+            if is_version_at_least(gamdl_version, &req.v2_session_any_1x_from) {
+                Some(WrapperRequirement::StableOneX)
+            } else {
+                exact(&req.v2_session)
+            }
+        }
+    }
+}
+
+/// The wrapper versions the GAMDL detected on this machine accepts.
+#[must_use]
+pub fn detected_wrapper_requirement() -> Option<WrapperRequirement> {
+    detected_version().and_then(|v| wrapper_requirement_of(&v))
+}
+
+/// The Wrapper v2 version an era was first paired with. For the session era
+/// this is only the OLDEST accepted release; use [`wrapper_requirement_of`]
+/// to ask what a particular GAMDL accepts.
+/// `None` for the original wrapper, which reports no such version.
+#[must_use]
+pub fn required_wrapper_version(era: WrapperEra) -> Option<String> {
+    let req = &support_window().wrapper_requirements;
+    match era {
+        WrapperEra::V1 => None,
+        WrapperEra::V2Http => Some(req.v2_http.clone()),
+        WrapperEra::V2Socket => Some(req.v2_socket.clone()),
+        WrapperEra::V2Session => Some(req.v2_session.clone()),
     }
 }
 
@@ -1795,6 +2019,7 @@ pub fn active_capabilities_summary() -> String {
             GamdlFeature::WrapperDecryptHostPort,
             "wrapper_decrypt_host_port",
         ),
+        (GamdlFeature::WrapperSessionApi, "wrapper_session_api"),
         (
             GamdlFeature::AssetsApiUnlocksLossyCodecs,
             "assets_api_unlocks_lossy_codecs",
@@ -3373,7 +3598,7 @@ mod tests {
             );
         }
 
-        for v in ["3.8.2", "3.8.3", "3.8.4", "3.8.5", "3.9", "4.0"] {
+        for v in ["3.8.2", "3.8.3", "3.8.4", "3.8.5", "3.9", "4.0", "4.0.2"] {
             set_detected_version(Some(v.to_string()));
             assert!(
                 supports(GamdlFeature::WrapperDecryptHostPort),
@@ -3388,6 +3613,250 @@ mod tests {
         );
 
         set_detected_version(None);
+    }
+
+    /// The decrypt options exist only on 3.8.2 up to 4.0.x: 4.1.0 needs
+    /// Wrapper v2 1.0.0, which has no separate decryption socket, and
+    /// sending the options would stop the run ("No such option").
+    #[test]
+    fn decrypt_host_port_only_3_8_2_to_4_0_x() {
+        let _lock = test_lock();
+        for (v, expected) in [
+            ("3.8.1", false),
+            ("3.8.2", true),
+            ("4.0.2", true),
+            ("4.0.9", true),
+            ("4.1.0", false),
+            ("4.1.1", false),
+            ("4.2.0", false),
+        ] {
+            set_detected_version(Some(v.to_string()));
+            assert_eq!(
+                supports(GamdlFeature::WrapperDecryptHostPort),
+                expected,
+                "{v}"
+            );
+        }
+        set_detected_version(None);
+    }
+
+    #[test]
+    fn wrapper_session_api_from_4_1_0() {
+        let _lock = test_lock();
+        for (v, expected) in [
+            ("3.9.1", false),
+            ("4.0.2", false),
+            ("4.1.0", true),
+            ("4.1.1", true),
+        ] {
+            set_detected_version(Some(v.to_string()));
+            assert_eq!(supports(GamdlFeature::WrapperSessionApi), expected, "{v}");
+        }
+        set_detected_version(None);
+        assert!(!supports(GamdlFeature::WrapperSessionApi));
+    }
+
+    #[test]
+    fn wrapper_era_boundaries() {
+        for (v, era) in [
+            ("3.0", WrapperEra::V1),
+            ("3.5.2", WrapperEra::V1),
+            ("3.6", WrapperEra::V2Http),
+            ("3.8.1", WrapperEra::V2Http),
+            ("3.8.2", WrapperEra::V2Socket),
+            ("4.0.2", WrapperEra::V2Socket),
+            ("4.1.0", WrapperEra::V2Session),
+            ("4.1.1", WrapperEra::V2Session),
+            ("4.1.2", WrapperEra::V2Session),
+        ] {
+            assert_eq!(wrapper_era_of(v), Some(era), "{v}");
+        }
+        assert_eq!(wrapper_era_of("not a version"), None);
+        assert_eq!(wrapper_era_of("4.1.1rc1"), None);
+        assert_eq!(wrapper_era_of(""), None);
+    }
+
+    #[test]
+    fn detected_era_follows_the_detected_version() {
+        let _lock = test_lock();
+        set_detected_version(None);
+        assert_eq!(detected_wrapper_era(), None);
+        set_detected_version(Some("4.1.1".to_string()));
+        assert_eq!(detected_wrapper_era(), Some(WrapperEra::V2Session));
+        set_detected_version(None);
+    }
+
+    #[test]
+    fn required_wrapper_version_per_era() {
+        assert_eq!(required_wrapper_version(WrapperEra::V1), None);
+        assert_eq!(
+            required_wrapper_version(WrapperEra::V2Http).as_deref(),
+            Some("0.0.1")
+        );
+        assert_eq!(
+            required_wrapper_version(WrapperEra::V2Socket).as_deref(),
+            Some("0.0.2")
+        );
+        assert_eq!(
+            required_wrapper_version(WrapperEra::V2Session).as_deref(),
+            Some("1.0.0")
+        );
+    }
+
+    /// GAMDL 4.1.2's rule: three dot parts, the first exactly `1`, the
+    /// others plain ASCII numbers. Nothing is trimmed or tidied.
+    #[test]
+    fn stable_one_x_accepts_what_gamdl_accepts() {
+        let rule = WrapperRequirement::StableOneX;
+        for v in [
+            "1.0.0",
+            "1.0.1",
+            "1.1.0",
+            "1.99.42",
+            // Longer than any number type holds: GAMDL compares text.
+            "1.99999999999999999999999999.0",
+        ] {
+            assert!(rule.accepts(v), "{v:?}");
+        }
+        for v in [
+            "0.9.9",
+            "2.0.0",
+            "1.0.1-rc.1",
+            "1.01.0",
+            "1.0.01",
+            "1.1",
+            "1.0.0.0",
+            "1.0.0.dev1",
+            " 1.0.1",
+            "1.0.1 ",
+            "1.0.1\n",
+            "01.0.0",
+            "1.0.+1",
+            "1..0",
+            "1.0.",
+            "v1.0.0",
+            "1.0.\u{ff11}",
+            "",
+        ] {
+            assert!(!rule.accepts(v), "{v:?}");
+        }
+    }
+
+    #[test]
+    fn exact_requirement_accepts_only_that_text() {
+        let rule = WrapperRequirement::Exact("1.0.0".to_string());
+        assert!(rule.accepts("1.0.0"));
+        for v in ["1.0.1", " 1.0.0", "1.0.0\n", "1.0"] {
+            assert!(!rule.accepts(v), "{v:?}");
+        }
+    }
+
+    #[test]
+    fn requirement_words_lowest_and_inclusion() {
+        use WrapperRequirement::{Exact, StableOneX};
+        let one = Exact("1.0.0".to_string());
+        let socket = Exact("0.0.2".to_string());
+        assert_eq!(one.label(), "1.0.0");
+        assert_eq!(StableOneX.label(), "1.0.0 or a newer 1.x release");
+        assert_eq!(socket.lowest(), "0.0.2");
+        assert_eq!(StableOneX.lowest(), "1.0.0");
+        assert!(StableOneX.includes(&one));
+        assert!(StableOneX.includes(&StableOneX));
+        assert!(!StableOneX.includes(&socket));
+        assert!(one.includes(&one));
+        assert!(!one.includes(&StableOneX));
+        assert!(!one.includes(&socket));
+    }
+
+    #[test]
+    fn wrapper_requirement_per_gamdl_version() {
+        use WrapperRequirement::{Exact, StableOneX};
+        let exact = |v: &str| Some(Exact(v.to_string()));
+        for (gamdl, expected) in [
+            ("3.5.2", None),
+            ("3.6", exact("0.0.1")),
+            ("3.8.2", exact("0.0.2")),
+            ("4.0.2", exact("0.0.2")),
+            ("4.1.0", exact("1.0.0")),
+            ("4.1.1", exact("1.0.0")),
+            ("4.1.2", Some(StableOneX)),
+            ("4.2.0", Some(StableOneX)),
+            ("4.1.2rc1", None),
+            ("not a version", None),
+        ] {
+            assert_eq!(wrapper_requirement_of(gamdl), expected, "{gamdl}");
+        }
+    }
+
+    #[test]
+    fn detected_requirement_follows_the_detected_version() {
+        let _lock = test_lock();
+        set_detected_version(None);
+        assert_eq!(detected_wrapper_requirement(), None);
+        set_detected_version(Some("4.1.2".to_string()));
+        assert_eq!(
+            detected_wrapper_requirement(),
+            Some(WrapperRequirement::StableOneX)
+        );
+        set_detected_version(None);
+    }
+
+    /// The `[gamdl.wrapper_requirements]` table in `tool-versions.toml`
+    /// parses and holds the shipped values.
+    #[test]
+    fn wrapper_requirements_table_parses() {
+        // The shipped file, read straight from the parsed toml.
+        let shipped: ToolVersionsToml = toml::from_str(TOOL_VERSIONS_TOML).unwrap();
+        let t = &shipped.gamdl.wrapper_requirements;
+        assert_eq!(t.v2_http.as_deref(), Some("0.0.1"));
+        assert_eq!(t.v2_socket.as_deref(), Some("0.0.2"));
+        assert_eq!(t.v2_session.as_deref(), Some("1.0.0"));
+        assert_eq!(t.v2_session_any_1x_from.as_deref(), Some("4.1.2"));
+        let req = &support_window().wrapper_requirements;
+        assert_eq!(req.v2_http, "0.0.1");
+        assert_eq!(req.v2_socket, "0.0.2");
+        assert_eq!(req.v2_session, "1.0.0");
+        assert_eq!(req.v2_session_any_1x_from, "4.1.2");
+        // Left out of the file, the built-in value is used.
+        let fallback = wrapper_requirements_from(&WrapperRequirementsToml::default());
+        assert_eq!(fallback.v2_session_any_1x_from, "4.1.2");
+
+        // Different values through the same parser prove the file is read.
+        let custom: ToolVersionsToml = toml::from_str(
+            r#"[gamdl]
+minimum_version = "3.0"
+maximum_tested_version = "3.9.1"
+recommended_version = "3.9.1"
+[gamdl.wrapper_requirements]
+v2_http = "7.7.1"
+v2_socket = "7.7.2"
+v2_session = "7.7.3"
+v2_session_any_1x_from = "7.7.4"
+"#,
+        )
+        .unwrap();
+        let got = wrapper_requirements_from(&custom.gamdl.wrapper_requirements);
+        assert_eq!(
+            (
+                got.v2_http.as_str(),
+                got.v2_socket.as_str(),
+                got.v2_session.as_str()
+            ),
+            ("7.7.1", "7.7.2", "7.7.3")
+        );
+        assert_eq!(got.v2_session_any_1x_from, "7.7.4");
+
+        // A misspelt key is refused, not silently replaced by a fallback.
+        let misspelt = toml::from_str::<ToolVersionsToml>(
+            r#"[gamdl]
+minimum_version = "3.0"
+maximum_tested_version = "3.9.1"
+recommended_version = "3.9.1"
+[gamdl.wrapper_requirements]
+v2_htp = "0.0.1"
+"#,
+        );
+        assert!(misspelt.is_err());
     }
 
     /// `AssetsApiUnlocksLossyCodecs` requires GAMDL v3.8 — the release

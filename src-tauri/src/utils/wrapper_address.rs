@@ -23,6 +23,44 @@ pub const DECRYPT_PORT: u16 = 10020;
 /// The address used when nothing better is known.
 pub const FALLBACK_DECRYPT_ADDRESS: &str = "127.0.0.1:10020";
 
+/// The wrapper's web address when nothing is typed, for GAMDL 3.6 up to
+/// 4.0.x (port 80, the older wrappers' standard).
+pub const DEFAULT_WRAPPER_URL_V2: &str = "http://127.0.0.1";
+
+/// The wrapper's web address when nothing is typed, for GAMDL 4.1 and
+/// newer (Wrapper v2 1.0.0 is published on port 8080 by default).
+pub const DEFAULT_WRAPPER_URL_SESSION: &str = "http://127.0.0.1:8080";
+
+/// The wrapper address to use: what the person typed if anything, else the
+/// standard address for the wrapper that goes with the GAMDL in use. An
+/// unknown GAMDL version (`None`) gets the older default, which is what
+/// every build before this one sent.
+///
+/// This is the single place that turns an empty "Wrapper URL" setting into
+/// an address; nothing may send an empty address to GAMDL.
+pub fn effective_wrapper_url(
+    stored: &str,
+    era: Option<crate::services::gamdl_capabilities::WrapperEra>,
+) -> String {
+    use crate::services::gamdl_capabilities::WrapperEra;
+    let typed = stored.trim();
+    if !typed.is_empty() {
+        return typed.to_string();
+    }
+    match era {
+        Some(WrapperEra::V2Session) => DEFAULT_WRAPPER_URL_SESSION.to_string(),
+        _ => DEFAULT_WRAPPER_URL_V2.to_string(),
+    }
+}
+
+/// [`effective_wrapper_url`] for the GAMDL installed on this machine.
+pub fn effective_wrapper_url_now(stored: &str) -> String {
+    effective_wrapper_url(
+        stored,
+        crate::services::gamdl_capabilities::detected_wrapper_era(),
+    )
+}
+
 /// The host of a wrapper address plus the standard decryption port, or
 /// `None` if the text is not a usable web address. An address without a
 /// scheme is read as `http://`. An IPv6 host keeps its brackets.
@@ -87,6 +125,39 @@ pub fn split_decrypt_address(address: &str) -> Option<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_wrapper_url_always_wins() {
+        use crate::services::gamdl_capabilities::WrapperEra;
+        for era in [None, Some(WrapperEra::V2Http), Some(WrapperEra::V2Session)] {
+            assert_eq!(
+                effective_wrapper_url(" http://10.0.0.5:80 ", era),
+                "http://10.0.0.5:80"
+            );
+            assert_eq!(
+                effective_wrapper_url("http://127.0.0.1", era),
+                "http://127.0.0.1"
+            );
+        }
+    }
+
+    #[test]
+    fn blank_wrapper_url_follows_the_wrapper_era() {
+        use crate::services::gamdl_capabilities::WrapperEra;
+        assert_eq!(
+            effective_wrapper_url("", Some(WrapperEra::V2Session)),
+            "http://127.0.0.1:8080"
+        );
+        assert_eq!(
+            effective_wrapper_url("  ", Some(WrapperEra::V2Socket)),
+            "http://127.0.0.1"
+        );
+        assert_eq!(
+            effective_wrapper_url("", Some(WrapperEra::V2Http)),
+            "http://127.0.0.1"
+        );
+        assert_eq!(effective_wrapper_url("", None), "http://127.0.0.1");
+    }
 
     #[test]
     fn derives_from_the_host_and_ignores_the_url_port() {

@@ -187,6 +187,18 @@ The Python setup or GAMDL itself is damaged or missing.
 
 ---
 
+### Saving a Key on Linux
+
+On Linux, MeedyaDL keeps keys (such as your MusicKit private key) in your desktop's keyring, for example **GNOME Keyring** or **KWallet**. If saving a key fails:
+
+- Check that a keyring is installed and running. GNOME and KDE Plasma normally include one; a minimal desktop or window manager may not.
+- Unlock it if it asks. If you have no default keyring yet, create one in your keyring app (for example **Passwords and Keys**, or **KWalletManager**).
+- Then save the key again in **Settings > Advanced**.
+
+If you saved a key in an earlier version of MeedyaDL and it is gone after a restart, enter it once more.
+
+---
+
 ### Wrapper Problems
 
 If you use the wrapper, see [Wrapper Authentication](wrapper.md) for how to set it up.
@@ -194,6 +206,10 @@ If you use the wrapper, see [Wrapper Authentication](wrapper.md) for how to set 
 #### "Wrapper unreachable" warning
 
 A yellow message says MeedyaDL cannot reach the wrapper. Check that the wrapper is running, and that the addresses in **Settings > Advanced > Wrapper** are right. The yellow message stays until the wrapper can be reached on a later download, then goes away by itself. You only ever see one wrapper warning at a time.
+
+#### "Wrong wrapper version" or "not signed in" warning
+
+With the newer wrapper, the check before a download can say the wrapper is the wrong version for your GAMDL, that nothing is answering at the address, or that the wrapper is not signed in. Each message says which. The usual causes are a wrapper and GAMDL that were not updated together (GAMDL 4.1.2 and newer need wrapper version 1.0.0 or a newer 1.x release; GAMDL 4.1.0 and 4.1.1 need 1.0.0 only; GAMDL 3.8.2 to 4.0.2 need 0.0.2), or a version 1 wrapper on port 8080 while the address box points at port 80. [Wrapper Authentication](wrapper.md) lists which version goes with which GAMDL, and how to sign in. If a download fails with a vague "wrapper request failed" message on GAMDL 4, the same page applies.
 
 #### Auto-Retry without Wrapper
 

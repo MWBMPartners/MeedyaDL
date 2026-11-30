@@ -1,9 +1,9 @@
 # MeedyaDL — Session Handoff
 
-**Last updated:** 2026-11-17 (evening) — see ★★★★★ LATEST below
-**Working branch: `work-in-progress`.** This is the branch to continue the next round of development from (maintainer, 13 Oct). It will probably change once it has been merged; until then, start here. It was made from `alpha` at v1.13.0-alpha.79 and combines the two unfinished branches that existed on 13 Oct — `feature/bcp47-language-policy` and `feature/polish-pass` — at the maintainer's request, so there is one work-in-progress branch. **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
+**Last updated:** 2026-11-30 — see ★★★★★★★★★★★ LATEST below
+**Working branch:** the open work is pull request #1495 (branch `consolidate/alpha-2026-11-30`, into `alpha`); after it merges, start the next piece from `alpha`. `work-in-progress` is retired once #1481 is closed (D-017). **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
 
-**Channel versions:** `main` **1.10.14** (released and published 2 Nov from #1402, `4a3901dd`) · `alpha` **1.13.0-alpha.90** · `beta` **1.9.4-beta.23** · `release-candidate` **1.0.0-rc.50** — read from each branch's `package.json` on 17 Nov (evening).
+**Channel versions:** `main` **1.10.14** (released and published 2 Nov from #1402, `4a3901dd`) · `alpha` **1.13.0-alpha.91** · `beta` **1.9.4-beta.26** · `release-candidate` **1.0.0-rc.53** — read from each branch's `package.json` on 30 Nov.
 
 (This line goes stale faster than it looks, and nothing checks it. A push to `alpha` cuts the next version by itself, so the commit that updates this line will often tag the next version moments later — leaving it wrong the instant it was written. It has been wrong twice already: once saying alpha.65 when the writing commit had just produced .66, and once carrying a beta number a release behind. **Re-read each number from that branch's own `package.json` rather than trusting what is written here.**)
 
@@ -11,7 +11,188 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ---
 
-## ★★★★★ LATEST — 2026-11-17 (evening): START HERE — state at session end and the queue for the next session
+## ★★★★★★★★★★★ LATEST — 2026-11-30 (midday): #1495 now also carries documents, two package updates and the Linux key fix — START HERE
+
+**Done:** `beta` (#1496), `release-candidate` (#1497) and `main` (#1498) merged; `v1.9.4-beta.26` and `v1.0.0-rc.53` published. The repository auto-merged `zip` updates #1499 to #1501.
+
+**In #1495 (into `alpha`), not yet merged:** the combined work, test changes for the code scanner, document corrections (the third-party notices file is now `THIRD_PARTY_NOTICES.md`), `dirs` 7 and `toml` 1, and Linux keys kept in the desktop keyring. Merge (squash) once checks pass and the review is clean; then watch every run, and the alpha build's seven platforms.
+
+**Decided:** D-017 to D-022.
+
+**Next:** about 7 December the Tauri 2.13 update (#1502) with the Arch package (#1504). Then the notifications clean-up the maintainer asked for (mark finished MeedyaDL notifications done, and propose a standing task for this repository and every tool on this computer).
+
+**Waits on the maintainer:** close the remaining replaced pull requests (the assistant is refused permission); hand test Linux keys (#1506); decide the empty offline installer (#1503).
+
+**Not verified:** Codex has not checked `c6b102e5` onwards. Linux-only code has only GitHub's builds. Nothing has run against a real wrapper or GAMDL 4.1 download (#1460).
+
+---
+
+## ★★★★★★★★★★ Previous — 2026-11-30: the ten open pull requests combined into one per branch — START HERE
+
+**What was asked (D-017):** one combined pull request each for `alpha` (#1481, #1485, #1486), `beta` (#1490, #1492), `release-candidate` (#1488, #1491) and `main` (#1487, #1489, #1493); close the originals and delete their branches (including `work-in-progress` on GitHub; the local copy stays); merge when green; watch the runs that follow until they pass.
+
+**State when this was written:** the four branches `consolidate/<alpha|beta|rc|main>-2026-11-30` were built with no conflicts. For anything later, read the pull requests and `gh run list`, not this section.
+
+**Not verified:** Codex has still not checked `c6b102e5` onwards (usage limit again on 30 Nov); run `codex review --base dd00a1f6` when it is available. Nothing has run against a real wrapper or a real GAMDL 4.1 download, and the app was not launched (#1460).
+
+---
+
+## ★★★★★★★★★ Previous — 2026-11-27: GAMDL 4.1.2 built, reviewed and in pull request #1481 — START HERE
+
+**Where the work is:** `work-in-progress`, pushed. Pull request **#1481** (into `alpha`) is the one combined pull request (D-013): GAMDL 4.1.0 to 4.1.2, Wrapper v2 1.x, and the `cookie`/`url` lock-file fixes. **Not merged; the maintainer merges it. Squash-merge**, so the `Release-Note:` lines in its description are used. Any further push to this branch changes that pull request.
+
+**Checked:** on the final code `cargo fmt --check`, clippy, the full Rust tests, format, type check, frontend tests, lint, and the help, wording and command checks passed. Reviews: Codex found nothing on the whole branch; Opus found seven low points, fixed (`c6b102e5`, `2e4e527c`); a second Opus round found four leftovers, fixed (`1d37bffc`, `5805ee68`); the third Opus round was clean. **Codex has not checked `c6b102e5` onwards** (usage limit; D-016) — run `codex review --base dd00a1f6` when it is available and fix anything real.
+
+**Not verified:** nothing run against a real wrapper or a real GAMDL 4.1 download, and the app was not launched (#1460). GitHub's automatic tests cannot start (account billing or spending limit), so #1481 shows failures that are not about the code.
+
+**Build kit:** looked after by the Docker repository's own session (D-015). Its state is in that repository's `docs/HANDOFF.md` (its pull request #12). Do not edit it from here.
+
+**Also waiting:** `fix/main-stale-advisory-ignores` is pushed with no pull request (`main` only, #1482). Follow-ups: #1484, #1461, #1462, #1465 to #1469.
+
+---
+
+## ★★★★★★★★ Previous — 2026-11-26: GAMDL 4.1.2 part-built (superseded by the section above)
+
+**Where the work is:** `work-in-progress` on this computer, ahead of GitHub and **not pushed** (GitHub's copy ends at `31a722ac`). No PR. Issue **#1483** holds the analysis, the saved state and the unit list.
+
+**Why:** GAMDL 4.1.2 accepts any finished Wrapper v2 1.x release; 4.1.0 and 4.1.1 need exactly 1.0.0. MeedyaDL still expects exactly 1.0.0 for all of 4.1, so someone on 4.1.2 with wrapper 1.0.1 gets a false "wrong version" warning and wrong Settings text.
+
+**Decided:** `docs/decisions/` D-010 (kit moves to 1.0.1), D-011 (kit warns, not refuses, on an unknown Apple app file), D-012 (4.1.0 and 4.1.1 stay allowed). The maintainer said: build locally, ask before any push.
+
+**Done:** `104f379c` records. `855f1ccd` unit U1: `WrapperRequirement` (`Exact` / `StableOneX`) in `gamdl_capabilities.rs`, new key `v2_session_any_1x_from`. Nothing calls it yet, so behaviour is unchanged. Not independently reviewed. Run for U1 only: 87 + 75 filtered Rust tests and `cargo fmt --check` passed; clippy, the full tests and every frontend check were NOT run.
+
+**Remaining, in order:**
+- U2 error advice (`utils/process.rs`, `download_queue/processing.rs` `guidance_for_installed_gamdl`): 4.1.2+ any 1.x; 4.1.0-4.1.1 exactly 1.0.0; 3.8.2-4.0.x 0.0.2; 3.6-3.8.1 0.0.1.
+- U3 pre-download checks (`health_check_service.rs`): judge with the requirement; on exact-1.0.0 with a newer 1.x, say update GAMDL to 4.1.2; older eras' "newer wrapper" hint covers any 1.x.
+- U4 update note (`update_checker.rs`): compare requirements, not eras (D-004 behaviour kept); 4.1.1 to 4.1.2 gives no note.
+- U5 capability `wrapper_accepts_newer_1x` plus Settings wording (`commands/dependencies.rs`, `AdvancedTab.tsx`, `useGamdlCapabilities.ts`, `tauri-commands.ts`, test fixtures).
+- U6 smoke-test script: rule depends on GAMDL version.
+- U7 help, README, SECURITY, DEV_NOTES, CLAUDE.md and memory (both trees), audit `.github/audits/gamdl-v4.1.2-audit.md`.
+- Then full checks, `codex review` until clean, an Opus review, and the real-machine test (#1460).
+
+**Build notes:** building rewrites `src-tauri/gen/schemas/macOS-schema.json` (restore before committing). A worktree needs `npm ci` and `npm run build` first. The temporary worktrees under `/private/tmp/claude-501/` (`wip-read` on branch `gamdl-4.1.2`, `mainfix`) may vanish after a restart; their commits stay in the repository.
+
+**Pushed since the 24 Nov notes:** `fix/main-stale-advisory-ignores` (`55cd379e`, for `main` only, #1482; no PR, CI not seen) and the Docker repo's `proposal/wrapper-v2-1.0.0-line` up to `ea432a0` (no PR).
+
+**Build kit (repo `MeedyaSuite/dockerWrapperForMeedyaDL`, same branch):** `9ff002e` and `b800ad1`, local and **not pushed**, move the kit to wrapper 1.0.1 with warn-and-continue on a different Apple file. Its validation script exits 0 after `b800ad1`. Not independently reviewed; no image built, no container started, no real Apple file or sign-in; CI not run. Still open there: PDF guide, public-or-private question, a real build and sign-in.
+
+---
+
+## ★★★★★★★ Previous — 2026-11-23: GAMDL 4.1 and Wrapper v2 1.0.0 (older notes; their push and review states are superseded above)
+
+**24 Nov, later (read this first):** Branch `work-in-progress` is pushed (`d714b611`, no PR). Decisions D-002 to D-009 recorded and posted on #1459. Outside PR #1455 / issue #1454 no longer exist on GitHub (nothing to answer). Local only, NOT pushed: (a) MeedyaDL branch `fix/main-stale-advisory-ignores` (commit `55cd379e`, from `origin/main`, tracked in #1482; cargo deny passes on main with it; goes to `main` only, never alpha; not independently reviewed). (b) Docker repo `dockerWrapperForMeedyaDL`, branch `proposal/wrapper-v2-1.0.0-line` (12 commits on `main`, Wrapper v2 1.0.0 build kit): two Opus review rounds done, round-2 fixes applied by the builder, **round 3 not yet run**; validation script exit 0; tested only against a fake loopback wrapper, never a real wrapper or image build; PDF guide still to regenerate; public-vs-private repo question left open by the owner; Windows builds via WSL only; host port 8080 to container 80 kept. Next: round-3 Opus review of the Docker branch, then owner decides on pushes and on opening the consolidated PR to `alpha`.
+
+**24 Nov, session saved (read this first):** Local `work-in-progress` was rebased onto `origin/work-in-progress` (backup branch `backup/work-in-progress-pre-resync-2026-11-24`); 18 commits ahead, nothing pushed, no PR. The owner answered the #1459 questions: D1 no (4.1.0 allowed), D2 yes (automatic URL), D3 warn and ask, D4 build kit for the public and an internal test image for ourselves, D5 separate lines with `latest` on 0.0.2, D6 yes before downloads only, D7 no upstream request; PR #1455 (outside, deny.toml) is declined in favour of our own fix. Recorded as `docs/decisions/D-002` to `D-009` (not yet posted as a comment on #1459). **Next:** (1) post the answers on #1459 and tick its boxes; (2) thank the #1455 author and close it with the reason (not done yet), then our own `main` tidy of `deny.toml` incl. the ten withdrawn GTK ignores, never on `alpha`; (3) Docker repo: patches are in the session scratchpad only (may be gone); the build kit is still unapplied and untested against a real wrapper; (4) open the consolidated PR to `alpha` only when told, squash, honest `Release-Note:` lines; (5) real-machine test of GAMDL 4.1.1 with Wrapper v2 1.0.0 (#1460). Unreviewed since: commits `9bdad436`, `07f7d982`.
+
+**MacRemuxHelper adoption planning (23 November)** — Local branch `work-in-progress` at `07f7d982`. The adoption goals and acceptance checks are in `Project_Plan.md` and [MeedyaDL #1244](https://github.com/MWBMPartners/MeedyaDL/issues/1244). Next is review of the planning diff and the shared fixture contract. Existing application work is still in flight.
+
+
+**In one line:** GAMDL 4.1.0 and 4.1.1 support is built and committed locally on `work-in-progress` (branch from `alpha` at `36f9f515`, nothing pushed, no PR), but it has had no real-machine test and no full-branch review.
+
+**Branch / HEAD:** `work-in-progress`; the commits are listed below and the documentation commits follow them. Uncommitted and left alone on purpose: `src-tauri/gen/schemas/macOS-schema.json`.
+
+**Why it was needed:** GAMDL 4.1 works only with Wrapper v2 1.0.0 and removed the two decryption options. Before the first commit, every wrapper download on 4.1 would have failed at once, and the update check already offers 4.1.1 to a 4.0.2 user. One table of "which wrapper goes with which GAMDL" now drives everything (see the wrapper eras in `DEV_NOTES.md` and the audit `.github/audits/gamdl-v4.1.0-v4.1.1-audit.md`).
+
+### Built (commits, oldest first)
+`823f4e88` stop sending removed options · `76bc3cfb` + `b66f9fb8` pre-download check for 1.0.0 · `c0cb3b32` Settings sign-in for 1.0.0 (6-digit code) · `db834f13` wrapper problems no longer reported as removed content · `022aa687` review fixes · `f672a4f9` warning before a GAMDL update that needs a different wrapper · `ca3e8562` empty Wrapper URL means automatic, settings v14 · `5b876d35` Settings show the matching Wrapper section · `d48a872c` audit · `87c40de5` smoke-test script can run 4.x · `0e98708c` review fixes · then the documentation sweep (help, README, SECURITY, DEV_NOTES, Project_Plan, CLAUDE.md, memory, this file).
+
+### Not verified (state this plainly)
+- Nothing was run against a real Wrapper v2 1.0.0 or a real GAMDL 4.1 download (#1460). The smoke-test script was extended but not run against a real wrapper (#1461).
+- Documents describe the code as read; the unit tests pass but no independent full-branch review has run on the final state.
+- **Fixed (whole-branch review finding 1):** the update warning now reads the wrapper's version from the address the installed GAMDL's era uses (`wrapper_addresses_to_try` in `update_checker.rs`; an empty box also tries the target era's standard address). Also fixed: the log's wrapper address follows `GamdlFeature::WrapperUrl`; the health check takes the wrapper version from the era table; the Settings status wording for a wrapper that may restore its saved sign-in; closing the code box waits for the cancel before refreshing. Still open from that review: findings 2, 3, 5 (issues #1467 to #1469).
+- Other follow-ups: #1465 (explicit version picker has no wrapper warning), #1466 (unreachable category, notification line, extra copies after a terminal failure).
+
+### Waiting on the maintainer
+Decisions D1 to D7 are in **#1459** (not yet in `docs/decisions/`; record each when answered). The code already follows the recommended answers: D1 4.1.0 not refused; **D2 implemented as recommended in `ca3e8562` (blank Wrapper URL = automatic, settings v14) and easy to revert** (steps in the comment on `default_wrapper_url`); D3 warn and ask; D6 restoring the wrapper's saved sign-in is confined to the pre-download check. D4, D5 (Docker image sharing and tags) and D7 (upstream suggestion to GAMDL) are not code. Code comments now cite the decisions as #1459 (they once said #1458, which is the "reported as content removed" bug).
+
+### Open issues
+#1456 parent · #1457 removed-options bug · #1458 wrong-category bug · #1459 decisions · #1460 real-machine test · #1461 smoke-test script · #1462 watch wrapper-v2 releases · #1465 · #1466 · #1467 · #1468 · #1469. (#1463 and #1464 are unrelated advisory tidy-ups.)
+
+### Outside PR #1455 (zyl71, removes two advisory ignores in `deny.toml`)
+Verdict: **accept into `main` only**, after approving the workflow runs and seeing the Cargo deny step pass. It must **not** be applied on `alpha` or `work-in-progress`, where it would turn CI red (the advisories still apply there). Reasons: the two ignored advisories are already patched in `main`'s lock file only; `alpha` still carries the older library that needs them. The tidy-ups we do ourselves are #1463 and #1464.
+
+### What to do next
+1. Full-branch review on Opus plus `codex review --base alpha` until a round is clean.
+2. Docker proposal (plan Step 13): a local-only branch proposal for a Wrapper v2 1.0.0 line in the private Docker repo; nothing pushed; D4 and D5 shape it.
+3. Real-machine test (#1460) when the maintainer has a 1.0.0 wrapper.
+4. The single consolidated PR to `alpha` only when the maintainer says so; record D1 to D7 answers in `docs/decisions/` first.
+
+---
+
+## ★★★★★★ Previous — 2026-11-18: PR #1420 merged, v1.13.0-alpha.91 released (the queue in it still applies)
+
+---
+
+## Previous — 2026-11-23: Dependabot updates merged into beta, release-candidate and main
+
+Everything from the 18 Nov section still stands. What changed on 23 Nov (maintainer's instruction: combine each pair of Dependabot PRs into one PR per branch, merge, close the old ones, watch the follow-on runs):
+
+| # | Branch | Combined PR | Replaces | Merged as | Release |
+|---|---|---|---|---|---|
+| 1 | `beta` | #1478 | #1471, #1474 | `302f0125` | **v1.9.4-beta.24** published (pre-release, 20 files, all six platform builds green) |
+| 2 | `release-candidate` | #1479 | #1472, #1473 | `4039d6d8` | **v1.0.0-rc.51** published (pre-release, 20 files, all six platform builds green) |
+| 3 | `main` | #1480 | #1475, #1476 | `46138acc` | none — merging to `main` only updates the pending release PR; CI green, Release Please, changelog and channel security audit green |
+
+(The request named `release-candidate` for #1475 and #1476, but both were opened against `main`; the maintainer confirmed `main`.)
+
+**Beyond the Dependabot bumps (all three PRs):** the Rust security audit (cargo-deny) was already red on `main`, `beta` and `release-candidate` because three advisories were published after the last green run. Fixed in each PR: `cookie` 0.18.2 → 0.18.3 (RUSTSEC-2026-0594) and `url` 2.5.8 → 2.5.9 (RUSTSEC-2026-0592), lock files only; and RUSTSEC-2026-0543 (`chrono` unmaintained, no newer release) listed in `deny.toml` as an accepted notice with the reason. **The chrono entry goes away when #1449 (alpha) reaches each branch** — remove it then. Note `alpha` itself still has `cookie` 0.18.2 and `url` 2.5.8 in its lock file (checked 23 Nov), so alpha will fail the same audit on its next run until updated: **do that first thing** (`cargo update -p cookie --precise 0.18.3 -p url --precise 2.5.9` in `src-tauri/`, then check `deny.toml` for chrono).
+
+**For the maintainer by hand:**
+- **CodeQL is red on every PR to `main`** with "Code Security must be enabled for this repository to use code scanning" (a repository setting; it worked on 17 Nov, was failing by 23 Nov). #1480 was merged with it red, at the maintainer's go-ahead. Switch Code Security / code scanning back on in the repository settings.
+- Delete the leftover Dependabot branches (this session's push of a delete is refused, HTTP 403): `dependabot/cargo/src-tauri/beta/...`, `dependabot/npm_and_yarn/beta/...`, `dependabot/npm_and_yarn/main/...` (the others were removed by GitHub itself).
+- The `beta` and `release-candidate` update files (`latest.json`) list six platforms and no Linux `.deb`/`.rpm` entries, and the ARMv7 packages lack signature files. That is how those branches' older release pipeline has always behaved (rc.50 and beta.23 are the same); it is fixed on `alpha` and arrives with the next promotion. Not caused by this work.
+
+**24 Nov follow-up (PR #1481, the alpha fix):** alpha still carried the same two vulnerable lock-file entries, so `cookie` 0.18.3 and `url` 2.5.9 were put in on `work-in-progress` and opened as PR #1481 to `alpha` (it also carries the handoff and rules documents). **Its checks could not run: every job refused to start with "recent account payments have failed or your spending limit needs to be increased"** — an account billing problem, very likely also the cause of CodeQL's "Code Security must be enabled" failure. Not merged: it waits for the account owner to fix billing, then a re-run of the checks, then the maintainer's go-ahead (a merge starts the alpha.92 release build, which also needs Actions to work). The three leftover Dependabot branches were deleted by the maintainer; no stray branches remain. **Bundle identifier:** `com.meedyasuite.meedyadl` on alpha; `main`/`beta`/`release-candidate` still `io.github.meedyadl` until alpha is promoted. **Documentation sweep, 24 Nov:** Project_Plan (versions, status, known issues), README (CodeQL line was wrong: Rust is analysed now), DEV_NOTES (channel advisories, CI-that-will-not-start, bundle id), CLAUDE.md/CONTEXT.md (bundle id and advisories bullets, "docs last fully checked" date), shared memory (dependency posture and pipeline gotchas, both trees, index). LICENSE, SECURITY.md (its supported-versions table is machine-written), TERMS, CODE_OF_CONDUCT, ACKNOWLEDGEMENTS, THIRD_PARTY_LICENSES and the in-app help pages needed no change.
+
+**Check next session:** whether the stable release PR (Release Please) on `main` now lists the dependency updates and is sensible; the maintainer decides when to merge it.
+
+---
+
+## ★★★★★★ Previous — 2026-11-18: PR #1420 merged, v1.13.0-alpha.91 released (still the right place to start; the 23 Nov section below only adds the channel updates)
+
+**In one line:** the whole body of work is in `alpha` and out as the **v1.13.0-alpha.91** pre-release; nothing is unmerged, half-built or waiting on CI. The next session starts a fresh piece of work from the queue below.
+
+### What happened
+
+| # | Step | Result |
+|---|---|---|
+| 1 | Checked nothing was left out of #1420 | Branch matched GitHub; `alpha` had nothing the branch lacked; leftover branches (#1421, #1348) already folded in |
+| 2 | Squash-merged #1420 into `alpha` (maintainer's instruction, 17 Nov; squash because not every commit carries its own release note) | `ee603265`, all 107 Release-Note lines in the commit, all 19 PR checks green first |
+| 3 | Alpha auto-cut + release build | Tag `v1.13.0-alpha.91` (`36f9f515`); all six platform builds green; published as a pre-release with 22 files; `latest.json` has all 12 update entries (incl. every Linux .deb/.rpm); release notes in plain English |
+| 4 | CI / CodeQL on `alpha` after the merge | Green on `36f9f515` (the runs on `ee603265` were cancelled by the newer push — normal) |
+| 5 | Issues | **Closed 38** with a comment naming `ee603265` and alpha.91: #1232, #1235–#1237, #1240, #1242, #1244–#1251, #1267, #1289, #1298, #1310, #1311, #1385, #1404, #1413, #1419, #1431–#1436, #1439–#1443, #1445–#1447, #1449. **Commented, left open (partly done):** #1233 (other settings not confirmed), #1437 (real fix still to do), #1444 (dead tag writers, help-page names). Untouched: #1418 (GAMDL watcher), #1438 (GAMDL 4 routine). |
+| 6 | Wiki | Already current (refresh pushed by the maintainer, wiki `9e4b8fe`); nothing release-specific needed |
+| 7 | `work-in-progress` | Deleted automatically on merge; **started again from `alpha` at `36f9f515`** for this handoff. Continue from it. |
+
+### How to pick up in a new session
+
+1. `git fetch origin work-in-progress && git checkout work-in-progress`, then `./scripts/sync-claude-memory.sh`.
+2. Try `codex` first (standing rule). A **Codex review of what #1420 brought in is still owed** — run `codex review --base babd1cdd` (alpha before the merge) or a focused `codex exec` once Codex is available, and file anything real as issues.
+3. Choose the next piece from the queue. Plan with Opus, one agent at a time, then build.
+
+### Queue (unchanged by the merge — the maintainer picks the order; last stated: staging first)
+
+| # | Item | Issue | Status |
+|---|---|---|---|
+| 1 | Staging folder (`.MeedyaDL_temp.nosync` / `.MeedyaDL_held.nosync`), phase 1 first | #1448 | Planned, every decision taken (17 Nov comment on #1448) |
+| 2 | Same stuck/retry behaviour for every service | #1451 | Open, not started |
+| 3 | Saved-files check after a retry can count an earlier attempt's files | #1452 | Open, not started |
+| 4 | Re-download vs files MeedyaDL renamed | #1437 | Partly done; check against #1448 before building |
+| 5 | Remaining tag clean-up | #1444 | Partly done |
+| 6 | Confirm the other settings named in #1233 | #1233 | Partly done |
+| 7 | GAMDL 4 as the routine install | #1438 | Waits for real-download tests |
+| 8 | Move to `jiff` | #1450 | Later |
+
+### Still for the maintainer by hand (no tool for these in a cloud session)
+
+- **Real-machine checks on alpha.91**: stuck download / late finish / abort (#1432), wrapper on another computer (#1433), word-by-word lyrics (#1435), GAMDL 3 lyrics recovery (#1436), extra copies' lyrics (#1440–#1442), multi-album tags (#1446), Apple Music former IDs in a verbose dump (#1447), one browser cookie import on Windows (#1413/#1449), notification sounds and other-screen detection (#1431). Report problems as new issues.
+- **Milestones:** close "v1.0 Release Candidate" and "v1.0 GA" after moving #182, #109, #111, #125, #329; set #110's milestone. None of the current issues carry a milestone.
+- **Project board 6:** add #1432–#1452 if missing; set the 38 issues closed today to Done; open items per the queue above.
+- Recover the split releases `v1.9.4-beta.22` and `v1.0.0-rc.28` (steps in the 16 Nov section); delete branch `docs/subtitle-carriage-research`; dismiss CodeQL alert 73 if still listed.
+
+---
+
+## ★★★★★ Previous — 2026-11-17 (evening): START HERE (superseded by the 18 Nov section above for PR state; its queue still applies) — state at session end and the queue for the next session
 
 **In one line:** all queued work is finished, reviewed and pushed to `work-in-progress` (head `aa0062aa` or later); PR #1420 to `alpha` is green on every check and mergeable, waiting for the maintainer. Nothing is half-built.
 

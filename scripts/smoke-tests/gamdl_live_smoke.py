@@ -97,6 +97,24 @@ USAGE
         --wrapper-m3u8 127.0.0.1:20020 --wrapper-decrypt 127.0.0.1:10020 \\
         --expected-duration-ms 214000 --json report.json
 
+GAMDL 4.x (opt-in, untested -- issue #1438)
+-------------------------------------------
+When the expected version (--expect-version) is 4.x the script runs GAMDL
+the way MeedyaDL does: `python -c "<launcher>" --no-config rip ...` (4.x
+has no `python -m gamdl`), with `--auth-mode wrapper|cookies`, `--output-dir`,
+`--no-progress --no-database --no-tracebacks`, standard input closed and
+`GAMDL_*` environment variables removed. Wrapper checks follow the era:
+  * 4.0.x  needs Wrapper v2 0.0.2: `/me` version "0.0.2" plus the decrypt
+           socket, and `--wrapper-decrypt-host/port` are sent.
+  * 4.1+   needs Wrapper v2 1.x: 4.1.0 and 4.1.1 need 1.0.0 exactly, 4.1.2
+           and newer take any finished 1.x release. `/health` and `/info`
+           are read (version, protocol, architecture, profile, client-side
+           decryption) and `/session` says whether anybody is signed in.
+           There is no decrypt socket and no decrypt option any more.
+The 1.x checks only READ. They never call the wrapper's account
+credentials route, and never ask it to restore or close a session.
+A 4.x version above the tested ceiling needs --allow-untested.
+
 See scripts/smoke-tests/README.md for the full run book, the platform
 matrix, and what genuinely needs a human.
 """
@@ -190,6 +208,111 @@ def _read_tested_ceiling() -> str:
 
 DEFAULT_GAMDL_SPEC_CEILING = _read_tested_ceiling()
 
+# How GAMDL 4.x is started: it has no `gamdl.__main__`, so `python -m gamdl`
+# fails. Mirrors GAMDL_V4_LAUNCHER in src-tauri/src/services/gamdl_service.rs.
+GAMDL_V4_LAUNCHER = "import sys; from gamdl.cli.main import main; sys.exit(main())"
+
+# The ONLY wrapper (Wrapper v2 1.x) paths this script ever calls. All are
+# read-only. Deliberately absent: the account credentials route (returns
+# sign-in tokens), session restore and session close (change the wrapper's
+# state). A test pins this list.
+WRAPPER_1_0_READ_ONLY_PATHS = ("/health", "/info", "/session")
+
+# What GAMDL 4.1 and newer require of the wrapper's /info answer (checked in
+# gamdl/api/wrapper.py). 4.1.0 and 4.1.1 want exactly the first version;
+# from 4.1.2 any finished 1.x release passes (the pattern must match the whole
+# text, with nothing trimmed).
+WRAPPER_1_0_VERSION = "1.0.0"
+WRAPPER_ANY_1_X_FROM = (4, 1, 2)
+WRAPPER_ANY_1_X_PATTERN = r"1\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+WRAPPER_1_0_PROFILES = {
+    "x86_64": "apple-music-1109-x86_64",
+    "arm64-v8a": "apple-music-1109-arm64-v8a",
+}
+
+
+def version_tuple(version: str) -> tuple[int, ...]:
+    """'4.1.1' -> (4, 1, 1). Non-numeric parts are dropped, so a value
+    like '4.1.1rc1' still compares sensibly; returns () for nothing numeric."""
+    parts: list[int] = []
+    for piece in version.split("."):
+        m = re.match(r"\d+", piece)
+        if not m:
+            break
+        parts.append(int(m.group(0)))
+    return tuple(parts)
+
+
+def is_finished_version(version: str) -> bool:
+    """True for a plain finished version such as '4.1.2' (two or three
+    numbers). Mirrors is_parseable_semver in gamdl_capabilities.rs: a test
+    release such as '4.1.2rc1' is unknown to the app, not 4.1.2."""
+    return re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,2}", version.strip()) is not None
+
+
+def is_v4(version: str) -> bool:
+    """True for GAMDL 4.x (and newer), which has a different command line."""
+    t = version_tuple(version)
+    return bool(t) and t[0] >= 4
+
+
+def takes_any_1x_wrapper(gamdl_version: str) -> bool:
+    """True for GAMDL 4.1.2 and newer."""
+    return version_tuple(gamdl_version) >= WRAPPER_ANY_1_X_FROM
+
+
+def wrapper_requirement_label(gamdl_version: str) -> str:
+    """The wrapper versions a GAMDL 4.1+ release takes, in words."""
+    if not is_finished_version(gamdl_version):
+        return "an unknown version (this GAMDL is not a finished release)"
+    if takes_any_1x_wrapper(gamdl_version):
+        return f"{WRAPPER_1_0_VERSION} or a newer 1.x release"
+    return f"exactly {WRAPPER_1_0_VERSION}"
+
+
+def accepts_wrapper_version(wrapper_version: object, gamdl_version: str) -> bool:
+    """Would this GAMDL 4.1+ release accept a wrapper reporting this?"""
+    if not isinstance(wrapper_version, str) or not is_finished_version(gamdl_version):
+        return False
+    if takes_any_1x_wrapper(gamdl_version):
+        return re.fullmatch(WRAPPER_ANY_1_X_PATTERN, wrapper_version) is not None
+    return wrapper_version == WRAPPER_1_0_VERSION
+
+
+def uses_session_wrapper(version: str) -> bool:
+    """True for GAMDL 4.1.0 and newer: Wrapper v2 1.x, one URL, no decrypt
+    socket. Mirrors GamdlFeature::WrapperSessionApi in gamdl_capabilities.rs."""
+    return version_tuple(version) >= (4, 1, 0)
+
+
+def validate_wrapper_info(info: object, gamdl_version: str) -> list[str]:
+    """Checks a Wrapper v2 1.x `/info` answer the way the given GAMDL 4.1+
+    release does and returns the list of problems (empty means compatible).
+    Pure, so it can be tested without a wrapper."""
+    if not isinstance(info, dict):
+        return ["the answer was not a JSON object"]
+    problems: list[str] = []
+    version = info.get("version")
+    if not accepts_wrapper_version(version, gamdl_version):
+        needed = wrapper_requirement_label(gamdl_version)
+        problems.append(f"version is {version!r}, GAMDL {gamdl_version} needs {needed}")
+    protocol = info.get("protocol_version")
+    if type(protocol) is not int or protocol != 1:
+        problems.append(f"protocol_version is {protocol!r}, expected the number 1")
+    arch = info.get("architecture")
+    expected_profile = WRAPPER_1_0_PROFILES.get(arch) if isinstance(arch, str) else None
+    if expected_profile is None:
+        problems.append(f"architecture is {arch!r}, expected one of {sorted(WRAPPER_1_0_PROFILES)}")
+    elif info.get("profile") != expected_profile:
+        problems.append(f"profile is {info.get('profile')!r}, expected {expected_profile!r} for {arch}")
+    if info.get("context_supported") is not True:
+        problems.append("context_supported is not true")
+    if info.get("context_format") != "temari":
+        problems.append(f"context_format is {info.get('context_format')!r}, expected 'temari'")
+    if info.get("decryption") != "client_side":
+        problems.append(f"decryption is {info.get('decryption')!r}, expected 'client_side'")
+    return problems
+
 
 # ---------------------------------------------------------------------------
 # Result plumbing
@@ -229,13 +352,19 @@ class Phase:
 
 
 def run_cmd(
-    cmd: list[str], timeout: Optional[float] = None
+    cmd: list[str],
+    timeout: Optional[float] = None,
+    *,
+    stdin=None,
+    env: Optional[dict[str, str]] = None,
 ) -> subprocess.CompletedProcess:
     """Runs a subprocess capturing stdout/stderr as text. Callers handle
     their own exceptions (TimeoutExpired, OSError) -- this is a thin,
     deliberately un-magic wrapper so every call site's error handling is
     visible at the call site rather than hidden in a shared try/except."""
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    return subprocess.run(
+        cmd, capture_output=True, text=True, timeout=timeout, stdin=stdin, env=env
+    )
 
 
 def split_host_port(value: str) -> tuple[str, str]:
@@ -421,6 +550,32 @@ def phase_environment(python_bin: Path, expect_version: str) -> tuple[Phase, Opt
                 f"installed: {installed_version}",
             )
 
+    if is_v4(expect_version):
+        # 4.x: no `python -m gamdl`; start it through the launcher. `--help`
+        # is used (not `--version`) because it is certain to exist on a click
+        # group and needs no network or sign-in.
+        try:
+            proc = run_cmd(
+                [str(python_bin), "-c", GAMDL_V4_LAUNCHER, "--no-config", "--help"],
+                timeout=30,
+                stdin=subprocess.DEVNULL,
+            )
+            ok = proc.returncode == 0
+            phase.add(
+                "GAMDL 4 launcher (gamdl.cli.main) runs",
+                ok,
+                "" if ok else f"exit {proc.returncode}: {proc.stderr.strip()[-500:]}",
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            phase.add("GAMDL 4 launcher (gamdl.cli.main) runs", False, str(exc))
+        try:
+            proc = run_cmd([str(python_bin), "-c", "import gamdl._native"], timeout=30)
+            ok = proc.returncode == 0
+            phase.add("compiled gamdl._native extension imports", ok, "" if ok else proc.stderr.strip())
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            phase.add("compiled gamdl._native extension imports", False, str(exc))
+        return phase, installed_version
+
     try:
         proc = run_cmd([str(python_bin), "-m", "gamdl", "--version"], timeout=30)
         ok = proc.returncode == 0
@@ -505,6 +660,87 @@ def phase_wrapper_preflight(
     return phase, daemon_version
 
 
+def _http_get_json(url: str, timeout: float = 5.0) -> object:
+    """One read-only GET returning parsed JSON. The caller passes only
+    addresses built from WRAPPER_1_0_READ_ONLY_PATHS."""
+    request = urllib.request.Request(url, headers={"User-Agent": "MeedyaDL-smoke-test"})
+    with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 -- user-supplied local wrapper address
+        return json.loads(response.read().decode("utf-8", errors="replace"))
+
+
+def phase_wrapper_preflight_v4(wrapper_url: str, expect_version: str, wrapper_decrypt: Optional[str]) -> tuple[Phase, Optional[str]]:
+    """Wrapper checks for GAMDL 4.x, by era.
+
+    4.1+: Wrapper v2 1.x (which versions depends on the GAMDL). Reads /health, /info and /session only (see
+    WRAPPER_1_0_READ_ONLY_PATHS). A signed-out wrapper is reported as a
+    failed check, because GAMDL would then ask for an Apple ID on standard
+    input, which this script closes. 4.0.x: Wrapper v2 0.0.2 (/me plus the
+    decrypt socket), the same as the 3.8.2+ leg.
+    """
+    base = wrapper_url.rstrip("/")
+    if not uses_session_wrapper(expect_version):
+        phase = Phase("Wrapper preflight (Wrapper v2 0.0.2)")
+        daemon_version: Optional[str] = None
+        if wrapper_decrypt:
+            try:
+                host, port = split_host_port(wrapper_decrypt)
+                ok, detail = tcp_check(host, port)
+            except ValueError as exc:
+                ok, detail = False, str(exc)
+            phase.add(f"TCP connect to decrypt socket ({wrapper_decrypt})", ok, detail)
+        try:
+            data = _http_get_json(base + "/me")
+            daemon_version = data.get("version") if isinstance(data, dict) else None
+            phase.add(
+                "wrapper daemon GET /me reports version exactly '0.0.2'",
+                daemon_version == "0.0.2",
+                "" if daemon_version == "0.0.2" else f"reported: {daemon_version!r}",
+            )
+        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, ValueError) as exc:
+            phase.add("wrapper daemon GET /me reports version exactly '0.0.2'", False, str(exc))
+        return phase, daemon_version
+
+    needed = wrapper_requirement_label(expect_version)
+    phase = Phase(f"Wrapper preflight (Wrapper v2 {needed})")
+    daemon_version = None
+    try:
+        health = _http_get_json(base + "/health")
+        ok = isinstance(health, dict) and health.get("status") == "ok"
+        phase.add("wrapper GET /health answers status ok", ok, "" if ok else f"answer: {health!r}")
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, ValueError) as exc:
+        phase.add("wrapper GET /health answers status ok", False, str(exc))
+
+    info_check = (
+        f"wrapper GET /info is what GAMDL {expect_version} requires "
+        f"(version {needed}, protocol 1, matching profile, client-side decryption)"
+    )
+    try:
+        info = _http_get_json(base + "/info")
+        if isinstance(info, dict):
+            daemon_version = info.get("version")
+        problems = validate_wrapper_info(info, expect_version)
+        phase.add(
+            info_check,
+            not problems,
+            "; ".join(problems),
+        )
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, ValueError) as exc:
+        phase.add(info_check, False, str(exc))
+
+    try:
+        session = _http_get_json(base + "/session")
+        state = session.get("state") if isinstance(session, dict) else None
+        phase.add(
+            "wrapper GET /session reports a signed-in account",
+            state == "authenticated",
+            "" if state == "authenticated" else f"state: {state!r} (sign in first; this script never signs in)",
+        )
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, ValueError) as exc:
+        # A busy wrapper answers 503 to /session while another job runs.
+        phase.add("wrapper GET /session reports a signed-in account", False, str(exc))
+    return phase, daemon_version
+
+
 # ---------------------------------------------------------------------------
 # Phase 3: Download matrix
 # ---------------------------------------------------------------------------
@@ -549,6 +785,45 @@ def build_gamdl_cmd(
     return cmd
 
 
+def build_gamdl_v4_cmd(
+    python_bin: Path,
+    url: str,
+    output_dir: Path,
+    codec: str,
+    expect_version: str,
+    cookies: Optional[Path],
+    wrapper: Optional[dict[str, str]],
+) -> list[str]:
+    """The GAMDL 4.x equivalent of build_gamdl_cmd. Same shape as
+    GamdlOptions::to_cli_args_v4 in src-tauri/src/models/gamdl_options.rs:
+    no helper-program paths (4.x starts none), `--auth-mode` always given
+    (without it 4.x opens an interactive wizard), and the decryption host
+    and port only on 4.0.x (4.1+ removed those options)."""
+    cmd = [str(python_bin), "-c", GAMDL_V4_LAUNCHER, "--no-config", "rip"]
+    if wrapper is not None:
+        cmd += ["--auth-mode", "wrapper", "--wrapper-url", wrapper["url"]]
+        if not uses_session_wrapper(expect_version) and wrapper.get("decrypt"):
+            decrypt_host, decrypt_port = split_host_port(wrapper["decrypt"])
+            cmd += ["--wrapper-decrypt-host", decrypt_host, "--wrapper-decrypt-port", decrypt_port]
+    else:
+        cmd += ["--auth-mode", "cookies"]
+        if cookies is not None:
+            cmd += ["--cookies-path", str(cookies)]
+    cmd += ["--output-dir", str(output_dir), "--song-codec-priority", codec]
+    cmd += ["--no-progress", "--no-database", "--no-tracebacks"]
+    cmd.append(url)
+    return cmd
+
+
+def v4_env() -> dict[str, str]:
+    """Environment for a GAMDL 4.x run: wide, colourless, UTF-8 output, and
+    no GAMDL_* variables from the caller's terminal (4.x reads every option
+    from them, so a stray one would change the run)."""
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GAMDL_")}
+    env.update({"COLUMNS": "4096", "NO_COLOR": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"})
+    return env
+
+
 def phase_download_matrix(
     python_bin: Path,
     tools: dict[str, Optional[Path]],
@@ -558,6 +833,7 @@ def phase_download_matrix(
     wrapper: Optional[dict[str, str]],
     workdir: Path,
     download_timeout_s: float,
+    expect_version: str = "",
 ) -> tuple[Phase, dict[str, Path]]:
     """Runs the real GAMDL download(s) for the requested mode(s) into
     dedicated subdirectories of a fresh temp dir, and locates the produced
@@ -581,12 +857,21 @@ def phase_download_matrix(
     for label, codec, wrapper_args, cookies_args in jobs:
         out_dir = workdir / label
         out_dir.mkdir(parents=True, exist_ok=True)
-        cmd = build_gamdl_cmd(
-            python_bin, url, out_dir, codec, tools, cookies=cookies_args, wrapper=wrapper_args
-        )
+        v4 = is_v4(expect_version)
+        if v4:
+            cmd = build_gamdl_v4_cmd(
+                python_bin, url, out_dir, codec, expect_version, cookies=cookies_args, wrapper=wrapper_args
+            )
+        else:
+            cmd = build_gamdl_cmd(
+                python_bin, url, out_dir, codec, tools, cookies=cookies_args, wrapper=wrapper_args
+            )
 
         try:
-            proc = run_cmd(cmd, timeout=download_timeout_s)
+            if v4:
+                proc = run_cmd(cmd, timeout=download_timeout_s, stdin=subprocess.DEVNULL, env=v4_env())
+            else:
+                proc = run_cmd(cmd, timeout=download_timeout_s)
         except subprocess.TimeoutExpired:
             phase.add(f"{label}: gamdl download completes", False, f"timed out after {download_timeout_s:.0f}s")
             continue
@@ -914,7 +1199,28 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     parser.add_argument(
         "--expect-version",
         default=DEFAULT_GAMDL_SPEC_CEILING,
-        help=f"Expected installed GAMDL version (default: {DEFAULT_GAMDL_SPEC_CEILING}).",
+        help=(
+            f"Expected installed GAMDL version (default: {DEFAULT_GAMDL_SPEC_CEILING}). "
+            "A 4.x value switches the script to GAMDL 4 mode (its own launcher, options "
+            "and wrapper checks)."
+        ),
+    )
+    parser.add_argument(
+        "--gamdl-spec",
+        default=None,
+        help=(
+            "pip requirement used by --install, e.g. 'gamdl[widevine]==4.1.2'. Default: "
+            "the tested 3.x range, or 'gamdl[widevine]==<expect-version>' for a 4.x "
+            "expect-version."
+        ),
+    )
+    parser.add_argument(
+        "--allow-untested",
+        action="store_true",
+        help=(
+            "Allow --expect-version above MeedyaDL's tested ceiling (every GAMDL 4.x "
+            "today; making 4.x routine is issue #1438)."
+        ),
     )
     parser.add_argument(
         "--json",
@@ -951,15 +1257,27 @@ def main(argv: Optional[list[str]] = None) -> int:
     # the network or the filesystem, so a misconfigured invocation fails
     # fast with a clear message instead of partway through a phase.
     missing: list[str] = []
+    v4_mode = is_v4(args.expect_version)
+    session_wrapper = uses_session_wrapper(args.expect_version)
+    if not is_finished_version(args.expect_version):
+        missing.append(
+            f"--expect-version {args.expect_version!r} is not a finished release such as 4.1.2; "
+            "MeedyaDL treats a test release as unknown, so there is no wrapper rule to check against"
+        )
+    if version_tuple(args.expect_version) > version_tuple(DEFAULT_GAMDL_SPEC_CEILING) and not args.allow_untested:
+        missing.append(
+            f"--expect-version {args.expect_version} is above MeedyaDL's tested ceiling "
+            f"({DEFAULT_GAMDL_SPEC_CEILING}); add --allow-untested to try it"
+        )
     if args.mode in ("nonwrapper", "both") and args.cookies is None:
         missing.append("--cookies is required for --mode nonwrapper/both")
     if args.mode in ("wrapper", "both"):
         if not args.wrapper_url:
             missing.append("--wrapper-url is required for --mode wrapper/both")
-        if not args.wrapper_m3u8:
+        if not v4_mode and not args.wrapper_m3u8:
             missing.append("--wrapper-m3u8 is required for --mode wrapper/both")
-        if not args.wrapper_decrypt:
-            missing.append("--wrapper-decrypt is required for --mode wrapper/both")
+        if not session_wrapper and not args.wrapper_decrypt:
+            missing.append("--wrapper-decrypt is required for --mode wrapper/both (not needed from GAMDL 4.1)")
     if missing:
         for message in missing:
             print(f"error: {message}", file=sys.stderr)
@@ -1006,6 +1324,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     }
     ffprobe_bin = resolve_ffprobe(args.tools_dir)
     for tool_id, tool_path in tools.items():
+        if v4_mode and tool_id != "ffmpeg":
+            # 4.x starts no helper program, so these are not needed.
+            setup_phase.add_skip(f"{tool_id} resolved", "not used by GAMDL 4")
+            continue
         setup_phase.add(
             f"{tool_id} resolved",
             tool_path is not None,
@@ -1020,9 +1342,18 @@ def main(argv: Optional[list[str]] = None) -> int:
     # --- Optional: upgrade gamdl first ---
     if args.install:
         install_phase = Phase("Install")
-        spec = f"gamdl>=3.0,<={DEFAULT_GAMDL_SPEC_CEILING}"
+        if args.gamdl_spec:
+            spec = args.gamdl_spec
+        elif v4_mode:
+            spec = f"gamdl[widevine]=={args.expect_version}"
+        else:
+            spec = f"gamdl>=3.0,<={DEFAULT_GAMDL_SPEC_CEILING}"
+        pip_cmd = [str(python_bin), "-m", "pip", "install", "--upgrade"]
+        if v4_mode:
+            # Same guard the app uses: never compile from source.
+            pip_cmd += ["--only-binary=gamdl,cryptography"]
         try:
-            proc = run_cmd([str(python_bin), "-m", "pip", "install", "--upgrade", spec], timeout=600)
+            proc = run_cmd(pip_cmd + [spec], timeout=600)
             ok = proc.returncode == 0
             install_phase.add(
                 f"pip install --upgrade '{spec}'", ok, "" if ok else proc.stderr.strip()[-2000:]
@@ -1039,12 +1370,17 @@ def main(argv: Optional[list[str]] = None) -> int:
     # --- Phase 2: Wrapper preflight (wrapper/both modes only) ---
     wrapper_args: Optional[dict[str, str]] = None
     if args.mode in ("wrapper", "both"):
-        wrapper_phase, daemon_version = phase_wrapper_preflight(
-            args.wrapper_url, args.wrapper_m3u8, args.wrapper_decrypt
-        )
+        if v4_mode:
+            wrapper_phase, daemon_version = phase_wrapper_preflight_v4(
+                args.wrapper_url, args.expect_version, args.wrapper_decrypt
+            )
+        else:
+            wrapper_phase, daemon_version = phase_wrapper_preflight(
+                args.wrapper_url, args.wrapper_m3u8, args.wrapper_decrypt
+            )
         phases.append(wrapper_phase)
         meta["wrapper_daemon_version"] = daemon_version
-        wrapper_args = {"url": args.wrapper_url, "decrypt": args.wrapper_decrypt}
+        wrapper_args = {"url": args.wrapper_url, "decrypt": args.wrapper_decrypt or ""}
 
     # --- Phases 3 & 4: real downloads + song-ending integrity ---
     workdir = Path(tempfile.mkdtemp(prefix="meedyadl-gamdl-smoke-"))
@@ -1059,6 +1395,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             wrapper_args,
             workdir,
             args.download_timeout,
+            args.expect_version,
         )
         phases.append(download_phase)
 

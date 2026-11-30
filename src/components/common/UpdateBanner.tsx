@@ -76,6 +76,7 @@ import type { ComponentUpdate } from '@/types';
 
 /** Common Button component -- used for the "Upgrade" and "Download & Install" CTAs */
 import { Button } from './Button';
+import { GamdlUpgradeButton, WrapperChangeNote } from '@/components/updates/GamdlUpgradeButton';
 import {
   GAMDL_UPDATE_FAILED,
   RESTART_FAILED,
@@ -404,23 +405,11 @@ export function UpdateBanner() {
                    * The `loading` prop shows a spinner while upgrading.
                    */}
                   {update.name === GAMDL_COMPONENT_NAME && (
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      icon={<RefreshCw size={12} />}
+                    <GamdlUpgradeButton
+                      update={update}
                       loading={isUpgrading}
-                      disabled={update.no_compatible_wheel}
-                      title={
-                        update.no_compatible_wheel
-                          ? 'No compatible wheel published for this platform yet -- upgrade would fail'
-                          : undefined
-                      }
-                      onClick={() =>
-                        handleUpgradeGamdl(update.is_untested ? update.latest_version : null)
-                      }
-                    >
-                      Upgrade
-                    </Button>
+                      onUpgrade={handleUpgradeGamdl}
+                    />
                   )}
 
                   {/*
@@ -572,6 +561,7 @@ export function UpdateBanner() {
                   matching Python runtime.
                 </p>
               )}
+              {update.name === GAMDL_COMPONENT_NAME && <WrapperChangeNote update={update} />}
             </div>
           ))}
 

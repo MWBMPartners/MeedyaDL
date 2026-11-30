@@ -18,8 +18,14 @@ describe('wrapperTestAddress', () => {
   });
 
   it('does not fall back to the hidden field when the shown one is blank', () => {
-    expect(wrapperTestAddress(true, 'http://old:30020', '')).toBe('');
     expect(wrapperTestAddress(false, '', 'http://127.0.0.1')).toBe('');
+    expect(wrapperTestAddress(true, 'http://old:30020', '')).toBe('http://127.0.0.1');
+  });
+
+  it('an empty newer-wrapper address tests the automatic address for this GAMDL', () => {
+    expect(wrapperTestAddress(true, '', '', 'v2_session')).toBe('http://127.0.0.1:8080');
+    expect(wrapperTestAddress(true, '', '  ', 'v2_socket')).toBe('http://127.0.0.1');
+    expect(wrapperTestAddress(true, '', undefined, null)).toBe('http://127.0.0.1');
   });
 
   it('trims spaces and treats missing values as blank', () => {

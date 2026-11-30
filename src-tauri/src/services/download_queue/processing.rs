@@ -225,10 +225,23 @@ pub fn process_queue(
                 // verification via /me.
                 use crate::services::gamdl_capabilities::{supports, GamdlFeature};
                 let use_wrapper_v2 = settings.use_wrapper && supports(GamdlFeature::WrapperUrl);
-                let use_wrapper_v1 = settings.use_wrapper && !supports(GamdlFeature::WrapperUrl);
+                // Which checks apply is decided from the wrapper era of the
+                // installed GAMDL (see `checks_for_era`); the 1.0.0 era
+                // (GAMDL 4.1+) has its own `/info` and `/session` checks and
+                // never probes a decryption port.
+                let era_checks = crate::services::health_check_service::checks_for_era(
+                    settings.use_wrapper,
+                    crate::services::gamdl_capabilities::detected_wrapper_era(),
+                    supports(GamdlFeature::WrapperM3u8Ip),
+                    supports(GamdlFeature::WrapperDecryptHostPort),
+                );
+                // An empty "Wrapper URL" setting means automatic: the
+                // standard address for the installed GAMDL.
+                let wrapper_url_in_use =
+                    crate::utils::wrapper_address::effective_wrapper_url_now(&settings.wrapper_url);
 
                 // -- wrapper-v1 (GAMDL ≤ 3.5.x) --
-                let wrapper_future = if use_wrapper_v1 {
+                let wrapper_future = if era_checks.v1_account {
                     Some(crate::services::health_check_service::check_wrapper_health(
                         &settings.wrapper_account_url,
                     ))
@@ -239,8 +252,7 @@ pub fn process_queue(
                 // when `--use-wrapper` is set. Skip the probe on older
                 // releases (flag is ignored there) and on v3.6+ (replaced by
                 // wrapper-v2 single endpoint).
-                let wrapper_m3u8_future = if use_wrapper_v1 && supports(GamdlFeature::WrapperM3u8Ip)
-                {
+                let wrapper_m3u8_future = if era_checks.v1_m3u8 {
                     Some(
                         crate::services::health_check_service::check_wrapper_m3u8_health(
                             &settings.wrapper_m3u8_ip,
@@ -256,16 +268,15 @@ pub fn process_queue(
                 // bundled into the single HTTP endpoint — but GAMDL 3.8.2
                 // (`GamdlFeature::WrapperDecryptHostPort`) split decryption
                 // back out onto its own native TCP host/port pair, so the
-                // same probe now also applies to wrapper-v2 on 3.8.2+.
+                // same probe now also applies to wrapper-v2 on 3.8.2 to 4.0.x (4.1 removed the
+                // decryption options, so there is nothing to probe).
                 let decrypt_address = crate::utils::wrapper_address::effective_decrypt_address(
                     &settings.wrapper_decrypt_ip,
-                    &settings.wrapper_url,
+                    &wrapper_url_in_use,
                     &settings.wrapper_account_url,
                     use_wrapper_v2,
                 );
-                let wrapper_decrypt_future = if use_wrapper_v1
-                    || (use_wrapper_v2 && supports(GamdlFeature::WrapperDecryptHostPort))
-                {
+                let wrapper_decrypt_future = if era_checks.decrypt_probe {
                     Some(
                         crate::services::health_check_service::check_wrapper_decrypt_health(
                             &decrypt_address,
@@ -276,24 +287,28 @@ pub fn process_queue(
                 };
 
                 // -- wrapper-v2 (GAMDL ≥ 3.6, #853) --
-                let wrapper_v2_health_future = if use_wrapper_v2 {
+                let wrapper_v2_health_future = if era_checks.v2_health {
                     Some(
                         crate::services::health_check_service::check_wrapper_v2_health(
-                            &settings.wrapper_url,
+                            &wrapper_url_in_use,
                         ),
                     )
                 } else {
                     None
                 };
-                let wrapper_v2_auth_future = if use_wrapper_v2 {
-                    Some(
-                        crate::services::health_check_service::check_wrapper_v2_auth(
-                            &settings.wrapper_url,
-                        ),
-                    )
-                } else {
-                    None
-                };
+                // One future for both: the older `/me` sign-in check, or
+                // (Wrapper v2 1.x, GAMDL 4.1+) the `/info` then `/session`
+                // check. Both are reported under the same check name, so the
+                // screen needs no new case.
+                let wrapper_v2_auth_future =
+                    crate::services::health_check_service::sign_in_check_for(era_checks).map(
+                        |check| {
+                            crate::services::health_check_service::run_sign_in_check(
+                                check,
+                                &wrapper_url_in_use,
+                            )
+                        },
+                    );
 
                 // Output path writability check — verify the resolved output directory
                 // is accessible before starting downloads. Catches disconnected cloud
@@ -362,7 +377,7 @@ pub fn process_queue(
                     if !settings.use_wrapper {
                         v.push((PreflightCheck::Cookies, cookie_warning));
                     }
-                    if use_wrapper_v1 {
+                    if era_checks.v1_account {
                         v.push((PreflightCheck::Wrapper, wrapper_warning));
                         // Only checked when GAMDL supports it; when the
                         // capability gate returned `None` above, this entry
@@ -370,7 +385,7 @@ pub fn process_queue(
                         // event so any stale toast is dismissed.
                         v.push((PreflightCheck::WrapperM3u8, wrapper_m3u8_warning));
                     }
-                    if use_wrapper_v2 {
+                    if era_checks.v2_health {
                         // wrapper-v2 single-endpoint preflights (#853).
                         v.push((PreflightCheck::WrapperV2Health, wrapper_v2_health_warning));
                         v.push((PreflightCheck::WrapperV2Auth, wrapper_v2_auth_warning));
@@ -378,7 +393,7 @@ pub fn process_queue(
                     // Decrypt probe runs on every wrapper-v1 download
                     // regardless of GAMDL version — the decrypt flag exists
                     // in every supported wrapper-v1 release (#743) — and,
-                    // from GAMDL 3.8.2+, on wrapper-v2 too now that
+                    // from GAMDL 3.8.2 to 4.0.x, on wrapper-v2 too now that
                     // decryption was split back out onto its own native TCP
                     // host/port (`GamdlFeature::WrapperDecryptHostPort`),
                     // closing the same #743 bug class (silently falling
@@ -389,9 +404,7 @@ pub fn process_queue(
                     // matches the `wrapper_decrypt_future` gate above
                     // exactly and avoids moving `wrapper_decrypt_warning`
                     // from two branches.
-                    if use_wrapper_v1
-                        || (use_wrapper_v2 && supports(GamdlFeature::WrapperDecryptHostPort))
-                    {
+                    if era_checks.decrypt_probe {
                         v.push((PreflightCheck::WrapperDecrypt, wrapper_decrypt_warning));
                     }
                     // Always check output path (applies to all auth modes)
@@ -951,11 +964,12 @@ pub fn process_queue(
 
         // Capture wrapper URL for logging inside the tokio::spawn block.
         // download_options will be moved into the spawn, so extract this before.
-        let wrapper_url_for_logging = if download_options.use_wrapper == Some(true) {
-            download_options.wrapper_account_url.clone()
-        } else {
-            None
-        };
+        let wrapper_url_for_logging = wrapper_url_for_log(
+            &download_options,
+            crate::services::gamdl_capabilities::supports(
+                crate::services::gamdl_capabilities::GamdlFeature::WrapperUrl,
+            ),
+        );
 
         // Log wrapper URL at download start for troubleshooting connectivity.
         // Redact query parameters to avoid leaking authentication tokens
@@ -1896,8 +1910,11 @@ pub fn process_queue(
                                 save_queue_to_disk(&app_clone, &queue_clone).await;
 
                                 // Emit error guidance to the activity log
-                                let error_category = classify_error_for_installed_gamdl(&error_msg);
-                                let guidance = process::error_guidance(error_category);
+                                let error_category = classify_error_for_installed_gamdl(
+                                    &error_msg,
+                                    wrapper_url_for_logging.is_some(),
+                                );
+                                let guidance = guidance_for_installed_gamdl(error_category);
                                 emit_download_log(&app_clone, &dl_id, &format!("💡 {guidance}"));
 
                                 let _ = app_clone.emit(
@@ -5751,8 +5768,21 @@ pub fn process_queue(
                     // === Error path ===
                     // Classify the error to determine the appropriate retry strategy.
                     // process::classify_error() returns "codec", "network", or "unknown".
-                    let error_category = classify_error_for_installed_gamdl(&error_msg);
+                    let error_category = classify_error_for_installed_gamdl(
+                        &error_msg,
+                        wrapper_url_for_logging.is_some(),
+                    );
                     log::error!("Download {dl_id} failed ({error_category}): {error_msg}");
+                    // GAMDL 4.1 treats an argument that is not a web link as the
+                    // name of a file of links. MeedyaDL never sends one, so this
+                    // is MeedyaDL's fault, and the person should hear that.
+                    if process::is_gamdl_url_file_error(&error_msg) {
+                        emit_download_log(
+                            &app_clone,
+                            &dl_id,
+                            "GAMDL could not read the link it was given. This is a fault in MeedyaDL, not in the music — please report it from Settings > Advanced > Error Reporting.",
+                        );
+                    }
 
                     // Verbose: full error message + classification details
                     emit_verbose_download_log(
@@ -6355,7 +6385,7 @@ pub fn process_queue(
                         }
 
                         // Emit error guidance to the activity log
-                        let guidance = process::error_guidance(error_category);
+                        let guidance = guidance_for_installed_gamdl(error_category);
                         emit_download_log(&app_clone, &dl_id, &format!("💡 {guidance}"));
 
                         let _ = app_clone.emit(
@@ -7096,16 +7126,58 @@ pub(crate) fn write_spotify_manifest_best_effort(
     );
 }
 
+/// The wrapper address to name in the activity log: on GAMDL 3.6 and newer
+/// (`GamdlFeature::WrapperUrl`) the Wrapper URL actually in use (an empty
+/// setting means the standard address), on older releases the account
+/// address, as before. `None` when the wrapper is off.
+pub(super) fn wrapper_url_for_log(
+    options: &GamdlOptions,
+    uses_wrapper_url: bool,
+) -> Option<String> {
+    if options.use_wrapper != Some(true) {
+        return None;
+    }
+    if uses_wrapper_url {
+        Some(crate::utils::wrapper_address::effective_wrapper_url_now(
+            options.wrapper_url.as_deref().unwrap_or(""),
+        ))
+    } else {
+        options.wrapper_account_url.clone()
+    }
+}
+
+/// The advice for an error kind, naming the wrapper version or versions
+/// the installed GAMDL needs when the kind is a wrapper problem and that
+/// is known.
+fn guidance_for_installed_gamdl(category: &str) -> String {
+    let required =
+        crate::services::gamdl_capabilities::detected_wrapper_requirement().map(|r| r.label());
+    process::error_guidance_for_wrapper(category, required.as_deref())
+}
+
 /// Sorts a download error into a kind (see `process::classify_error`).
 ///
 /// GAMDL 4.x puts the song title in front of its error (`Login: Network
 /// request failed`), so for 4.x only the error's own words are read —
 /// otherwise a title could decide which retry runs (review round 5).
 /// 3.x messages are read exactly as before.
-fn classify_error_for_installed_gamdl(error_msg: &str) -> &'static str {
-    if crate::services::gamdl_capabilities::detected_cli_generation()
-        == crate::services::gamdl_capabilities::GamdlCliGeneration::V4
-    {
+fn classify_error_for_installed_gamdl(error_msg: &str, use_wrapper: bool) -> &'static str {
+    classify_error_for_generation(
+        error_msg,
+        use_wrapper,
+        crate::services::gamdl_capabilities::detected_cli_generation()
+            == crate::services::gamdl_capabilities::GamdlCliGeneration::V4,
+    )
+}
+
+/// The sorting itself, with the facts passed in so it can be tested without
+/// a GAMDL installed.
+pub(super) fn classify_error_for_generation(
+    error_msg: &str,
+    use_wrapper: bool,
+    is_gamdl_4: bool,
+) -> &'static str {
+    if is_gamdl_4 {
         // MeedyaDL's own folder refusal (#1419) is sorted on the whole
         // message: trimming it to a GAMDL 4 error "core" could cut away the
         // marker if the folder's name happened to contain GAMDL error text.
@@ -7117,6 +7189,14 @@ fn classify_error_for_installed_gamdl(error_msg: &str) -> &'static str {
         // must not be read as a codec problem (which retries each format).
         if process::is_gamdl_v4_drm_setup_error(core) {
             return "unknown";
+        }
+        // A failure to start talking to Apple Music or the wrapper, with the
+        // wrapper on: GAMDL 4 hides the real cause, so say "the wrapper did
+        // not answer as expected" rather than "content removed".
+        if let Some(category) =
+            process::classify_gamdl_v4_session_failure(error_msg, core, use_wrapper)
+        {
+            return category;
         }
         process::classify_error(core)
     } else {

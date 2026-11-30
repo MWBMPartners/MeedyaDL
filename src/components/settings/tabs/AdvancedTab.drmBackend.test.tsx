@@ -139,6 +139,9 @@ const ALL_CAPS_FALSE: GamdlCapabilities = {
   play_ready_drm: false,
   gamdl_v4: false,
   gamdl_four_saves_album_cover: false,
+  wrapper_era: null,
+  required_wrapper_version: null,
+  wrapper_accepts_newer_1x: false,
 };
 
 beforeEach(() => {

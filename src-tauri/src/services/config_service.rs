@@ -350,6 +350,25 @@ fn migrate_settings(settings: &mut AppSettings) {
         settings.settings_version = 13;
     }
 
+    // v13 -> v14: the "Wrapper URL" becomes AUTOMATIC when empty (#1459).
+    //
+    // Decided by the maintainer:
+    // docs/decisions/D-003-wrapper-url-automatic-when-empty.md (#1459).
+    //
+    // The old default `http://127.0.0.1` (port 80, a trailing `/` allowed)
+    // was what every untouched install stored. It is right for GAMDL 3.6 to
+    // 4.0.x but wrong for 4.1 and newer (port 8080), and the automatic
+    // value gives the same address on the older GAMDL versions, so
+    // clearing it changes nothing there. Any other value (including
+    // `http://127.0.0.1:80`) was typed by the person and is kept.
+    if settings.settings_version == 13 {
+        let url = settings.wrapper_url.trim();
+        if url == "http://127.0.0.1" || url == "http://127.0.0.1/" {
+            settings.wrapper_url = String::new();
+        }
+        settings.settings_version = 14;
+    }
+
     if old_version != settings.settings_version {
         log::info!(
             "Migrated settings from v{old_version} to v{}",
@@ -1808,9 +1827,12 @@ fn ini_advanced_section(lines: &mut Vec<String>, settings: &AppSettings) {
             // GAMDL ≥ v3.6 — wrapper-v2 single endpoint (#853).
             // Replaces wrapper_account_url + wrapper_m3u8_ip +
             // wrapper_decrypt_ip with a single HTTP URL.
+            // An empty setting means "automatic" (never write an empty address).
+            let wrapper_url_in_use =
+                crate::utils::wrapper_address::effective_wrapper_url_now(&settings.wrapper_url);
             lines.push(format!(
                 "wrapper_url = {}",
-                sanitize_ini_value(&settings.wrapper_url)
+                sanitize_ini_value(&wrapper_url_in_use)
             ));
             // GAMDL ≥ v3.8.2 — wrapper-v2 decryption moved off the
             // HTTP `wrapper_url` endpoint onto its own native TCP
@@ -1824,7 +1846,7 @@ fn ini_advanced_section(lines: &mut Vec<String>, settings: &AppSettings) {
                 if let Some((host, port)) = crate::utils::wrapper_address::split_decrypt_address(
                     &crate::utils::wrapper_address::effective_decrypt_address(
                         &settings.wrapper_decrypt_ip,
-                        &settings.wrapper_url,
+                        &wrapper_url_in_use,
                         &settings.wrapper_account_url,
                         true,
                     ),
@@ -3072,6 +3094,59 @@ mod tests {
         };
         migrate_settings(&mut s);
         assert_eq!(s.wrapper_decrypt_ip, "192.168.1.50:10020");
+    }
+
+    // ----------------------------------------------------------
+    // migrate_settings: v13 → v14 automatic Wrapper URL (#1459, decision
+    // record D-003)
+    // ----------------------------------------------------------
+
+    fn v13_with_url(url: &str) -> AppSettings {
+        AppSettings {
+            settings_version: 13,
+            wrapper_url: url.to_string(),
+            ..default_settings()
+        }
+    }
+
+    #[test]
+    fn migrate_v13_to_v14_clears_the_old_default_wrapper_url() {
+        for old in [
+            "http://127.0.0.1",
+            "http://127.0.0.1/",
+            "  http://127.0.0.1  ",
+        ] {
+            let mut s = v13_with_url(old);
+            migrate_settings(&mut s);
+            assert_eq!(s.settings_version, CURRENT_SETTINGS_VERSION, "{old:?}");
+            assert_eq!(s.wrapper_url, "", "{old:?}");
+        }
+    }
+
+    #[test]
+    fn migrate_v13_to_v14_keeps_a_typed_wrapper_url() {
+        for typed in [
+            "http://127.0.0.1:8080",
+            "http://192.168.1.5",
+            "http://127.0.0.1:80",
+        ] {
+            let mut s = v13_with_url(typed);
+            migrate_settings(&mut s);
+            assert_eq!(s.wrapper_url, typed);
+            assert_eq!(s.settings_version, CURRENT_SETTINGS_VERSION);
+        }
+    }
+
+    #[test]
+    fn migrate_at_v14_changes_nothing_and_a_fresh_default_is_empty() {
+        let mut s = AppSettings {
+            settings_version: 14,
+            wrapper_url: "http://127.0.0.1".to_string(),
+            ..default_settings()
+        };
+        migrate_settings(&mut s);
+        assert_eq!(s.wrapper_url, "http://127.0.0.1");
+        assert_eq!(default_settings().wrapper_url, "");
     }
 
     #[test]

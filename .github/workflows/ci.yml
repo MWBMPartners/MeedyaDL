@@ -505,6 +505,66 @@ jobs:
         working-directory: src-tauri
         run: cargo test
 
+      # Step 11b: On Linux, MeedyaDL keeps keys in the desktop's keyring
+      # through Secret Service. The two tests for that are marked "ignored"
+      # because they need a particular setup, which this step provides:
+      #   - a private D-Bus session with GNOME Keyring in it, with a default
+      #     keyring unlocked by a value made up for this run, to save, read
+      #     and delete a test key;
+      #   - then no reachable D-Bus session at all, to check that this is
+      #     reported quickly as an error.
+      # Each run must report exactly one passed test, so a renamed test cannot
+      # turn this step into one that checks nothing. The time limit covers an
+      # unlock prompt that nobody can answer.
+      - name: Secret Service check (Linux)
+        if: runner.os == 'Linux'
+        working-directory: src-tauri
+        shell: bash
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y dbus gnome-keyring
+
+          cat > "$RUNNER_TEMP/secret-service-check.sh" <<'SCRIPT'
+          set -euo pipefail
+          # A throwaway home for the keyring files, naming "login" as the
+          # default keyring. `--unlock` creates that keyring if it is missing.
+          XDG_DATA_HOME="$(mktemp -d)"
+          XDG_RUNTIME_DIR="$(mktemp -d)"
+          export XDG_DATA_HOME XDG_RUNTIME_DIR
+          mkdir -p "$XDG_DATA_HOME/keyrings"
+          printf 'login' > "$XDG_DATA_HOME/keyrings/default"
+          head -c 24 /dev/urandom | base64 \
+            | gnome-keyring-daemon --daemonize --unlock --components=secrets > /dev/null
+
+          # Wait until the keyring has taken its name on the bus.
+          ready=false
+          for _ in $(seq 1 30); do
+            if dbus-send --session --print-reply --dest=org.freedesktop.DBus \
+                 /org/freedesktop/DBus org.freedesktop.DBus.NameHasOwner \
+                 string:org.freedesktop.secrets | grep 'boolean true' > /dev/null; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" != true ]; then
+            echo "::error::GNOME Keyring did not appear on the D-Bus session."
+            exit 1
+          fi
+
+          cargo test --lib linux_secret_service_round_trip -- --ignored 2>&1 \
+            | tee "$RUNNER_TEMP/secret-service-round-trip.log"
+          grep 'test result: ok. 1 passed' "$RUNNER_TEMP/secret-service-round-trip.log"
+          SCRIPT
+          dbus-run-session -- bash "$RUNNER_TEMP/secret-service-check.sh"
+
+          DBUS_SESSION_BUS_ADDRESS="unix:path=$RUNNER_TEMP/no-such-bus" \
+            cargo test --lib linux_secret_service_absent_fails_quickly -- --ignored 2>&1 \
+            | tee "$RUNNER_TEMP/secret-service-absent.log"
+          grep 'test result: ok. 1 passed' "$RUNNER_TEMP/secret-service-absent.log"
+
       # Generate rustdoc to verify doc comments compile.
       # Only runs on ubuntu to save CI minutes (doc compilation is platform-agnostic).
       # Uses -A rustdoc::all to allow pre-existing doc link warnings (backtick words

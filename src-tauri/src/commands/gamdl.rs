@@ -3475,8 +3475,7 @@ pub async fn fetch_syllable_lyrics(
     // fetch syllable lyrics -- matching the enrichment pipeline's own Step
     // 1b resolution in `download_queue.rs`.
     let settings = config_service::load_settings(&app).unwrap_or_default();
-    let private_key = apple_music_api::get_private_key_from_keychain()
-        .map_err(|e| format!("Keychain error: {e}"))?;
+    let private_key = apple_music_api::get_private_key_from_keychain()?;
     let jwt = apple_music_api::resolve_premium_feature_token(
         settings.musickit_team_id.as_deref(),
         settings.musickit_key_id.as_deref(),

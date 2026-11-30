@@ -2,7 +2,7 @@
 // Licensed under the MIT License. See LICENSE file in the project root.
 
 //! IPC commands that surface the MeedyaDL legal / compliance documents
-//! (ACKNOWLEDGEMENTS.md and THIRD_PARTY_LICENSES.md) to the frontend.
+//! (ACKNOWLEDGEMENTS.md and THIRD_PARTY_NOTICES.md) to the frontend.
 //!
 //! Both files are **embedded at compile time** via `include_str!()`, so
 //! they ride inside the compiled binary on every platform without
@@ -29,7 +29,7 @@ pub fn get_acknowledgements_text() -> String {
 }
 
 /// Returns the verbatim contents of the repo-root
-/// `THIRD_PARTY_LICENSES.md` file (the actual MIT/BSD/Unlicense/LGPL/
+/// `THIRD_PARTY_NOTICES.md` file (the actual MIT/BSD/Unlicense/LGPL/
 /// GPL/PSF licence text for the bundled engines and tools, plus the
 /// written offer for source code for the LGPL/GPL components shipped
 /// in the offline-installer artefact). Embedded at compile time.
@@ -39,7 +39,7 @@ pub fn get_acknowledgements_text() -> String {
 /// proper monospace rendering for the licence blocks.
 #[tauri::command]
 pub fn get_third_party_licenses_text() -> String {
-    include_str!("../../../THIRD_PARTY_LICENSES.md").to_string()
+    include_str!("../../../THIRD_PARTY_NOTICES.md").to_string()
 }
 
 #[cfg(test)]
@@ -61,7 +61,7 @@ mod tests {
         );
     }
 
-    /// The embedded `THIRD_PARTY_LICENSES.md` must include the GAMDL
+    /// The embedded `THIRD_PARTY_NOTICES.md` must include the GAMDL
     /// MIT copyright line — without it the file fails the MIT
     /// "preserve the copyright notice" obligation that #802 set out
     /// to satisfy.
@@ -70,15 +70,15 @@ mod tests {
         let text = get_third_party_licenses_text();
         assert!(
             !text.is_empty(),
-            "THIRD_PARTY_LICENSES.md should not be empty"
+            "THIRD_PARTY_NOTICES.md should not be empty"
         );
         assert!(
             text.contains("Copyright (c) 2024 Glomatico"),
-            "THIRD_PARTY_LICENSES.md must preserve the GAMDL MIT copyright line"
+            "THIRD_PARTY_NOTICES.md must preserve the GAMDL MIT copyright line"
         );
     }
 
-    /// The embedded `THIRD_PARTY_LICENSES.md` must include the LGPL
+    /// The embedded `THIRD_PARTY_NOTICES.md` must include the LGPL
     /// source-offer language for FFmpeg — the obligation that turns
     /// MIT/BSD compliance into LGPL compliance for offline-installer
     /// bundles.
@@ -87,11 +87,11 @@ mod tests {
         let text = get_third_party_licenses_text();
         assert!(
             text.contains("Source Offers"),
-            "THIRD_PARTY_LICENSES.md must include the LGPL/GPL Source Offers section"
+            "THIRD_PARTY_NOTICES.md must include the LGPL/GPL Source Offers section"
         );
         assert!(
             text.to_lowercase().contains("ffmpeg"),
-            "THIRD_PARTY_LICENSES.md must name FFmpeg in the source offers"
+            "THIRD_PARTY_NOTICES.md must name FFmpeg in the source offers"
         );
     }
 }

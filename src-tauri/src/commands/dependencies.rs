@@ -634,6 +634,31 @@ pub struct GamdlCapabilities {
     /// beside every song, so "Save Cover Art" is not passed on and the
     /// Settings screen says it has no effect.
     pub gamdl_four_saves_album_cover: bool,
+    /// Which wrapper the installed GAMDL works with, as a word the Settings
+    /// screen can switch on: `"v1"` (GAMDL 3.0 to 3.5.x), `"v2_http"`
+    /// (3.6 to 3.8.1), `"v2_socket"` (3.8.2 to 4.0.x) or `"v2_session"`
+    /// (4.1 and newer). `None` when the GAMDL version is not known yet.
+    pub wrapper_era: Option<String>,
+    /// The oldest Wrapper v2 version that goes with the installed GAMDL
+    /// (for example `"1.0.0"` on GAMDL 4.1), or `None` for the original
+    /// wrapper and when the GAMDL version is not known. It is the only
+    /// accepted version unless `wrapper_accepts_newer_1x` is true.
+    pub required_wrapper_version: Option<String>,
+    /// Whether the installed GAMDL also takes every newer stable 1.x
+    /// wrapper (4.1.2 and newer).
+    pub wrapper_accepts_newer_1x: bool,
+}
+
+/// The word the page uses for a wrapper era (see
+/// [`GamdlCapabilities::wrapper_era`]).
+fn wrapper_era_name(era: crate::services::gamdl_capabilities::WrapperEra) -> &'static str {
+    use crate::services::gamdl_capabilities::WrapperEra;
+    match era {
+        WrapperEra::V1 => "v1",
+        WrapperEra::V2Http => "v2_http",
+        WrapperEra::V2Socket => "v2_socket",
+        WrapperEra::V2Session => "v2_session",
+    }
 }
 
 /// Returns the currently active GAMDL capability flags (#853).
@@ -653,6 +678,8 @@ pub fn get_gamdl_capabilities() -> GamdlCapabilities {
         detected_cli_generation, supports, GamdlCliGeneration, GamdlFeature,
     };
     let gamdl_v4 = detected_cli_generation() == GamdlCliGeneration::V4;
+    let era = crate::services::gamdl_capabilities::detected_wrapper_era();
+    let requirement = crate::services::gamdl_capabilities::detected_wrapper_requirement();
     GamdlCapabilities {
         wrapper_v2: supports(GamdlFeature::WrapperUrl),
         native_muxing: supports(GamdlFeature::NativeMuxing),
@@ -670,6 +697,10 @@ pub fn get_gamdl_capabilities() -> GamdlCapabilities {
         wrapper_decrypt_host_port: supports(GamdlFeature::WrapperDecryptHostPort),
         gamdl_v4,
         gamdl_four_saves_album_cover: supports(GamdlFeature::GamdlFourSharedAlbumCover),
+        wrapper_era: era.map(|e| wrapper_era_name(e).to_string()),
+        required_wrapper_version: requirement.as_ref().map(|r| r.lowest()),
+        wrapper_accepts_newer_1x: requirement
+            == Some(crate::services::gamdl_capabilities::WrapperRequirement::StableOneX),
     }
 }
 
@@ -1398,6 +1429,23 @@ fn emit_gamdl_support_status(app: &AppHandle, gamdl_version: Option<&str>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wrapper_era_names_match_what_the_page_switches_on() {
+        use crate::services::gamdl_capabilities::{wrapper_era_of, WrapperEra};
+        assert_eq!(wrapper_era_name(WrapperEra::V1), "v1");
+        assert_eq!(wrapper_era_name(WrapperEra::V2Http), "v2_http");
+        assert_eq!(wrapper_era_name(WrapperEra::V2Socket), "v2_socket");
+        assert_eq!(wrapper_era_name(WrapperEra::V2Session), "v2_session");
+        assert_eq!(
+            wrapper_era_of("4.1.1").map(wrapper_era_name),
+            Some("v2_session")
+        );
+        assert_eq!(
+            wrapper_era_of("4.0.2").map(wrapper_era_name),
+            Some("v2_socket")
+        );
+    }
 
     // ----------------------------------------------------------------
     // gamdl_classification_fields (independent review fix — Settings >

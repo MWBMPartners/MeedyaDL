@@ -145,7 +145,7 @@ pub mod smart_download;
 pub mod activity_log;
 
 /// Legal / compliance IPC commands (#802) — surface the embedded
-/// `ACKNOWLEDGEMENTS.md` and `THIRD_PARTY_LICENSES.md` files to the
+/// `ACKNOWLEDGEMENTS.md` and `THIRD_PARTY_NOTICES.md` files to the
 /// frontend's Help > About > Open Source Acknowledgements view. The
 /// files are compiled in via `include_str!()` so the notices ride
 /// inside the binary on every platform without bundle-resource

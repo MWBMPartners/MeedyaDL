@@ -549,13 +549,11 @@ fn restore_credentials_blob(
     }
 
     if let Some(pem) = blob.musickit_private_key {
-        crate::services::apple_music_api::store_private_key_in_keychain(&pem)
-            .map_err(|e| format!("Failed to store MusicKit private key: {e}"))?;
+        crate::services::apple_music_api::store_private_key_in_keychain(&pem)?;
     }
 
     if let Some(token) = blob.webplayer_developer_token {
-        crate::services::apple_music_api::store_webplayer_token_in_keychain(&token)
-            .map_err(|e| format!("Failed to store web-player token: {e}"))?;
+        crate::services::apple_music_api::store_webplayer_token_in_keychain(&token)?;
     }
 
     Ok(())

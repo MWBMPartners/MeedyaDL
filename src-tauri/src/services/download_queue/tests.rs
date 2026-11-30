@@ -8228,3 +8228,85 @@ fn stop_commands_do_not_call_process_queue() {
     assert!(!body.contains("process_queue"));
     assert!(body.contains("finish_queue_if_drained"));
 }
+
+// ---- How a failed GAMDL 4.x run is sorted (the wiring) ----
+
+#[test]
+fn gamdl_4_signed_out_line_is_sorted_by_the_queue_as_a_wrapper_sign_in_problem() {
+    for message in [
+        "Session: Apple ID: requires an interactive terminal",
+        "Session: Authentication failed (check cookies or wrapper login)",
+    ] {
+        assert_eq!(
+            processing::classify_error_for_generation(message, true, true),
+            "wrapper_sign_in_needed",
+            "{message}"
+        );
+        // Wrapper off, or an older GAMDL: the wrapper wording is not used.
+        assert_ne!(
+            processing::classify_error_for_generation(message, false, true),
+            "wrapper_sign_in_needed",
+            "{message}"
+        );
+        assert_ne!(
+            processing::classify_error_for_generation(message, true, false),
+            "wrapper_sign_in_needed",
+            "{message}"
+        );
+    }
+    assert_eq!(
+        processing::classify_error_for_generation(
+            "Session: Apple Music or wrapper request failed (HTTP 404)",
+            true,
+            true
+        ),
+        "wrapper_session_failed"
+    );
+}
+
+#[test]
+fn a_song_title_never_decides_how_a_gamdl_4_wrapper_error_is_sorted() {
+    // The title mentions words that would read as a network or login fault.
+    assert_eq!(
+        processing::classify_error_for_generation(
+            "Network Login: Unsupported Wrapper v2 version: 0.0.2. Gamdl requires Wrapper v2 1.0.0.",
+            true,
+            true
+        ),
+        "wrapper_version_mismatch"
+    );
+    assert_eq!(
+        processing::classify_error_for_generation(
+            "Wrapper Login Failed: Media is unavailable in this storefront",
+            true,
+            true
+        ),
+        processing::classify_error_for_generation(
+            "Media is unavailable in this storefront",
+            true,
+            true
+        )
+    );
+}
+
+#[test]
+fn the_wrapper_address_named_in_the_log_is_the_one_in_use() {
+    let mut options = GamdlOptions::default();
+    assert_eq!(processing::wrapper_url_for_log(&options, true), None);
+    options.use_wrapper = Some(true);
+    options.wrapper_account_url = Some("http://127.0.0.1:30020".to_string());
+    options.wrapper_url = Some("http://10.0.0.5:8080".to_string());
+    assert_eq!(
+        processing::wrapper_url_for_log(&options, true).as_deref(),
+        Some("http://10.0.0.5:8080")
+    );
+    assert_eq!(
+        processing::wrapper_url_for_log(&options, false).as_deref(),
+        Some("http://127.0.0.1:30020")
+    );
+    // The choice follows "does this GAMDL use the Wrapper URL" (3.6 and
+    // newer), not "is it GAMDL 4": the same options, asked per era.
+    let uses =
+        |v: &str| crate::services::gamdl_capabilities::GamdlFeature::WrapperUrl.is_available_on(v);
+    assert!(uses("3.9.1") && uses("3.6") && !uses("3.5.2"));
+}

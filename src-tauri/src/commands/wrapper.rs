@@ -5,10 +5,12 @@
 // =====================================================
 //
 // wrapper-v2 is a self-authenticating daemon — it runs Apple's own sign-in
-// flow and mints its own tokens. Its only credential input is `POST /login`
-// (Apple ID + password) followed by `POST /login/2fa` for the two-factor
-// code; it accepts no cookie, Music-User-Token, or Keychain handoff (see the
-// investigation in #1029). These thin commands surface that flow to the
+// flow and mints its own tokens. Its only credential input is the Apple ID +
+// password followed by the two-factor code; it accepts no cookie,
+// Music-User-Token, or Keychain handoff (see the investigation in #1029).
+// Wrapper 0.0.x does this through `POST /login` and `POST /login/2fa`;
+// Wrapper v2 1.0.0 (GAMDL 4.1 and newer) through `POST /session/login` and
+// `POST /session/challenge`. These thin commands surface that flow to the
 // Settings > Advanced > Wrapper "Sign in to wrapper" modal so users never
 // touch the out-of-band `wrapper-account.sh` terminal helper.
 //
@@ -26,13 +28,17 @@ use tauri::AppHandle;
 /// Falls back to defaults on any load error — the subsequent HTTP call
 /// then surfaces an unreachable-wrapper message rather than panicking.
 fn resolve_wrapper_url(app: &AppHandle) -> String {
-    config_service::load_settings(app)
+    let stored = config_service::load_settings(app)
         .unwrap_or_default()
-        .wrapper_url
+        .wrapper_url;
+    // An empty setting means "automatic" (the standard address for the
+    // installed GAMDL).
+    crate::utils::wrapper_address::effective_wrapper_url_now(&stored)
 }
 
 /// Signs the wrapper-v2 daemon in to Apple with an Apple ID + password
-/// (`POST /login`). Returns a [`WrapperV2LoginResult`] whose `status` is
+/// (`POST /login`, or `POST /session/login` on Wrapper v2 1.0.0). Returns a
+/// [`WrapperV2LoginResult`] whose `status` is
 /// `"authenticated"`, `"awaiting_2fa"`, `"failed"`, or `"error"`.
 ///
 /// Rate-limited to 5 attempts/minute to blunt credential-stuffing against a
@@ -56,11 +62,25 @@ pub async fn wrapper_sign_in(
     // unless the resolved host is loopback or a private/LAN address.
     if !wrapper_host_is_local_or_private(&url).await {
         return Err(format!(
-            "Refusing to send credentials to a non-local wrapper URL ({url}). Set the wrapper to a local/LAN address in Settings."
+            "Refusing to send credentials to a non-local wrapper URL ({}). Set the wrapper to a local/LAN address in Settings.",
+            crate::services::download_queue::redact_url_query(&url)
         ));
     }
 
+    if uses_session_api() {
+        return Ok(health_check_service::wrapper_session_login(&url, &username, &password).await);
+    }
     Ok(health_check_service::wrapper_v2_login(&url, &username, &password).await)
+}
+
+/// True when the installed GAMDL (4.1 and newer) pairs with Wrapper v2
+/// 1.0.0, which signs in through the `/session` routes. Every other era
+/// keeps the original `/login` routes exactly as before.
+fn uses_session_api() -> bool {
+    // The one decision, taken from the capability (GAMDL 4.1.0 and newer).
+    crate::services::gamdl_capabilities::supports(
+        crate::services::gamdl_capabilities::GamdlFeature::WrapperSessionApi,
+    )
 }
 
 /// Classifies whether a wrapper URL's host is safe to send Apple
@@ -132,8 +152,9 @@ fn is_local_or_private_ipv6(v6: &std::net::Ipv6Addr) -> bool {
     (0xfc00..=0xfdff).contains(&first_segment)
 }
 
-/// Submits the Apple two-factor code (`POST /login/2fa`) after
-/// [`wrapper_sign_in`] returned `"awaiting_2fa"`. Same result contract.
+/// Submits the Apple two-factor code (`POST /login/2fa`, or
+/// `POST /session/challenge` on Wrapper v2 1.0.0) after [`wrapper_sign_in`]
+/// returned `"awaiting_2fa"`. Same result contract.
 #[tauri::command]
 pub async fn wrapper_submit_2fa(
     app: AppHandle,
@@ -141,23 +162,49 @@ pub async fn wrapper_submit_2fa(
 ) -> Result<WrapperV2LoginResult, String> {
     crate::utils::rate_limiter::check_rate_limit("wrapper_submit_2fa", 10, 60)?;
     let url = resolve_wrapper_url(&app);
+    if uses_session_api() {
+        return Ok(health_check_service::wrapper_session_submit_code(&url, code.trim()).await);
+    }
     Ok(health_check_service::wrapper_v2_submit_2fa(&url, &code).await)
 }
 
-/// Clears the wrapper-v2 session (`DELETE /login`).
+/// Cancels a sign-in that is waiting for a verification code (Wrapper v2
+/// 1.0.0 only; nothing to do on older wrappers). Always succeeds quietly.
+#[tauri::command]
+pub async fn wrapper_cancel_2fa(app: AppHandle) -> Result<(), String> {
+    if uses_session_api() {
+        let url = resolve_wrapper_url(&app);
+        health_check_service::wrapper_session_cancel_code(&url).await;
+    }
+    Ok(())
+}
+
+/// Signs out of the wrapper (`DELETE /login`, or `POST /session/close` on
+/// Wrapper v2 1.0.0). On 1.0.0 this only stops the wrapper's Apple worker; the
+/// wrapper keeps the sign-in it saved and may use it again at the next
+/// download.
 #[tauri::command]
 pub async fn wrapper_sign_out(app: AppHandle) -> Result<(), String> {
     let url = resolve_wrapper_url(&app);
+    if uses_session_api() {
+        return health_check_service::wrapper_session_close(&url).await;
+    }
     health_check_service::wrapper_v2_logout(&url).await
 }
 
-/// Returns the wrapper-v2 daemon's current `auth.state` (`GET /me`) so the
-/// UI can show a "signed in / not signed in" indicator without a full
-/// preflight. One of: `logged_out | in_progress | awaiting_2fa |
-/// authenticated | failed`. Errors when the daemon is unreachable.
+/// Returns the wrapper's current sign-in state so the UI can show a "signed
+/// in / not signed in" indicator without a full preflight. Wrapper 0.0.x:
+/// `GET /me`, one of `logged_out | in_progress | awaiting_2fa |
+/// authenticated | failed`. Wrapper v2 1.0.0: `GET /session`, one of
+/// `authenticated | logged_out | awaiting_code | busy | other`; that read never asks the
+/// wrapper to restore a saved sign-in (`docs/decisions/D-007`, issue #1459). Errors when
+/// the daemon is unreachable.
 #[tauri::command]
 pub async fn wrapper_auth_status(app: AppHandle) -> Result<String, String> {
     let url = resolve_wrapper_url(&app);
+    if uses_session_api() {
+        return health_check_service::wrapper_session_state(&url).await;
+    }
     let me = health_check_service::fetch_wrapper_v2_me(&url).await?;
     Ok(me.auth.state)
 }

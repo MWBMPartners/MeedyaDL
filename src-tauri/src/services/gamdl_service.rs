@@ -1242,6 +1242,59 @@ mod gamdl_v4_command_tests {
     }
 
     #[test]
+    fn v4_args_every_positional_is_a_link() {
+        // GAMDL 4.1 reads a positional that is not a link as a file of
+        // links, so nothing but the requested links may stand loose.
+        let urls = vec![
+            "https://music.apple.com/us/album/x/1".to_string(),
+            "http://music.apple.com/us/song/y/2".to_string(),
+        ];
+        let args = gamdl_v4_args(&urls, &with_folder()).unwrap();
+        let rip = args.iter().position(|a| a == "rip").unwrap();
+        let tail_start = args.len() - urls.len();
+        assert_eq!(&args[tail_start..], urls.as_slice());
+        // Between `rip` and the links: only flags and the value that
+        // directly follows a flag; never a web address or a path of its own.
+        let mut after_flag = false;
+        for a in &args[rip + 1..tail_start] {
+            if a.starts_with("--") {
+                after_flag = true;
+            } else {
+                assert!(after_flag, "loose positional before the links: {a}");
+                assert!(
+                    !a.starts_with("http://") && !a.starts_with("https://"),
+                    "{a}"
+                );
+                after_flag = false;
+            }
+        }
+    }
+
+    #[test]
+    fn v4_args_refuse_isrc_and_bare_paths() {
+        // 4.1 would open a bare path as a file of links, and an ISRC is not
+        // a link at all: both are refused before anything starts.
+        for bad in [
+            "USRC17607839",
+            "/etc/passwd",
+            "./links.txt",
+            "C:\\links.txt",
+            "music.apple.com/us/album/x/1",
+            "spotify:album:abc",
+            "",
+        ] {
+            let urls = vec![bad.to_string()];
+            assert!(gamdl_v4_args(&urls, &with_folder()).is_err(), "{bad:?}");
+        }
+        // A good link beside a bad one still refuses the whole request.
+        let mixed = vec![
+            "https://music.apple.com/us/album/x/1".to_string(),
+            "/tmp/links.txt".to_string(),
+        ];
+        assert!(gamdl_v4_args(&mixed, &with_folder()).is_err());
+    }
+
+    #[test]
     fn a_lyrics_only_request_is_refused_rather_than_becoming_a_full_download() {
         let urls = vec!["https://music.apple.com/us/album/x/1".to_string()];
         let opts = GamdlOptions {

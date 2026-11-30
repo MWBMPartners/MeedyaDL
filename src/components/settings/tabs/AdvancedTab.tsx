@@ -102,7 +102,7 @@
  * @see {@link @/types/index.ts}           -- DownloadMode, RemuxMode types
  */
 
-import { useId, useState, useEffect, useCallback, useMemo, type FormEvent } from 'react';
+import { useId, useState, useEffect, useCallback, useMemo, useRef, type FormEvent } from 'react';
 
 // Zustand store hooks. `useSettingsStore` is retained for the
 // `saveSettings` and `loadSettings` actions only (used by the setup
@@ -132,6 +132,7 @@ import {
 } from '@/components/common';
 import { deriveWrapperDecryptAddress } from '@/lib/wrapperDecryptAddress';
 import { wrapperTestAddress } from '@/lib/wrapperTestAddress';
+import { effectiveWrapperUrl, type WrapperEraName } from '@/lib/wrapperUrl';
 import { GamdlFourNote } from '@/components/settings/GamdlFourNote';
 
 // TypeScript union types for download and remux mode values.
@@ -153,6 +154,7 @@ import {
   testWrapperConnection,
   wrapperSignIn,
   wrapperSubmit2fa,
+  wrapperCancel2fa,
   wrapperSignOut,
   wrapperAuthStatus,
   storeCredential,
@@ -360,6 +362,8 @@ export function AdvancedTab() {
   const [keyInput, setKeyInput] = useState('');
   /** Status message after saving key to keychain */
   const [keyStatus, setKeyStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  /** What saving the key threw, if it failed (shown with InlineError). */
+  const [keySaveError, setKeySaveError] = useState<unknown>(null);
   /** Whether a credential validation test is in progress */
   const [validating, setValidating] = useState(false);
   /** Result message from the credential validation test */
@@ -403,6 +407,9 @@ export function AdvancedTab() {
     play_ready_drm: false,
     gamdl_v4: false,
     gamdl_four_saves_album_cover: false,
+    wrapper_era: null,
+    required_wrapper_version: null,
+    wrapper_accepts_newer_1x: false,
   });
   /**
    * Whether the very first `getGamdlCapabilities()` call (below) has
@@ -467,7 +474,8 @@ export function AdvancedTab() {
   const testAddress = wrapperTestAddress(
     gamdlCaps.wrapper_v2,
     wrapperAccountUrl.value,
-    wrapperUrl.value
+    wrapperUrl.value,
+    gamdlCaps.wrapper_era
   );
 
   // Reset test result when the tested address changes
@@ -530,7 +538,10 @@ export function AdvancedTab() {
       setKeyStatus('saved');
       setKeyStored(true);
       setKeyInput('');
-    } catch {
+    } catch (err) {
+      // The backend says what is wrong with the secure store (locked, not
+      // running and so on), so keep it to show under the button.
+      setKeySaveError(err);
       setKeyStatus('error');
     }
   }, [keyInput]);
@@ -898,9 +909,9 @@ export function AdvancedTab() {
       >
         {!supportsWrapper && (
           <p className="text-xs text-content-tertiary bg-surface-secondary rounded-platform p-2">
-            The Wrapper service only provides native binaries for Linux x86_64. On this platform you
-            would need to run Wrapper remotely (e.g. on a Linux server or via Docker) and point the
-            URL below to it. See Help &gt; Wrapper for details.
+            The wrapper runs directly on Linux computers (x86_64 or ARM64). On this computer you
+            would run it in Docker, or on another computer, and enter its address below. See Help
+            &gt; Wrapper for details.
           </p>
         )}
 
@@ -925,18 +936,23 @@ export function AdvancedTab() {
               <>
                 <Input
                   label="Wrapper URL"
-                  description="Base URL of your locally-running wrapper-v2 daemon (default http://127.0.0.1, port 80 implied). See Help > Wrapper for the Docker setup walkthrough — wrapper-v2 needs Docker on macOS/Windows."
+                  description="The web address of your wrapper. Leave this blank to use the standard address for the wrapper that goes with your GAMDL version (shown in grey). Type your own if your wrapper runs on another computer or another port. See Help > Wrapper for the Docker setup walkthrough."
                   value={wrapperUrl.value}
                   onChange={(e) => wrapperUrl.set(e.target.value)}
-                  placeholder="http://127.0.0.1"
+                  placeholder={`Automatic: ${effectiveWrapperUrl('', gamdlCaps.wrapper_era)}`}
+                />
+                <WrapperVersionNote
+                  era={gamdlCaps.wrapper_era}
+                  requiredVersion={gamdlCaps.required_wrapper_version}
+                  acceptsNewer1x={gamdlCaps.wrapper_accepts_newer_1x}
                 />
                 {shouldShowSecurityHint(wrapperUrlClass) && (
-                  <WrapperUrlSecurityHint kind={wrapperUrlClass} />
+                  <WrapperUrlSecurityHint kind={wrapperUrlClass} era={gamdlCaps.wrapper_era} />
                 )}
                 {/* Interactive sign-in (#1029) -- wrapper-v2 only; wrapper-v1
                     has no equivalent HTTP login endpoint. */}
-                <WrapperSignInSection />
-                {gamdlCaps.wrapper_decrypt_host_port && (
+                <WrapperSignInSection era={gamdlCaps.wrapper_era} />
+                {gamdlCaps.wrapper_decrypt_host_port && gamdlCaps.wrapper_era !== 'v2_session' && (
                   <WrapperDecryptField
                     stored={wrapperDecryptIp.value}
                     onChange={wrapperDecryptIp.set}
@@ -1159,15 +1175,15 @@ export function AdvancedTab() {
                   Saved to keychain
                 </span>
               )}
-              {keyStatus === 'error' && (
-                <span role="alert" className="text-xs text-status-error-text">
-                  MeedyaDL could not save the key. Try again.
-                </span>
-              )}
               {keyStored && keyStatus === 'idle' && (
                 <span className="text-xs text-status-success-text">Key stored in keychain</span>
               )}
             </div>
+            {keyStatus === 'error' && (
+              <InlineError
+                {...explainError('MeedyaDL could not save the key. Try again.', keySaveError)}
+              />
+            )}
           </div>
           <div className="flex items-start gap-2">
             <Button
@@ -1927,14 +1943,16 @@ function DiagnosticBundleSection() {
  * The status is refreshed on mount and after every sign-in / sign-out
  * so the readout never goes stale without a manual page reload.
  */
-function WrapperSignInSection() {
+function WrapperSignInSection({ era }: { era: GamdlCapabilities['wrapper_era'] }) {
   const addToast = useUiStore((s) => s.addToast);
 
   /** 'checking' while the initial/refresh probe is in flight. */
   const [status, setStatus] = useState<
-    'checking' | 'authenticated' | 'not_signed_in' | 'unreachable'
+    'checking' | 'authenticated' | 'not_signed_in' | 'unreachable' | 'busy' | 'awaiting_code'
   >('checking');
   const [modalOpen, setModalOpen] = useState(false);
+  /** True when the box was opened to answer a sign-in that is already waiting. */
+  const [codeOnly, setCodeOnly] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
   /**
@@ -1947,7 +1965,15 @@ function WrapperSignInSection() {
     setStatus('checking');
     try {
       const state = await wrapperAuthStatus();
-      setStatus(state === 'authenticated' ? 'authenticated' : 'not_signed_in');
+      setStatus(
+        state === 'authenticated'
+          ? 'authenticated'
+          : state === 'busy'
+            ? 'busy'
+            : state === 'awaiting_code'
+              ? 'awaiting_code'
+              : 'not_signed_in'
+      );
     } catch {
       setStatus('unreachable');
     }
@@ -1961,7 +1987,14 @@ function WrapperSignInSection() {
     setSigningOut(true);
     try {
       await wrapperSignOut();
-      addToast('Signed out of wrapper.', 'success');
+      // Only the newest wrapper is asked to restore its saved sign-in before
+      // a download; older ones restore only when they restart.
+      addToast(
+        era === 'v2_session'
+          ? 'Signed out of the wrapper. It keeps the sign-in it saved, so it may sign itself back in at the next download.'
+          : 'Signed out of the wrapper.',
+        'success'
+      );
     } catch (err) {
       showError(
         'MeedyaDL could not sign out of the wrapper. Check that the wrapper is running, then try again.',
@@ -1973,6 +2006,19 @@ function WrapperSignInSection() {
     }
   };
 
+  const handleCancelWaiting = async () => {
+    try {
+      await wrapperCancel2fa();
+    } catch (err) {
+      showError(
+        'MeedyaDL could not cancel the waiting sign-in. Check that the wrapper is running, then try again.',
+        err
+      );
+    } finally {
+      refreshStatus();
+    }
+  };
+
   const statusLabel =
     status === 'checking'
       ? 'Checking…'
@@ -1980,7 +2026,13 @@ function WrapperSignInSection() {
         ? 'Signed in'
         : status === 'unreachable'
           ? 'Wrapper unreachable'
-          : 'Not signed in';
+          : status === 'busy'
+            ? 'Wrapper busy (a download may be using it)'
+            : status === 'awaiting_code'
+              ? 'Waiting for a verification code'
+              : era === 'v2_session'
+                ? 'Not signed in right now. If the wrapper saved a sign-in, it may use it at the next download.'
+                : 'Not signed in';
 
   const statusClass =
     status === 'authenticated'
@@ -1991,9 +2043,34 @@ function WrapperSignInSection() {
 
   return (
     <div className="flex items-center gap-2 flex-wrap">
-      <Button variant="secondary" size="sm" onClick={() => setModalOpen(true)}>
-        Sign in to wrapper
-      </Button>
+      {status === 'awaiting_code' ? (
+        <>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              setCodeOnly(true);
+              setModalOpen(true);
+            }}
+          >
+            Enter code
+          </Button>
+          <Button variant="ghost" size="sm" onClick={handleCancelWaiting}>
+            Cancel sign-in
+          </Button>
+        </>
+      ) : (
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => {
+            setCodeOnly(false);
+            setModalOpen(true);
+          }}
+        >
+          Sign in to wrapper
+        </Button>
+      )}
       <span className={`text-xs ${statusClass}`}>{statusLabel}</span>
       {status === 'authenticated' && (
         <Button variant="ghost" size="sm" onClick={handleSignOut} disabled={signingOut}>
@@ -2001,8 +2078,15 @@ function WrapperSignInSection() {
         </Button>
       )}
       <WrapperSignInModal
+        era={era}
         open={modalOpen}
-        onClose={() => setModalOpen(false)}
+        startAtCode={codeOnly}
+        onClose={(pendingCancel) => {
+          setModalOpen(false);
+          // Wait for a cancel that is on its way, so the status line is read
+          // after the wrapper has stopped waiting, not before.
+          void Promise.resolve(pendingCancel).finally(() => refreshStatus());
+        }}
         onSignedIn={refreshStatus}
       />
     </div>
@@ -2027,8 +2111,16 @@ function WrapperSignInSection() {
 interface WrapperSignInModalProps {
   /** Controls visibility of the modal. */
   open: boolean;
-  /** Invoked when the modal should close (Cancel, Escape, backdrop, X, or success). */
-  onClose: () => void;
+  /** Open straight at the verification-code step (a sign-in is already waiting for its code). */
+  startAtCode?: boolean;
+  /** Which wrapper era is in use; only the newest one can cancel a waiting sign-in. */
+  era: GamdlCapabilities['wrapper_era'];
+  /**
+   * Invoked when the modal should close (Cancel, Escape, backdrop, X, or success).
+   * When closing also cancels a sign-in that is waiting for its code, the cancel
+   * request is passed so the caller can refresh its status after it finishes.
+   */
+  onClose: (pendingCancel?: Promise<unknown>) => void;
   /** Invoked after a successful sign-in so the parent can refresh its status line. */
   onSignedIn: () => void;
 }
@@ -2039,7 +2131,13 @@ interface WrapperSignInModalProps {
  * and then `onClose` after a successful sign-in; see the file-level comment
  * above for how credentials are kept out of storage.
  */
-function WrapperSignInModal({ open, onClose, onSignedIn }: WrapperSignInModalProps) {
+function WrapperSignInModal({
+  open,
+  startAtCode = false,
+  era,
+  onClose,
+  onSignedIn,
+}: WrapperSignInModalProps) {
   const addToast = useUiStore((s) => s.addToast);
 
   /** Which half of the two-step flow is showing. */
@@ -2057,6 +2155,38 @@ function WrapperSignInModal({ open, onClose, onSignedIn }: WrapperSignInModalPro
   /** True while a sign-in or 2FA request is in flight; disables the submit button. */
   const [submitting, setSubmitting] = useState(false);
 
+  /** The step as of the latest render, for the unmount clean-up below. */
+  const stepRef = useRef(step);
+  stepRef.current = step;
+  /**
+   * True once the box was closed. A sign-in request that is still on its
+   * way when the box closes can come back asking for a code nobody can
+   * type any more; then the wrapper must be told to stop waiting.
+   */
+  const closedRef = useRef(false);
+  useEffect(() => {
+    if (open) {
+      closedRef.current = false;
+      if (startAtCode) {
+        setStep('awaiting_2fa');
+        setCode('');
+        setInfoMessage('Enter the 6-digit verification code sent to your trusted device.');
+      }
+    }
+  }, [open, startAtCode]);
+
+  /** Leaving Settings while the wrapper waits for a code cancels the wait. */
+  useEffect(() => {
+    return () => {
+      // A sign-in request still on its way when Settings is left would
+      // otherwise come back asking for a code nobody can type.
+      closedRef.current = true;
+      if (stepRef.current === 'awaiting_2fa') {
+        void wrapperCancel2fa().catch(() => undefined);
+      }
+    };
+  }, []);
+
   /** Opens a URL in the system default browser (same pattern used elsewhere in this file). */
   const openExternal = useCallback(async (url: string) => {
     const { open: openShell } = await import('@tauri-apps/plugin-shell');
@@ -2070,6 +2200,11 @@ function WrapperSignInModal({ open, onClose, onSignedIn }: WrapperSignInModalPro
    * successful sign-in.
    */
   const handleClose = useCallback(() => {
+    // Closing while the wrapper waits for a code tells it to stop waiting
+    // (newer wrapper only; older ones ignore it). Failure is not worth showing.
+    const pendingCancel =
+      step === 'awaiting_2fa' ? wrapperCancel2fa().catch(() => undefined) : undefined;
+    closedRef.current = true;
     setStep('credentials');
     setUsername('');
     setPassword('');
@@ -2077,8 +2212,8 @@ function WrapperSignInModal({ open, onClose, onSignedIn }: WrapperSignInModalPro
     setInfoMessage(null);
     setErrorMessage(null);
     setSubmitting(false);
-    onClose();
-  }, [onClose]);
+    onClose(pendingCancel);
+  }, [onClose, step]);
 
   /** Applies a `WrapperV2LoginResult` from either the sign-in or the 2FA step. */
   const handleResult = (result: WrapperV2LoginResult) => {
@@ -2089,7 +2224,13 @@ function WrapperSignInModal({ open, onClose, onSignedIn }: WrapperSignInModalPro
       return;
     }
     if (result.status === 'awaiting_2fa') {
+      if (closedRef.current) {
+        // The box was closed while this request was on its way.
+        void wrapperCancel2fa().catch(() => undefined);
+        return;
+      }
       setStep('awaiting_2fa');
+      setCode('');
       setErrorMessage(null);
       setInfoMessage(
         result.message ?? 'Enter the 6-digit verification code sent to your trusted device.'
@@ -2113,6 +2254,7 @@ function WrapperSignInModal({ open, onClose, onSignedIn }: WrapperSignInModalPro
   const handleCredentialsSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!username.trim() || !password) return;
+    closedRef.current = false;
     setSubmitting(true);
     setErrorMessage(null);
     try {
@@ -2212,6 +2354,11 @@ function WrapperSignInModal({ open, onClose, onSignedIn }: WrapperSignInModalPro
             placeholder="123456"
             required
           />
+          {era === 'v2_session' && (
+            <p className="text-xs text-content-tertiary">
+              Closing this box cancels the sign-in that is waiting for the code.
+            </p>
+          )}
           {errorMessage && <InlineError {...errorMessage} />}
           <div className="flex justify-end gap-2 pt-1">
             <Button variant="ghost" size="sm" type="button" onClick={handleClose}>
@@ -2234,6 +2381,37 @@ function WrapperSignInModal({ open, onClose, onSignedIn }: WrapperSignInModalPro
 }
 
 /**
+ * Says which wrapper versions go with the installed GAMDL, in plain words.
+ * Shown for the newer wrapper (GAMDL 3.6 and later). GAMDL 3.8.2 to 4.1.1
+ * check the version themselves and refuse any other; 4.1.2 and later take
+ * any finished 1.x release; GAMDL 3.6 to 3.8.1 do not check, so the wording
+ * there is only a recommendation. Renders nothing when the version is not
+ * known yet.
+ */
+function WrapperVersionNote({
+  era,
+  requiredVersion,
+  acceptsNewer1x,
+}: {
+  era: WrapperEraName | null;
+  requiredVersion: string | null;
+  acceptsNewer1x: boolean;
+}) {
+  if (!era || era === 'v1' || !requiredVersion) return null;
+  let text = `Your GAMDL version works only with Wrapper v2 ${requiredVersion}. A wrapper with a different version will be refused.`;
+  if (era === 'v2_http') {
+    text = `Your GAMDL version is meant for Wrapper v2 ${requiredVersion}.`;
+  } else if (acceptsNewer1x) {
+    text = `Your GAMDL works with Wrapper v2 ${requiredVersion} or any newer 1.x release. Wrapper 2.0 and test releases will be refused.`;
+  }
+  return (
+    <p className="text-xs text-content-tertiary" data-testid="wrapper-version-note">
+      {text}
+    </p>
+  );
+}
+
+/**
  * Inline security hint shown below the Wrapper URL input when the
  * user has configured a non-loopback host (#891 follow-up).
  *
@@ -2251,7 +2429,13 @@ function WrapperSignInModal({ open, onClose, onSignedIn }: WrapperSignInModalPro
  * Renders nothing for `loopback` and `invalid` — those cases are
  * handled by `shouldShowSecurityHint` returning `false`.
  */
-function WrapperUrlSecurityHint({ kind }: { kind: WrapperUrlClass }) {
+function WrapperUrlSecurityHint({
+  kind,
+  era,
+}: {
+  kind: WrapperUrlClass;
+  era?: WrapperEraName | null;
+}) {
   const isPublic = kind === 'public';
   const wrapperClasses = isPublic
     ? 'mt-2 p-3 rounded-platform border border-status-error/40 bg-status-error/5 text-xs text-status-error-text'
@@ -2269,9 +2453,14 @@ function WrapperUrlSecurityHint({ kind }: { kind: WrapperUrlClass }) {
       ? 'Wrapper is on your LAN (private IP range).'
       : 'Wrapper URL uses a DNS name — could be LAN or internet.';
 
-  const body = isPublic
-    ? 'Wrapper-v2 has no network-layer authentication, so exposing it on a public IP makes your Apple Music account usable by anyone who can reach the URL. Did you mean a LAN address (e.g. http://192.168.x.x)?'
-    : 'Wrapper-v2 has no network-layer authentication, so every device on the same network can use it for FairPlay decryption against your Apple Music account. This is fine on a trusted home network; be cautious on shared networks (coffee shop, dorm, work). See Help → Wrapper for mitigations.';
+  const newWrapper = era === 'v2_session';
+  const body = newWrapper
+    ? isPublic
+      ? 'Anyone who can reach this address can use the Apple Music account the wrapper is signed in to. Did you mean a LAN address (e.g. http://192.168.x.x)?'
+      : 'Anyone who can reach this address can use the Apple Music account the wrapper is signed in to. This is fine on a trusted home network; be cautious on shared networks (coffee shop, dorm, work). See Help → Wrapper for mitigations.'
+    : isPublic
+      ? 'Wrapper-v2 has no network-layer authentication, so exposing it on a public IP makes your Apple Music account usable by anyone who can reach the URL. Did you mean a LAN address (e.g. http://192.168.x.x)?'
+      : 'Wrapper-v2 has no network-layer authentication, so every device on the same network can use it for FairPlay decryption against your Apple Music account. This is fine on a trusted home network; be cautious on shared networks (coffee shop, dorm, work). See Help → Wrapper for mitigations.';
 
   return (
     <div className={wrapperClasses} role="note">

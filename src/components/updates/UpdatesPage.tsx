@@ -39,6 +39,7 @@ import { PageHeader } from '@/components/layout';
 import { Button, IconButton, InlineError, TextButton } from '@/components/common';
 import { upgradeGenericComponent } from '@/lib/upgrade-generic-component';
 import type { ComponentUpdate } from '@/types';
+import { GamdlUpgradeButton, WrapperChangeNote } from './GamdlUpgradeButton';
 import {
   GAMDL_UPDATE_FAILED,
   RESTART_FAILED,
@@ -463,6 +464,7 @@ export function UpdatesPage() {
                 key={update.name}
                 className="rounded-platform border border-border-light bg-surface-secondary p-5"
               >
+                {update.name === GAMDL_COMPONENT_NAME && <WrapperChangeNote update={update} />}
                 {/* Header row: component name, versions, actions */}
                 <div className="flex items-center justify-between gap-4 mb-3">
                   <div className="flex items-center gap-2">
@@ -518,23 +520,11 @@ export function UpdatesPage() {
                      * sdist from source).
                      */}
                     {update.name === GAMDL_COMPONENT_NAME && (
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        icon={<RefreshCw size={12} />}
+                      <GamdlUpgradeButton
+                        update={update}
                         loading={isUpgrading}
-                        disabled={update.no_compatible_wheel}
-                        title={
-                          update.no_compatible_wheel
-                            ? 'No compatible wheel published for this platform yet -- upgrade would fail'
-                            : undefined
-                        }
-                        onClick={() =>
-                          handleUpgradeGamdl(update.is_untested ? update.latest_version : null)
-                        }
-                      >
-                        Upgrade
-                      </Button>
+                        onUpgrade={handleUpgradeGamdl}
+                      />
                     )}
 
                     {/* MeedyaDL app update */}

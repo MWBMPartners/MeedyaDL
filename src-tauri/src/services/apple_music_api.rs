@@ -42,6 +42,8 @@ use base64::Engine;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
+use crate::utils::secure_store::describe_keyring_error;
+
 /// The cookie name used by Apple Music's web client to store the subscriber
 /// authentication token. Shared across modules that need to detect or extract
 /// this cookie (login window webview, Netscape cookie file parsing).
@@ -774,12 +776,12 @@ pub fn get_private_key_from_keychain() -> Result<Option<String>, String> {
     const KEY_NAME: &str = "musickit_private_key";
 
     let entry = keyring::Entry::new(SERVICE_NAME, KEY_NAME)
-        .map_err(|e| format!("Failed to create keyring entry: {e}"))?;
+        .map_err(|e| describe_keyring_error("read your MusicKit private key", &e))?;
 
     match entry.get_password() {
         Ok(password) => Ok(Some(password)),
         Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(format!("Failed to retrieve MusicKit private key: {e}")),
+        Err(e) => Err(describe_keyring_error("read your MusicKit private key", &e)),
     }
 }
 
@@ -787,18 +789,18 @@ pub fn get_private_key_from_keychain() -> Result<Option<String>, String> {
 /// import path). Called by the profile-bundle import flow after
 /// decrypting the encrypted credentials blob.
 ///
-/// Errors are surfaced verbatim so the user sees a precise reason
-/// (e.g., "user denied keychain access") rather than a generic
-/// "import failed".
+/// A failure is returned as a plain sentence saying what is wrong with
+/// the secure store (see `utils::secure_store`); the technical detail
+/// goes to the log.
 pub fn store_private_key_in_keychain(pem: &str) -> Result<(), String> {
     // Same keychain entry name as in `get_private_key_from_keychain`.
     const KEY_NAME: &str = "musickit_private_key";
 
     let entry = keyring::Entry::new(SERVICE_NAME, KEY_NAME)
-        .map_err(|e| format!("Failed to create keyring entry: {e}"))?;
+        .map_err(|e| describe_keyring_error("save your MusicKit private key", &e))?;
     entry
         .set_password(pem)
-        .map_err(|e| format!("Failed to store MusicKit private key: {e}"))
+        .map_err(|e| describe_keyring_error("save your MusicKit private key", &e))
 }
 
 /// Extract the `exp` (expiry) Unix timestamp from a JWT's payload
@@ -868,7 +870,7 @@ fn webplayer_token_is_stale(token: &str, now_unix: i64) -> bool {
 /// * `Err(String)` - Keychain access error
 pub fn get_webplayer_token_from_keychain() -> Result<Option<String>, String> {
     let entry = keyring::Entry::new(SERVICE_NAME, WEBPLAYER_TOKEN_KEYCHAIN_KEY)
-        .map_err(|e| format!("Failed to create keyring entry: {e}"))?;
+        .map_err(|e| describe_keyring_error("read the saved Apple Music web player key", &e))?;
 
     match entry.get_password() {
         Ok(token) if token.trim().is_empty() => Ok(None),
@@ -885,7 +887,10 @@ pub fn get_webplayer_token_from_keychain() -> Result<Option<String>, String> {
             Ok(Some(token))
         }
         Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(format!("Failed to retrieve web player token: {e}")),
+        Err(e) => Err(describe_keyring_error(
+            "read the saved Apple Music web player key",
+            &e,
+        )),
     }
 }
 
@@ -898,11 +903,11 @@ pub fn get_webplayer_token_from_keychain() -> Result<Option<String>, String> {
 /// The token value is never logged — only the key name for auditability.
 pub fn store_webplayer_token_in_keychain(token: &str) -> Result<(), String> {
     let entry = keyring::Entry::new(SERVICE_NAME, WEBPLAYER_TOKEN_KEYCHAIN_KEY)
-        .map_err(|e| format!("Failed to create keyring entry: {e}"))?;
+        .map_err(|e| describe_keyring_error("save the Apple Music web player key", &e))?;
 
     entry
         .set_password(token)
-        .map_err(|e| format!("Failed to store web player token: {e}"))?;
+        .map_err(|e| describe_keyring_error("save the Apple Music web player key", &e))?;
 
     log::info!("Web player developer token stored securely");
     Ok(())
@@ -913,7 +918,7 @@ pub fn store_webplayer_token_in_keychain(token: &str) -> Result<(), String> {
 /// Idempotent — returns `Ok(())` even if no token was stored.
 pub fn clear_webplayer_token_from_keychain() -> Result<(), String> {
     let entry = keyring::Entry::new(SERVICE_NAME, WEBPLAYER_TOKEN_KEYCHAIN_KEY)
-        .map_err(|e| format!("Failed to create keyring entry: {e}"))?;
+        .map_err(|e| describe_keyring_error("remove the saved Apple Music web player key", &e))?;
 
     match entry.delete_credential() {
         Ok(()) => {
@@ -921,7 +926,10 @@ pub fn clear_webplayer_token_from_keychain() -> Result<(), String> {
             Ok(())
         }
         Err(keyring::Error::NoEntry) => Ok(()),
-        Err(e) => Err(format!("Failed to delete web player token: {e}")),
+        Err(e) => Err(describe_keyring_error(
+            "remove the saved Apple Music web player key",
+            &e,
+        )),
     }
 }
 

@@ -9,16 +9,16 @@
 
 ## 📌 Current Version
 
-**v1.13.0-alpha.90** (Alpha channel, read from `alpha`'s `package.json` on 17 Nov 2026) — all 6 phases complete, plus the post-release work listed below <!-- x-release-please-version -->
+**v1.13.0-alpha.91** (Alpha channel, read from `alpha`'s `package.json` on 24 Nov 2026) — all 6 phases complete, plus the post-release work listed below <!-- x-release-please-version -->
 
 | Channel | Branch | Latest version |
 |---------|--------|----------------|
 | Stable | `main` | 1.10.14 |
-| Release candidate | `release-candidate` | 1.0.0-rc.50 |
-| Beta | `beta` | 1.9.4-beta.23 |
-| Alpha | `alpha` | 1.13.0-alpha.90 |
+| Release candidate | `release-candidate` | 1.0.0-rc.51 |
+| Beta | `beta` | 1.9.4-beta.24 |
+| Alpha | `alpha` | 1.13.0-alpha.91 |
 
-Current work happens on the `work-in-progress` branch, which feeds one combined pull request (#1420) to `alpha`. Version numbers go stale quickly, because every push to a channel branch cuts the next one. Re-read them from each branch's `package.json`.
+The big combined pull request (#1420) was merged into `alpha` on 17 Nov and shipped as v1.13.0-alpha.91. On 23 Nov the dependency updates for `beta`, `release-candidate` and `main` were each combined into one pull request (#1478, #1479, #1480) and merged; beta.24 and rc.51 came from those. Current work happens on the `work-in-progress` branch (see the handoff). Version numbers go stale quickly, because every push to a channel branch cuts the next one. Re-read them from each branch's `package.json`.
 
 ---
 
@@ -118,7 +118,7 @@ Build the Rust services that power the application: Python management, GAMDL ins
 #### 2.6 Credential Store
 
 - ✅ OS keychain integration via `keyring` crate
-- ✅ Secure storage for wrapper URLs, future API keys
+- ✅ Secure storage in the keychain for the MusicKit private key, an Apple Music web player key and a developer-tools marker (the Apple Music sign-in itself is in the cookies file; wrapper addresses and other API keys are in the settings file)
 - ✅ Platform: macOS Keychain, Windows Credential Manager, Linux Secret Service
 
 ---
@@ -133,9 +133,9 @@ Build the React frontend with platform-adaptive styling, navigation, download fo
 
 #### 3.1 Main Layout
 
-- ✅ Sidebar navigation (Download, Queue, Settings, Help, About)
-- ✅ Platform-adaptive title bar (overlay on macOS, standard elsewhere)
-- ✅ Status bar showing GAMDL version and connection status
+- ✅ Sidebar navigation (Download, Queue, Library, History, Activity, Updates, Settings, Help)
+- ✅ The operating system's own title bar on every platform
+- ✅ Status bar showing queue counts, the after-queue action and the app version
 
 #### 3.2 Download Form
 
@@ -157,7 +157,7 @@ There is no "Paths" tab — the output folder lives on the General tab, and tool
 8. ✅ **Metadata** - AcoustID fingerprinting, ReplayGain analysis, song.link links
 9. ✅ **Templates** - Folder and file naming templates
 10. ✅ **Spotify** - Session/sign-in and the M9 anti-ban safeguards (hidden behind the developer-only preview switch for regular users)
-11. ✅ **Advanced** - Wrapper, WVD, download/remux modes, API credentials, crash reporting, diagnostics
+11. ✅ **Advanced** - Wrapper, download/remux modes, API credentials, crash reporting, diagnostics
 
 The BBC iPlayer and YouTube placeholder tabs (`BBCiPlayerTab.tsx`, `YouTubeTab.tsx`) were deleted in October 2026: they were never in the tab list and only said "Coming Soon". Each service gets a real tab when it ships (M8/M10).
 
@@ -177,7 +177,7 @@ Implement the download queue, fallback quality architecture, progress tracking, 
 
 #### 4.1 Download Queue
 
-- ✅ Queue-based execution with configurable concurrency
+- ✅ Queue-based execution, one item at a time
 - ✅ Auto-process next item on completion
 - ✅ Cancel, retry, remove actions per item
 
@@ -254,7 +254,7 @@ Picture size is a separate setting and is not part of any chain. It sets a ceili
 - ✅ **Animated cover art download** - MusicKit API integration for downloading animated (motion) cover art (FrontCover.mp4, FrontCoverPortrait.mp4) via FFmpeg HLS conversion
 - ✅ **MusicKit credential management** - Team ID and Key ID in settings, private key in OS keychain, ES256 JWT generation
 - ✅ **Animated artwork documentation** - Setup guide, troubleshooting, privacy info
-- ✅ **Hidden animated artwork files** - OS-level hidden attribute on downloaded FrontCover.mp4/FrontCoverPortrait.mp4 (macOS: `chflags hidden`, Windows: `attrib +H`, Linux: `.` prefix rename). Configurable toggle in Settings > Cover Art, default on.
+- ✅ **Hidden animated artwork files** - OS-level hidden attribute on downloaded FrontCover.mp4/FrontCoverPortrait.mp4 (macOS: `chflags hidden`, Windows: `attrib +H`, Linux: `.` prefix rename). Configurable toggle in Settings > Cover Art (off by default since #449).
 - ✅ **Configurable companion downloads** - 5 preset modes (Disabled, Atmos→Lossless, Atmos→Lossless+Lossy, Specialist→Lossy, Atmos→All Formats) plus Custom mode with multi-select codec checkboxes, with [Lossless]/[Dolby Atmos] file suffixes
 - ✅ **Multi-select artist auto-select** - Checkbox group for selecting multiple artist content types (Main Albums, Singles & EPs, Music Videos, etc.) simultaneously. MeedyaDL creates N separate queue items for artist URLs (one per selected mode) since GAMDL only accepts a single `--artist-auto-select` value per invocation.
 - ✅ **Lyrics embed + sidecar** - Both embedded in file metadata AND saved as separate sidecar files (LRC/SRT/TTML)
@@ -311,7 +311,7 @@ Picture size is a separate setting and is not part of any chain. It sets a ceili
 - ✅ **Fix --cover-size parameter** - Was passing `"10000x10000"` (WxH) instead of `"10000"` (single integer) to GAMDL in both CLI args and config.ini
 - ✅ **Expanded MusicKit documentation** - 6-step setup guide with detailed Apple Developer portal navigation, platform-specific instructions for extracting the `.p8` private key
 - ✅ **Updates page** - Dedicated sidebar page (`Updates`) showing full release notes rendered as markdown via `react-markdown`. Strips "Choose your download" section from release bodies (irrelevant for in-app auto-update). Connected to update banner "View Details" link and sidebar footer update button. Shows "You're up to date" state with current version when no updates are available. External links in release notes and "View on GitHub" buttons open in the system default browser via `@tauri-apps/plugin-shell`.
-- ✅ **i18n groundwork** - Translation infrastructure using `i18next` + `react-i18next` + `i18next-browser-languagedetector`. Translation files in `public/locales/{lang}/translation.json` (en, de, fr). `ui_language` setting in AppSettings (empty = auto-detect from OS). Language dropdown in Settings > General. Dynamic locale loading at startup. Provides migration path for translating remaining components. **Later update:** German and French are now complete, machine-made translations, not a stub — the language picker and an in-app note both say so. Help pages can also be translated (one file per page under `help/<language>/`, one page done so far), falling back to the English original with a note when a translation is missing.
+- ✅ **i18n groundwork** - Translation infrastructure using `i18next` + `react-i18next` + `i18next-browser-languagedetector`. Translation files in `public/locales/{lang}/translation.json` (en, de, fr). `ui_language` setting in AppSettings (empty = auto-detect from OS). Language dropdown in Settings > General. Dynamic locale loading at startup. Provides migration path for translating remaining components. **Later update:** German and French are partial, machine-made translations. They are not offered until they cover every screen (someone who had already chosen one keeps it, marked incomplete). Help pages can also be translated (one file per page under `help/<language>/`, one page done so far), falling back to the English original with a note when a translation is missing.
 - ✅ **Crash reporting system** - Three-layer diagnostics: local file logging (`tracing` ecosystem with daily-rotating log files), local JSON crash reports (`{app_data_dir}/crashes/`), and opt-in cloud reporting that users must switch on themselves. The cloud reports go to GlitchTip. The code still uses Sentry's client library and the setting is still named `sentry_enabled`, because GlitchTip accepts Sentry's libraries unchanged — where reports land is set by an address supplied at build time, not by the library. Custom panic handler captures Rust panics; frontend errors (ErrorBoundary, window.onerror, unhandledrejection) persisted via `log_frontend_error` IPC command.
 - ✅ **GitHub Issues crash reporting** - One-click crash reporting to GitHub Issues from Settings > Advanced > Error Reporting. Pre-filled GitHub Issue URL opened in the user's browser (no tokens, no server needed). Privacy-first: user reviews all data in a `CrashReportDialog` consent modal before submitting. Backtrace truncated if body exceeds 3500 chars for URL length safety. New `crash-report` label and `.github/ISSUE_TEMPLATE/crash-report.yml` issue template. `build_github_issue_url()` in `crash_report_service.rs`, `get_github_issue_url` IPC command, `CrashReportSection` and `CrashReportDialog` frontend components.
 - ✅ **GitHub branch protection** - Repository Ruleset on `main` preventing force pushes and branch deletion, requiring CI status checks for PRs
@@ -330,7 +330,7 @@ Picture size is a separate setting and is not part of any chain. It sets a ceili
 - ✅ **Comprehensive Apple Music API metadata** (v0.6.4) - All available fields from the Apple Music catalog API extracted and embedded: 9 new track-level fields (Digital Master, release date, composer, duration, has lyrics, play params, URL, preview URL, genres) and 11 new album-level fields (record label, copyright, release date, compilation/single/complete flags, MFiT, track count, editorial notes, UPC, content rating).
 - ✅ **Dual-namespace metadata tagging** (v0.6.4) - All API-sourced tags written to both `com.apple.iTunes` (player-compatible) and `MeedyaMeta` (MeedyaDL-branded). Industry standard alternative names: `LABEL`, `COPYRIGHT`, `COMPILATION`, `TOTALTRACKS`. Album scope uses `Album*` prefix; track scope uses no prefix.
 - ✅ **Config-driven tag system (tags.toml)** (v0.6.4) - 31 tag definitions (17 album + 14 track) in declarative TOML. Adding new tags = edit TOML only, zero Rust changes. JSON path walker supports dotted paths, `[N]` array indexing, nested objects. `tag_registry.rs` module. 25 unit tests.
-- ✅ **API field audit tool** (v0.6.4) - Developer diagnostic in Settings > Metadata. Fetches album from Apple Music API, diffs JSON against tags.toml. Reports known/unknown/missing fields. 10 unit tests.
+- ✅ **API field audit tool** (v0.6.4) - Developer diagnostic in Settings > Advanced > API Credentials. Fetches album from Apple Music API, diffs JSON against tags.toml. Reports known/unknown/missing fields. 10 unit tests.
 - ✅ **Dependabot automated dependency checks** (v0.6.4) - Weekly semver-compatible npm + Cargo dependency checks. Minor/patch grouped into single PRs per ecosystem.
 - ✅ **Security fixes** (v0.6.4) - Cookie domain substring sanitization (Code Scanning #11), Secure attribute on cookies (#4-10), CI permissions block (#1-2).
 - ✅ **Tailwind CSS v4 migration** - Tailwind CSS 3.4.17 → 4.2.2; `@tailwindcss/postcss` replaces `tailwindcss` as PostCSS plugin; `autoprefixer` removed (built into v4); `@tailwindcss/typography` via `@plugin` in CSS; `globals.css` migrated to `@import "tailwindcss"` + `@config` + `@plugin`; macOS minimum raised to 13.3 (Safari 16.4+ required); Vite targets updated to safari16.4/chrome111
@@ -373,10 +373,12 @@ Picture size is a separate setting and is not part of any chain. It sets a ceili
 - ✅ **Word-by-word lyrics order** (#1435) - MeedyaDL's own word-timed lyrics are fetched first. A GAMDL 4.0.2+ word-timed file is the fallback for tracks that could not be fetched. Every lyrics conversion runs after both, and file renames run last.
 - ✅ **Extra-format downloads made safe** (#1440, #1441, #1442) - Extra formats wait until the lyrics and renames are finished, and never overwrite anything. On mixed albums they ask only for the songs that need a copy. Only the files from this download are renamed, tagged or converted (disc folders are covered). Each extra copy gets the same lyrics files as the main download, and a better lyrics file from a copy can upgrade the main download. One app-wide lock allows only one writer per music file. An extra format's tags no longer spill into other files.
 - ✅ **Library re-download fills gaps only** - A re-download adds missing songs and formats. An album marked "Content updated" follows the Overwrite setting. The page warns before a re-download could add a second copy beside renamed files. GAMDL's own settings file never contains `overwrite` any more.
+- ✅ **GAMDL 4.1 and Wrapper v2 1.0.0 support** (#1456, in the combined `alpha` pull request #1495, open on 30 Nov; not yet run against a real wrapper) - stops sending the decryption options 4.1 removed, new pre-download wrapper check and Settings sign-in for 1.0.0, wrapper problems no longer reported as removed content, update warning when a GAMDL update needs a different wrapper, empty Wrapper URL means automatic (settings version 14), audit `.github/audits/gamdl-v4.1.0-v4.1.1-audit.md`. Decision list items D1 to D7 of #1459 are answered in `docs/decisions/` (D-002 onwards; file numbers differ from item numbers). Open: real-machine test (#1460).
+- ✅ **GAMDL 4.1.2 and newer 1.x wrappers** (#1483, in the combined `alpha` pull request #1495, open on 30 Nov; reviewed by Opus, with the second assistant's check of the later changes still outstanding; not run against a real wrapper) - GAMDL 4.1.2 takes any finished Wrapper v2 1.x release; the advice, the check before a download, the update warning, Settings and the smoke-test script follow the installed GAMDL. 4.1.0 and 4.1.1 stay allowed (D-012). Audit `.github/audits/gamdl-v4.1.2-audit.md`. Open: real-machine test (#1460), Docker build kit (D-010, D-011).
 - ✅ **Quick fixes** (#1433, #1267, #1237, #1235) - History retry, the wrapper decryption address worked out automatically (settings version 13), regional interface languages, and Settings can no longer be saved before they have loaded.
 - ✅ **Old SQLite with a security notice removed** (#1413) - The database library is updated, and a patched copy of the browser-cookie reader lives in `src-tauri/vendor/rookie` until the original catches up. Not yet tested with a real browser cookie import on each system.
 - ✅ **Polish pass (Oct 2026), help rewrite and code reformat (Nov 2026)** - Shared controls, one type scale, pages that load on demand, and an automatic check for anything that looks unfinished. All 20 in-app help pages rewritten. All code formatted with `cargo fmt` and Prettier, now checked in CI, and detailed comments added across the code. PR #1348's subtitle design note was folded in as `docs/media-preservation-integration.md`.
-- ✅ **Spotify is a developer-only preview everywhere**, the release channels are Alpha, Beta, RC and Stable only, and the settings file is at version 13.
+- ✅ **Spotify is a developer-only preview everywhere**, the release channels are Alpha, Beta, RC and Stable only, and the settings file is at version 14.
 
 ---
 
@@ -394,11 +396,11 @@ Picture size is a separate setting and is not part of any chain. It sets a ceili
 | v3.x | TBD | Smart Download | Cross-platform | [#110](https://github.com/MWBMPartners/MeedyaDL/issues/110) | 🔮 Future |
 | v3.x | TBD | Enhanced MusicKit | Server-side JWT | [#108](https://github.com/MWBMPartners/MeedyaDL/issues/108) | 🔮 Future |
 | — | TBD | Full i18n | — | [#111](https://github.com/MWBMPartners/MeedyaDL/issues/111) | 🔮 Ongoing |
-| — | TBD | Remote feature disable | — | [#106](https://github.com/MWBMPartners/MeedyaDL/issues/106) | 🚧 Mostly shipped — availability client, in-app notice banner and download-start checks per service landed (fail-open, sticky cache, self-protection floor); live switch-on depends on the server side ([#1071](https://github.com/MWBMPartners/MeedyaDL/issues/1071) closed) |
+| — | TBD | Remote feature disable | — | [#106](https://github.com/MWBMPartners/MeedyaDL/issues/106) | ✅ Shipped (#106 closed) — availability client, in-app notice banner and download-start checks per service landed (fail-open, sticky cache, self-protection floor); whether it is switched on depends on the server side ([#1071](https://github.com/MWBMPartners/MeedyaDL/issues/1071) closed) |
 | — | TBD | Native SwiftUI (macOS) | — | [#109](https://github.com/MWBMPartners/MeedyaDL/issues/109) | 🔮 Future |
-| — | TBD | Anonymous crash relay | PHP | [#44](https://github.com/MWBMPartners/MeedyaDL/issues/44) | 🔮 Future |
+| — | — | Anonymous crash relay | PHP | [#44](https://github.com/MWBMPartners/MeedyaDL/issues/44) | Not planned (closed) |
 
-The architecture is designed with a `MediaService` trait pattern (`src-tauri/src/models/media_service.rs`) to support adding new platforms without restructuring the codebase. Each service follows the same subprocess pattern: a Python CLI tool installed via pip into the portable Python runtime.
+The architecture is designed with a `MediaService` trait pattern (`src-tauri/src/models/media_service.rs`) to support adding new platforms without restructuring the codebase. Each service runs as a separate program. GAMDL and votify are Python tools installed with pip; get_iplayer (planned) is not a Python tool.
 
 ---
 
@@ -568,25 +570,25 @@ These tasks span multiple milestones and should be addressed incrementally:
 | --- | --- | --- |
 | **Smart Download** | Cross-platform quality optimisation — search all enabled services for the same content and download the best available quality | 🔮 Future |
 | **YouTube Music** | Dedicated YouTube Music support via [gytmdl](https://github.com/glomatico/gytmdl) for music-specific features (albums, playlists, lyrics) beyond what yt-dlp provides | 🔮 Future |
-| **More languages** | German and French are already complete, machine-made translations; this tracks adding further languages beyond those two | 🔮 Future |
+| **More languages** | German and French are partly translated and not offered yet; this tracks finishing them and adding further languages | 🔮 Future |
 | ~~**Download history**~~ | ~~Persistent download history and statistics dashboard~~ | ✅ Complete (v0.32.0) — `history_service.rs` persists download history as JSON (max 1000 entries), `HistoryPage.tsx` with search, status icons, codec badges |
 
 ### Future (Beyond v3.x)
 
 | Feature | Description | Status |
 | --- | --- | --- |
-| **Remote Service Status** | Developer-controlled ability to remotely enable/disable individual media services across all deployed app instances | 🚧 Mostly shipped — availability client, in-app notice banner and download-start checks per service landed (fail-open, sticky cache, self-protection floor); live switch-on depends on the server side ([#1071](https://github.com/MWBMPartners/MeedyaDL/issues/1071) closed) |
+| **Remote Service Status** | Developer-controlled ability to remotely enable/disable individual media services across all deployed app instances | ✅ Shipped (#106 closed) — availability client, in-app notice banner and download-start checks per service landed (fail-open, sticky cache, self-protection floor); whether it is switched on depends on the server side ([#1071](https://github.com/MWBMPartners/MeedyaDL/issues/1071) closed) |
 | **Integration API** | REST or IPC API for external apps to trigger downloads programmatically | 🔮 Future |
 | **Custom themes** | User-defined accent colours and theme presets | 🔮 Future |
 | **Multi-track muxing** | Mux companion downloads (e.g. Atmos + AC3 + AAC) into a single MP4 with multiple audio streams and alternate-group metadata for codec-based fallback | 🔮 Future |
 | **Native SwiftUI UI for macOS** | Replace the web-based frontend on Apple Silicon with a fully native SwiftUI interface for tighter macOS integration and performance | 🔮 Future |
-| **PHP relay endpoint for crash reporting** | Server-side relay that accepts anonymous crash submissions without requiring a GitHub account, creating GitHub Issues on the user's behalf (GitHub Issue [#44](https://github.com/MWBMPartners/MeedyaDL/issues/44)) | 🔮 Future |
+| **PHP relay endpoint for crash reporting** | Server-side relay that accepts anonymous crash submissions without requiring a GitHub account, creating GitHub Issues on the user's behalf (GitHub Issue [#44](https://github.com/MWBMPartners/MeedyaDL/issues/44)) | Not planned (closed) |
 
 ---
 
 ## ⚠️ Known Issues / Blockers
 
-No blockers. Open follow-ups (all unmerged work sits in PR #1420 until it lands; issues for finished work close then):
+As of 30 Nov, the combined pull request #1495 into `alpha` is open and its checks pass. It is meant to replace #1481, #1485, #1486 and #1494, which stay open until #1495 merges. The earlier billing problem that stopped checks from starting (24 Nov) is no longer blocking them. Open follow-ups:
 
 | Issue | What |
 |-------|------|
@@ -598,7 +600,7 @@ No blockers. Open follow-ups (all unmerged work sits in PR #1420 until it lands;
 | [#1451](https://github.com/MWBMPartners/MeedyaDL/issues/1451) | Make stuck-download and retry behaviour the same for every service |
 | [#1452](https://github.com/MWBMPartners/MeedyaDL/issues/1452) | After a retry, the "did the download save anything?" check can count an earlier attempt's files |
 
-Done in PR #1420 and closing when it merges: #1432, #1436, #1439, #1443 (with #1440-#1442, #1445-#1447, #1449 and others).
+Done and closed with #1420 (v1.13.0-alpha.91): 38 issues, including #1432, #1436, #1439, #1443, #1440-#1442, #1445-#1447 and #1449. Partly done, still open: #1233, #1437, #1444.
 
 Still needing real machines: notification sounds and other-screen detection, a live download on each platform with GAMDL 3.9.1, a stuck-download check (#1432), and a browser cookie import on Windows after the #1413 and #1449 changes.
 
@@ -614,6 +616,13 @@ Still needing real machines: notification sounds and other-screen detection, a l
 
 ---
 
-*Last updated: 2026-11-17*
+*Last updated: 2026-11-30*
 
-(c) 2024-2026 MeedyaDL
+(c) 2024-2026 MeedyaSuite
+
+
+## MacRemuxHelper proof of concept and adoption
+
+Preserve authored Original Content, main and auxiliary roles, translation and accessibility characteristics when post-processing music videos. Keep download choices and post-processing separate. Reuse the Core contract and retain compatibility with the shared language policy. Use the helper’s caption and track-order fixtures to inform the opt-in CEA work in [#1323](https://github.com/MWBMPartners/MeedyaDL/issues/1323).
+
+The helper’s signed local MP4 fixture showed Main Program Content and Original Content checked in Subler for original video and audio. The wider mux, audio and subtitle evidence is recorded in the [MacRemuxHelper project plan](https://github.com/MeedyaSuite/MacRemuxHelper/blob/main/docs/PROJECT_PLAN.md). This is evidence for implementation and tests in this project. Track adoption in [MeedyaDL #1244](https://github.com/MWBMPartners/MeedyaDL/issues/1244).

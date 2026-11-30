@@ -278,6 +278,17 @@ const GAMDL_V4_FIXED_ERRORS: &[&str] = &[
     "Media saved, but couldn't",
     "Output already exists",
     "Unexpected download error",
+    // The wrapper's own messages (`api/wrapper.py` in 4.0.2 and 4.1.1). The
+    // command line hides them while tracebacks are off, but they are named
+    // here so the song title is cut off correctly if they are ever shown.
+    "Unsupported Wrapper v2",
+    "Unsupported wrapper API version",
+    "Invalid Wrapper v2 /info response",
+    "Wrapper v2 does not support",
+    "Wrapper requires a two-factor",
+    "Wrapper two-factor authentication failed",
+    "Wrapper login failed",
+    "Wrapper returned an incompatible",
 ];
 
 /// The 4.x errors that mean "this item is not offered in the formats
@@ -1415,6 +1426,16 @@ pub fn classify_error(error_message: &str) -> &'static str {
     // format fallback chain, whatever words the folder name contains.
     if error_message.contains(DOWNLOAD_FOLDER_REFUSAL_MARK) {
         "io"
+    // GAMDL 4.1 reads any link that does not start with http(s):// or isrc:
+    // as the name of a file of links. MeedyaDL never sends a file, so this
+    // is a fault in MeedyaDL, not in the content. Matched first because the
+    // first message contains "not found", which would read as removed content.
+    } else if is_gamdl_url_file_error(error_message) {
+        "unknown"
+    // The wrapper wants a sign-in or a two-factor code. Matched before the
+    // general sign-in arm below, which would send it to the cookie advice.
+    } else if is_wrapper_sign_in_error(error_message) {
+        "wrapper_sign_in_needed"
     // Authentication / cookie errors: user needs to provide valid credentials.
     } else if lower.contains("cookie") || lower.contains("auth") || lower.contains("login") {
         "auth"
@@ -1497,9 +1518,10 @@ pub fn classify_error(error_message: &str) -> &'static str {
     // broader "content may be removed" message.
     } else if is_media_not_streamable_error(error_message) {
         "media_not_streamable"
-    // Wrapper-v2 / GAMDL version skew: GAMDL 3.8.2 hard-requires wrapper-v2
-    // 0.0.2 (and moved decrypt off HTTP `POST /decrypt`), while MeedyaDL's
-    // current ceiling (GAMDL <= 3.8.1) needs the older wrapper-v2 0.0.1.
+    // Wrapper-v2 / GAMDL version skew: each GAMDL release takes only some
+    // Wrapper v2 versions (3.6 to 3.8.1: 0.0.1, 3.8.2 to 4.0.x: 0.0.2, 4.1.0
+    // and 4.1.1: 1.0.0 exactly, 4.1.2 and newer: any 1.x), and 3.8.2 moved
+    // decrypt off HTTP `POST /decrypt`.
     // Matched before the generic `not_found` fallback (same ordering
     // discipline as `media_not_streamable`) so a reverse-skew "404" on the
     // removed `/decrypt` endpoint gets the specific wrapper-version guidance
@@ -1514,6 +1536,9 @@ pub fn classify_error(error_message: &str) -> &'static str {
     // fallback so the user gets "restart the daemon" guidance, not a raw error.
     } else if lower.contains("decrypt unavailable") {
         "wrapper_decrypt_unavailable"
+    // Native decryption got unreadable audio back from the wrapper.
+    } else if is_wrapper_unexpected_answer_error(error_message) {
+        "wrapper_session_failed"
     // Content not found: the URL is invalid or the content was removed.
     } else if lower.contains("not found") || lower.contains("404") || lower.contains("no results") {
         "not_found"
@@ -1541,6 +1566,34 @@ pub fn classify_error(error_message: &str) -> &'static str {
     }
 }
 
+/// What to do when GAMDL and the wrapper are not a matching pair, without
+/// knowing which GAMDL is installed.
+///
+/// The versions are typed out here in words; the one table is
+/// `[gamdl.wrapper_requirements]` in `tool-versions.toml`, and a test
+/// (`pairing_advice_names_every_version_in_the_era_table`) fails if this
+/// text and the table disagree.
+const WRAPPER_PAIRING_ADVICE: &str = "GAMDL and the wrapper must be versions that go together. GAMDL 4.1.2 and newer needs Wrapper v2 1.0.0 or a newer 1.x release; GAMDL 4.1.0 and 4.1.1 need exactly Wrapper v2 1.0.0; GAMDL 3.8.2 to 4.0.2 needs Wrapper v2 0.0.2; GAMDL 3.6 to 3.8.1 needs Wrapper v2 0.0.1. Update the wrapper, or change GAMDL to a version that goes with it, so they match.";
+
+/// Like [`error_guidance`], but for the wrapper problems it names the
+/// Wrapper v2 version or versions the installed GAMDL needs, when that is
+/// known. `required_wrapper` is the requirement in words
+/// (`gamdl_capabilities::WrapperRequirement::label`), written to follow
+/// "Wrapper v2 ". Any other category, or an unknown requirement, gives the
+/// plain text.
+#[must_use]
+pub fn error_guidance_for_wrapper(category: &str, required_wrapper: Option<&str>) -> String {
+    match (category, required_wrapper) {
+        ("wrapper_version_mismatch", Some(v)) => {
+            format!("The GAMDL you have installed needs Wrapper v2 {v}, and the wrapper in use does not match. {WRAPPER_PAIRING_ADVICE}")
+        }
+        ("wrapper_session_failed", Some(v)) => {
+            format!("The wrapper did not answer the way GAMDL expected. Check that it is running, that the Wrapper URL in Settings > Advanced is right, and that its version suits the GAMDL you have installed, which needs Wrapper v2 {v}.")
+        }
+        _ => error_guidance(category).to_string(),
+    }
+}
+
 /// Returns a user-friendly recovery suggestion for the given error category.
 ///
 /// Used by the activity log and error display to help users understand
@@ -1559,7 +1612,9 @@ pub fn error_guidance(category: &str) -> &'static str {
         "playlist_title_keyerror" => "Some tracks in this playlist are missing required metadata — this is a known upstream GAMDL limitation with certain Apple Music Classical playlists (see issue #588). Try downloading the individual albums instead, or report it upstream at https://github.com/glomatico/gamdl/issues.",
         "library_webplayback_keyerror" => "Library URLs (music.apple.com/.../library/albums/l.XXXX) use a different Apple Music API endpoint than catalog URLs and aren't fully supported by GAMDL yet — it expects a 'songList' field that the library endpoint doesn't return (issue #570). Download the catalog version of the album instead by searching for it on music.apple.com, or report the gap upstream at https://github.com/glomatico/gamdl/issues.",
         "media_not_streamable" => "Apple Music says this content isn't streamable — it may have been removed, isn't licensed in your storefront, or is a personal-library upload that catalog tooling can't fetch. Try the catalog URL for the same album in a different storefront, or pick a release that's still available.",
-        "wrapper_version_mismatch" => "GAMDL and the wrapper-v2 daemon must be upgraded together. GAMDL 3.8.2+ requires wrapper-v2 0.0.2 (native TCP decrypt, on its own host/port); GAMDL 3.6–3.8.1 require wrapper-v2 0.0.1 (HTTP decrypt). Check your GAMDL version and rebuild your wrapper-v2 container to the matching daemon version.",
+        "wrapper_version_mismatch" => WRAPPER_PAIRING_ADVICE,
+        "wrapper_session_failed" => "The wrapper did not answer the way GAMDL expected. Check that it is running, that the Wrapper URL in Settings > Advanced is right, and that the wrapper is the version this GAMDL needs. GAMDL 4.1.2 and newer needs Wrapper v2 1.0.0 or a newer 1.x release; GAMDL 4.1.0 and 4.1.1 need exactly 1.0.0; GAMDL 3.8.2 to 4.0.2 needs 0.0.2; GAMDL 3.6 to 3.8.1 needs 0.0.1.",
+        "wrapper_sign_in_needed" => "The wrapper is not signed in to Apple Music, or it wants a two-factor code. Sign in again (Settings > Advanced > Wrapper, or in the wrapper itself) and try again.",
         "wrapper_decrypt_unavailable" => "The wrapper-v2 daemon is signed in but its FairPlay decryptor isn't ready, so ALAC/Atmos/AC3 (non-web codecs) can't be decrypted. Restart the wrapper-v2 daemon and check its logs for Apple-library initialisation, then retry. AAC (aac-web) downloads without the decryptor and is unaffected.",
         _ => "Check the Activity Log for more details. If this persists, report it via Settings > Advanced > Error Reporting.",
     }
@@ -1702,8 +1757,100 @@ pub fn is_media_not_streamable_error(error_message: &str) -> bool {
 #[must_use]
 pub fn is_wrapper_version_mismatch_error(error_message: &str) -> bool {
     let lower = error_message.to_lowercase();
+    // 3.8.2 to 3.9.1 wording.
     lower.contains("unsupported wrapper-v2 api version")
+        // 4.0.x wording: "Unsupported wrapper API version (expected 0.0.2)".
+        || lower.contains("unsupported wrapper api version")
+        // 4.1 wording: "Unsupported Wrapper v2 version / protocol version /
+        // architecture / Temari profile / context format / decryption mode"
+        // and "Gamdl requires Wrapper v2 1.0.0" (4.1.2 and newer end it
+        // with ">=1.0.0,<2.0.0" instead).
+        || lower.contains("unsupported wrapper v2 ")
+        || lower.contains("requires wrapper v2 ")
+        || lower.contains("invalid wrapper v2 /info response")
+        || lower.contains("wrapper v2 does not support")
+        || lower.contains("wrapper returned an incompatible")
+        // Old removed decryption address answering "not found".
         || (lower.contains("/decrypt") && lower.contains("404"))
+}
+
+/// The wrapper wants the person to sign in again, or to give a two-factor
+/// code (`api/wrapper.py`: "Wrapper requires a two-factor code" in 4.1,
+/// "Wrapper requires a two-factor authentication code" in 4.0.x, and
+/// "Wrapper login failed" / "Wrapper two-factor authentication failed").
+#[must_use]
+pub fn is_wrapper_sign_in_error(error_message: &str) -> bool {
+    let lower = error_message.to_lowercase();
+    lower.contains("wrapper requires a two-factor")
+        || lower.contains("wrapper two-factor authentication failed")
+        || lower.contains("wrapper login failed")
+}
+
+/// Is this one of GAMDL 4.1's messages about a file of links
+/// (`cli/commands/input_urls.py`)? MeedyaDL never passes a file, so seeing
+/// one means MeedyaDL sent GAMDL something it should not have.
+#[must_use]
+pub fn is_gamdl_url_file_error(error_message: &str) -> bool {
+    error_message.contains("Invalid URL or file containing URLs not found:")
+        || error_message.contains("Could not read URL file:")
+        || error_message.contains("Invalid URL or ISRC in ")
+        || error_message.contains("No URLs or ISRCs found in file:")
+}
+
+/// "The wrapper did not answer as GAMDL expected" shapes that are not a
+/// plain version mismatch: the native decryption refusing to hand back
+/// readable audio (`native/src/decrypt.rs`, 4.1).
+#[must_use]
+pub fn is_wrapper_unexpected_answer_error(error_message: &str) -> bool {
+    error_message
+        .to_lowercase()
+        .contains("temari returned encrypted samples unchanged")
+}
+
+/// Sorts a GAMDL 4.x failure printed with the `Session:` label (the run
+/// could not even start talking to Apple Music or the wrapper) when the
+/// wrapper is switched on.
+///
+/// With tracebacks off, GAMDL 4 prints only a short fixed sentence for these
+/// (`cli/errors.py`), so the real cause cannot be read from the output: an
+/// old wrapper, a wrong wrapper address and a content problem all arrive as
+/// "request failed (HTTP 404)". Reading that as "content removed" sent
+/// people the wrong way. The safest honest answer when the wrapper is in use
+/// is "the wrapper did not answer as expected".
+///
+/// `core` is the message after [`gamdl_v4_error_core`]. Returns `None` when
+/// this is not such a line, so the ordinary sorting applies.
+#[must_use]
+pub fn classify_gamdl_v4_session_failure(
+    message: &str,
+    core: &str,
+    use_wrapper: bool,
+) -> Option<&'static str> {
+    if !use_wrapper || !message.trim_start().starts_with("Session: ") {
+        return None;
+    }
+    if core.starts_with("Apple Music or wrapper request failed")
+        || core.starts_with("Unexpected Apple Music or wrapper API response")
+    {
+        Some("wrapper_session_failed")
+    } else if core.starts_with("Authentication failed") || is_credentials_prompt_refused(message) {
+        Some("wrapper_sign_in_needed")
+    } else {
+        None
+    }
+}
+
+/// GAMDL 4.x's real signed-out line. With the wrapper on and nothing saved,
+/// GAMDL asks for the Apple ID (then the password, then the code) at a
+/// prompt (`cli/session.py`); MeedyaDL runs it with no keyboard, so
+/// `cli/prompts.py` refuses with "<what it asked for> requires an
+/// interactive terminal". Only the three sign-in prompts count.
+fn is_credentials_prompt_refused(message: &str) -> bool {
+    let trimmed = message.trim_end();
+    trimmed.ends_with("requires an interactive terminal")
+        && ["Apple ID:", "Password:", "Two-factor authentication code:"]
+            .iter()
+            .any(|p| trimmed.contains(&format!("{p} requires an interactive terminal")))
 }
 
 /// The one exact prefix every backend message about a known,
@@ -1907,6 +2054,76 @@ pub fn redact_cli_args(args: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pairing_advice_names_every_version_in_the_era_table() {
+        use crate::services::gamdl_capabilities::support_window;
+        let req = &support_window().wrapper_requirements;
+        for v in [
+            &req.v2_http,
+            &req.v2_socket,
+            &req.v2_session,
+            &req.v2_session_any_1x_from,
+        ] {
+            assert!(WRAPPER_PAIRING_ADVICE.contains(v), "advice lacks {v}");
+            assert!(
+                error_guidance("wrapper_session_failed").contains(v),
+                "session advice lacks {v}"
+            );
+        }
+    }
+
+    /// Each GAMDL release is told exactly which wrapper it takes.
+    #[test]
+    fn wrapper_advice_follows_the_gamdl_version() {
+        use crate::services::gamdl_capabilities::wrapper_requirement_of;
+        for (gamdl, label) in [
+            ("4.1.2", "1.0.0 or a newer 1.x release"),
+            ("4.2.0", "1.0.0 or a newer 1.x release"),
+            ("4.1.1", "1.0.0"),
+            ("4.1.0", "1.0.0"),
+            ("4.0.2", "0.0.2"),
+            ("3.8.2", "0.0.2"),
+            ("3.8.1", "0.0.1"),
+            ("3.6", "0.0.1"),
+        ] {
+            let required = wrapper_requirement_of(gamdl).map(|r| r.label());
+            assert_eq!(required.as_deref(), Some(label), "{gamdl}");
+            for category in ["wrapper_version_mismatch", "wrapper_session_failed"] {
+                let advice = error_guidance_for_wrapper(category, required.as_deref());
+                assert!(
+                    advice.contains(&format!("needs Wrapper v2 {label}")),
+                    "{gamdl}: {advice}"
+                );
+            }
+        }
+    }
+
+    /// GAMDL 4.1.2's own wording, bare, behind a label and behind a song
+    /// title, with versions that could be mistaken for other problems.
+    #[test]
+    fn gamdl_4_1_2_version_refusal_is_a_version_mismatch() {
+        for found in ["2.0.0", "0.0.2", "1.0.1-rc.1", "404"] {
+            let message = format!(
+                "Unsupported Wrapper v2 version: {found}. Gamdl requires Wrapper v2 >=1.0.0,<2.0.0."
+            );
+            assert_eq!(
+                classify_error(&message),
+                "wrapper_version_mismatch",
+                "{message}"
+            );
+            for prefix in ["Session", "Network Login: Song"] {
+                let labelled = format!("{prefix}: {message}");
+                let core = gamdl_v4_error_core(&labelled);
+                assert_eq!(core, message, "{labelled}");
+                assert_eq!(
+                    classify_error(core),
+                    "wrapper_version_mismatch",
+                    "{labelled}"
+                );
+            }
+        }
+    }
 
     /// #1419: MeedyaDL's own folder refusal is a settings problem, sorted as
     /// "io" (never retried, never a format fallback) even when the folder
@@ -2806,15 +3023,181 @@ mod tests {
 
     #[test]
     fn wrapper_version_mismatch_guidance_is_actionable() {
-        // Users hitting this should be told to align the two
-        // independent projects' versions, not to retry or swap codecs.
-        // GAMDL 3.8.2 requires wrapper-v2 0.0.2 (native TCP decrypt);
-        // 3.6-3.8.1 requires 0.0.1 (HTTP decrypt) — the guidance must
-        // reflect both eras, not just the older one.
+        // Users hitting this should be told to line the two projects'
+        // versions up, not to retry or swap codecs, and the advice must
+        // name every era, not just the older ones.
         let guidance = error_guidance("wrapper_version_mismatch");
-        assert!(guidance.contains("wrapper-v2"));
-        assert!(guidance.contains("upgraded together"));
+        assert!(guidance.contains("go together"));
+        assert!(guidance.contains("1.0.0"));
         assert!(guidance.contains("0.0.2"));
+        assert!(guidance.contains("0.0.1"));
+        // With the installed GAMDL's own requirement known, it is named.
+        let specific = error_guidance_for_wrapper("wrapper_version_mismatch", Some("1.0.0"));
+        assert!(specific.contains("needs Wrapper v2 1.0.0"));
+        let session = error_guidance_for_wrapper("wrapper_session_failed", Some("0.0.2"));
+        assert!(session.contains("Wrapper v2 0.0.2"));
+        // Other kinds are unchanged by the requirement.
+        assert_eq!(
+            error_guidance_for_wrapper("io", Some("1.0.0")),
+            error_guidance("io")
+        );
+    }
+
+    /// The exact wording of each 4.0.2 / 4.1.1 wrapper message, read from
+    /// GAMDL's source (`api/wrapper.py`, `native/src/decrypt.rs`,
+    /// `cli/commands/input_urls.py`).
+    #[test]
+    fn sorts_gamdl_4_wrapper_and_link_file_messages() {
+        let cases: &[(&str, &str)] = &[
+            (
+                "Unsupported wrapper API version (expected 0.0.2)",
+                "wrapper_version_mismatch",
+            ),
+            (
+                "Unsupported Wrapper v2 version: 0.0.2. Gamdl requires Wrapper v2 1.0.0.",
+                "wrapper_version_mismatch",
+            ),
+            (
+                "Unsupported Wrapper v2 protocol version: 2. Gamdl requires protocol 1.",
+                "wrapper_version_mismatch",
+            ),
+            (
+                "Unsupported Wrapper v2 architecture: mips. Supported architectures: x86_64, arm64-v8a.",
+                "wrapper_version_mismatch",
+            ),
+            (
+                "Unsupported Wrapper v2 Temari profile: x. Expected apple-music-1109-arm64-v8a for arm64-v8a.",
+                "wrapper_version_mismatch",
+            ),
+            ("Invalid Wrapper v2 /info response", "wrapper_version_mismatch"),
+            (
+                "Wrapper v2 does not support Temari contexts",
+                "wrapper_version_mismatch",
+            ),
+            (
+                "Unsupported Wrapper v2 context format: x. Expected temari.",
+                "wrapper_version_mismatch",
+            ),
+            (
+                "Unsupported Wrapper v2 decryption mode: x. Expected client_side.",
+                "wrapper_version_mismatch",
+            ),
+            (
+                "Wrapper returned an incompatible Temari context",
+                "wrapper_version_mismatch",
+            ),
+            ("Wrapper requires a two-factor code", "wrapper_sign_in_needed"),
+            (
+                "Wrapper requires a two-factor authentication code",
+                "wrapper_sign_in_needed",
+            ),
+            (
+                "Wrapper two-factor authentication failed",
+                "wrapper_sign_in_needed",
+            ),
+            ("Wrapper login failed", "wrapper_sign_in_needed"),
+            (
+                "Temari returned encrypted samples unchanged",
+                "wrapper_session_failed",
+            ),
+            (
+                "Invalid URL or file containing URLs not found: song.txt",
+                "unknown",
+            ),
+            ("Could not read URL file: links.txt", "unknown"),
+            ("Invalid URL or ISRC in links.txt at line 3", "unknown"),
+            ("No URLs or ISRCs found in file: links.txt", "unknown"),
+        ];
+        for (message, expected) in cases {
+            assert_eq!(classify_error(message), *expected, "{message}");
+            // The same text behind a label, the way 4.x prints it.
+            let labelled = format!("Session: {message}");
+            assert_eq!(
+                classify_error(gamdl_v4_error_core(&labelled)),
+                *expected,
+                "{labelled}"
+            );
+        }
+    }
+
+    #[test]
+    fn session_failures_with_the_wrapper_on_are_wrapper_problems() {
+        let cases: &[(&str, &str)] = &[
+            (
+                "Session: Apple Music or wrapper request failed (HTTP 404)",
+                "wrapper_session_failed",
+            ),
+            (
+                "Session: Apple Music or wrapper request failed (HTTP 502)",
+                "wrapper_session_failed",
+            ),
+            (
+                "Session: Unexpected Apple Music or wrapper API response (GamdlApiResponseError)",
+                "wrapper_session_failed",
+            ),
+            (
+                "Session: Authentication failed (check cookies or wrapper login)",
+                "wrapper_sign_in_needed",
+            ),
+            // The real signed-out line on 4.0.2 and 4.1.1 (no keyboard to
+            // answer GAMDL's sign-in prompt).
+            (
+                "Session: Apple ID: requires an interactive terminal",
+                "wrapper_sign_in_needed",
+            ),
+            (
+                "Session: Password: requires an interactive terminal",
+                "wrapper_sign_in_needed",
+            ),
+            (
+                "Session: Two-factor authentication code: requires an interactive terminal",
+                "wrapper_sign_in_needed",
+            ),
+        ];
+        for (message, expected) in cases {
+            let core = gamdl_v4_error_core(message);
+            assert_eq!(
+                classify_gamdl_v4_session_failure(message, core, true),
+                Some(*expected),
+                "{message}"
+            );
+            // Without the wrapper the ordinary sorting is left alone.
+            assert_eq!(
+                classify_gamdl_v4_session_failure(message, core, false),
+                None,
+                "{message}"
+            );
+        }
+        // A failure for one song, a network failure and a non-session line
+        // are not touched.
+        for message in [
+            "Some Song: Apple Music or wrapper request failed (HTTP 404)",
+            "Session: Network request failed",
+            "Session: Media is unavailable in this storefront",
+            // Other prompts are not the sign-in.
+            "Session: Stream selection requires an interactive terminal",
+        ] {
+            let core = gamdl_v4_error_core(message);
+            assert_eq!(
+                classify_gamdl_v4_session_failure(message, core, true),
+                None,
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    fn wrapper_problems_are_never_codec_problems() {
+        // The format-fallback loop runs only for "codec"; none of these
+        // may land there, or every format is tried against the same fault.
+        for message in [
+            "Unsupported Wrapper v2 version: 0.0.2. Gamdl requires Wrapper v2 1.0.0.",
+            "Wrapper requires a two-factor code",
+            "Temari returned encrypted samples unchanged",
+            "Session: Apple Music or wrapper request failed (HTTP 404)",
+        ] {
+            assert_ne!(classify_error(message), "codec", "{message}");
+        }
     }
 
     #[test]

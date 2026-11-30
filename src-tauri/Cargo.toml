@@ -301,7 +301,7 @@ sha2 = "0.10"
 # MP4Box). The TOML file is compiled into the binary via include_str!() and
 # parsed at runtime by the dependency manager for version comparison.
 # @see https://docs.rs/toml/ -- toml crate documentation
-toml = "0.9"
+toml = "1"
 
 # ---- Secure Credential Storage ----
 
@@ -309,14 +309,32 @@ toml = "0.9"
 # Stores sensitive data (Apple Music cookies, authentication tokens) securely
 # instead of in plain-text config files.
 #
-# Platform backends (controlled by feature flags):
+# Platform backends (controlled by feature flags). Each one is only compiled on
+# its own platform, so all of them can be listed together:
 #   - "apple-native":   macOS Keychain Services (Security.framework)
 #   - "windows-native": Windows Credential Manager (wincred.h)
-#   - "linux-native":   Linux Secret Service API (via D-Bus, works with GNOME Keyring, KWallet)
+#   - "sync-secret-service" + "crypto-rust": Linux. Keys are kept by the
+#     desktop's Secret Service, reached over D-Bus (GNOME Keyring, KWallet,
+#     KeePassXC and others), so they are still there after a restart.
+#     "crypto-rust" encrypts them on their way over D-Bus. This needs the
+#     system libdbus library, which the Linux build already needs through `tao`
+#     (Tauri's window library).
+#   - "linux-native": the Linux kernel keyring. It is NOT where keys are saved:
+#     it forgets everything on restart, which is where earlier builds kept
+#     them. It stays only so the one-time move in
+#     `services/bundle_migration.rs` can read those keys. With
+#     "sync-secret-service" also on, keyring uses Secret Service by default.
 #
-# All three features are enabled so the correct backend is compiled per platform.
+# Do not switch to "async-secret-service": it deadlocks when called from
+# inside the tokio runtime (keyring issue 132).
 # @see https://docs.rs/keyring/ -- keyring crate documentation
-keyring = { version = "3", features = ["apple-native", "windows-native", "linux-native"] }
+keyring = { version = "3", features = [
+    "apple-native",
+    "windows-native",
+    "linux-native",
+    "sync-secret-service",
+    "crypto-rust",
+] }
 
 # ---- Unique Identifiers ----
 
@@ -492,7 +510,7 @@ rand = "0.8"
 #   - dirs::cache_dir()  -- ~/Library/Caches (macOS), %LOCALAPPDATA% (Windows), ~/.cache (Linux)
 # Used to determine where to store GAMDL's Python environment, config, and cached data.
 # @see https://docs.rs/dirs/ -- dirs crate documentation
-dirs = "6"
+dirs = "7"
 
 # ---- Regex ----
 

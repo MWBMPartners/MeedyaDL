@@ -1,0 +1,30 @@
+# Decisions — one file each
+
+Issue #1453 holds the first record. Search this folder before asking the owner anything. Never edit a record: a decision taken again is a new file naming the one it supersedes. Rule source: `~/.claude/CLAUDE.md`.
+
+## The register
+
+| No. | Date | Decision | Status |
+|---|---|---|---|
+| [D-001](D-001-stage-model-tier-and-effort.md) | 2026-11-18 | Model tier and effort level per stage | In force |
+| [D-002](D-002-gamdl-4-1-0-not-refused.md) | 2026-11-24 | Should MeedyaDL refuse to install GAMDL 4.1.0 (put it on the refused list) | Allowed |
+| [D-003](D-003-wrapper-url-automatic-when-empty.md) | 2026-11-24 | Should an empty 'Wrapper URL' setting mean automatic, and should the settings upgrade clea | In force |
+| [D-004](D-004-warn-and-ask-when-update-needs-another-wrapper.md) | 2026-11-24 | When a GAMDL update needs a different wrapper version from the one in use, what should Mee | In force |
+| [D-005](D-005-docker-build-kit-public-images-internal.md) | 2026-11-24 | For the Docker repo's Wrapper v2 1.0.0 line, may built images be published, given they con | In force |
+| [D-006](D-006-docker-lines-separate-latest-stays-0-0-2.md) | 2026-11-24 | Should the 0.0.2 and 1.0.0 Docker lines be kept separate, with 'latest' left on 0.0.2 | In force |
+| [D-007](D-007-restore-saved-wrapper-sign-in-before-downloads-only.md) | 2026-11-24 | May MeedyaDL's checks ask the wrapper to restore its saved sign-in | In force |
+| [D-008](D-008-no-upstream-request-about-wrapper-errors.md) | 2026-11-24 | Should a request be posted to GAMDL asking it to show wrapper problems even when technical | In force |
+| [D-009](D-009-pr-1455-own-fix-instead.md) | 2026-11-24 | How should outside pull request #1455 (removes two advisory ignores from `src-tauri/deny.t | Chosen, not yet carried out |
+| [D-010](D-010-build-kit-moves-to-wrapper-1-0-1.md) | 2026-11-26 | Should our Docker build kit move from Wrapper v2 1.0.0 to 1.0.1 | Carried out in the Docker repo's pull request #12 (not merged) |
+| [D-011](D-011-build-kit-warns-on-unknown-apple-file.md) | 2026-11-26 | When the Apple app file given to the kit's build has a different whole-file fingerprint from the known one, what should happen | Carried out in the Docker repo's pull request #12 (not merged) |
+| [D-012](D-012-gamdl-4-1-0-and-4-1-1-not-refused.md) | 2026-11-26 | Should MeedyaDL label GAMDL 4.1.0 and 4.1.1 as having a known problem and refuse new installs, because they cannot use wrapper 1.0.1 | In force |
+| [D-013](D-013-pr-1481-is-the-combined-pr.md) | 2026-11-27 | What should happen to pull request #1481, opened as a small security fix but now carrying all of work-in-progress | Superseded by D-017 |
+| [D-014](D-014-push-once-reviews-are-clean.md) | 2026-11-27 | When this round's build and reviews pass, should the work branches be pushed | Partly superseded by D-015; MeedyaDL part carried out |
+| [D-015](D-015-build-kit-belongs-to-the-docker-repo-session.md) | 2026-11-27 | Two sessions were changing the Docker build kit repository at once: which one looks after it | In force |
+| [D-016](D-016-push-after-opus-review-while-codex-unavailable.md) | 2026-11-27 | Codex reached its usage limit before checking the last fixes: wait for it, or push after the Opus review alone | In force |
+| [D-017](D-017-one-combined-pr-per-branch-then-merge.md) | 2026-11-30 | How should the ten open pull requests be dealt with | In force |
+| [D-018](D-018-include-1494-and-close-originals.md) | 2026-11-30 | Include the late pull request #1494, and close the originals | In force |
+| [D-019](D-019-tauri-2-13-waits-seven-days.md) | 2026-11-30 | When should the Tauri 2.13 update be taken | In force |
+| [D-020](D-020-publish-arch-package-with-in-app-updates.md) | 2026-11-30 | Should an Arch Linux package be published | In force |
+| [D-021](D-021-only-dirs-and-toml-from-the-major-updates.md) | 2026-11-30 | Which major package updates go into #1495 | In force |
+| [D-022](D-022-linux-key-fix-ships-in-1495-and-is-tested-on-alpha.md) | 2026-11-30 | Where the Linux saved-keys fix goes | In force |

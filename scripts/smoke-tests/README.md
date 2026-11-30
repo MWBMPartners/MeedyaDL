@@ -115,8 +115,43 @@ script's `DEFAULT_GAMDL_SPEC_CEILING`, which is read from
 script runs (with 3.9.1 built in as a fallback), so it follows MeedyaDL's
 tested version without edits.
 
-The script drives GAMDL 3 only (`python -m gamdl`). GAMDL 4, the opt-in
-trial in Settings > Tools, has a different command line and is not covered.
+## GAMDL 4.x (opt-in, untested)
+
+Give `--expect-version` a 4.x number and add `--allow-untested` (4.x is
+above the tested ceiling until issue #1438 is done). The script then runs
+GAMDL the way MeedyaDL does (`python -c "<launcher>" --no-config rip ...`,
+because 4.x has no `python -m gamdl`) and adds no helper-program paths.
+Standard input is closed and any `GAMDL_` environment variables are
+removed. `--install` uses `--gamdl-spec` if given (for example
+`gamdl[widevine]==4.1.1`), otherwise `gamdl[widevine]==<expect-version>`,
+and never compiles from source.
+
+```bash
+# GAMDL 4.1.2 with Wrapper v2 1.0.1 (port 8080 by default):
+python3 gamdl_live_smoke.py --auto --tools-dir /path/to/tools \
+    --url "https://music.apple.com/us/song/example/1234567890" \
+    --mode wrapper --wrapper-url http://127.0.0.1:8080 \
+    --expect-version 4.1.2 --allow-untested --json report.json
+```
+
+- **4.1 and newer** need Wrapper v2 1.x. 4.1.0 and 4.1.1 need 1.0.0
+  exactly; 4.1.2 and newer take 1.0.0 or any newer finished 1.x release (not
+  2.0, and not a test release such as `1.0.1-rc.1`). The rule follows
+  `--expect-version`. The wrapper check only
+  READS the wrapper's `/health`, `/info` and `/session`: the version,
+  protocol 1, a profile that matches its processor type, client-side
+  decryption, and a signed-in account. There is no decryption port and
+  `--wrapper-m3u8` / `--wrapper-decrypt` are not needed. The script never
+  signs in, never asks the wrapper to restore or close a session, and never
+  calls the wrapper's account credentials route.
+- **4.0.x** needs Wrapper v2 0.0.2: `/me` must say `0.0.2`, and
+  `--wrapper-decrypt` is still required.
+- Not yet run against a real GAMDL 4.1 download (issues #1460 and #1483). The
+  4.x launcher check uses `--help` and the native-module check imports
+  `gamdl._native`; both are read from the 4.x source, not run.
+
+An offline self-test of the script's own logic (no network, no GAMDL):
+`python3 -I scripts/smoke-tests/test_gamdl_live_smoke.py`.
 
 ## Platform matrix
 

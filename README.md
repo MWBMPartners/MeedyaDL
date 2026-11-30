@@ -54,7 +54,7 @@
 - **Subtitle embedding** (opt-in) — embeds SRT and WebVTT content directly in MP4 containers as freeform atoms
 - **MusicBrainz video discovery** (opt-in) — discovers music videos via the MusicBrainz database using a 3-tier identifier lookup (Apple Music URL → ISRC → AcoustID recording ID; the ISRC tier is the live path today, the other two are latent groundwork), with an optional guarded text-search fallback (`musicbrainz_search_fallback` setting, default on, nested under the toggle above) for tracks the identifier tiers miss. No credentials required. Also discovers cross-platform URLs (YouTube, Spotify, etc., logged for diagnostics today). Search fallback improves after MusicBrainz's November 2026 service upgrade.
 - **Links on other music services** (opt-in) — asks [song.link](https://song.link) where else each downloaded album is available: Spotify, YouTube Music, Tidal, Deezer, Amazon Music, SoundCloud, Bandcamp, Pandora, and others. The links it finds are saved into each track's tags and into the album's manifest file. Needs an access key from Odesli, who closed free public access to song.link in 2026 and now grant keys by application
-- **API field audit tool** — developer diagnostic in Settings > Metadata that compares real API responses against known tag definitions, surfacing new fields for review
+- **API field audit tool** — developer diagnostic in Settings > Advanced > API Credentials that compares real API responses against known tag definitions, surfacing new fields for review
 
 ### 🔐 Authentication & Security
 
@@ -67,8 +67,8 @@
 
 ### 🖥️ Platform-Adaptive UI
 
-- **macOS** — Liquid Glass-inspired design with native vibrancy
-- **Windows** — Fluent Design System with Mica/Acrylic effects
+- **macOS** — Liquid Glass-inspired design with frosted-glass effects
+- **Windows** — styling inspired by Microsoft's Fluent Design
 - **Linux** — Adwaita-inspired styling for GNOME integration
 
 ### ⚙️ Quality of Life
@@ -80,6 +80,10 @@
 - **Built-in help documentation** — 20 topics with search, accessible in-app
 - **Feature availability notices** — if we ever have to temporarily pause a feature (for example while an upstream service change is investigated), the app shows a clear in-app notice explaining that the pause is deliberate and temporary — a feature never just silently disappears. If the paused feature is a whole download service, MeedyaDL declines new downloads for it with an explanation while it's paused — anything already downloading finishes normally, and other services are unaffected. If MeedyaDL can't check availability (for example, offline), it simply carries on with the last known state — being offline never turns anything off, and a fresh install with no internet runs with everything enabled.
 - **System tray support** for background operation
+- **Duplicate detection** (on by default) — when you pick several kinds of release for an artist, a song that appears in more than one is downloaded only once. Settings are in Settings > Codec & Resolution
+- **Keyboard shortcuts** for moving around and common jobs; press **Cmd/Ctrl + Shift + ?** to see the list
+- **Drag and drop** an Apple Music link or a `.meedyadl` file onto the window; `meedyadl://` links open the Download page with the address filled in
+- **Backups** — export your settings, or a full copy of everything MeedyaDL holds, from Settings > General; automatic snapshots of settings, queue and history are listed in Settings > Tools
 - **Smart notifications** — messages inside the app never stack up identical copies and go away by themselves when their cause is fixed (e.g., the wrapper warning clears when the wrapper becomes reachable). Finished and failed downloads, and the end of the queue, are always shown in the app with the album's name. Your computer shows them as system notifications too, but by default only while MeedyaDL is not in front or your pointer is on another screen, and when several finish close together the first is named and the rest are summed up in one notification. You choose when, for which messages, and for which events in Settings > General > Notifications
 - **Crash reporting** — crash reports saved on your own machine, optional anonymous reporting that is off until you switch it on, and one-click reporting to GitHub Issues (a pre-filled issue opened in your browser, with a preview of exactly what would be sent)
 - **Graceful shutdown** — background tasks (enrichment, companion downloads, lyrics) stop cleanly on window close or tray quit instead of being abruptly terminated
@@ -87,9 +91,9 @@
 - **Accessibility** — ARIA labels on interactive elements, `aria-live` regions for dynamic content updates, `prefers-reduced-motion` support, skip navigation, high-contrast mode, colour-blind themes (deuteranopia, protanopia, tritanopia)
 - **Translations** — the app runs in English. German and French translations are under way but cover only part of the app, so they are not offered yet; a language is offered (and chosen automatically from your OS language) only once its translation covers every screen. Someone who chose German or French earlier keeps it, marked in Settings > General as an incomplete translation; help pages can also be translated, one Markdown file per page under `help/<language>/`, and a page with no translation yet falls back to the English original with a note explaining why
 - **Pre-release version handling** — on an unfinished build (anything before 1.0, or any alpha, beta or release-candidate build such as `1.13.0-alpha.71`), verbose activity logging stays on across restarts for easier debugging, and a notice is shown the first time each new unfinished build is launched
-- **Component version info** — Help > About screen displays a Component Library table with installed versions of all tools (Python, GAMDL, FFmpeg, mp4decrypt, N_m3u8DL-RE, MP4Box, MediaInfo) via the `get_component_versions` IPC command
-- **Collapsible Help > About sections** — Credits, License, Links, Open Source Acknowledgements, and Component Library are wrapped in `<details>`/`<summary>` elements for clean, scannable layout
-- **CodeQL workflow** — GitHub CodeQL static analysis for Actions YAML and JavaScript/TypeScript. Rust is intentionally excluded (build hangs indefinitely) since Rust code quality is covered by clippy and cargo test in CI
+- **Component version info** — the Help > About page shows the app version and a **Dependencies** table with the installed version of each tool (Python, GAMDL, FFmpeg, mp4decrypt, N_m3u8DL-RE, MP4Box, MediaInfo)
+- **Collapsible Help > About sections** — Credits, Licence, Links, Open Source Acknowledgements, Third-Party Licences and Dependencies fold open and closed
+- **CodeQL workflow** — GitHub CodeQL static analysis for Actions YAML, JavaScript/TypeScript and Rust (Rust is read without being built). Rust code quality is also covered by clippy and cargo test in CI
 - **Brand assets** — a "Graphite levels" design: a downward play-triangle with media-equaliser levels on a save bar, as an animated SVG logo and wordtype. Brand kit page at `assets/brand/brandkit.html`. Colour mode support: light, dark, and 3 colour-blind variants (deuteranopia, protanopia, tritanopia) plus dark variants of each. Sidebar shows the animated SVG logo and wordtype through `<img>` tags rather than `<object>`, so nothing embedded in the SVG file can execute; if the wordtype fails to load, plain text is shown in its place
 
 ---
@@ -115,19 +119,19 @@ MeedyaDL orchestrates several external components (a portable Python runtime, th
 
 | Component | Role | Supported range | Recommended | Source of truth |
 | --- | --- | --- | --- | --- |
-| **[Python](https://www.python.org/)** | Portable runtime that hosts GAMDL. Bundled with MeedyaDL — users never install this manually. | 3.10+ | 3.12.x | `src-tauri/src/services/python_manager.rs` (`PYTHON_VERSION`) |
-| **[GAMDL](https://github.com/glomatico/gamdl)** | Apple Music download engine. Installed via `pip` into the bundled Python. GAMDL **v3** (and **4.0.2 as an opt-in, untested trial** — see below) — v3.0–v3.5.x use [wrapper-v1](https://github.com/WorldObservationLog/wrapper), v3.6+ use [wrapper-v2](https://github.com/glomatico/wrapper-v2) (both supported; the Settings UI adapts). | **3.0 – 3.9.1**, except 3.9 (Windows on ARM: up to 3.8.5; Linux ARMv7: up to 3.8.1) | 3.9.1 (Windows on ARM: 3.8.5; Linux ARMv7: 3.8.1) | `src-tauri/tool-versions.toml` → `[gamdl]` |
-| **[FFmpeg](https://ffmpeg.org/)** | Audio codec conversion and video remuxing. Still used by MeedyaDL's own pipeline (ReplayGain loudness analysis) regardless of GAMDL version. Also used by N_m3u8DL-RE on GAMDL 3.7+ via `--ffmpeg-path`. | 5.0+ | 7.x | `src-tauri/tool-versions.toml` → `[ffmpeg]` |
+| **[Python](https://www.python.org/)** | Portable runtime that hosts GAMDL. MeedyaDL downloads it on first run, or uses a Python 3.10 or newer you already have. You never need to install it by hand. | 3.10+ | 3.12.x | `src-tauri/src/services/python_manager.rs` (`PYTHON_VERSION`) |
+| **[GAMDL](https://github.com/glomatico/gamdl)** | Apple Music download engine. Installed via `pip` into MeedyaDL's own Python. GAMDL **v3** (and **4.0.2 and 4.1.0 to 4.1.2 as opt-in, untested trials** — see below) — v3.0–v3.5.x use [wrapper-v1](https://github.com/WorldObservationLog/wrapper), v3.6+ use [wrapper-v2](https://github.com/glomatico/wrapper-v2), and each GAMDL needs its own wrapper-v2 version: 3.6–3.8.1 → 0.0.1, 3.8.2–4.0.x → 0.0.2, 4.1.0–4.1.1 → 1.0.0 only, 4.1.2+ → 1.0.0 or any newer 1.x (all supported; the Settings UI adapts). | **3.0 – 3.9.1**, except 3.9 (Windows on ARM: up to 3.8.5; Linux ARMv7: up to 3.8.1) | 3.9.1 (Windows on ARM: 3.8.5; Linux ARMv7: 3.8.1) | `src-tauri/tool-versions.toml` → `[gamdl]` |
+| **[FFmpeg](https://ffmpeg.org/)** | Audio codec conversion and video remuxing. Still used by MeedyaDL's own pipeline (ReplayGain loudness analysis) regardless of GAMDL version. Also used by N_m3u8DL-RE on GAMDL 3.7+ via `--ffmpeg-path`. | 5.0+ | No set version (minimum only) | `src-tauri/tool-versions.toml` → `[ffmpeg]` |
 | **mp4decrypt** ([Bento4](https://github.com/axiomatic-systems/Bento4)) | Decrypts Widevine-protected streams. Required by GAMDL 3.0 – 3.5.x; **unused** by GAMDL 3.6+ (native decryption) but still shipped while older releases are in the support window. | 1.6.0+ | 1.6.0+ | `src-tauri/tool-versions.toml` → `[mp4decrypt]` |
-| **[N_m3u8DL-RE](https://github.com/nilaoda/N_m3u8DL-RE)** | Alternative HLS/DASH downloader used by some codec paths. Depends on FFmpeg at HLS-stream time. | 0.4.0+ | 0.5.x | `src-tauri/tool-versions.toml` → `[nm3u8dlre]` |
-| **MP4Box** ([GPAC](https://github.com/gpac/gpac)) | Alternative MP4 muxer. **Unused** by GAMDL 3.6+ (native muxing); still shipped for older releases. | 2.0+ | 2.4+ | `src-tauri/tool-versions.toml` → `[mp4box]` |
-| **[MediaInfo](https://github.com/MediaArea/MediaInfo)** | Audio/video metadata inspection used by the enrichment pipeline. | 22.0+ | 24.x | `src-tauri/tool-versions.toml` → `[mediainfo]` |
+| **[N_m3u8DL-RE](https://github.com/nilaoda/N_m3u8DL-RE)** | Alternative HLS/DASH downloader used by some codec paths. Depends on FFmpeg at HLS-stream time. | 0.4.0+ | No set version (minimum only) | `src-tauri/tool-versions.toml` → `[nm3u8dlre]` |
+| **MP4Box** ([GPAC](https://github.com/gpac/gpac)) | Alternative MP4 muxer. **Unused** by GAMDL 3.6+ (native muxing); still shipped for older releases. | 2.0+ | No set version (minimum only) | `src-tauri/tool-versions.toml` → `[mp4box]` |
+| **[MediaInfo](https://github.com/MediaArea/MediaInfo)** | Audio/video metadata inspection used by the enrichment pipeline. | 22.0+ | No set version (minimum only) | `src-tauri/tool-versions.toml` → `[mediainfo]` |
 | **[votify](https://github.com/glomatico/votify)** | The program that would download from Spotify. In development and hidden behind a developer-only preview, so it does nothing in an ordinary build. Run as a separate program, the same way GAMDL is. | 1.9.0 – 1.9.9 | 1.9.9 | `src-tauri/tool-versions.toml` → `[votify]` |
 
 ### How the support window is enforced
 
 - **Install flow**: the ordinary install asks pip for the newest GAMDL inside the tested range only, so it cannot quietly pull in a version we have not checked. The exceptions are deliberate. If you accept an upgrade that the app has labelled "Untested", it installs exactly the version the label named. If you type a version under Settings > Tools > GAMDL Version Management, it installs exactly that version. In both cases the version is refused if it is above what your platform can install, or on the refused list. And if you already chose GAMDL 4, installing again (for example from the setup wizard) keeps that GAMDL 4 version instead of moving you back to 3.x; use **Install recommended** to go back.
-- **Update prompts**: the update banner (`services::update_checker`) only offers releases in the tested major version, or in a newer major version you already chose: someone on 3.x is offered 3.x releases, and only someone who already chose GAMDL 4 is offered 4.x releases. Within that major version it does show a release newer than `maximum_tested_version` (or newer than your platform's own lower ceiling), so you know it exists, but marks it with an amber "Untested" badge and a warning. Choosing Upgrade on that row installs exactly that version, with the same two refusals described above. A release on the refused list (3.9) is marked the same way, and the installer refuses it if you try. Users who manually upgrade outside the range will still see their installed version, and a startup activity-log entry warns them that downloads may fail on CLI changes until the next MeedyaDL release catches up.
+- **Update prompts**: the update banner (`services::update_checker`) only offers releases in the tested major version, or in a newer major version you already chose: someone on 3.x is offered 3.x releases, and only someone who already chose GAMDL 4 is offered 4.x releases. Within that major version it does show a release newer than `maximum_tested_version` (or newer than your platform's own lower ceiling), so you know it exists, but marks it with an amber "Untested" badge and a warning. Choosing Upgrade on that row installs exactly that version, with the same two refusals described above. The installer refuses any release on the refused list (3.9, 4.0.0 and 4.0.1) if you try to install it. Users who manually upgrade outside the range will still see their installed version, and a startup activity-log entry warns them that downloads may fail on CLI changes until the next MeedyaDL release catches up.
 - **GAMDL 3.9.1 is supported and recommended** (admitted 2026-09-22, ceiling raised from 3.8.5). "Tested" here means the whole of its source was read against MeedyaDL's own code, not that every platform was exercised by hand — the audit lists exactly what was and was not tried. Two exceptions are worth knowing about:
   - **GAMDL 3.9 is refused.** It cannot download Apple's "web" AAC formats at all, and those are the last thing MeedyaDL falls back to when nothing else is available — so on 3.9 a download walks the whole fallback chain and fails at the bottom, looking like the track simply isn't available. 3.9.1, released the next day, fixes it. MeedyaDL will not install 3.9, and if you already have it, Settings > Tools says so and tells you what to do. (This was read out of the two releases' own code and the commit that fixes it, rather than reproduced against a real download — see the audit's own list of what it could not verify.)
   - **Windows on ARM stays on 3.8.5.** GAMDL 3.9 added a dependency that needs a package called `cryptography`, in a range of versions that has no Windows-on-ARM build. There is nothing to install there, so MeedyaDL holds that platform at the last version that works rather than offering an upgrade that cannot succeed. **Linux on 32-bit ARM** stays on 3.8.1 for the same kind of reason (no build of GAMDL itself above that).
@@ -135,7 +139,7 @@ MeedyaDL orchestrates several external components (a portable Python runtime, th
   - GAMDL 3.9 also added a second way of unlocking copy-protected tracks, called PlayReady, which needs a device file you supply yourself. MeedyaDL offers it in Settings > Advanced, but **only when GAMDL 3.9 or newer is installed**, and leaves it switched off. (One deliberate exception: if you have already switched it on and later go back to an older GAMDL, the setting stays visible with a note explaining that it is not being used — a setting that is switched on but invisible is worse than one you can see and understand.) See [`.github/audits/gamdl-v3.9-v3.9.1-audit.md`](.github/audits/gamdl-v3.9-v3.9.1-audit.md).
 - **CLI/INI emission**: `services::gamdl_capabilities` is consulted at every subprocess spawn and every `config.ini` write, so MeedyaDL never emits a flag (e.g. `--fetch-extra-tags`) the installed GAMDL release can't understand.
 
-- **GAMDL 4 can be tried, but is not yet tested** (switched on 13 Nov 2026). GAMDL 4 is a rewrite, and MeedyaDL has a separate way of driving it, checked against real 4.0.0 and 4.0.1 installs and against 4.0.2's own source, but not yet against real downloads. **Use 4.0.2: 4.0.0 and 4.0.1 are refused.** 4.0.0 cannot save to drives without hard-link support (most portable drives and many network or cloud folders). Both 4.0.0 and 4.0.1 can save some short songs so that they will not play, while reporting them as downloaded. 4.0.2 fixes all of this, and from it MeedyaDL's Cover Size and Save Cover Art settings work as they do with GAMDL 3. It is installed only when you choose it, from Settings > Tools > GAMDL Version Management; the recommended version stays 3.9.1, and while you are on 3.x the Updates page offers 3.x updates only. It cannot be installed on Linux ARMv7 (no package) or Windows on ARM (held at 3.8.5). Your settings carry over without conversion; the few that GAMDL 4 does not use are marked in Settings. See [`help/tools.md`](help/tools.md) → *Trying GAMDL 4* and [`.github/audits/gamdl-v4.0-preview-audit.md`](.github/audits/gamdl-v4.0-preview-audit.md). A GAMDL 5 would be refused until MeedyaDL learns it.
+- **GAMDL 4 can be tried, but is not yet tested** (switched on 13 Nov 2026). GAMDL 4 is a rewrite, and MeedyaDL has a separate way of driving it, checked against real 4.0.0 and 4.0.1 installs and against 4.0.2's own source, but not yet against real downloads. **Use 4.0.2: 4.0.0 and 4.0.1 are refused.** 4.0.0 cannot save to drives without hard-link support (most portable drives and many network or cloud folders). Both 4.0.0 and 4.0.1 can save some short songs so that they will not play, while reporting them as downloaded. 4.0.2 fixes all of this, and from it MeedyaDL's Cover Size and Save Cover Art settings work as they do with GAMDL 3. It is installed only when you choose it, from Settings > Tools > GAMDL Version Management; the recommended version stays 3.9.1, and while you are on 3.x the Updates page offers 3.x updates only. It cannot be installed on Linux ARMv7 (no package) or Windows on ARM (held at 3.8.5). Your settings carry over without conversion; the few that GAMDL 4 does not use are marked in Settings. See [`help/tools.md`](help/tools.md) → *Trying GAMDL 4* and [`.github/audits/gamdl-v4.0-preview-audit.md`](.github/audits/gamdl-v4.0-preview-audit.md). **GAMDL 4.1.0 and 4.1.1** (audited 22 Nov 2026, [`.github/audits/gamdl-v4.1.0-v4.1.1-audit.md`](.github/audits/gamdl-v4.1.0-v4.1.1-audit.md)) can be tried the same way, also untested on real downloads. Cookie downloads are unaffected; wrapper downloads need Wrapper v2 1.0.0 and MeedyaDL no longer sends the decryption options 4.1 removed (before that change every wrapper download on 4.1 would have failed). 4.1.0 is not refused: it differs from 4.1.1 only in the address it uses when none is given, and MeedyaDL always gives one. **GAMDL 4.1.2** (audited 27 Nov 2026 from source and package lists only, [`.github/audits/gamdl-v4.1.2-audit.md`](.github/audits/gamdl-v4.1.2-audit.md)) changes one thing: it accepts any finished Wrapper v2 1.x release, such as 1.0.1. It has not been run against a real wrapper or a real download. A GAMDL 5 would be refused until MeedyaDL learns it.
 
 If you're running MeedyaDL in production and GAMDL ships a new major version, please open an issue before upgrading so we can validate it.
 
@@ -148,7 +152,9 @@ The **[wrapper](https://github.com/WorldObservationLog/wrapper)** is an alternat
 > **Two wrapper flavours, picked automatically based on your GAMDL version.**
 > MeedyaDL supports BOTH **wrapper-v1** (the original three-socket service for GAMDL 3.0 – 3.5.x) and **wrapper-v2** (the new single-HTTP-endpoint daemon required by GAMDL 3.6+). The Settings UI renders the correct fields for whichever GAMDL is installed. See the full breakdown in [`help/wrapper.md`](help/wrapper.md).
 >
-> **MeedyaDL requires GAMDL v3.x** (v2 support was dropped). If you're on GAMDL v2, upgrade to **v3.5** (if you use wrapper-v1) or the recommended latest **3.9.1** (if you're cookie-only; Windows on ARM stays on 3.8.5 and Linux ARMv7 on 3.8.1 — neither can install anything newer). See [`help/wrapper.md`](help/wrapper.md) → *Upgrading from GAMDL v2*.
+> **Wrapper-v2 comes in three versions that go with your GAMDL.** GAMDL 3.6 to 3.8.1 works with wrapper-v2 0.0.1, GAMDL 3.8.2 to 4.0.x with 0.0.2, GAMDL 4.1.0 and 4.1.1 (opt-in, untested) with 1.0.0 only, and GAMDL 4.1.2 and newer (opt-in, untested) with 1.0.0 or any newer 1.x release. Keep the two suited to each other. With GAMDL 3.8.2 and later, MeedyaDL checks before each download, names a mismatch in plain words, and warns before a GAMDL update that may not work with your wrapper.
+>
+> **MeedyaDL requires GAMDL v3.x** (v2 support was dropped). If you're on GAMDL v2, upgrade to **v3.5** (if you use wrapper-v1) or the recommended latest **3.9.1** (if you're cookie-only; Windows on ARM stays on 3.8.5 and Linux ARMv7 on 3.8.1 — neither can install anything newer). See [`help/wrapper.md`](help/wrapper.md) → *Set it up* → *More detail: which GAMDL version to pick*.
 
 ### When to Use It
 
@@ -162,8 +168,9 @@ Most users should stick with **cookie-based authentication** (the default — wo
 ### Setup ([wrapper-v2](https://github.com/glomatico/wrapper-v2), GAMDL 3.6+)
 
 1. Clone and build [glomatico/wrapper-v2](https://github.com/glomatico/wrapper-v2) — this requires Docker on macOS/Windows (on a Mac, Docker Desktop or [OrbStack](https://orbstack.dev/)) or a Linux box with `SYS_ADMIN` capabilities. You must also extract Apple Music for Android's `.so` files and stage them per the wrapper-v2 README (the upstream image does **not** ship Apple's binaries).
-2. `docker compose up -d` to run the daemon — exposes `http://localhost:80` by default.
-3. In MeedyaDL, **Settings > Advanced** → toggle **Use Wrapper** on, set **Wrapper URL** to `http://127.0.0.1` (or whatever port you mapped), and click **Sign In** to authenticate. MeedyaDL preflights `/health` + `/me` before every download and surfaces a yellow toast if either fails.
+2. `docker compose up -d` to run the daemon — exposes `http://localhost:80` by default on wrapper-v2 0.0.1 and 0.0.2, and `http://127.0.0.1:8080` on 1.x.
+3. In MeedyaDL, **Settings > Advanced** → toggle **Use Wrapper** on. Leave **Wrapper URL** blank for the standard address (port 80 for GAMDL up to 4.0.x, port 8080 for GAMDL 4.1+), or type your own address and port. (If an older version of MeedyaDL saved the old default, `http://127.0.0.1`, as your **Wrapper URL**, it is changed to blank (automatic) when MeedyaDL starts; any other address you typed is kept.) Click **Sign in to wrapper** to authenticate; if Apple asks for a two-factor code, a second box takes the 6-digit code. MeedyaDL checks the wrapper before every download (that it answers and is signed in, and, with GAMDL 3.8.2 and later, its version) and shows a yellow toast naming whichever fails. With GAMDL 4.1 and newer, **Sign out** may not stick: the wrapper keeps its saved sign-in and may sign itself back in at the next download.
+4. The **Wrapper Decryption Address** applies to wrapper-v2 0.0.2 only (GAMDL 3.8.2 to 4.0.x); GAMDL 4.1+ does not use it and Settings hides it.
 
 > **Using OrbStack instead of Docker Desktop (Mac only).** [OrbStack](https://orbstack.dev/) is a lighter alternative to Docker Desktop for Macs, with Apple Silicon and Intel versions. It provides the same `docker` and `docker compose` commands, so the steps above are unchanged: install OrbStack, open it once, then run them as written. Other GAMDL users run wrapper-v2 this way. wrapper-v1's Docker image needs a privileged container, which OrbStack also supports. MeedyaDL itself has not been tested against either wrapper under OrbStack, so if something behaves differently from Docker Desktop, please tell us. OrbStack does not run on Windows or Linux: use Docker Desktop on Windows and Docker Engine on Linux.
 
@@ -198,6 +205,8 @@ MeedyaDL checks wrapper connectivity in two ways:
 - **Automatic pre-flight check** — every time the download queue starts processing, MeedyaDL pings the wrapper and shows a yellow toast notification if it's unreachable (e.g., `Wrapper service at http://192.168.3.179:30020 timed out — check that it is running`). The notification auto-dismisses when the wrapper becomes reachable again. Downloads still proceed — the check is advisory.
 
 ### Running the wrapper on a different device on your network
+
+> **This section is for the older wrapper-v1 (GAMDL 3.0 to 3.5.x).** With wrapper-v2 (GAMDL 3.6 and newer) there is one address to change, **Wrapper URL**; on GAMDL 3.8.2 to 4.0.x the blank **Wrapper Decryption Address** follows it automatically.
 
 You don't have to run the wrapper on the same computer as MeedyaDL. A common setup is to run MeedyaDL on a Mac or Windows PC and the wrapper on a separate Linux box — for example, a Raspberry Pi sitting on the same home network.
 
@@ -247,11 +256,11 @@ If MeedyaDL reports the wrapper is unreachable — especially when the wrapper r
 3. **Check the port is accessible** — on the wrapper host, run `ss -tlnp | grep 30020`. If it shows `127.0.0.1:30020`, the wrapper only accepts local connections — configure it to bind to `0.0.0.0`. For Docker, verify port mapping with `docker port <container>`.
 4. **Check firewalls** — `sudo ufw allow 30020/tcp` (Linux), or check your OS firewall settings. Devices on the same LAN usually don't need router port forwarding.
 
-For the full step-by-step troubleshooting guide, see the in-app help (**Help > Wrapper > Troubleshooting Wrapper Connectivity**).
+For the full step-by-step troubleshooting guide, see the in-app help (**Help > Wrapper > If something goes wrong**).
 
 ### Platform Support
 
-MeedyaDL shows the wrapper settings on every platform it runs on — it just talks to whatever address you give it, and that address can be this machine or another one. What varies is whether a wrapper you can run **on this machine** exists for your platform: **wrapper-v1** is a native program, so whether it has a build for your OS is a question for that project (check its releases page); **wrapper-v2** runs natively on Linux, while macOS and Windows need Docker Desktop. If there's no wrapper you can run locally, you can still point MeedyaDL at one running elsewhere — on another machine, in a container, or via a remote/Docker setup. See the in-app help (**Help > Wrapper**) for detailed remote setup instructions.
+MeedyaDL shows the wrapper settings on every platform it runs on — it just talks to whatever address you give it, and that address can be this machine or another one. What varies is whether a wrapper you can run **on this machine** exists for your platform: **wrapper-v1** is a native program, so whether it has a build for your OS is a question for that project (check its releases page); **wrapper-v2** runs natively on Linux, while macOS and Windows need Docker (on a Mac, Docker Desktop or [OrbStack](https://orbstack.dev/)). If there's no wrapper you can run locally, you can still point MeedyaDL at one running elsewhere — on another machine, in a container, or via a remote/Docker setup. See the in-app help (**Help > Wrapper**) for detailed remote setup instructions.
 
 ---
 
@@ -273,7 +282,7 @@ MeedyaDL is built with a modern, performance-first tech stack:
 │  engines.toml · codecs.toml · tags.toml │
 ├─────────────────────────────────────────┤
 │       Embedded Python + pip Engines     │  ← Download Engines
-│      GAMDL · votify · yt-dlp · ...     │
+│     GAMDL (more services planned)       │
 └─────────────────────────────────────────┘
 ```
 
@@ -283,7 +292,7 @@ MeedyaDL is built with a modern, performance-first tech stack:
 | **Framework** | Tauri 2.0 | Lightweight native shell, IPC, plugins |
 | **Backend** | Rust, Tokio, Reqwest | Async process management, downloads, credential storage |
 | **Registry** | TOML configs (engines, codecs, tags) | Declarative per-platform engine routing and metadata |
-| **Engines** | Python (standalone), GAMDL, votify, yt-dlp | Service-specific download and decryption |
+| **Engines** | Python (standalone) and GAMDL; votify (developer-only preview); yt-dlp (planned) | Service-specific downloads |
 
 ### Reference documentation
 
@@ -299,8 +308,10 @@ MeedyaDL is built with a modern, performance-first tech stack:
 2. **Install** using your platform's standard method:
    - **macOS**: Open the `.dmg` and drag MeedyaDL to Applications
    - **Windows**: Run the `.exe` installer
-   - **Linux**: Install the `.deb` or run the `.AppImage`
+   - **Linux**: Install the `.deb` or `.rpm`, or run the `.AppImage`
 3. **Launch** the application.
+
+> Windows builds are not code-signed yet, so Windows SmartScreen shows a warning when you install. Choose **More info**, then **Run anyway**.
 
 ### Release channels
 
@@ -321,10 +332,14 @@ Only **Alpha** is hidden from the channel selector by default — it only appear
 
 On first launch, the setup wizard will guide you through:
 
-1. 📦 **Dependency installation** — automatically downloads and installs a standalone Python, GAMDL, and external tools (FFmpeg, mp4decrypt, N_m3u8DL-RE, MP4Box, MediaInfo). If compatible versions are already installed on your system, those are used instead of downloading fresh copies.
-2. 🍪 **Cookie configuration** — import your Apple Music cookies for authentication
-3. 📂 **Output directory** — choose where downloaded music will be saved
-4. 🎚️ **Quality preferences** — select your preferred audio codec and fallback chain
+1. 👋 **Welcome** — what the app does, and the disclaimer
+2. 🐍 **Python** — downloads a standalone Python, or uses a compatible one you already have
+3. 📦 **GAMDL** — installs the Apple Music download engine
+4. 🔧 **Tools** — installs FFmpeg, mp4decrypt, N_m3u8DL-RE, MP4Box and MediaInfo, using compatible copies already on your system where it can
+5. 🍪 **Cookies** — import your Apple Music cookies to sign in
+6. ✅ **Finish**
+
+The download folder and audio quality can be changed afterwards in Settings.
 
 > 💡 The setup takes a few minutes on first run. Dependencies are sandboxed within the app's data directory, or reused from your system PATH if already installed.
 
@@ -486,10 +501,10 @@ chore(deps): update dependencies                     # → no bump, hidden from 
 - ✅ Tauri 2.0 + React 19 foundation with platform-adaptive UI
 - ✅ Full Apple Music download workflow with queue, fallback quality, and retry
 - ✅ Automatic dependency management with first-run setup wizard
-- ✅ CI/CD pipeline with release-please, a four-tier channel ladder (Alpha → Beta → RC → Stable), automated tag-and-release per channel, and bundled dependencies
+- ✅ CI/CD pipeline with release-please, a four-tier channel ladder (Alpha → Beta → RC → Stable), and automated tag-and-release per channel
 - ✅ Settings UI with 10 configuration tabs (General, Codec & Resolution, Codec Fallback Order, Tools, Cookies, Lyrics, Cover Art, Metadata, Templates, Advanced); a Spotify tab appears only in the developer-only preview
 - ✅ Cookie import (browser auto-detect, built-in login, manual import)
-- ✅ Auto-update checker with in-app download and install (on a pre-release build, the Updates page also links to the latest stable release; a one-click in-app rollback is not built yet — see Stable rollback below)
+- ✅ Auto-update checker with in-app download and install (on a pre-release build, the Updates page also links to the latest stable release; a one-click in-app rollback is not built)
 - ✅ System tray integration
 - ✅ Animated cover art via MusicKit API with OS-level file hiding
 - ✅ Configurable companion downloads (5 preset modes + Custom multi-select)
@@ -537,12 +552,12 @@ Each milestone adds a new media service with its own CLI subprocess engine, URL 
 - 🔮 **YouTube Music** ([#103](https://github.com/MWBMPartners/MeedyaDL/issues/103)) via [gytmdl](https://github.com/glomatico/gytmdl) for music-specific features beyond yt-dlp
 - 🔮 **More languages** ([#111](https://github.com/MWBMPartners/MeedyaDL/issues/111)) — German and French are partly translated and not offered yet; this tracks finishing them and adding further languages
 - 🔮 **Enhanced MusicKit Integration** ([#108](https://github.com/MWBMPartners/MeedyaDL/issues/108)) — server-side token generation to remove Apple Developer credential requirement
-- 🔮 **Stable rollback** ([#267](https://github.com/MWBMPartners/MeedyaDL/issues/267)) — option to roll back from pre-release to latest stable version
+- ✅ **Stable rollback** ([#267](https://github.com/MWBMPartners/MeedyaDL/issues/267)) — on a pre-release build, the Updates page links to the latest stable release; you install it by hand
 
 ### Future
 
 - ✅ **Feature availability notices** ([#106](https://github.com/MWBMPartners/MeedyaDL/issues/106), [#1069](https://github.com/MWBMPartners/MeedyaDL/issues/1069), [#1071](https://github.com/MWBMPartners/MeedyaDL/issues/1071)) — shipped: the app displays a notice when a feature has been temporarily paused by the developers, and declines new downloads for a paused service with an explanation (anything already downloading finishes normally).
-- 🔮 **Crash reporting without a GitHub account** ([#44](https://github.com/MWBMPartners/MeedyaDL/issues/44)) — opt-in anonymous crash reporting has shipped (Settings > Advanced); this tracks a simpler relay for people with no GitHub account
+- ✅ **Opt-in crash reporting** — shipped (Settings > Advanced). A separate relay for people without a GitHub account ([#44](https://github.com/MWBMPartners/MeedyaDL/issues/44)) is not planned
 - 🔮 **Native SwiftUI UI for macOS** ([#109](https://github.com/MWBMPartners/MeedyaDL/issues/109)) — fully native frontend on Apple Silicon
 
 ---
@@ -557,7 +572,7 @@ Copyright (c) 2024-2026 MeedyaSuite
 
 This project is licensed under the **MIT License** — see the [LICENSE](LICENSE) file for full details.
 
-The verbatim upstream copyright notices and licence text for the third-party engines and tools that MeedyaDL invokes or bundles (GAMDL, FFmpeg, MP4Box, MediaInfo, mp4decrypt, N_m3u8DL-RE, Python, etc.) are reproduced in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md), which also carries MeedyaDL's written offer for the complete corresponding source code of the LGPL/GPL components shipped in the offline-installer build. The [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md) file lists the full dependency inventory with versions and one-line purposes.
+The verbatim upstream copyright notices and licence text for the third-party engines and tools that MeedyaDL uses (GAMDL, FFmpeg, MP4Box, MediaInfo, mp4decrypt, N_m3u8DL-RE, Python, etc.) are reproduced in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), which also carries MeedyaDL's written offer for the complete corresponding source code of the LGPL/GPL components it covers. The [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md) file lists the full dependency inventory with versions and one-line purposes.
 
 **The MeedyaDL name, logo, wordmark, and icons are not covered by this MIT licence.** They are copyright MeedyaSuite, all rights reserved, and may not be reused outside this project without written permission — see [assets/brand/LICENSE](assets/brand/LICENSE). Everything else in this repository — all of the application's own source code — is MIT as above.
 
@@ -568,11 +583,11 @@ The verbatim upstream copyright notices and licence text for the third-party eng
 | Project | Role |
 | ------- | ---- |
 | [**GAMDL**](https://github.com/glomatico/gamdl) | Apple Music download engine |
-| [**votify**](https://github.com/glomatico/votify) | Spotify download engine |
-| [**yt-dlp**](https://github.com/yt-dlp/yt-dlp) | YouTube / general-purpose download engine |
-| [**get_iplayer**](https://github.com/get-iplayer/get_iplayer) | BBC iPlayer specialist engine |
+| [**votify**](https://github.com/glomatico/votify) | Spotify download engine (developer-only preview) |
+| [**yt-dlp**](https://github.com/yt-dlp/yt-dlp) | YouTube / general-purpose download engine (planned) |
+| [**get_iplayer**](https://github.com/get-iplayer/get_iplayer) | BBC iPlayer specialist engine (planned) |
 | [**Tauri**](https://tauri.app/) | Lightweight, secure framework for building native apps with web tech |
-| [**python-build-standalone**](https://github.com/indygreg/python-build-standalone) | Portable, self-contained Python builds bundled with the app |
+| [**python-build-standalone**](https://github.com/indygreg/python-build-standalone) | Portable, self-contained Python builds, downloaded on first run |
 | [**MediaInfo**](https://mediaarea.net/en/MediaInfo) | Accurate codec detection for enrichment pipeline |
 | [**React**](https://react.dev/) | Frontend UI library |
 | [**Zustand**](https://github.com/pmndrs/zustand) | Lightweight state management |

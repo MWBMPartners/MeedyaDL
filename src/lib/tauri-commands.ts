@@ -90,6 +90,7 @@ import type {
  * file-level invariant documentation — see `src/types/feature-flags.ts`.
  */
 import type { FeatureFlagsSnapshot } from '@/types/feature-flags';
+import type { WrapperEraName } from '@/lib/wrapperUrl';
 
 // ============================================================
 // System Commands
@@ -639,6 +640,20 @@ export interface GamdlCapabilities {
   /** The installed GAMDL 4 saves one shared album picture when asked
    * (4.0.2 and newer), so "Save Cover Art" works as it does with GAMDL 3. */
   gamdl_four_saves_album_cover: boolean;
+  /**
+   * Which wrapper the installed GAMDL works with: `v1` (3.0 to 3.5.x),
+   * `v2_http` (3.6 to 3.8.1), `v2_socket` (3.8.2 to 4.0.x) or `v2_session`
+   * (4.1 and newer). `null` until the GAMDL version is known.
+   */
+  wrapper_era: WrapperEraName | null;
+  /**
+   * The oldest Wrapper v2 version that goes with this GAMDL (for example
+   * "1.0.0"), or `null`. The only accepted one unless
+   * `wrapper_accepts_newer_1x` is true.
+   */
+  required_wrapper_version: string | null;
+  /** This GAMDL also takes every newer stable 1.x wrapper (4.1.2 and newer). */
+  wrapper_accepts_newer_1x: boolean;
 }
 /**
  * Wrapper for the `get_gamdl_capabilities` command.
@@ -1535,7 +1550,7 @@ export function getAcknowledgementsText(): Promise<string> {
 }
 
 /**
- * Returns the verbatim content of `THIRD_PARTY_LICENSES.md` (the
+ * Returns the verbatim content of `THIRD_PARTY_NOTICES.md` (the
  * actual MIT/BSD/Unlicense/LGPL/GPL/PSF licence text for the bundled
  * engines and tools, plus the written offer for source code for
  * LGPL/GPL components shipped in offline-installer builds). Embedded
@@ -1874,7 +1889,24 @@ export function wrapperSubmit2fa(code: string): Promise<import('@/types').Wrappe
 }
 
 /**
- * Signs out of the wrapper-v2 daemon, clearing its persisted Apple ID session.
+ * Cancels a sign-in that is waiting for a verification code, so the
+ * wrapper stops waiting. Only the newer wrapper (GAMDL 4.1 and newer)
+ * needs this; on older ones it does nothing. Never rejects in practice.
+ *
+ * Rust handler: `wrapper_cancel_2fa()` in `src-tauri/src/commands/wrapper.rs`
+ *
+ * Called by: AdvancedTab "Sign in to wrapper" modal, when it is closed
+ * while it is waiting for a code
+ */
+export function wrapperCancel2fa(): Promise<void> {
+  return invoke<void>('wrapper_cancel_2fa');
+}
+
+/**
+ * Signs out of the wrapper-v2 daemon. On the newer wrapper (GAMDL 4.1 and
+ * newer) this only stops the wrapper's Apple worker: the wrapper keeps the
+ * sign-in it saved on disk and may use it again at the next download, so
+ * this does NOT erase the saved sign-in.
  *
  * Rust handler: `wrapper_sign_out()` in `src-tauri/src/commands/wrapper.rs`
  *
@@ -1898,7 +1930,8 @@ export function wrapperSignOut(): Promise<void> {
  * Called by: AdvancedTab wrapper-v2 status line
  *
  * @returns Promise resolving to one of `logged_out | in_progress |
- *   awaiting_2fa | authenticated | failed`
+ *   awaiting_2fa | authenticated | failed`, or (newer wrapper only)
+ *   `busy | other`
  */
 export function wrapperAuthStatus(): Promise<string> {
   return invoke<string>('wrapper_auth_status');

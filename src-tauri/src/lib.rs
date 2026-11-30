@@ -1269,7 +1269,7 @@ pub fn run() {
             // Persistent on-disk activity log commands (#541)
             commands::activity_log::export_disk_activity_log,
             commands::activity_log::get_logs_folder_path,
-            // Embedded legal docs (ACKNOWLEDGEMENTS.md + THIRD_PARTY_LICENSES.md) — #802
+            // Embedded legal docs (ACKNOWLEDGEMENTS.md + THIRD_PARTY_NOTICES.md) — #802
             commands::legal::get_acknowledgements_text,
             commands::legal::get_third_party_licenses_text,
             // Snapshot + restore (#466)
@@ -1374,6 +1374,7 @@ pub fn run() {
             // Wrapper-v2 interactive sign-in (#1029)
             commands::wrapper::wrapper_sign_in,
             commands::wrapper::wrapper_submit_2fa,
+            commands::wrapper::wrapper_cancel_2fa,
             commands::wrapper::wrapper_sign_out,
             commands::wrapper::wrapper_auth_status,
         ]);
@@ -1551,6 +1552,13 @@ pub fn run() {
                     ),
                 );
             }
+
+            // Linux: earlier builds saved keys in the kernel keyring, which
+            // is emptied at restart. Move any it still holds into the desktop's
+            // keyring. On its own thread, because the desktop keyring may stop
+            // to ask for it to be unlocked.
+            #[cfg(target_os = "linux")]
+            std::thread::spawn(services::bundle_migration::move_linux_kernel_keys);
 
             // macOS self-relocation eligibility check (#1057). Deliberately
             // placed immediately AFTER the bundle-identifier migration
