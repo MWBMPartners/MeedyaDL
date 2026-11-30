@@ -15,7 +15,9 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 **Landed on `next-alpha` (pushed, not yet reviewed):** `babc63c7` library-check folder search stoppable and never piling up; `38fca4e0` one running copy on Linux and Windows (adds `tauri-plugin-single-instance` 2.5.5); `ec8e8e1a` saved keys read off the download threads, callers wait their turn, one activity-log line on failure; `56772e80` two stale notes; `422d99b1` decision records D-077 to D-098 and supersession links.
 
-**Checked on one Mac:** fmt, clippy (warnings refused), `cargo test`, type check, lint (3 older warnings), format check, frontend tests, licence checks, audit checks and their tests. `cargo deny` not run (not installed). **Not run:** Linux or Windows builds, the app, a real download, a real locked keyring.
+**Second pass (after an Opus review of those commits, not re-reviewed):** `ec389b80` a secure store that is not answering is waited for once; `2581caad` the plugin's `deep-link` feature really switched off (it was still on in `38fca4e0`); `41e756dc` four decision records restored word for word, correction recorded as D-099; `38dfa837` a test fixed for Windows line endings. Narrower library search filed as #1515.
+
+**Checked:** on one Mac, fmt, clippy (warnings refused), `cargo test`, type check, lint (3 older warnings), format check, frontend tests, licence checks, audit checks and their tests. CI run 46514686161 on `38dfa837` passed every job: Linux, Windows and macOS builds and tests, including the Linux saved-keys check. `cargo deny` is not run by a manual CI run and is not installed here. **Not run:** the app, a real download, a real locked keyring, a real second launch on Linux or Windows.
 
 **Next:** independent review of these commits; then continue with the section below (it still describes the wider plan).
 
