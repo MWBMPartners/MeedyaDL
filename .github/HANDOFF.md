@@ -1,6 +1,6 @@
 # MeedyaDL — Session Handoff
 
-**Last updated:** 2026-11-30 — see ★★★★★★★★★★★★★ LATEST below
+**Last updated:** 2026-11-30 (evening) — see the LATEST section below
 **Working branch:** `next-alpha` (pushed; no pull request yet). `alpha` was at `8e479439` when it was brought together. **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
 
 **Channel versions:** `main` **1.10.14** · `alpha` **1.13.0-alpha.93** · `beta` **1.9.4-beta.26** · `release-candidate` **1.0.0-rc.53** — read from each branch's `package.json` on 30 Nov.
@@ -11,7 +11,21 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ---
 
-## ★★★★★★★★★★★★★ LATEST — 2026-11-30 (later): #1448 steps S0 to S3, #1437 and #1238 built on next-alpha — START HERE
+## ★★★★★★★★★★★★★★ LATEST — 2026-11-30 (evening): two alpha releases; waiting on the shared library — START HERE
+
+**First alpha (tracker #1508):** what is on `next-alpha` (Linux keys, fixes, #1448 steps S0-S3, reviewed) **plus** tag adoption, safe saving and warn-only full checking of downloads (check failures recorded in the `.meedyadl` manifest). **Second alpha:** #1448 steps 4 onwards, off by default.
+
+**In flight:** MeedyaSuite-core #123 (master tag names, safe saving; fifth review found must-fix items, being fixed; the maintainer merges it only after a clean review) · MeedyaSuite-specs #8 (file-writing standard, being corrected) · core #125 (new-file publishing and checking, not built).
+
+**Next:** clean review of core #123 → maintainer merges → tag adoption on `work/tags` (plan in #1444 comments; the full plan is only in the assistant session's files) → core "new files" pull request (checks C1-C3) → MeedyaDL warn-only checking → whole-branch review, documentation sweep, one pull request into `alpha`. Then Linux update fix to beta/release-candidate/main (#1166), full issue sweep, and **last of all** the branch review for deletion (#1508).
+
+**Decisions after D-056 are recorded as comments on #1444, #1448 and #1508 and need decision files** in `docs/decisions/`.
+
+**Not verified:** the app has not been launched; no real download; Codex has not reviewed any of today's work.
+
+---
+
+## ★★★★★★★★★★★★★ Previous — 2026-11-30 (later): #1448 steps S0 to S3, #1437 and #1238 built on next-alpha — START HERE
 
 **Where the work is:** branch `next-alpha`, pushed, for the next pull request into `alpha` (#1508). **Not opened; nothing merged.**
 
