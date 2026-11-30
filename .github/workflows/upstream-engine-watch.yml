@@ -19,6 +19,12 @@
 # addition to the matrix plus a matching `[<engine>]` section in
 # `tool-versions.toml`.
 #
+# A second job (`watch-wrapper`, #1462) does the same for the Wrapper v2
+# project, which publishes GitHub releases rather than PyPI packages. Some
+# GAMDL releases accept one exact wrapper version only, so a new wrapper
+# release can leave people unable to download. It compares every published
+# release with `[wrapper_v2].latest_checked_release` in tool-versions.toml.
+#
 # The support window is intentionally client-side (see #518):
 #
 #   * The respective `install_<engine>()` flows pin to `<engine>>=min,<=max`,
@@ -32,7 +38,7 @@
 # shipped with a breaking CLI change (see #516).
 #
 # To run manually: `gh workflow run "Upstream Engine Watch" --ref main`
-# Related issues: #101, #516, #518, #520, #898
+# Related issues: #101, #516, #518, #520, #898, #1462
 
 name: Upstream Engine Watch
 
@@ -436,4 +442,219 @@ jobs:
               --label "$AUDIT_LABEL" \
               --label "upstream-bump")
             echo "::notice::Opened new tracking issue $NEW for ${ENGINE_DISPLAY_NAME}"
+          fi
+
+  watch-wrapper:
+    name: Poll GitHub for new Wrapper v2 releases
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+
+      # As in the job above: the value is read from the checked-out branch AND
+      # from `alpha`, and the higher one is used. A failed fetch stops the run.
+      - name: Fetch alpha's tool list
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin alpha
+          git show FETCH_HEAD:src-tauri/tool-versions.toml > "$RUNNER_TEMP/alpha-tool-versions.toml"
+
+      - name: Setup Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
+        with:
+          python-version: '3.12'
+
+      # Every published release is listed, not only the one GitHub calls
+      # "latest": that one is chosen by date and leaves out test releases.
+      # Any failure of this call fails the run.
+      - name: List Wrapper v2 releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/glomatico/wrapper-v2/releases?per_page=100" \
+            --jq '.[] | select(.draft | not) | .tag_name | @json' \
+            > "$RUNNER_TEMP/wrapper-releases.jsonl"
+
+      - name: Detect newer Wrapper v2 releases
+        id: detect
+        env:
+          CHECKED_OUT_REF: ${{ github.ref_name }}
+        run: |
+          python <<'PY'
+          """Compare every published Wrapper v2 release with the newest one
+          somebody here has looked at.
+
+          Writes `checked`, `checked_branch`, `latest`, `newer` and `breach`
+          to $GITHUB_OUTPUT. Anything that cannot be read stops the run: a
+          check that cannot finish must never say "nothing new".
+          """
+          import json
+          import os
+          import pathlib
+          import re
+          import sys
+          import tomllib
+
+
+          def fail(message: str) -> None:
+              print(f"::error::{message}")
+              sys.exit(1)
+
+
+          def checked_release(value: object) -> tuple[int, ...]:
+              if not isinstance(value, str) or not re.fullmatch(r"\d+(\.\d+)*", value):
+                  fail(f"latest_checked_release in tool-versions.toml is not plain numbers: {value!r}")
+              return tuple(int(n) for n in value.split("."))
+
+
+          def published_release(tag: object) -> tuple[tuple[int, ...], str]:
+              # Leading numbers are compared; the rest of the tag (without a
+              # leading "v") is kept, so "1.0.1-rc1" is not read as "1.0.1".
+              # Only letters, digits, ".", "-" and "+" are accepted, so a tag
+              # name cannot add lines to the step outputs or the issue text.
+              if not isinstance(tag, str) or not re.fullmatch(r"v?\d+(\.\d+)*([.+-]?[0-9A-Za-z.+-]+)?", tag):
+                  fail(f"Could not read a Wrapper v2 release tag as a version: {tag!r}")
+              text = tag.removeprefix("v")
+              numbers = re.match(r"\d+(\.\d+)*", text).group(0)
+              return tuple(int(n) for n in numbers.split(".")), text
+
+
+          def padded(a: tuple[int, ...]) -> tuple[int, ...]:
+              return a + (0,) * (12 - len(a))
+
+
+          # A branch with no [wrapper_v2] section is skipped (main, until the
+          # next stable release); if neither has one, the run stops.
+          sources = [
+              (os.environ.get("CHECKED_OUT_REF") or "checked-out branch",
+               pathlib.Path("src-tauri/tool-versions.toml")),
+              ("alpha", pathlib.Path(os.environ["RUNNER_TEMP"]) / "alpha-tool-versions.toml"),
+          ]
+          found = []
+          for branch, toml_path in sources:
+              try:
+                  with toml_path.open("rb") as fh:
+                      config = tomllib.load(fh)
+              except (OSError, tomllib.TOMLDecodeError) as exc:
+                  fail(f"Could not read tool-versions.toml from {branch}: {exc}")
+              section = config.get("wrapper_v2")
+              if section is None:
+                  print(f"{branch}: no [wrapper_v2] section (not there yet)")
+                  continue
+              if "latest_checked_release" not in section:
+                  fail(f"[wrapper_v2] on {branch} has no latest_checked_release field")
+              value = section["latest_checked_release"]
+              found.append((padded(checked_release(value)), value, branch))
+
+          if not found:
+              fail("No branch declares [wrapper_v2] in tool-versions.toml")
+          checked_numbers, checked, checked_branch = max(found, key=lambda row: row[0])
+
+          listing = pathlib.Path(os.environ["RUNNER_TEMP"]) / "wrapper-releases.jsonl"
+          releases = []
+          for line in listing.read_text(encoding="utf-8").splitlines():
+              if line.strip():
+                  releases.append(published_release(json.loads(line)))
+          if not releases:
+              fail("GitHub listed no Wrapper v2 releases at all; the check cannot say anything")
+
+          newer = sorted(
+              (padded(numbers), text)
+              for numbers, text in releases
+              if padded(numbers) > checked_numbers
+              or (padded(numbers) == checked_numbers and text != checked)
+          )
+          newest = max((padded(numbers), text) for numbers, text in releases)[1]
+          latest = newer[-1][1] if newer else newest
+          newer_list = ", ".join(text for _, text in newer)
+          breach = "true" if newer else "false"
+
+          print(f"Last release checked (from {checked_branch}): {checked}")
+          print(f"Releases published: {', '.join(text for _, text in releases)}")
+          print(f"Newer than the last one checked: {newer_list or 'none'}")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"checked={checked}\n")
+              fh.write(f"checked_branch={checked_branch}\n")
+              fh.write(f"latest={latest}\n")
+              fh.write(f"newer={newer_list}\n")
+              fh.write(f"breach={breach}\n")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
+              fh.write(
+                  "## Wrapper v2 releases\n"
+                  f"- Last release checked: `{checked}` (from `{checked_branch}`)\n"
+                  f"- Newest listed: `{latest}`\n"
+                  f"- **Newer, not yet checked**: {newer_list or 'none'}\n"
+              )
+          PY
+
+      - name: Report nothing new for Wrapper v2
+        if: steps.detect.outputs.breach == 'false'
+        env:
+          CHECKED: ${{ steps.detect.outputs.checked }}
+        run: |
+          echo "::notice::No Wrapper v2 release newer than ${CHECKED} — no action required."
+
+      - name: Open or update tracking issue for Wrapper v2
+        if: steps.detect.outputs.breach == 'true' && github.event.inputs.dry_run != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CHECKED: ${{ steps.detect.outputs.checked }}
+          CHECKED_BRANCH: ${{ steps.detect.outputs.checked_branch }}
+          LATEST: ${{ steps.detect.outputs.latest }}
+          NEWER: ${{ steps.detect.outputs.newer }}
+          AUDIT_LABEL: upstream-wrapper-v2
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TITLE="upstream: Wrapper v2 ${LATEST} is newer than the last release checked (${CHECKED})"
+
+          EXISTING=$(gh issue list --repo "$REPO" \
+            --state open \
+            --label "$AUDIT_LABEL" \
+            --json number,title \
+            --jq '.[0].number // empty')
+
+          BODY=$(cat <<EOF
+          ## What changed?
+
+          [glomatico/wrapper-v2](https://github.com/glomatico/wrapper-v2/releases)
+          has releases nobody here has checked: **${NEWER}**. The last one
+          checked is **${CHECKED}** (\`latest_checked_release\` in
+          \`src-tauri/tool-versions.toml\`, read from \`${CHECKED_BRANCH}\`).
+
+          ## Triage checklist
+
+          - [ ] Read the [${LATEST} release notes](https://github.com/glomatico/wrapper-v2/releases) and compare the code with [${CHECKED}](https://github.com/glomatico/wrapper-v2/compare/${CHECKED}...${LATEST}).
+          - [ ] Which GAMDL releases accept it? Some accept one exact version only (\`[gamdl.wrapper_requirements]\`).
+          - [ ] Do the sign-in and status requests MeedyaDL makes still work the same way?
+          - [ ] Update \`help/wrapper.md\` and the requirements table if what people must install changes.
+          - [ ] Tell the session that looks after the Docker build kit.
+          - [ ] Raise \`latest_checked_release\` on \`alpha\`.
+
+          ---
+
+          _Opened and updated automatically by \`.github/workflows/upstream-engine-watch.yml\` (#1462)._
+          EOF
+          )
+
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --repo "$REPO" --body "Daily watcher tick — Wrapper v2 releases not yet checked: ${NEWER} (last checked: ${CHECKED}). $(date -u '+%Y-%m-%d %H:%M UTC')"
+            gh issue edit "$EXISTING" --repo "$REPO" --title "$TITLE" --body "$BODY"
+            echo "::notice::Updated existing tracking issue #${EXISTING} for Wrapper v2"
+          else
+            gh label create "$AUDIT_LABEL" \
+              --repo "$REPO" \
+              --description "Wrapper v2 release not yet checked by MeedyaDL" \
+              --color "FBCA04" \
+              2>/dev/null || true
+
+            NEW=$(gh issue create --repo "$REPO" \
+              --title "$TITLE" \
+              --body "$BODY" \
+              --label "$AUDIT_LABEL" \
+              --label "upstream-bump")
+            echo "::notice::Opened new tracking issue $NEW for Wrapper v2"
           fi
