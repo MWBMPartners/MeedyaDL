@@ -35,7 +35,20 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-027](D-027-when-the-linux-key-file-is-used.md) | 2026-11-30 | When MeedyaDL starts using the Linux key file | Chosen, not yet carried out |
 | [D-028](D-028-move-keys-into-a-keyring-that-appears.md) | 2026-11-30 | What happens to the key file when a keyring appears later | Chosen, not yet carried out |
 | [D-029](D-029-gamdl-4-1-0-to-4-1-2-not-refused-for-the-hang.md) | 2026-11-30 | Refuse GAMDL 4.1.0 to 4.1.2 for the wrapper-download hang | In force |
-| [D-030](D-030-next-alpha-pull-request-holds-smaller-items.md) | 2026-11-30 | The contents of the next `alpha` pull request | In force |
+| [D-030](D-030-next-alpha-pull-request-holds-smaller-items.md) | 2026-11-30 | The contents of the next `alpha` pull request | Partly superseded by D-040 |
 | [D-031](D-031-remove-the-offline-installer.md) | 2026-11-30 | The offline installer | Carried out on a work branch (not merged) |
 | [D-032](D-032-usage-statistics-design-first.md) | 2026-11-30 | Usage statistics: implement, design first | Chosen, not yet carried out |
 | [D-033](D-033-main-safety-check-fixes-own-pull-request.md) | 2026-11-30 | How the `main` safety-check fixes land | Chosen, not yet carried out |
+| [D-034](D-034-temporary-subtitle-files-stay-behind-in-folder-merge.md) | 2026-11-30 | Temporary subtitle files in a legacy-folder merge | Carried out on a work branch (not merged) |
+| [D-035](D-035-keep-system-only-behaviour-and-correct-the-help.md) | 2026-11-30 | "System only" notifications when the computer blocks them | Carried out on a work branch (not merged) |
+| [D-036](D-036-send-metadata-language-keep-the-safety-check.md) | 2026-11-30 | Metadata language on album detail requests | Carried out on a work branch (not merged) |
+| [D-037](D-037-label-embedded-subtitles-with-language-and-purpose.md) | 2026-11-30 | Language and purpose labels for embedded subtitles | Carried out on a work branch (not merged) |
+| [D-038](D-038-help-note-for-wrapper-address-after-rollback.md) | 2026-11-30 | Going back to an older MeedyaDL after the Wrapper URL became automatic | Carried out on a work branch (not merged) |
+| [D-039](D-039-tag-names-from-the-meedyasuite-library.md) | 2026-11-30 | Which tag names are used, and where the master list lives | Chosen, not yet carried out |
+| [D-040](D-040-1448-and-1437-go-into-the-next-alpha-pull-request.md) | 2026-11-30 | Staging downloads (#1448) and the second-copy fault (#1437) join the next `alpha` pull request | Chosen, not yet carried out |
+| [D-041](D-041-ruleset-step-never-deletes.md) | 2026-11-30 | The step that applies branch protection rules never deletes one | Chosen, not yet merged |
+| [D-042](D-042-main-claude-md-false-statements-may-be-corrected.md) | 2026-11-30 | False statements in `main`'s project instructions | Carried out on a work branch (not merged) |
+| [D-043](D-043-always-commit-and-push-finished-work.md) | 2026-11-30 | Committing and pushing finished work | In force |
+| [D-044](D-044-one-real-machine-test-on-1460.md) | 2026-11-30 | Real-machine checks for #1457, #1458 and #1213 | In force |
+| [D-045](D-045-carry-the-linux-update-fix-to-the-other-channels.md) | 2026-11-30 | The Linux in-app update fix on the other branches | Chosen, not yet carried out |
+| [D-046](D-046-usage-statistics-design-answers.md) | 2026-11-30 | Usage statistics: where they go, the ID, and asking first | Chosen, not yet carried out |
