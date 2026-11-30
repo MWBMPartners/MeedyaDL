@@ -218,8 +218,8 @@ describe('MainLayout .meedyadl drop handling (review fix)', () => {
       </MainLayout>
     );
 
-    // One more than the 500-URL cap (see MAX_DROPPED_MANIFEST_URLS in
-    // MainLayout.tsx) so the truncation path is actually exercised.
+    // One more than the 500-URL cap (see MAX_LINKS_AT_ONCE in
+    // lib/addLinks.ts) so the truncation path is actually exercised.
     const sources = Array.from({ length: 501 }, (_, i) => ({
       platform: 'apple-music',
       url: `https://music.apple.com/us/album/track-${i}/${i}`,
@@ -247,5 +247,22 @@ describe('MainLayout .meedyadl drop handling (review fix)', () => {
           (t) => t.type === 'warning' && /only the first 500 were added/i.test(t.message)
         )
     ).toBe(true);
+  });
+});
+
+describe('MainLayout drops that used to do nothing (#1220)', () => {
+  beforeEach(() => useUiStore.setState({ currentPage: 'settings', toasts: [] }));
+
+  it('says why a file of another kind was not taken', () => {
+    render(
+      <MainLayout>
+        <div>Page content</div>
+      </MainLayout>
+    );
+    const file = new File(['https://music.apple.com/us/album/a/1'], 'links.txt');
+    fireEvent.drop(getDropZone(), { dataTransfer: { files: [file], getData: () => '' } });
+    expect(useUiStore.getState().toasts.map((t) => t.message)).toEqual([
+      expect.stringMatching(/cannot take that file here/),
+    ]);
   });
 });

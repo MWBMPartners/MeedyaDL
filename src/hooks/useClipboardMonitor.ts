@@ -70,7 +70,9 @@ export function useClipboardMonitor(isReady: boolean): void {
 
     const interval = setInterval(() => {
       // Read setting imperatively to avoid re-registering the interval
-      const { clipboard_monitoring } = useSettingsStore.getState().settings;
+      // The SAVED setting: a switch flipped on the Settings screen and not
+      // saved changes nothing (#1233).
+      const { clipboard_monitoring } = useSettingsStore.getState().savedSettings;
       if (!clipboard_monitoring) return;
 
       readClipboard()

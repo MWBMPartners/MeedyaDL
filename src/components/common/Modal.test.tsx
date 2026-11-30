@@ -16,7 +16,7 @@
  */
 
 import { useState } from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { Modal } from '@/components/common/Modal';
 
 /**
@@ -526,5 +526,91 @@ describe('Modal', () => {
       </Modal>
     );
     expect(screen.getByLabelText(/close/i)).toHaveAttribute('type', 'button');
+  });
+});
+
+/**
+ * The page behind an open dialog (#1220). jsdom does not act on `inert`, so
+ * these check where the attribute is put, which is what a real window acts
+ * on.
+ */
+describe('Modal: the page behind is inert', () => {
+  /** A page shaped like the app: content, a message stack and its announcer. */
+  function Page({ first, second }: { first: boolean; second: boolean }) {
+    return (
+      <div data-testid="shell">
+        <main data-testid="page">
+          <button type="button">Behind</button>
+        </main>
+        <div data-testid="announcer" role="status" data-stays-live="" />
+        <div data-testid="messages">
+          <button type="button">Undo</button>
+        </div>
+        <section data-testid="dialog-home">
+          <p data-testid="beside">Beside the dialog</p>
+          <Modal open={first} onClose={() => {}} title="First">
+            <button type="button">In first</button>
+          </Modal>
+        </section>
+        <Modal open={second} onClose={() => {}} title="Second">
+          <button type="button">In second</button>
+        </Modal>
+      </div>
+    );
+  }
+  const isInert = (id: string) => screen.getByTestId(id).closest('[inert]') !== null;
+  const dialogIsInert = (name: string) =>
+    screen.getByRole('dialog', { name }).closest('[inert]') !== null;
+
+  it('marks the page and the messages, but not the announcer or the dialog', () => {
+    const { rerender } = render(<Page first={false} second={false} />);
+    expect(isInert('page')).toBe(false);
+
+    rerender(<Page first={true} second={false} />);
+    for (const id of ['page', 'messages', 'beside']) expect(isInert(id)).toBe(true);
+    expect(isInert('announcer')).toBe(false);
+    expect(dialogIsInert('First')).toBe(false);
+
+    rerender(<Page first={false} second={false} />);
+    expect(document.querySelectorAll('[inert]')).toHaveLength(0);
+  });
+
+  it('makes a lower dialog inert too, and gives it back when the top one closes', () => {
+    const { rerender } = render(<Page first={true} second={false} />);
+    rerender(<Page first={true} second={true} />);
+    expect(dialogIsInert('First')).toBe(true);
+    expect(dialogIsInert('Second')).toBe(false);
+
+    rerender(<Page first={true} second={false} />);
+    expect(dialogIsInert('First')).toBe(false);
+    expect(isInert('page')).toBe(true);
+
+    rerender(<Page first={false} second={false} />);
+    expect(document.querySelectorAll('[inert]')).toHaveLength(0);
+  });
+
+  it('marks something that appears while the dialog is open', async () => {
+    render(<Page first={true} second={false} />);
+    const late = document.createElement('div');
+    screen.getByTestId('shell').appendChild(late);
+    await waitFor(() => expect(late).toHaveAttribute('inert'));
+    late.remove();
+  });
+
+  it('has given the opener back before focus returns to it', () => {
+    const { rerender } = render(<Page first={false} second={false} />);
+    const opener = screen.getByRole('button', { name: 'Behind' });
+    opener.focus();
+    // A real window refuses focus on an inert element; jsdom does not, so
+    // record what was true at the moment focus was asked for.
+    let inertWhenFocused: boolean | undefined;
+    const focus = opener.focus.bind(opener);
+    opener.focus = () => {
+      inertWhenFocused = opener.closest('[inert]') !== null;
+      focus();
+    };
+    rerender(<Page first={true} second={false} />);
+    rerender(<Page first={false} second={false} />);
+    expect(inertWhenFocused).toBe(false);
   });
 });

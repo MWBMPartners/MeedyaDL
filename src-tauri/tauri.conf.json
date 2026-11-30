@@ -88,10 +88,22 @@
           "libwebkit2gtk-4.1-0",
           "libappindicator3-1 | libayatana-appindicator3-1"
         ],
-        "desktopTemplate": "meedyadl.desktop"
+        "desktopTemplate": "meedyadl.desktop",
+        "files": {
+          "/usr/share/mime/packages/com.meedyasuite.meedyadl.xml": "meedyadl-mime.xml"
+        }
+      },
+      "rpm": {
+        "desktopTemplate": "meedyadl.desktop",
+        "files": {
+          "/usr/share/mime/packages/com.meedyasuite.meedyadl.xml": "meedyadl-mime.xml"
+        }
       },
       "appimage": {
-        "bundleMediaFramework": true
+        "bundleMediaFramework": true,
+        "files": {
+          "/usr/share/mime/packages/com.meedyasuite.meedyadl.xml": "meedyadl-mime.xml"
+        }
       }
     }
   },

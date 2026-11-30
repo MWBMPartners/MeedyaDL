@@ -98,6 +98,8 @@ pub struct MergePreview {
     /// Number of other files (cover art, manifest, etc.) that would
     /// also move across.
     pub other_count: usize,
+    /// Unfinished subtitle files, which stay in the un-suffixed folder.
+    pub temporary_count: usize,
     /// Filenames that already exist in the destination — these will
     /// auto-disambiguate to `.1`, `.2`, etc. on move rather than
     /// overwrite. Surfaces upfront so the user isn't surprised.
@@ -119,6 +121,9 @@ pub struct MergeReport {
     pub sidecars_moved: usize,
     /// Number of other files (cover art, manifest, etc.) that moved.
     pub other_moved: usize,
+    /// Unfinished subtitle files left in the source folder on purpose
+    /// (see [`execute_merge`]).
+    pub temporary_files_left: usize,
     /// Filenames that were disambiguated by `safe_rename` (target
     /// already existed).
     pub collisions_disambiguated: Vec<String>,
@@ -332,6 +337,7 @@ pub fn preview_merge(pair: &SiblingPair) -> Result<MergePreview, String> {
     let mut audio = 0;
     let mut sidecar = 0;
     let mut other = 0;
+    let mut temporary = 0;
     let mut collisions = Vec::new();
     let mut has_source_manifest = false;
 
@@ -347,6 +353,11 @@ pub fn preview_merge(pair: &SiblingPair) -> Result<MergePreview, String> {
         if name == "manifest.meedyadl" {
             has_source_manifest = true;
             continue; // handled separately via manifest merge
+        }
+
+        if fs_safe::is_temporary_subtitle_file(&path) {
+            temporary += 1;
+            continue; // stays where it is
         }
 
         match classify_file(&path) {
@@ -367,6 +378,7 @@ pub fn preview_merge(pair: &SiblingPair) -> Result<MergePreview, String> {
         audio_count: audio,
         sidecar_count: sidecar,
         other_count: other,
+        temporary_count: temporary,
         potential_collisions: collisions,
         will_merge_manifest: has_source_manifest && dest_has_manifest,
     })
@@ -386,6 +398,11 @@ pub fn preview_merge(pair: &SiblingPair) -> Result<MergePreview, String> {
 ///   3. Move every remaining file into the destination via
 ///      `safe_rename` (auto-disambiguates collisions).
 ///   4. Delete the source folder if empty.
+///
+/// Unfinished subtitle files (`fs_safe::is_temporary_subtitle_file`) are
+/// never moved: one may be half written, or another download may be writing
+/// it at that moment, and moving it would break that download's subtitle
+/// (#1298). The source folder then stays, holding only them.
 pub fn execute_merge(pair: &SiblingPair) -> Result<MergeReport, String> {
     if !pair.unsuffixed_path.is_dir() {
         return Err(format!(
@@ -421,6 +438,7 @@ pub fn execute_merge(pair: &SiblingPair) -> Result<MergeReport, String> {
     let mut audio_moved = 0;
     let mut sidecars_moved = 0;
     let mut other_moved = 0;
+    let mut temporary_files_left = 0;
     let mut collisions = Vec::new();
 
     let entries = std::fs::read_dir(&pair.unsuffixed_path).map_err(|e| {
@@ -441,6 +459,11 @@ pub fn execute_merge(pair: &SiblingPair) -> Result<MergeReport, String> {
 
         // Manifest was merged + removed by `merge_manifests`; skip.
         if name == "manifest.meedyadl" {
+            continue;
+        }
+
+        if fs_safe::is_temporary_subtitle_file(&src) {
+            temporary_files_left += 1;
             continue;
         }
 
@@ -472,14 +495,23 @@ pub fn execute_merge(pair: &SiblingPair) -> Result<MergeReport, String> {
     // behind (warnings recorded above), leave the folder alone so
     // the user can investigate.
     let source_folder_removed = match std::fs::read_dir(&pair.unsuffixed_path) {
-        Ok(mut it) => {
-            if it.next().is_none() {
+        Ok(it) => {
+            // What is left besides the files kept back on purpose.
+            let left: Vec<_> = it.flatten().map(|entry| entry.path()).collect();
+            let only_kept_back = !left.is_empty()
+                && left
+                    .iter()
+                    .all(|p| p.is_file() && fs_safe::is_temporary_subtitle_file(p));
+            if left.is_empty() {
                 if let Err(e) = std::fs::remove_dir(&pair.unsuffixed_path) {
                     warnings.push(format!("Source folder is empty but removal failed: {e}"));
                     false
                 } else {
                     true
                 }
+            } else if only_kept_back {
+                // Not a failure: said by `temporary_files_notice`.
+                false
             } else {
                 warnings.push(format!(
                     "Source folder not empty after merge — left in place: {}",
@@ -499,11 +531,28 @@ pub fn execute_merge(pair: &SiblingPair) -> Result<MergeReport, String> {
         audio_moved,
         sidecars_moved,
         other_moved,
+        temporary_files_left,
         collisions_disambiguated: collisions,
         manifest_merged,
         source_folder_removed,
         warnings,
     })
+}
+
+/// The activity-log line for unfinished subtitle files a merge left behind,
+/// or `None` when there were none.
+#[must_use]
+pub fn temporary_files_notice(report: &MergeReport) -> Option<String> {
+    let count = report.temporary_files_left;
+    let (files, them, they) = match count {
+        0 => return None,
+        1 => ("file", "it", "it is"),
+        _ => ("files", "them", "they are"),
+    };
+    Some(format!(
+        "Legacy folder merge: left {count} unfinished subtitle {files} in \"{}\" and did not move {them}, because {they} possibly still being written. Safe to delete once MeedyaDL is not saving subtitles in that folder.",
+        report.pair.unsuffixed_path.display()
+    ))
 }
 
 /// Merge `source_folder/.meedyadl` into `dest_folder/.meedyadl`.
@@ -872,5 +921,48 @@ mod tests {
             disambiguated.is_some(),
             "src Cover.jpg should have been disambiguated"
         );
+    }
+
+    /// #1298: an unfinished subtitle file stays behind, everything else
+    /// moves, and the person is told.
+    #[test]
+    fn execute_leaves_temporary_subtitle_files_behind() {
+        let dir = TempDir::new().unwrap();
+        let (unsuffixed, suffixed) = setup_pair(dir.path(), "Album", "[Explicit]");
+        let temporary = ".meedyadl-partial-9-41.srt";
+        for name in [temporary, "01 Track.m4a", "01 Track.lrc", "Cover.jpg"] {
+            std::fs::write(unsuffixed.join(name), b"x").unwrap();
+        }
+        let pair = SiblingPair {
+            parent: dir.path().to_path_buf(),
+            unsuffixed_path: unsuffixed.clone(),
+            suffixed_path: suffixed.clone(),
+            suffix: "[Explicit]".to_string(),
+            album_basename: "Album".to_string(),
+        };
+
+        let preview = preview_merge(&pair).unwrap();
+        assert_eq!(
+            (preview.sidecar_count, preview.temporary_count),
+            (1, 1),
+            "not counted among the files that will move"
+        );
+
+        let report = execute_merge(&pair).unwrap();
+        assert!(unsuffixed.join(temporary).exists());
+        assert!(!suffixed.join(temporary).exists());
+        for name in ["01 Track.m4a", "01 Track.lrc", "Cover.jpg"] {
+            assert!(suffixed.join(name).exists(), "{name} should have moved");
+        }
+        assert_eq!(std::fs::read_dir(&unsuffixed).unwrap().count(), 1);
+        assert_eq!(report.temporary_files_left, 1);
+        assert!(!report.source_folder_removed);
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+        let notice = temporary_files_notice(&report).unwrap();
+        assert!(
+            notice.contains("left 1 unfinished subtitle file"),
+            "{notice}"
+        );
+        assert!(notice.contains(unsuffixed.to_str().unwrap()), "{notice}");
     }
 }

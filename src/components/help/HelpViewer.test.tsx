@@ -215,6 +215,14 @@ describe('HelpViewer link handling inside rendered Markdown', () => {
 
 describe('HelpViewer translated pages (#111)', () => {
   /**
+   * The German pages are loaded after the first render. On a heavily loaded
+   * machine that took longer than testing-library's one-second default, and
+   * the test failed although nothing was wrong (#1298).
+   */
+  const PAGE_WAIT = { timeout: 15_000 };
+  const PAGE_TEST_LIMIT_MS = 30_000;
+
+  /**
    * `useTestLanguage` changes the shared i18next instance for the whole
    * test run, not just one test (see that helper's own doc comment) --
    * every test in this block must switch back to English afterwards so
@@ -231,17 +239,23 @@ describe('HelpViewer translated pages (#111)', () => {
    * -- not the English original -- with a note above it saying plainly
    * that the translation was made by a machine.
    */
-  it('shows the German page and the "translated by a machine" note when the app is displaying German', async () => {
-    await useTestLanguage('de');
-    render(<HelpViewer />);
+  it(
+    'shows the German page and the "translated by a machine" note when the app is displaying German',
+    async () => {
+      await useTestLanguage('de');
+      render(<HelpViewer />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Keyboard Shortcuts' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Keyboard Shortcuts' }));
 
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { level: 2, name: 'Tastaturkürzel' })).toBeInTheDocument();
-    });
-    expect(screen.getByText(/wurde maschinell übersetzt/)).toBeInTheDocument();
-  });
+      await waitFor(() => {
+        expect(
+          screen.getByRole('heading', { level: 2, name: 'Tastaturkürzel' })
+        ).toBeInTheDocument();
+      }, PAGE_WAIT);
+      expect(screen.getByText(/wurde maschinell übersetzt/)).toBeInTheDocument();
+    },
+    PAGE_TEST_LIMIT_MS
+  );
 
   /**
    * "Getting Started" -- the page HelpViewer opens on by default --
@@ -265,26 +279,30 @@ describe('HelpViewer translated pages (#111)', () => {
    * visible on screen, which reads as the search being broken rather
    * than as a missing translation.
    */
-  it('finds a page by a heading that only exists in the German translation', async () => {
-    await useTestLanguage('de');
-    render(<HelpViewer />);
+  it(
+    'finds a page by a heading that only exists in the German translation',
+    async () => {
+      await useTestLanguage('de');
+      render(<HelpViewer />);
 
-    // Wait for the German pages to arrive before searching, since the
-    // search has nothing German to look at until they do.
-    await waitFor(() => {
-      expect(screen.getByText(/noch nicht auf Deutsch übersetzt/)).toBeInTheDocument();
-    });
+      // Wait for the German pages to arrive before searching, since the
+      // search has nothing German to look at until they do.
+      await waitFor(() => {
+        expect(screen.getByText(/noch nicht auf Deutsch übersetzt/)).toBeInTheDocument();
+      }, PAGE_WAIT);
 
-    // Find the box by its role, not by its English placeholder — the
-    // placeholder is itself translated, which is the whole point here.
-    fireEvent.change(screen.getByRole('textbox'), {
-      target: { value: 'Tastaturkürzel' },
-    });
+      // Find the box by its role, not by its English placeholder — the
+      // placeholder is itself translated, which is the whole point here.
+      fireEvent.change(screen.getByRole('textbox'), {
+        target: { value: 'Tastaturkürzel' },
+      });
 
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Keyboard Shortcuts' })).toBeInTheDocument();
-    });
-  });
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Keyboard Shortcuts' })).toBeInTheDocument();
+      }, PAGE_WAIT);
+    },
+    PAGE_TEST_LIMIT_MS
+  );
 });
 
 describe('HelpViewer About page', () => {

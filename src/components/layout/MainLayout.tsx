@@ -72,22 +72,8 @@ import { parseAppleMusicUrl } from '@/lib/url-parser';
 /** Zustand stores for UI navigation and download URL input. */
 import { useUiStore } from '@/stores/uiStore';
 import { useDownloadStore } from '@/stores/downloadStore';
-import { NOT_A_RECORD } from '@/lib/errorMessages';
-
-/**
- * Ceiling on how many links a single dropped `.meedyadl` file can hand to
- * the URL text box in one go.
- *
- * Nothing else limited this before -- a manifest with thousands of
- * entries would have dropped thousands of lines straight into the text
- * box in one go. That would not have started thousands of downloads (the
- * download form still checks each line before anything is queued -- see
- * the long comment on `handleDrop` below), but it would have made the
- * page briefly unusable while React rendered that much text, and the
- * user would have had no idea why. Picking a number and truncating with
- * a clear toast is better than no limit at all.
- */
-const MAX_DROPPED_MANIFEST_URLS = 500;
+import { FILE_NOT_READ, NOT_A_RECORD, RECORD_HAS_NO_LINKS, showError } from '@/lib/errorMessages';
+import { addLinksToBox } from '@/lib/addLinks';
 
 /**
  * Checks that a single entry from a dropped manifest's `sources` array
@@ -380,31 +366,20 @@ export function MainLayout({ children }: MainLayoutProps) {
               return;
             }
             if (urls.length === 0) {
-              addToast(
-                'That download record has no links in it, so there is nothing to download. Drop a different one.',
-                'error'
-              );
+              addToast(RECORD_HAS_NO_LINKS, 'error');
               return;
             }
 
-            const wasTruncated = urls.length > MAX_DROPPED_MANIFEST_URLS;
-            const urlsToImport = wasTruncated ? urls.slice(0, MAX_DROPPED_MANIFEST_URLS) : urls;
-
             setPage('download');
-            setUrlInput(urlsToImport.join('\n'));
-
-            if (wasTruncated) {
-              addToast(
-                `That download record has ${urls.length} links; only the first ${MAX_DROPPED_MANIFEST_URLS} were added, the most one drop can add.`,
-                'warning'
-              );
-            } else {
-              addToast(
-                `Imported ${urlsToImport.length} URL${urlsToImport.length !== 1 ? 's' : ''} from manifest`,
-                'success'
-              );
-            }
+            addLinksToBox(
+              urls,
+              'That download record',
+              (n) => `Imported ${n} URL${n !== 1 ? 's' : ''} from manifest`
+            );
           };
+          // Without this a file that cannot be read (removed, or on a drive
+          // that went away) did nothing at all (#1220).
+          reader.onerror = () => showError(FILE_NOT_READ, reader.error ?? undefined);
           reader.readAsText(file);
           return;
         }
@@ -422,6 +397,14 @@ export function MainLayout({ children }: MainLayoutProps) {
       const url = rawUrl.trim();
 
       if (!url) {
+        // A file of any other kind carries no text, so it used to be
+        // ignored without a word (#1220).
+        if (files.length > 0) {
+          addToast(
+            'MeedyaDL cannot take that file here. Drop a link or a MeedyaDL download record (a .meedyadl file). For a list of links in a text file, use the Link List button on the Download page.',
+            'error'
+          );
+        }
         return;
       }
 

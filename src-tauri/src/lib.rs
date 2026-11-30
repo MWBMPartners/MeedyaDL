@@ -634,6 +634,75 @@ fn parse_deep_link_url(deep_link_url: &str) -> Option<(String, Option<String>)> 
     Some((url, codec))
 }
 
+/// Why a file opened from outside the app was not used, in words for the
+/// person, with the technical reason where there is one. Sent to the page as
+/// the `file-open-failed` event.
+#[derive(Debug, Clone, serde::Serialize)]
+struct FileOpenProblem {
+    message: String,
+    details: Option<String>,
+}
+
+/// The links in a file the operating system asked MeedyaDL to open, or why
+/// there are none to use.
+fn links_in_opened_file(path: &std::path::Path) -> Result<Vec<String>, FileOpenProblem> {
+    let problem = |message: &str, details: Option<String>| FileOpenProblem {
+        message: message.to_string(),
+        details,
+    };
+    let extension = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    match extension.as_deref() {
+        Some("meedyadl") => models::manifest::read_manifest_links(path).map_err(|reason| {
+            let message = if reason.starts_with("Failed to read") {
+                "MeedyaDL could not read the file you opened. Check that it still exists and you can open it, then try again."
+            } else if reason.starts_with("Invalid manifest") {
+                "The file you opened is not a MeedyaDL download record it can read."
+            } else {
+                "The download record you opened has no links in it, so there is nothing to download."
+            };
+            problem(message, Some(reason))
+        }),
+        // Registered to MeedyaDL, but restoring one replaces settings, so it
+        // is only ever done from its own screen.
+        Some("meedyabundle") => Err(problem(
+            "Opening a full copy does not restore it. To restore it, go to Settings > General > Full Copy of MeedyaDL and choose Import Full Copy.",
+            None,
+        )),
+        _ => Err(problem("MeedyaDL cannot open that kind of file.", None)),
+    }
+}
+
+/// The file MeedyaDL was started to open, as a `file://` address, from the
+/// program's arguments.
+///
+/// Linux and Windows hand an opened file to the program as its one argument
+/// (a path, or on Linux sometimes a `file://` address), and the deep link
+/// plugin takes only `meedyadl://` addresses, so without this a double-clicked
+/// `.meedyadl` file started MeedyaDL and did nothing (#1309). macOS sends an
+/// event instead.
+fn opened_file_from_args(
+    args: &[std::ffi::OsString],
+    current_dir: &std::path::Path,
+) -> Option<url::Url> {
+    let [_program, argument] = args else {
+        return None;
+    };
+    let path = match argument.to_str().and_then(|a| url::Url::parse(a).ok()) {
+        Some(url) if url.scheme() == "file" => url.to_file_path().ok()?,
+        // A one-letter "scheme" is a Windows drive letter, not an address.
+        Some(url) if url.scheme().len() > 1 => return None,
+        _ => current_dir.join(argument),
+    };
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    if !matches!(extension.as_str(), "meedyadl" | "meedyabundle") {
+        return None;
+    }
+    url::Url::from_file_path(path).ok()
+}
+
 /// Handles a list of deep link URLs by parsing each one and emitting a
 /// `deep-link-download` event to the frontend for the first valid URL.
 ///
@@ -651,50 +720,43 @@ fn handle_deep_link_urls(app: &tauri::AppHandle, urls: Vec<url::Url>) {
         let url_str = deep_url.as_str();
         log::info!("Deep link received: {url_str}");
 
-        // Handle .meedyadl file associations (file:// URLs)
+        // A file opened in the file manager arrives as a file:// URL. Both
+        // outcomes are shown to the person: before #1220 a file that could
+        // not be read did nothing except write to the log file.
         if deep_url.scheme() == "file" {
             if let Ok(file_path) = deep_url.to_file_path() {
-                if file_path.extension().and_then(|e| e.to_str()) == Some("meedyadl") {
-                    log::info!("Manifest file opened: {}", file_path.display());
-                    match std::fs::read_to_string(&file_path) {
-                        Ok(contents) => {
-                            match serde_json::from_str::<models::manifest::ManifestFile>(&contents)
-                            {
-                                Ok(manifest) => {
-                                    let manifest_urls: Vec<String> =
-                                        manifest.sources.iter().map(|s| s.url.clone()).collect();
-                                    if !manifest_urls.is_empty() {
-                                        // Join all URLs with newlines for multi-URL textarea input
-                                        let joined_urls = manifest_urls.join("\n");
-                                        let payload = serde_json::json!({
-                                            "url": joined_urls,
-                                            "codec": serde_json::Value::Null,
-                                        });
-                                        if let Err(e) = app.emit("deep-link-download", payload) {
-                                            log::error!(
-                                                "Failed to emit manifest download event: {e}"
-                                            );
-                                        }
-                                        if let Some(window) = app.get_webview_window("main") {
-                                            let _ = window.show();
-                                            let _ = window.set_focus();
-                                        }
-                                        utils::activity_log::emit_app_log(
-                                            app,
-                                            &format!(
-                                                "Manifest imported: {} source(s)",
-                                                manifest_urls.len()
-                                            ),
-                                        );
-                                        return;
-                                    }
-                                }
-                                Err(e) => log::warn!("Failed to parse manifest: {e}"),
-                            }
+                match links_in_opened_file(&file_path) {
+                    Ok(manifest_urls) => {
+                        log::info!("Manifest file opened: {}", file_path.display());
+                        // Join all URLs with newlines for multi-URL textarea input
+                        let payload = serde_json::json!({
+                            "url": manifest_urls.join("\n"),
+                            "codec": serde_json::Value::Null,
+                        });
+                        if let Err(e) = app.emit("deep-link-download", payload) {
+                            log::error!("Failed to emit manifest download event: {e}");
                         }
-                        Err(e) => log::warn!("Failed to read manifest file: {e}"),
+                        utils::activity_log::emit_app_log(
+                            app,
+                            &format!("Manifest imported: {} source(s)", manifest_urls.len()),
+                        );
+                    }
+                    Err(problem) => {
+                        log::warn!(
+                            "Opened file not used: {}",
+                            problem.details.as_deref().unwrap_or(&problem.message)
+                        );
+                        if let Err(e) = app.emit("file-open-failed", &problem) {
+                            log::error!("Failed to emit file-open-failed event: {e}");
+                        }
+                        utils::activity_log::emit_app_log(app, &problem.message);
                     }
                 }
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+                return;
             }
         }
 
@@ -775,7 +837,15 @@ fn setup_deep_link_handler(app: &tauri::App) {
                 handle_deep_link_urls(&startup_handle, urls);
             }
             Ok(_) => {
-                // No startup deep link — normal launch
+                // No startup deep link. On Linux and Windows the app may
+                // still have been started to open a file.
+                if cfg!(any(windows, target_os = "linux")) {
+                    let args: Vec<_> = std::env::args_os().collect();
+                    let current_dir = std::env::current_dir().unwrap_or_default();
+                    if let Some(url) = opened_file_from_args(&args, &current_dir) {
+                        handle_deep_link_urls(&startup_handle, vec![url]);
+                    }
+                }
             }
             Err(e) => {
                 log::debug!("Could not check startup deep link: {e}");
@@ -1835,6 +1905,148 @@ pub fn run() {
         // Reference: https://docs.rs/tauri/latest/tauri/macro.generate_context.html
         .run(tauri::generate_context!())
         .expect("Failed to start MeedyaDL application");
+}
+
+#[cfg(test)]
+mod file_argument_tests {
+    //! The file MeedyaDL was started to open (#1309).
+    use super::opened_file_from_args;
+    use std::ffi::OsString;
+
+    fn opened(args: &[&str], dir: &std::path::Path) -> Option<std::path::PathBuf> {
+        let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+        opened_file_from_args(&args, dir).and_then(|url| url.to_file_path().ok())
+    }
+
+    #[test]
+    fn takes_a_path_a_file_address_or_a_relative_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("My Album #1.meedyadl");
+        let address = url::Url::from_file_path(&file).unwrap().to_string();
+        for argument in [file.to_str().unwrap(), &address, "My Album #1.meedyadl"] {
+            assert_eq!(
+                opened(&["meedyadl", argument], dir.path()),
+                Some(file.clone()),
+                "{argument}"
+            );
+        }
+        assert!(opened(&["meedyadl", "Copy.MeedyaBundle"], dir.path()).is_some());
+    }
+
+    #[test]
+    fn leaves_everything_else_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        for args in [
+            vec!["meedyadl"],
+            vec!["meedyadl", "--flag"],
+            vec!["meedyadl", "notes.txt"],
+            vec!["meedyadl", "meedyadl://download?url=x.meedyadl"],
+            vec!["meedyadl", "https://example.com/a.meedyadl"],
+            vec!["meedyadl", "a.meedyadl", "b.meedyadl"],
+        ] {
+            assert_eq!(opened(&args, dir.path()), None, "{args:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod linux_file_type_tests {
+    //! The Linux packages must name every file type MeedyaDL declares, in both
+    //! the menu entry and the type list (#1309).
+
+    #[test]
+    fn desktop_entry_mime_list_and_package_config_agree() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let desktop = include_str!("../meedyadl.desktop");
+        let mime_xml = include_str!("../meedyadl-mime.xml");
+        let line = |key: &str| {
+            desktop
+                .lines()
+                .find_map(|l| l.strip_prefix(key))
+                .unwrap_or_else(|| panic!("no {key} line"))
+        };
+        // Without %u an opened file or link is never passed to the app.
+        assert!(line("Exec=").ends_with(" %u"));
+        let types: Vec<&str> = line("MimeType=").split(';').collect();
+        assert!(types.contains(&"x-scheme-handler/meedyadl"));
+
+        for association in config["bundle"]["fileAssociations"].as_array().unwrap() {
+            let mime = association["mimeType"].as_str().unwrap();
+            assert!(types.contains(&mime), "desktop entry lacks {mime}");
+            assert!(mime_xml.contains(&format!("<mime-type type=\"{mime}\">")));
+            for ext in association["ext"].as_array().unwrap() {
+                let glob = format!("<glob pattern=\"*.{}\"/>", ext.as_str().unwrap());
+                assert!(mime_xml.contains(&glob), "no {glob}");
+            }
+        }
+        let linux = &config["bundle"]["linux"];
+        for package in ["deb", "rpm"] {
+            assert_eq!(linux[package]["desktopTemplate"], "meedyadl.desktop");
+        }
+        for package in ["deb", "rpm", "appimage"] {
+            let files = linux[package]["files"].as_object().unwrap();
+            assert!(files.iter().any(|(to, from)| {
+                to.starts_with("/usr/share/mime/packages/") && from == "meedyadl-mime.xml"
+            }));
+        }
+    }
+}
+
+#[cfg(test)]
+mod opened_file_tests {
+    //! A file opened from outside the app either yields links or says why not
+    //! (#1220).
+    use super::links_in_opened_file;
+
+    fn write(dir: &std::path::Path, name: &str, contents: &str) -> std::path::PathBuf {
+        let path = dir.join(name);
+        std::fs::write(&path, contents).unwrap();
+        path
+    }
+
+    const RECORD: &str = r#"{"version":1,"app":"MeedyaDL","created_at":"2026-01-01T00:00:00Z",
+        "updated_at":"2026-01-01T00:00:00Z","sources":[{"platform":"apple-music",
+        "url":"https://music.apple.com/us/album/a/1","downloaded_at":"2026-01-01T00:00:00Z",
+        "tracks":[]}]}"#;
+
+    #[test]
+    fn a_download_record_gives_its_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(dir.path(), "a.MEEDYADL", RECORD);
+        assert_eq!(
+            links_in_opened_file(&path).unwrap(),
+            ["https://music.apple.com/us/album/a/1"]
+        );
+    }
+
+    #[test]
+    fn every_unusable_file_says_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let empty = RECORD.split("\"sources\"").next().unwrap().to_string() + "\"sources\":[]}";
+        let cases = [
+            (dir.path().join("missing.meedyadl"), "could not read"),
+            (
+                write(dir.path(), "bad.meedyadl", "{"),
+                "not a MeedyaDL download record",
+            ),
+            (write(dir.path(), "empty.meedyadl", &empty), "has no links"),
+            (write(dir.path(), "b.meedyabundle", "x"), "Import Full Copy"),
+            (
+                write(dir.path(), "c.txt", "x"),
+                "cannot open that kind of file",
+            ),
+        ];
+        for (path, expected) in cases {
+            let problem = links_in_opened_file(&path).unwrap_err();
+            assert!(
+                problem.message.contains(expected),
+                "{}: {}",
+                path.display(),
+                problem.message
+            );
+        }
+    }
 }
 
 #[cfg(test)]

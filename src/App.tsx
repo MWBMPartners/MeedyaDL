@@ -277,6 +277,12 @@ import type { GamdlProgress, ActivityLogEntry, ComponentUpdate } from './types';
 import { showBackendError, showError } from '@/lib/errorMessages';
 import { showAppNotification, type AppNotificationEvent } from '@/lib/appNotifications';
 import { showKeyStoreNotices } from '@/lib/keyStoreNotices';
+import {
+  showFileOpenProblem,
+  showOpenedLinks,
+  type FileOpenProblem,
+  type OpenedLinks,
+} from '@/lib/openedFromOutside';
 
 /**
  * The root component that serves as the entry point for the application UI.
@@ -1348,34 +1354,21 @@ function App() {
     if (!isReady) return;
 
     let unlistenDeepLink: (() => void) | undefined;
-    // Subscribes to links opened through the `meedyadl://` address scheme.
+    let unlistenOpenProblem: (() => void) | undefined;
+    // Subscribes to links and files opened from outside the app.
     const setup = async () => {
       try {
-        unlistenDeepLink = await listen<{ url: string; codec: string | null }>(
-          'deep-link-download',
-          (event) => {
-            try {
-              const { url, codec } = event.payload;
-
-              // Navigate to the Download page
-              useUiStore.getState().setPage('download');
-
-              // Pre-fill the URL input via the download store
-              useDownloadStore.getState().setUrlInput(url);
-
-              // Show a toast confirming the URL was received
-              const codecSuffix = codec ? ` (codec: ${codec})` : '';
-              useUiStore
-                .getState()
-                .addToast(`URL received from external link${codecSuffix}`, 'info');
-              // A console.debug line used to repeat the full address here.
-              // It was removed: the toast above already tells the person,
-              // and writing whole addresses to the console only spreads
-              // them further (the polish check refuses console.debug/log).
-            } catch (err) {
-              console.error('Error in deep-link-download handler:', err);
-            }
+        unlistenDeepLink = await listen<OpenedLinks>('deep-link-download', (event) => {
+          try {
+            // Never write the address to the console: that only spreads it
+            // further (the polish check refuses console.debug/log).
+            showOpenedLinks(event.payload);
+          } catch (err) {
+            console.error('Error in deep-link-download handler:', err);
           }
+        });
+        unlistenOpenProblem = await listen<FileOpenProblem>('file-open-failed', (event) =>
+          showFileOpenProblem(event.payload)
         );
       } catch {
         /* Tauri API unavailable */
@@ -1383,7 +1376,10 @@ function App() {
     };
     setup();
 
-    return () => unlistenDeepLink?.();
+    return () => {
+      unlistenDeepLink?.();
+      unlistenOpenProblem?.();
+    };
   }, [isReady]);
 
   /*

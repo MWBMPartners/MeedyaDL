@@ -1617,6 +1617,8 @@ export interface MergePreview {
   audio_count: number;
   sidecar_count: number;
   other_count: number;
+  /** Unfinished subtitle files, which stay in the old folder (#1298). */
+  temporary_count: number;
   potential_collisions: string[];
   will_merge_manifest: boolean;
 }
@@ -1627,6 +1629,8 @@ export interface MergeReport {
   audio_moved: number;
   sidecars_moved: number;
   other_moved: number;
+  /** Unfinished subtitle files left in the old folder on purpose (#1298). */
+  temporary_files_left: number;
   collisions_disambiguated: string[];
   manifest_merged: boolean;
   source_folder_removed: boolean;

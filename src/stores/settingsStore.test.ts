@@ -437,6 +437,8 @@ describe('settingsStore', () => {
       // and saves), but takes the queue's one-off (which it never edits).
       expect(state.settings.after_queue_action).toBe('do_nothing');
       expect(state.settings.after_queue_once).toBeNull();
+      // What an edit is measured against: the file (#1233).
+      expect(state.fileAfterQueueAction).toBe('do_nothing');
       // Everything else still comes from the file.
       expect(state.savedSettings.output_path).toBe('/tmp/test-output');
     });
@@ -500,6 +502,15 @@ describe('settingsStore', () => {
       vi.mocked(commands.getSettings).mockResolvedValueOnce(BASE_SETTINGS);
       await useSettingsStore.getState().loadSettings();
       expect(useSettingsStore.getState().hasLoaded).toBe(true);
+    });
+
+    it('measures later edits against the after-queue action just saved (#1233)', async () => {
+      vi.mocked(commands.saveSettings).mockResolvedValueOnce(undefined);
+      useSettingsStore.getState().updateSettings({ after_queue_action: 'play_sound' });
+
+      await useSettingsStore.getState().saveSettings();
+
+      expect(useSettingsStore.getState().fileAfterQueueAction).toBe('play_sound');
     });
 
     it('saves current settings to the backend', async () => {

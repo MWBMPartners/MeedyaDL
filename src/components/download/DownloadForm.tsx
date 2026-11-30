@@ -146,7 +146,17 @@ import { SONG_CODEC_LABELS, VIDEO_RESOLUTION_LABELS, MEDIA_SERVICE_LABELS } from
 
 /** Page header component for consistent page-level headings. */
 import { PageHeader } from '@/components/layout';
-import { ADD_FAILED_MANY, ADD_FAILED_ONE, showBackendError, showError } from '@/lib/errorMessages';
+import {
+  ADD_FAILED_MANY,
+  ADD_FAILED_ONE,
+  FILE_NOT_READ,
+  NOT_A_RECORD,
+  rawError,
+  RECORD_HAS_NO_LINKS,
+  showBackendError,
+  showError,
+} from '@/lib/errorMessages';
+import { addLinksToBox } from '@/lib/addLinks';
 
 /**
  * Icon mapping for detected Apple Music content types.
@@ -788,14 +798,25 @@ export function DownloadForm() {
     try {
       const urls = await importManifest();
       if (urls.length > 0) {
-        setUrlInput(urls.join('\n'));
-        addToast(
-          `Imported ${urls.length} URL${urls.length !== 1 ? 's' : ''} from manifest`,
-          'success'
+        addLinksToBox(
+          urls,
+          'That download record',
+          (n) => `Imported ${n} URL${n !== 1 ? 's' : ''} from manifest`
         );
       }
-    } catch {
-      // User cancelled the dialog — silently ignore
+    } catch (error) {
+      // Only closing the file picker is silent. Every other failure used to
+      // be treated the same way, so a damaged file did nothing (#1220).
+      const reason = rawError(error);
+      // The two fixed answers of `import_manifest` in commands/gamdl.rs.
+      if (reason === 'Import cancelled') return;
+      if (reason === 'Manifest contains no download sources') {
+        showError(RECORD_HAS_NO_LINKS);
+      } else if (reason.startsWith('Invalid manifest file')) {
+        showError(NOT_A_RECORD, error);
+      } else {
+        showError(FILE_NOT_READ, error);
+      }
     }
   };
 
@@ -814,12 +835,13 @@ export function DownloadForm() {
       }
       // Collect all unique URLs from all manifests
       const allUrls = [...new Set(manifests.flatMap((m) => m.urls))];
-      setUrlInput(allUrls.join('\n'));
       const albumCount = manifests.length;
       const trackTotal = manifests.reduce((sum, m) => sum + m.track_count, 0);
-      addToast(
-        `Found ${albumCount} album${albumCount !== 1 ? 's' : ''} (${trackTotal} tracks, ${allUrls.length} URLs) — review and submit to re-download`,
-        'success'
+      addLinksToBox(
+        allUrls,
+        'The download records in that folder',
+        () =>
+          `Found ${albumCount} album${albumCount !== 1 ? 's' : ''} (${trackTotal} tracks, ${allUrls.length} URLs) — review and submit to re-download`
       );
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
@@ -855,16 +877,21 @@ export function DownloadForm() {
         .map((l: string) => l.trim())
         .filter((l: string) => l.length > 0 && !l.startsWith('#'));
       if (lines.length > 0) {
-        setUrlInput(lines.join('\n'));
-        addToast(`Loaded ${lines.length} URL${lines.length !== 1 ? 's' : ''} from file`, 'success');
+        addLinksToBox(
+          lines,
+          'That text file',
+          (n) => `Loaded ${n} URL${n !== 1 ? 's' : ''} from file`
+        );
       } else {
         addToast(
           'That file has no links in it. Put one Apple Music link on each line, then try again.',
           'warning'
         );
       }
-    } catch {
-      // User cancelled the dialog — silently ignore
+    } catch (error) {
+      // Closing the picker returns nothing above, so anything thrown here is
+      // a real failure (#1220).
+      showError(FILE_NOT_READ, error);
     }
   };
 

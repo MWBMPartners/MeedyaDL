@@ -340,7 +340,7 @@ export function QualityTab() {
         {/* Remux format */}
         <Select
           label="Video Remux Format"
-          description="Container format for remuxed video files"
+          description="The kind of video file your music videos are saved as. (Technically: the container they are remuxed into.)"
           options={remuxOptions}
           value={videoRemuxFormat.value}
           onChange={(e) => videoRemuxFormat.set(e.target.value)}

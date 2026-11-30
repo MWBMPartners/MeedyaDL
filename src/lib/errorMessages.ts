@@ -308,9 +308,17 @@ export const MOVE_FAILED =
 /** A download could not be retried, and the backend gave no plain reason. */
 export const RETRY_FAILED = 'MeedyaDL could not retry that download. Try again in a moment.';
 
-/** A dropped file is not a MeedyaDL download record. */
+/** A file given to MeedyaDL is not a MeedyaDL download record. */
 export const NOT_A_RECORD =
-  'That file is not a MeedyaDL download record it can read. Drop a .meedyadl file that MeedyaDL saved.';
+  'That file is not a MeedyaDL download record it can read. Choose a .meedyadl file that MeedyaDL saved.';
+
+/** A download record is well formed and lists nothing. */
+export const RECORD_HAS_NO_LINKS =
+  'That download record has no links in it, so there is nothing to download. Choose a different one.';
+
+/** A file could not be opened or read at all. */
+export const FILE_NOT_READ =
+  'MeedyaDL could not read that file. Check that it still exists and you can open it, then try again.';
 
 /** The downloads could not be stopped (Abort). */
 export const ABORT_FAILED =
