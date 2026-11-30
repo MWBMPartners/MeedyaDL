@@ -17,6 +17,6 @@ terms; this file is what tells you that when this folder is copied on
 its own, since a raster image (PNG/ICO/ICNS) can't carry a header
 comment the way a source file can.
 
-For permission requests, open a discussion at
-<https://github.com/MWBMPartners/MeedyaDL/discussions> or contact the
-maintainers via the email listed on the GitHub organisation profile.
+For permission requests, contact the maintainers via the email listed on
+the GitHub organisation profile (<https://github.com/MWBMPartners>), or
+open an issue at <https://github.com/MWBMPartners/MeedyaDL/issues>.

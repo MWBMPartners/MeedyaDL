@@ -11,15 +11,18 @@ through `.claude/`; both tools are meant to work by the same rules.
 
 1. **`.OpenAI/CONTEXT.md`** — the project context. It is a byte-for-byte copy of
    `.claude/CLAUDE.md`, refreshed by `scripts/sync-claude-memory.sh`; never edit it by hand.
-   It is large (about 290 KB), so read the **"Standing rules and standing tasks (read first)"**
+   It is large (about 300 KB), so read the **"Standing rules and standing tasks (read first)"**
    section at the top and the **"Conventions"** section first, and search the rest as
    reference when you need a specific subsystem.
 2. **`.OpenAI/memory/`** — one file per project fact, indexed by `.OpenAI/memory/MEMORY.md`.
-   It mirrors `.claude/memory/` (kept identical by hand; the index must stay byte-identical).
+   It mirrors `.claude/memory/` (kept identical by hand; the index must stay byte-identical). One file,
+   `feedback_plain_english_always.md`, is deliberately kept only in `.claude/memory/`.
 3. **`.OpenAI/memory/project_standing_rules.md`** — the full standing rules, with the reasons
    and the exact commands. The list below is the short form.
 4. **`.github/HANDOFF.md`** — the one session handoff. Read its `LATEST` section to see
    what is in progress, what was tried and rejected, and what to do next.
+5. **`docs/decisions/`** — one file per decision the maintainer has taken, indexed by its
+   `README.md`. Search it before asking a question.
 
 ## The standing rules, in brief
 

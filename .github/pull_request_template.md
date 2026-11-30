@@ -26,11 +26,11 @@ don't apply.
 ## Test plan
 
 - [ ] `cargo test` (in `src-tauri/`) passes
-- [ ] `npm run type-check` and `npm run test` pass
+- [ ] `npm run lint`, `npm run type-check` and `npm run test` pass
 - [ ] `cargo clippy -- -D warnings` is clean
 - [ ] `cargo fmt --check` (in `src-tauri/`) and `npm run format:check` are clean (CI fails on unformatted code)
 - [ ] A `feat` / `fix` / `perf` change ends this description with a `Release-Note:` line (or `Release-Note: none`)
-- [ ] Tested the golden path manually (`cargo tauri dev`)
+- [ ] Tested the golden path manually (`npm run tauri dev`)
 - [ ] Tested at least one edge / failure case
 
 ## Security review
@@ -41,7 +41,7 @@ heuristically, but a clean bot comment is not a substitute for this pass.
 
 ### Input handling
 
-- [ ] URLs are validated as `http(s)://` before reaching a subprocess (`gamdl_service.rs` guard), and download URLs are domain-allowlisted (Apple Music / Classical / iTunes)
+- [ ] URLs are validated as `http(s)://` before reaching a subprocess (`gamdl_service.rs` guard), and download URLs are domain-allowlisted (Apple Music / Classical / iTunes, plus `open.spotify.com`, which has its own developer-preview gate)
 - [ ] Any new filesystem path goes through `validate_path_safe()` (rejects `..` traversal); no path is built from unsanitised user input
 - [ ] User strings written to GAMDL `config.ini` pass through `sanitize_ini_value()` (strips `\n` / `\r`)
 - [ ] Imported settings/manifests are length-capped, and line breaks and carriage returns are removed from the text fields (`sanitize_imported_settings()` — note it removes only those two characters, not control characters in general)
@@ -107,4 +107,4 @@ heuristically, but a clean bot comment is not a substitute for this pass.
 
 ---
 
-<sub>Checklist enforced by repo convention, not by CI. The automated **PR Security Checks** workflow adds heuristic scans on top of this manual review; both are advisory — the merge gate is `ci.yml`.</sub>
+<sub>Checklist enforced by repo convention, not by CI. The automated **PR Security Checks** workflow adds heuristic scans on top of this manual review; both are advisory. Wait for `ci.yml` to pass before merging (GitHub's branch rules do not force this).</sub>

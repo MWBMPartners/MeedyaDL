@@ -7,7 +7,7 @@ inventory + categories) and `LICENSE` (which covers MeedyaDL's own code).
 
 If you obtained MeedyaDL in **offline-installer form** (the `~300 MB` artefact
 produced by the `bundle_engines=true` release path) — the binaries listed under
-"External Tools" below are physically inside your installer and the notices in
+"External Tools" below (all except rclone) are physically inside your installer and the notices in
 this file are part of their redistribution. The "Source Offers" appendix at the
 end of this file constitutes the MeedyaDL project's written offer for the
 complete corresponding source of every LGPL/GPL-licensed component shipped
@@ -29,7 +29,7 @@ MeedyaDL depends on, with versions and a one-line purpose) lives in
 ### Download engines
 
 - [GAMDL](#gamdl) — MIT
-- [votify](#votify) — MIT (planned, M9)
+- [votify](#votify) — MIT (developer-only preview, M9; included in the offline installer)
 - [yt-dlp](#yt-dlp) — Unlicense (planned, M10)
 - [get_iplayer](#get_iplayer) — GPL-3.0 (planned, M8)
 
@@ -49,9 +49,9 @@ MeedyaDL depends on, with versions and a one-line purpose) lives in
 
 ### Standard licence texts
 
-- [MIT Licence](#mit-licence-standard-text)
-- [BSD 2-Clause "Simplified" Licence](#bsd-2-clause-simplified-licence-standard-text)
-- [Unlicense](#unlicense-standard-text)
+- [MIT Licence](#mit-licence--standard-text)
+- [BSD 2-Clause "Simplified" Licence](#bsd-2-clause-simplified-licence--standard-text)
+- [Unlicense](#unlicense--standard-text)
 
 ---
 
@@ -89,10 +89,11 @@ Upstream LICENSE file: <https://github.com/glomatico/gamdl/blob/main/LICENSE>.
 
 ### votify
 
-Spotify download engine (planned for M9 / v2.1.0).
+Spotify download engine (a developer-only preview for M9 / v2.1.0; the
+offline installer includes it).
 Repository: <https://github.com/glomatico/votify>.
 Licensed under the **MIT License**. See the
-[Standard MIT Licence text](#mit-licence-standard-text) below; the copyright
+[Standard MIT Licence text](#mit-licence--standard-text) below; the copyright
 line for votify is *"Copyright (c) Glomatico"*. Upstream LICENSE file:
 <https://github.com/glomatico/votify/blob/main/LICENSE>.
 
@@ -101,7 +102,7 @@ line for votify is *"Copyright (c) Glomatico"*. Upstream LICENSE file:
 YouTube / BBC iPlayer fallback download engine (planned for M8 / M10).
 Repository: <https://github.com/yt-dlp/yt-dlp>.
 Released into the public domain under the
-[Unlicense](#unlicense-standard-text). Upstream LICENSE file:
+[Unlicense](#unlicense--standard-text). Upstream LICENSE file:
 <https://github.com/yt-dlp/yt-dlp/blob/master/LICENSE>.
 
 ### get_iplayer
@@ -191,7 +192,7 @@ obtained the offline-installer form of MeedyaDL, see
 corresponding source for the copy shipped inside it. If you'd rather
 run a different FFmpeg build — for example one you know to be
 LGPL-only, or your own package-manager copy — point MeedyaDL at it via
-`Settings → Tools → FFmpeg path`; this also satisfies the LGPL's
+**Settings > Tools > Use your own copy of FFmpeg**; this also satisfies the LGPL's
 "user must be able to substitute their own build" requirement for
 whichever copy is actually in use.
 
@@ -232,7 +233,7 @@ apply to MeedyaDL — only to other binaries that link with Bento4.
 HLS/DASH stream downloader. Repository:
 <https://github.com/nilaoda/N_m3u8DL-RE>.
 Licensed under the **MIT License**, *Copyright (c) 2022 nilaoda*. See the
-[Standard MIT Licence text](#mit-licence-standard-text). Upstream LICENSE
+[Standard MIT Licence text](#mit-licence--standard-text). Upstream LICENSE
 file: <https://github.com/nilaoda/N_m3u8DL-RE/blob/main/LICENSE>.
 
 ### MP4Box / GPAC
@@ -263,7 +264,7 @@ Full LGPL-2.1 text: <https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt>.
 
 **MeedyaDL ships MP4Box / GPAC** in the offline-installer artefact;
 the binary is invoked as a subprocess, never linked. The user can
-substitute their own MP4Box build via `Settings → Tools → MP4Box path`,
+substitute their own MP4Box build via **Settings > Tools > Use your own copy of MP4Box**,
 which satisfies the LGPL's user-substitution requirement.
 
 If you obtained the offline-installer form of MeedyaDL, see
@@ -308,7 +309,7 @@ Upstream LICENSE file:
 
 ### Python
 
-Runtime for pip-based download engines (GAMDL, planned votify / yt-dlp).
+Runtime for pip-based download engines (GAMDL, votify, planned yt-dlp).
 Project home: <https://www.python.org/>. The CPython runtime is licensed
 under the **PSF License Agreement**.
 
@@ -433,8 +434,9 @@ shipped inside the offline-installer artefact:
 
 - Upstream source archive: `https://ffmpeg.org/releases/ffmpeg-<VERSION>.tar.xz`
   where `<VERSION>` is the FFmpeg version named in the bundled
-  `manifest.json` (or recorded in `bundled-deps/THIRD_PARTY_LICENSES.md`
-  when produced by the offline-installer pipeline).
+  `manifest.json` (also listed in
+  `licences/source-offers/OFFER_FOR_SOURCE.txt` inside the bundled files of
+  the offline installer).
 - Source repository: <https://github.com/FFmpeg/FFmpeg>.
 
 ### MP4Box / GPAC
@@ -551,25 +553,23 @@ ISC). Their individual licence files are preserved inside the published
 binary artefacts in compressed form by the platform's standard package
 metadata convention:
 
-- **Rust crates**: cargo's standard `.crate` package format preserves the
-  `LICENSE` files of each dependency next to its source. When MeedyaDL is
-  built, these files are statically linked into the binary but their
-  text is preserved in the cargo registry cache, mirrored to
-  <https://crates.io>. Every crate listed in
-  [`src-tauri/Cargo.toml`](src-tauri/Cargo.toml) and its transitive
-  dependency tree has a copy of its licence file at
-  <https://crates.io/crates/\<crate\>>.
-- **npm packages**: each shipped `node_modules/<pkg>/LICENSE` file is
-  preserved in the source-of-truth `package-lock.json`. Every package
-  listed in [`package.json`](package.json) and its transitive
-  dependency tree has a copy of its licence at
-  <https://www.npmjs.com/package/\<pkg\>>.
+- **Rust crates**: each crate's own licence file comes with its source.
+  Published crates can be read at `https://crates.io/crates/<name>`; the
+  crates taken straight from a Git repository (the MeedyaSuite-core ones)
+  carry theirs in that repository. One crate, `rookie` (MIT), is a modified
+  copy kept in
+  [`src-tauri/vendor/rookie`](src-tauri/vendor/rookie), with its licence
+  file.
+- **npm packages**: each package's licence is published with the package
+  (in `node_modules/<name>/` after installing) and can be read at
+  `https://www.npmjs.com/package/<name>`.
 
 The [`src-tauri/deny.toml`](src-tauri/deny.toml) file constrains the
-project to a permissive-only allowlist; `cargo deny check licenses` is
-run in CI on every push to guarantee no Rust dependency with a copyleft
-licence sneaks in transitively, across the ENTIRE resolved dependency
-tree (direct and transitive alike).
+project to a list of allowed licences: mostly permissive ones, plus
+MPL-2.0 (file-level copyleft) and one named LGPL exception (`r-efi`).
+`cargo deny check licenses` runs in CI on pushes and pull requests for the
+four release branches, and fails if any Rust dependency, direct or
+indirect, uses a licence that is not on that list.
 
 The npm side does not have an equivalent transitive-tree scanner —
 there is no npm tool in this project's CI playing the same role
@@ -592,7 +592,7 @@ will append it to this file.
 ---
 
 *This file is generated by hand and reviewed at each release. Last
-revised: 2026-09-10. The complementary inventory file
+revised: 2026-11-30. The complementary inventory file
 [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md) lists every direct
 dependency with versions and a one-line purpose — it is also
 maintained by hand (see DEV_NOTES.md); a `generate-acknowledgements.mjs`

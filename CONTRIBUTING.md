@@ -48,7 +48,7 @@ python3 tools/audit-checks/check_polish.py          # nothing on screen may look
 
 To run the polish check automatically before every push, install the hook once per clone with `./tools/install-hooks.sh`.
 
-There are more scripts under `tools/audit-checks/` than the three above -- they're the cross-source consistency checks that also run in CI's `pr-security.yml`. Each one exits 0 on a clean tree and prints `path:line — message` bullets when something's wrong.
+There are more scripts under `tools/audit-checks/` than the ones listed above -- they're the cross-source consistency checks that also run in CI's `pr-security.yml`. Each one exits 0 on a clean tree and prints `path:line — message` bullets when something's wrong.
 
 ### Disk-space hygiene (recommended)
 
@@ -115,7 +115,11 @@ Help pages live in `help/*.md` and nowhere else -- the in-app Help screen is bui
   - `perf:` — performance improvement
   - `test:` — adding or correcting tests
   - `chore:` — build process, CI, dependencies
-  - `security:` — security-related changes
+  - `style:` — layout only, no change in behaviour
+  - `build:` — build system or dependency changes
+  - `ci:` — automated build and check workflows
+  - `revert:` — undoing an earlier commit
+  - There is no `security:` type (the title check rejects it); use `fix:` for a security fix
 
 ### Release notes
 

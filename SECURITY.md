@@ -32,9 +32,9 @@ The Apple Music wrapper used for FairPlay-protected codecs is **not bundled with
 
 **Threat surface introduced by the wrapper:**
 
-- MeedyaDL sends your Apple ID + password to the wrapper's login route (wrapper-v2: `POST /login` on 0.0.x, `POST /session/login` on 1.x, with a two-factor code sent separately) or its equivalent native-binary login command (wrapper-v1). These credentials are then held by the wrapper process, which uses them to mint Apple Music session tokens. **Do not run the wrapper on a host you do not trust** — anyone with access to the wrapper's data directory can read the cached session tokens, and anyone with read access to its memory can recover the cleartext credentials while a login is in flight.
+- With wrapper-v2, if you use **Sign in to wrapper**, MeedyaDL passes your Apple ID and password to the wrapper's login route (`POST /login` on 0.0.x, `POST /session/login` on 1.x, with a two-factor code sent separately) and does not store the password. With wrapper-v1, MeedyaDL never asks for them: you sign in using that project's own tools. In both cases the wrapper process holds the sign-in and uses it to get Apple Music session tokens. **Do not run the wrapper on a host you do not trust** — anyone with access to the wrapper's data directory can read the cached session tokens, and anyone with read access to its memory can recover the cleartext credentials while a login is in flight.
 - Wrapper-v2 requires elevated capabilities (chroot / ptrace) which expand the attack surface if the daemon process is compromised. Run it inside a single-purpose container or VM where possible.
-- MeedyaDL checks both wrapper versions over plain HTTP and plain TCP (no TLS). If you expose the wrapper across a LAN, restrict its bind address (`HTTP_PORT` env var on wrapper-v2 0.0.x, `WRAPPER_HTTP_PORT` on 1.x, which sets the port and already listens on this computer only; CLI flag on wrapper-v1) and rely on network-layer isolation — there is no transport encryption between MeedyaDL and the wrapper.
+- By default MeedyaDL talks to both wrapper versions over plain HTTP and plain TCP, with no encryption. An `https://` **Wrapper URL** or Account URL is accepted for the web connection; the TCP connections are never encrypted. If you expose the wrapper across a LAN, restrict its bind address (`HTTP_PORT` env var on wrapper-v2 0.0.x, `WRAPPER_HTTP_PORT` on 1.x, which sets the port and already listens on this computer only; CLI flag on wrapper-v1) and rely on network-layer isolation — do not rely on the connection between MeedyaDL and the wrapper being private.
 
 MeedyaDL itself does not bundle, host, or distribute Apple's native code. Both wrapper projects link Apple's Android `.so` files at runtime via dynamic-load (`dlopen`/`dlsym`); the user must obtain those binaries by extracting them from the Apple Music for Android APK on a device they own.
 
@@ -61,7 +61,7 @@ MeedyaDL implements the following security measures:
 - **Field-level validation** on imported settings/queue files — over-long values are cut at a whole character, and a dropped download-record (`.meedyadl`) file adds at most 500 links at once
 - **No shell interpolation** — all subprocess calls use parameterised arguments
 - **Content Security Policy** configured in Tauri for the webview
-- **Secrets stored in OS keychain** (not on disk)
+- **Where secrets are kept** — your MusicKit private key, and the sign-in token saved when you use the built-in Apple Music login, are kept in the operating system's keychain. Other sensitive values are in files on your computer: the cookies file; and, in the settings file, the AcoustID and song.link keys, the MusicKit Team ID and Key ID, and wrapper addresses (which can contain a sign-in token or password if you type one into them)
 - **Crash reporting is off unless you switch it on** — reports are saved on your own machine first, and anonymous sending, and the one-click report to GitHub Issues (which shows exactly what would be sent first), are both your choice
 - **Checksum-checking code exists but is not yet turned on inside the app** — MeedyaDL can compute and check a downloaded tool's checksum against a saved value, but no download the app makes on your computer currently uses this check, because no checksums are saved for it yet (tracked in issue [#987](https://github.com/MWBMPartners/MeedyaDL/issues/987))
 - **The offline installer's bundled tools are checked** — when we build the larger offline installer, every helper tool copied into it is checked against the checksum published alongside it, and the build stops if a checksum is missing or does not match ([#984](https://github.com/MWBMPartners/MeedyaDL/issues/984))
@@ -70,7 +70,7 @@ MeedyaDL implements the following security measures:
 - **Imported settings cannot choose a program to run** — every setting that names a helper program or a file the app loads, including those inside the per-service settings, keeps this computer's own value when a settings file is imported
 - **GitHub Actions hardening**: all actions pinned to immutable commit SHAs
 - **cargo-deny** licence scanning and source allowlisting in CI (org-level `[sources.allow-org]`)
-- **CodeQL** static analysis for JavaScript/TypeScript and GitHub Actions, with the `security-and-quality` query suite enabled
+- **CodeQL** static analysis for Rust, JavaScript/TypeScript and GitHub Actions (copied-in third-party code is left out), with the `security-and-quality` query suite enabled
 - **GitHub Advanced Security features**: Private Vulnerability Reporting, secret scanning + push protection, and Dependabot security updates are enabled on the repository
 - **Dependabot version updates** — weekly PRs for npm and cargo ecosystems (security updates are delivered immediately out-of-schedule)
 - **Activity log memory bounds** — capped at 10,000 entries to prevent unbounded WebView memory growth

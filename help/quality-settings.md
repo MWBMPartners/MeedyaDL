@@ -43,7 +43,7 @@ What needs the wrapper depends on the GAMDL version you have installed:
 - **GAMDL 3.8 and newer:** only **ALAC (Lossless)** needs the wrapper to download reliably. Dolby Atmos, AC3 and the AAC variants work without it.
 - **GAMDL 3.0 to 3.7:** the special formats (ALAC, Atmos, AC3, and the AAC variants other than the two Legacy ones) need the wrapper to download reliably. Without it they may fail now and then.
 
-The **(Experimental)** label stays on every GAMDL version. [Wrapper Authentication](wrapper.md) has the full version-by-version list. The wrapper runs directly on Linux. On macOS and Windows it needs Docker Desktop (GAMDL 3.6 and newer).
+The **(Experimental)** label stays on every GAMDL version. [Wrapper Authentication](wrapper.md) has the full version-by-version list. The wrapper runs directly on Linux. On macOS and Windows it needs Docker (GAMDL 3.6 and newer); on a Mac, Docker Desktop or OrbStack.
 
 </details>
 

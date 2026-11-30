@@ -1,6 +1,6 @@
 # MeedyaDL Developer Notes
 
-Important notes for development, releasing, and CI/CD workflows.
+Important notes for development, releasing, and CI/CD workflows. For setting up a development copy, see [CONTRIBUTING.md](CONTRIBUTING.md#development-setup).
 
 ---
 
@@ -44,7 +44,7 @@ Defines all Rust crates used by the Tauri backend. These are compiled into the n
 - **Async runtime** (tokio) — concurrent I/O for downloads and subprocess management
 - **HTTP client** (reqwest) — downloading tools, querying APIs
 - **Cryptography** (sha2, jsonwebtoken) — checksum verification, MusicKit JWT signing
-- **Audio** (mp4ameta, rusty-chromaprint, symphonia) — metadata tagging, fingerprinting
+- **Audio** (mp4ameta, lofty, meedya-fingerprint) — metadata tagging, fingerprinting
 - **Logging** (tracing, sentry) — structured diagnostics, optional error tracking
 
 Version bumped automatically by release-please. Do not edit the version manually.
@@ -100,10 +100,10 @@ below, which covers the same "latest work-in-progress" need.)
 
 | Workflow | Trigger | What It Does | Produces Binaries? |
 | -------- | ------- | ------------ | ------------------ |
-| **CI** (`ci.yml`) | Every push to `main` | Runs `cargo check`, `cargo test`, `npm test`, `npm type-check` | **No** — just checks code compiles and tests pass |
+| **CI** (`ci.yml`) | Pushes and pull requests for `main`, `alpha`, `beta` and `release-candidate` | Frontend: audit, lint, format check, type check, tests. Backend: frontend build, `cargo check`, clippy, format check, `cargo deny`, tests, docs | **No** — checks only |
 | **Release Please** (`release-please.yml`) | Every push to `main` | Creates or updates a "Release PR" that bumps version numbers | **No** — just creates/updates a PR |
 | **Release** (`release.yml`) | Tag push (`v*`) or manual `workflow_dispatch` | Builds the app on all 6 platforms | **Yes** — this is the only workflow that produces installable binaries |
-| **Changelog** (`changelog.yml`) | Tag push (`v*`) or manual `workflow_dispatch` | Regenerates `CHANGELOG.md` via git-cliff | **No** — just updates the changelog file |
+| **Changelog** (`changelog.yml`) | Push to `main`, or manual `workflow_dispatch` | Regenerates `CHANGELOG.md` via git-cliff | **No** — just updates the changelog file |
 | **Alpha / Beta / RC Release** (`alpha-release.yml`, `beta-release.yml`, `release-candidate-release.yml`) | Every push to the matching long-lived branch | Bumps the version to `X.Y.Z-{channel}.N` and pushes a tag to trigger `release.yml` | **Yes** — via the tag they push |
 | **Apply Branch Rulesets** (`apply-branch-rulesets.yml`) | Push to `main` touching `.github/rulesets/*.json` (or the workflow itself), or manual `workflow_dispatch` | Idempotently applies every ruleset in `.github/rulesets/` via the GitHub API, and deletes any branch ruleset on the repository that has no file there | **No** — repo-config only |
 | **Auto-Delete Merged Branches** (`auto-delete-merged-branches.yml`) | `pull_request` closed (merged) | Deletes merged PR head branches except the protected channels | **No** — repo-config only |
@@ -139,7 +139,6 @@ You merge the Release PR on GitHub
   → Tag push triggers the Release workflow
   → Release workflow builds all 6 platforms (takes ~15-20 minutes)
   → A DRAFT GitHub Release is created with the built binaries
-  → Changelog workflow also triggers (regenerates CHANGELOG.md)
 ```
 
 At this point you will see:
@@ -152,7 +151,7 @@ At this point you will see:
 
 The Release PR is not optional. It's the **gate** between "code changes" and "published release":
 
-1. **It bumps versions** — release-please automatically updates version numbers in 4 files. Without this, the built binaries would have the wrong version.
+1. **It bumps versions** — release-please automatically updates the version in 4 files, and the marked version lines in `README.md` and `Project_Plan.md`. Without this, the built binaries would have the wrong version.
 2. **It creates the tag** — only after merging does release-please create the `v0.3.8` tag. The Release workflow is triggered by tag pushes, so no tag = no build.
 3. **It's your checkpoint** — you can push 20 commits over a week, and release-please accumulates them into one Release PR. You choose when to merge (= when to release).
 
@@ -648,7 +647,7 @@ MeedyaDL ships across four long-lived channels, ordered from least to most stabl
 
 All four channel branches are **protected against deletion and non-fast-forward pushes** via `.github/rulesets/protected-stable-branches.json`.
 
-**Advisories on the channel branches (Nov 2026).** The Rust security audit (`cargo deny check advisories`, in CI and in the weekly `channel-security-audit.yml`) judges each channel branch on its own, and new advisories can turn a branch red without any change to it. On 23 Nov three appeared at once: RUSTSEC-2026-0594 (`cookie` 0.18.2, fixed by 0.18.3), RUSTSEC-2026-0592 (`url` 2.5.8, fixed by 2.5.9) and RUSTSEC-2026-0543 (`chrono` unmaintained, no newer release). `beta`, `release-candidate` and `main` got the two lock-file updates plus a `RUSTSEC-2026-0543` entry in `src-tauri/deny.toml` (with its reason); **remove that entry when #1449, which replaces `chrono` with `time`, reaches each branch.** On `alpha` the audit flagged only `cookie` and `url` (the `chrono` notice was not raised there), and its two lock-file updates are PR #1481. The fix recipe is always `cargo update -p <crate> --precise <version>` in `src-tauri/`, then `cargo metadata --locked` to confirm the lock file is still valid, and CI to confirm the audit.
+**Advisories on the channel branches (Nov 2026).** The Rust security audit (`cargo deny check advisories`, in CI and in the weekly `channel-security-audit.yml`) judges each channel branch on its own, and new advisories can turn a branch red without any change to it. On 23 Nov three appeared at once: RUSTSEC-2026-0594 (`cookie` 0.18.2, fixed by 0.18.3), RUSTSEC-2026-0592 (`url` 2.5.8, fixed by 2.5.9) and RUSTSEC-2026-0543 (`chrono` unmaintained, no newer release). `beta`, `release-candidate` and `main` got the two lock-file updates plus a `RUSTSEC-2026-0543` entry in `src-tauri/deny.toml` (with its reason); **remove that entry when #1449, which replaces `chrono` with `time`, reaches each branch.** On `alpha` the audit flagged only `cookie` and `url` (the `chrono` notice was not raised there), and its two lock-file updates were raised as PR #1481, since folded into the combined PR #1495. The fix recipe is always `cargo update -p <crate> --precise <version>` in `src-tauri/`, then `cargo metadata --locked` to confirm the lock file is still valid, and CI to confirm the audit.
 
 **CI that does not start.** If every job in a run fails within a couple of seconds with no log, open the check's annotation: "The job was not started because recent account payments have failed or your spending limit needs to be increased" is an account billing problem, not a code problem (seen 24 Nov). The CodeQL message "Code Security must be enabled for this repository to use code scanning" is the same kind of account-level problem. Neither can be fixed from the repository.
 
@@ -666,7 +665,7 @@ The app filters and enforces the channel on the client:
 
 - `UpdateChannel` enum in `src-tauri/src/models/settings.rs` still declares seven variants (`Nightly < Weekly < Monthly < Alpha < Beta < Rc < Stable`) for backward compatibility with old `settings.json` files, but only four are reachable today — `Nightly`/`Weekly`/`Monthly` are silently migrated to `Alpha` the first time an old settings file loads, and nothing in the app can produce them again.
 - `UpdateChannel::from_tag()` parses the pre-release suffix of any tag (`"-alpha.3"` → `Alpha`, `"-rc.1"` → `Rc`, no suffix → `Stable`).
-- `update_channel: UpdateChannel` is persisted in `AppSettings`, exposed as the **Update Channel** dropdown under *Settings > General > Updates*. Only Alpha is hidden from that dropdown unless developer access is unlocked — Beta, RC, and Stable are visible to everyone.
+- `update_channel: UpdateChannel` is persisted in `AppSettings`, exposed as the **Update Channel** dropdown under *Settings > General > Preferences*. Only Alpha is hidden from that dropdown unless developer access is unlocked — Beta, RC, and Stable are visible to everyone.
 - `check_all_updates` filters the GitHub releases list to the user's channel using `>=`, so (e.g.) a Beta user also sees RC and Stable releases, but never anything less stable than Beta. A Stable user fetches `releases/latest`; any other channel fetches `releases?per_page=100` (the most GitHub returns in one request) and picks the newest entry at or above the selection.
 - `download_and_install_app_update` refuses to install a tag whose channel is **less stable** than the user's current selection. This is the enforcement point: even if a cross-channel URL reaches the installer (deep link, stale cache, or manifest tampering), the installer returns a clear error instead of downgrading the user's stability tier. Switching to a less-stable channel is always an explicit action in Settings.
 
@@ -733,10 +732,10 @@ This clears ~5GB of cached build artifacts and forces a fresh compilation.
 
 After updating `Cargo.toml`, regenerate the lockfile:
 ```bash
-cd src-tauri && cargo generate-lockfile
+cd src-tauri && cargo update --workspace   # updates only this project's own entry
 ```
 
-Or use the automated script:
+Or use the script, which updates the first three files (change `.release-please-manifest.json` by hand):
 ```bash
 node scripts/bump-version.mjs 0.3.8
 ```
@@ -820,13 +819,13 @@ Help content lives in real Markdown files and is loaded into the app at build ti
 
 ### i18n Translation Files
 
-The UI text lives here. German (`de`) and French (`fr`) are complete, machine-made translations — not a stub, not groundwork — and the language picker plus an in-app note both say so:
+The UI text lives here. German (`de`) and French (`fr`) are partial, machine-made translations: most screens are still English. Both are marked `complete: false` in `src/lib/i18n.ts`, so they are not offered unless somebody had already chosen one:
 
 | File | Description |
 | --- | --- |
 | `public/locales/en/translation.json` | English (default/fallback) |
-| `public/locales/de/translation.json` | German (complete, machine-made) |
-| `public/locales/fr/translation.json` | French (complete, machine-made) |
+| `public/locales/de/translation.json` | German (partial, machine-made) |
+| `public/locales/fr/translation.json` | French (partial, machine-made) |
 | `src/lib/i18n.ts` | i18next initialization and locale loading |
 
 To translate a component: use `const { t } = useTranslation()` from `react-i18next` and replace string literals with `t('key')` calls. See the i18n section below for details.
@@ -998,9 +997,9 @@ MeedyaDL/
 
 │   │   ├── common/             #    Shared: Button, Input, Modal, Toast, etc.
 
-│   │   ├── layout/             #    Sidebar, StatusBar, MainLayout, PageHeader, CrashScreen
+│   │   ├── layout/             #    Sidebar, StatusBar, MainLayout, PageHeader, PageLoading, CrashScreen, GlobalProgressBar
 
-│   │   ├── download/           #    DownloadForm, DownloadQueue, ActivityLog, QueueItem, HistoryPage, GlobalProgressBar
+│   │   ├── download/           #    DownloadForm, DownloadQueue, ActivityLog, QueueItem, HistoryPage
 
 │   │   ├── library/            #    LibraryScanPage, MvGapFillModal (Library Scan and re-download)
 
@@ -1010,7 +1009,7 @@ MeedyaDL/
 
 │   │   ├── setup/              #    SetupWizard + 6 step components
 
-│   │   └── help/               #    HelpViewer with inline topic rendering
+│   │   └── help/               #    HelpViewer (shows the pages in help/*.md)
 
 │   ├── stores/                 #    Zustand state stores
 
@@ -1026,7 +1025,9 @@ MeedyaDL/
 
 │   │   ├── updateStore.ts      #    Update checking and notification
 
-│   │   └── activityStore.ts    #    Subprocess output log buffer
+│   │   ├── activityStore.ts    #    Subprocess output log buffer
+
+│   │   └── featureFlagStore.ts #    Remote feature-availability notices
 
 │   ├── lib/                    #    Utility modules
 
@@ -1048,7 +1049,9 @@ MeedyaDL/
 
 │   │   ├── useKonamiCode.ts    #    Dev access mode activation
 
-│   │   └── useClipboardMonitor.ts # Clipboard URL detection
+│   │   ├── useClipboardMonitor.ts # Clipboard URL detection
+
+│   │   └── ...                 #    Also app version, settings fields, background tasks, GAMDL capabilities, language lists
 
 │   └── styles/themes/          #    Platform-adaptive CSS
 
@@ -1058,7 +1061,11 @@ MeedyaDL/
 
 │       ├── windows.css         #    Windows Fluent
 
-│       └── linux.css           #    Linux Adwaita
+│       ├── linux.css           #    Linux Adwaita
+
+│       ├── a11y-high-contrast.css #  High-contrast mode
+
+│       └── a11y-colour-blind.css  #  Colour-blind themes
 
 ├── src-tauri/                  # Rust Backend
 
@@ -1125,7 +1132,7 @@ MeedyaDL/
 
 │       │   └── wrapper.rs      #    Wrapper health-check commands
 
-│       ├── models/             #    Data structures (16 files)
+│       ├── models/             #    Data structures (15 files)
 
 │       │   ├── download.rs     #    Download request, state, queue status
 
@@ -1299,7 +1306,7 @@ MeedyaDL/
 
 │       │   └── youtube_service.rs   # yt-dlp version checks (M10 stub)
 
-│       └── utils/              #    Utility modules (20 files)
+│       └── utils/              #    Utility modules (21 files)
 
 │           ├── platform.rs     #    OS detection & paths
 
@@ -1335,6 +1342,8 @@ MeedyaDL/
 
 │           ├── subprocess_reader.rs #    Shared `BufReader → next_line` subprocess line-reading shell
 
+│           ├── time_compat.rs  #    The one helper every stored date goes through (replaced chrono, #1449)
+
 │           ├── text.rs         #    Shortening text at a whole character, so a cut never lands mid-character and stops the app
 
 │           ├── wrapper_address.rs #    Works out the wrapper's address and decryption address when left blank (#1433, #1459)
@@ -1345,9 +1354,9 @@ MeedyaDL/
 
 │   ├── en/translation.json     #    English (default/fallback)
 
-│   ├── de/translation.json     #    German (complete, machine-made)
+│   ├── de/translation.json     #    German (partial, machine-made)
 
-│   └── fr/translation.json     #    French (complete, machine-made)
+│   └── fr/translation.json     #    French (partial, machine-made)
 
 ├── help/                       # Markdown help documentation (21 files: 20 in-app pages + index.md, a GitHub-only table of contents; translations under help/de/ and help/fr/)
 
@@ -1374,7 +1383,7 @@ MeedyaDL/
 
 │       ├── pr-security.yml     #    Advisory security/consistency checks on every PR
 
-│       ├── licences.yml        #    Licence-compliance checks on pull requests into main
+│       ├── licences.yml        #    Licence-compliance checks on pull requests into main, alpha, beta and release-candidate
 
 │       ├── dependency-report.yml#   Monthly dependency audit
 
@@ -1383,6 +1392,12 @@ MeedyaDL/
 #       (see "Release Workflow" and "Release Channels" above for the full list and what each one does)
 
 ├── scripts/                    # Utility scripts
+
+├── tools/                      # Consistency checks (audit-checks/) and the pre-push hook
+
+├── docs/                       # Decision records, standards and design notes
+
+├── src-tauri/vendor/           # Copied-in third-party code (rookie)
 
 ├── index.html                  #    Vite entry HTML
 
