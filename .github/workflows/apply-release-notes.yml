@@ -7,7 +7,8 @@
 # Lightweight workflow_dispatch-only workflow that re-applies a curated
 # tier-1 notes file (.github/release-notes/<TAG>.md) onto an ALREADY
 # PUBLISHED GitHub Release body, without rebuilding any platform binaries.
-# Design: .github/audits/release-notes-policy-audit-2026-07-24.md §5.2.
+# Design: section 5.2 of release-notes-policy-audit-2026-07-24.md, which is
+# kept in .github/audits/ on the `alpha` branch and is not on `main`.
 #
 # Why this exists: re-running release.yml for a single tag rebuilds all
 # 6-7 platform matrices (20+ minutes each, re-triggers code
