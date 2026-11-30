@@ -212,6 +212,11 @@ pub mod working_folders;
 /// of the app wrote.
 pub mod time_compat;
 
+/// Saving changes to music and video files (#1444): the only caller of the
+/// shared library's save functions, with the records, the later tries and the
+/// plain wording for what could not be saved.
+pub mod tag_save;
+
 /// Plain wording for failures of the computer's secure store (macOS
 /// Keychain, Windows Credential Manager, the Linux desktop keyring).
 ///

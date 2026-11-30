@@ -1226,6 +1226,11 @@ pub fn run() {
             None
         };
 
+    // A fault inside the MP4 tag library on a damaged file is caught and
+    // refused by the save module; it must not be filed as a crash. This goes
+    // after the crash handler and Sentry so that it runs before both.
+    utils::tag_save::install_panic_filter();
+
     // Initialise the tracing subscriber with dual-output logging (stderr + file).
     // The `_tracing_guard` must be kept alive to ensure the file appender
     // flushes on shutdown. Replaces the previous `env_logger::init()` call.
@@ -1892,6 +1897,10 @@ pub fn run() {
             // writer, so that what it says is kept, and before anything below
             // that could want a key.
             services::key_store::init(app.handle(), &app_data_dir, migration.move_old_keys);
+
+            // Finish any file save an earlier run left unfinished, before
+            // anything that saves can run (the queue starts below).
+            utils::tag_save::start(app.handle());
 
             // Restore any persisted queue items and schedule delayed processing
             setup_queue_recovery(app);
