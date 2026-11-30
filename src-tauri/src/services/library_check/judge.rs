@@ -9,8 +9,8 @@
 //
 // The rule that matters: a song counts as "already there" only when a file's
 // own tags prove it is that song — Apple Music's song number (current or an
-// earlier one), or the recording code (ISRC) together with the same disc and
-// track number. A file name on its own never does. When it cannot be told,
+// earlier one), or, only for a file that carries no song number, the recording
+// code (ISRC) together with the same disc and track number. A file name on its own never does. When it cannot be told,
 // the answer says so, and the caller behaves as if the check did not exist.
 
 use std::path::PathBuf;
@@ -101,8 +101,11 @@ pub fn proves_song(file: &FoundFile, song: &WantedSong) -> bool {
     if file.cloud_only || file.unreadable {
         return false;
     }
-    if !song.song_id.is_empty() && file.song_ids.contains(&song.song_id) {
-        return true;
+    // A file with a song number is judged by its numbers alone. The recording
+    // code is only for files that carry none: the same recording is sold under
+    // several song numbers (another edition, a clean version).
+    if !file.song_ids.is_empty() {
+        return !song.song_id.is_empty() && file.song_ids.contains(&song.song_id);
     }
     let same_place = file.disc == Some(song.disc) && file.track == Some(song.track);
     same_place
@@ -305,6 +308,11 @@ pub(crate) mod tests {
             verdict(&wanted, std::slice::from_ref(&f)),
             SongVerdict::Have { .. }
         ));
+        // A file that carries a song number of its own is judged by that
+        // number alone: the code does not make it this song.
+        let mut numbered = f.clone();
+        numbered.song_ids = vec!["2".to_string()];
+        assert_eq!(verdict(&wanted, &[numbered]), SongVerdict::Missing);
         f.track = Some(4);
         assert_eq!(verdict(&wanted, &[f]), SongVerdict::Missing);
     }
