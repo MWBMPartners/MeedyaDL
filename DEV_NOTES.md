@@ -57,7 +57,7 @@ Run this whenever engines are enabled/disabled or dependencies change.
 | **Release** (`release.yml`) | Tag push (`v*`) or manual `workflow_dispatch` | Builds the app on all 6 platforms | **Yes** — this is the only workflow that produces installable binaries |
 | **Changelog** (`changelog.yml`) | Tag push (`v*`) or manual `workflow_dispatch` | Regenerates `CHANGELOG.md` via git-cliff | **No** — just updates the changelog file |
 | **Nightly Release** (`nightly-release.yml`) | Cron `0 0 * * *` (daily 00:00 UTC) or manual `workflow_dispatch` | Merges `feat/*` branches into `nightly`, bumps version to `X.Y.Z-nightly.YYYYMMDD`, pushes tag to trigger `release.yml` | **Yes** — via the tag it pushes |
-| **Apply Branch Rulesets** (`apply-branch-rulesets.yml`) | Push to `.github/rulesets/*.json` or manual `workflow_dispatch` | Idempotently applies every ruleset in `.github/rulesets/` via the GitHub API | **No** — repo-config only |
+| **Apply Branch Rulesets** (`apply-branch-rulesets.yml`) | Push to `.github/rulesets/*.json` or manual `workflow_dispatch` | Creates or updates every ruleset in `.github/rulesets/` via the GitHub API. Never deletes one; a ruleset with no file is left alone and reported as a warning | **No** — repo-config only |
 | **Auto-Delete Merged Branches** (`auto-delete-merged-branches.yml`) | `pull_request` closed (merged) | Deletes merged PR head branches except the protected channels | **No** — repo-config only |
 
 **Key insight**: When you push code to `main`, you'll see CI and Release Please run. These are fast and lightweight — they do NOT build binaries. The Release workflow only runs after the full release pipeline completes (see below).
@@ -338,7 +338,7 @@ MeedyaDL ships across six long-lived channels, ordered from least to most stable
 | Beta | `beta` | `vX.Y.Z-beta.N` | Ad-hoc | Release candidates |
 | Stable | `main` | `vX.Y.Z` | Release-please PR merges | End users |
 
-All six channel branches are **protected against deletion and non-fast-forward pushes** via `.github/rulesets/protected-release-branches.json`.
+The `main`, `release-candidate`, `beta` and `alpha` branches are **protected against deletion and non-fast-forward pushes** via `.github/rulesets/protected-stable-branches.json`.
 
 ### Channel auto-merge pipeline
 
@@ -364,8 +364,9 @@ The legacy `check_pre_releases: bool` setting still exists and is implicitly ena
 
 ### Branch protection + auto-delete
 
-- `.github/rulesets/protected-release-branches.json` blocks deletion and non-fast-forward pushes on `main`, `beta`, `alpha`, `monthly`, `weekly`, `nightly`. Apply (or re-apply) with `gh workflow run "Apply Branch Rulesets" --ref main`, or through **Actions → Apply Branch Rulesets → Run workflow** in the GitHub UI.
-- `auto-delete-merged-branches.yml` deletes merged PR head branches (so `feat/*` and `fix/*` don't accumulate), while the same six channel names in its `case` are exempted as a soft guardrail. The ruleset is the hard guarantee — the workflow is just quieter.
+- `.github/rulesets/protected-stable-branches.json` blocks deletion and non-fast-forward pushes on `main`, `release-candidate`, `beta` and `alpha`. Apply (or re-apply) with `gh workflow run "Apply Branch Rulesets" --ref main`, or through **Actions → Apply Branch Rulesets → Run workflow** in the GitHub UI.
+- The apply workflow only creates and updates. Removing a ruleset file, or changing the `name` inside it, leaves the old ruleset on GitHub (the run warns about it); delete it by hand if it should go.
+- `auto-delete-merged-branches.yml` deletes merged PR head branches (so `feat/*` and `fix/*` don't accumulate), while the protected channel names in its `case` are exempted as a soft guardrail. The ruleset is the hard guarantee — the workflow is just quieter.
 - Requires a `RELEASE_PAT` with `administration:write` to apply rulesets.
 
 ---
