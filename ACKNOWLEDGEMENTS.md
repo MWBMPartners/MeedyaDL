@@ -65,7 +65,7 @@ exact number.
 | flate2 | 1.1 | MIT/Apache-2.0 | Gzip compression/decompression |
 | fs2 | 0.4 | MIT/Apache-2.0 | Filesystem free-space + advisory locking (disk-space preflight) |
 | jsonwebtoken | 10.4 | MIT | MusicKit JWT generation |
-| keyring | 3.6 | MIT/Apache-2.0 | OS keychain access |
+| keyring | 3.6 | MIT/Apache-2.0 | OS keychain access (on Linux, the desktop keyring through Secret Service) |
 | libc | 0.2 | MIT/Apache-2.0 | macOS and Linux only: reads the flag Finder sets on an alias, so the app can refuse to open one (macOS); puts a finished subtitle in place only if nothing is already there, and checks whether a process is still running, when tidying up after a stopped run (macOS and Linux). Already part of the dependency tree; listed because the app calls it directly |
 | lofty | 0.22 | MIT/Apache-2.0 | Audio metadata reading/writing (FLAC, MP3, OGG) |
 | log | 0.4 | MIT/Apache-2.0 | Logging facade |

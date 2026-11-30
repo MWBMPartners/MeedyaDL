@@ -362,6 +362,8 @@ export function AdvancedTab() {
   const [keyInput, setKeyInput] = useState('');
   /** Status message after saving key to keychain */
   const [keyStatus, setKeyStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  /** What saving the key threw, if it failed (shown with InlineError). */
+  const [keySaveError, setKeySaveError] = useState<unknown>(null);
   /** Whether a credential validation test is in progress */
   const [validating, setValidating] = useState(false);
   /** Result message from the credential validation test */
@@ -536,7 +538,10 @@ export function AdvancedTab() {
       setKeyStatus('saved');
       setKeyStored(true);
       setKeyInput('');
-    } catch {
+    } catch (err) {
+      // The backend says what is wrong with the secure store (locked, not
+      // running and so on), so keep it to show under the button.
+      setKeySaveError(err);
       setKeyStatus('error');
     }
   }, [keyInput]);
@@ -1170,15 +1175,15 @@ export function AdvancedTab() {
                   Saved to keychain
                 </span>
               )}
-              {keyStatus === 'error' && (
-                <span role="alert" className="text-xs text-status-error-text">
-                  MeedyaDL could not save the key. Try again.
-                </span>
-              )}
               {keyStored && keyStatus === 'idle' && (
                 <span className="text-xs text-status-success-text">Key stored in keychain</span>
               )}
             </div>
+            {keyStatus === 'error' && (
+              <InlineError
+                {...explainError('MeedyaDL could not save the key. Try again.', keySaveError)}
+              />
+            )}
           </div>
           <div className="flex items-start gap-2">
             <Button

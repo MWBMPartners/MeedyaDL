@@ -34,6 +34,7 @@ import { MetadataTab } from './MetadataTab';
 import { CoverArtTab } from './CoverArtTab';
 import { FallbackTab } from './FallbackTab';
 import { useSettingsStore } from '@/stores/settingsStore';
+import { storeCredential } from '@/lib/tauri-commands';
 
 // Test-only helper that switches the shared i18next instance to German or
 // French without a real network fetch (see src/testing/i18n.ts). Used by
@@ -692,6 +693,36 @@ describe('FallbackTab', () => {
 // AdvancedTab
 // =============================================================================
 describe('AdvancedTab', () => {
+  // ===========================================================================
+  // Saving the MusicKit private key
+  // ===========================================================================
+
+  /**
+   * When the key cannot be saved, the backend sends a sentence saying why
+   * (for example that the secure store is locked). That sentence must reach
+   * the screen, not be replaced by a general "try again".
+   */
+  it('shows why the MusicKit private key could not be saved', async () => {
+    const reason =
+      "MeedyaDL could not save the key because your computer's secure store is locked or refused access. Unlock it and try again.";
+    vi.mocked(storeCredential).mockRejectedValueOnce(reason);
+    await act(async () => {
+      render(<AdvancedTab />);
+    });
+    fireEvent.click(screen.getByText('API Credentials'));
+
+    fireEvent.change(screen.getByLabelText('MusicKit Private Key (.p8)'), {
+      target: { value: 'not a real key' },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save to Keychain' }));
+    });
+
+    // Other parts of this screen have alerts of their own, so find ours by
+    // its text and check it is announced as one.
+    expect(screen.getByText(reason).closest('[role="alert"]')).not.toBeNull();
+  });
+
   // ===========================================================================
   // Toggle rendering -- wrapper toggle
   // ===========================================================================

@@ -22,6 +22,9 @@
 //     directory and old keychain entries are left fully intact as a
 //     safety net -- if this migration has a bug, the user's original
 //     data is still sitting exactly where it always was.
+//     (The separate Linux key move, `move_linux_kernel_keys`, is different:
+//     it runs at every start, has no marker file, and removes the old copy
+//     once the new place holds the key.)
 //   - **Idempotent**: gated by a marker file written into the NEW app
 //     data directory once the migration has been attempted. Re-running
 //     the app never re-copies anything.
@@ -373,6 +376,110 @@ fn migrate_single_keychain_entry(account: &str) -> Result<bool, String> {
     Ok(true)
 }
 
+/// What happened to one key in [`move_key`].
+#[cfg(any(target_os = "linux", test))]
+#[derive(Debug, PartialEq, Eq)]
+enum KeyMove {
+    /// The old place holds no key.
+    Nothing,
+    /// The key was saved in the new place, read back, and removed from the old.
+    Moved,
+    /// The new place already had a key, which was kept; the old one was removed.
+    AlreadyThere,
+    /// Something went wrong. The old copy was not removed (if removing it was
+    /// itself the step that failed, it may or may not still be there).
+    Failed(String),
+}
+
+/// Moves one saved key from `from` to `to`.
+///
+/// The old copy is removed only when the new place already holds a key, or
+/// when the key just saved there reads back the same. A value already in the
+/// new place is never overwritten. The text in [`KeyMove::Failed`] is the
+/// keyring error's `Display` text, which does not include the key.
+#[cfg(any(target_os = "linux", test))]
+fn move_key(from: &keyring::Entry, to: &keyring::Entry) -> KeyMove {
+    let failed = |step: &str, e: keyring::Error| KeyMove::Failed(format!("{step}: {e}"));
+
+    let value = match from.get_password() {
+        Ok(value) => value,
+        Err(keyring::Error::NoEntry) => return KeyMove::Nothing,
+        Err(e) => return failed("reading the old copy", e),
+    };
+
+    match to.get_password() {
+        Ok(_) => match from.delete_credential() {
+            Ok(()) => return KeyMove::AlreadyThere,
+            Err(e) => return failed("removing the old copy", e),
+        },
+        Err(keyring::Error::NoEntry) => {}
+        Err(e) => return failed("checking the new place", e),
+    }
+
+    if let Err(e) = to.set_password(&value) {
+        return failed("saving to the new place", e);
+    }
+    match to.get_password() {
+        Ok(saved) if saved == value => {}
+        Ok(_) => {
+            return KeyMove::Failed(
+                "the key read back from the new place did not match".to_string(),
+            )
+        }
+        Err(e) => return failed("reading back from the new place", e),
+    }
+    match from.delete_credential() {
+        Ok(()) => KeyMove::Moved,
+        Err(e) => failed("removing the old copy", e),
+    }
+}
+
+/// Moves keys that earlier Linux builds saved in the kernel keyring (which is
+/// emptied at restart) into the desktop's keyring (Secret Service).
+///
+/// Only keys saved under the current bundle identifier are looked for, and
+/// only ones the kernel still holds can be found: after a restart there is
+/// nothing left to move. It runs at every start and logs what it did. The
+/// desktop keyring is contacted only for a key that is found, and may ask the
+/// person to unlock it, so call this from its own thread.
+#[cfg(target_os = "linux")]
+pub fn move_linux_kernel_keys() {
+    for account in KEYCHAIN_ACCOUNTS {
+        // With no explicit target, this names the kernel key
+        // "keyring-rs:{account}@{service}", the same name keyring gave it when
+        // the kernel keyring was its default store.
+        let from = match keyring::keyutils::KeyutilsCredential::new_with_target(
+            None,
+            CURRENT_BUNDLE_IDENTIFIER,
+            account,
+        ) {
+            Ok(credential) => keyring::Entry::new_with_credential(Box::new(credential)),
+            Err(e) => {
+                log::warn!("Could not look for '{account}' in the Linux kernel keyring: {e}");
+                continue;
+            }
+        };
+        let to = match keyring::Entry::new(CURRENT_BUNDLE_IDENTIFIER, account) {
+            Ok(entry) => entry,
+            Err(e) => {
+                log::warn!("Could not open the desktop keyring entry for '{account}': {e}");
+                continue;
+            }
+        };
+        match move_key(&from, &to) {
+            KeyMove::Nothing => log::debug!("No '{account}' key to move from the kernel keyring"),
+            KeyMove::Moved => log::info!("Moved '{account}' into the desktop keyring"),
+            KeyMove::AlreadyThere => log::info!(
+                "The desktop keyring already had '{account}'; removed the kernel keyring copy"
+            ),
+            KeyMove::Failed(reason) => log::warn!(
+                "Could not move '{account}' into the desktop keyring ({reason}); \
+                 it will be tried again at the next start if the kernel still holds the key"
+            ),
+        }
+    }
+}
+
 /// Resolves the OLD app-data root directory (pre-2026-07-24 identifier),
 /// using the same `dirs::data_dir()`-based construction that
 /// `platform::get_app_data_dir`'s own fallback branch and
@@ -628,5 +735,63 @@ mod tests {
         assert!(old_dir.join("logs/meedyadl.2026-07-01.log").exists());
 
         std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    // ------------------------------------------------------------------
+    // `move_key`, tested with keyring's in-memory mock credentials, so no
+    // real secure store is touched.
+    // ------------------------------------------------------------------
+
+    fn mock_entry(value: Option<&str>) -> keyring::Entry {
+        let entry =
+            keyring::Entry::new_with_credential(Box::new(keyring::mock::MockCredential::default()));
+        if let Some(value) = value {
+            entry.set_password(value).unwrap();
+        }
+        entry
+    }
+
+    /// Makes the next call on a mock entry fail.
+    fn fail_next(entry: &keyring::Entry) {
+        entry
+            .get_credential()
+            .downcast_ref::<keyring::mock::MockCredential>()
+            .unwrap()
+            .set_error(keyring::Error::PlatformFailure("mock failure".into()));
+    }
+
+    #[test]
+    fn move_key_with_nothing_to_move_leaves_the_new_place_alone() {
+        let from = mock_entry(None);
+        let to = mock_entry(None);
+        assert_eq!(move_key(&from, &to), KeyMove::Nothing);
+        assert!(matches!(to.get_password(), Err(keyring::Error::NoEntry)));
+    }
+
+    #[test]
+    fn move_key_moves_the_value_and_removes_the_old_copy() {
+        let from = mock_entry(Some("old-value"));
+        let to = mock_entry(None);
+        assert_eq!(move_key(&from, &to), KeyMove::Moved);
+        assert_eq!(to.get_password().unwrap(), "old-value");
+        assert!(matches!(from.get_password(), Err(keyring::Error::NoEntry)));
+    }
+
+    #[test]
+    fn move_key_never_overwrites_a_value_already_there() {
+        let from = mock_entry(Some("old-value"));
+        let to = mock_entry(Some("newer-value"));
+        assert_eq!(move_key(&from, &to), KeyMove::AlreadyThere);
+        assert_eq!(to.get_password().unwrap(), "newer-value");
+        assert!(matches!(from.get_password(), Err(keyring::Error::NoEntry)));
+    }
+
+    #[test]
+    fn move_key_keeps_the_old_copy_when_the_new_place_fails() {
+        let from = mock_entry(Some("old-value"));
+        let to = mock_entry(None);
+        fail_next(&to);
+        assert!(matches!(move_key(&from, &to), KeyMove::Failed(_)));
+        assert_eq!(from.get_password().unwrap(), "old-value");
     }
 }

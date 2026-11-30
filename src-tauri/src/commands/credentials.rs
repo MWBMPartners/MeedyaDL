@@ -39,6 +39,7 @@
 // - Windows Credential Manager: https://learn.microsoft.com/en-us/windows/win32/secauthn/credential-manager
 
 use crate::context_err;
+use crate::utils::secure_store::describe_keyring_error;
 
 /// The service name used as the namespace in the OS keychain.
 /// All credentials stored by this app use this identifier.
@@ -157,10 +158,9 @@ pub async fn store_credential(key: String, value: String) -> Result<(), String> 
 
     // Store the credential in the OS keychain.
     // set_password() creates or overwrites the credential atomically.
-    context_err!(
-        entry.set_password(&value),
-        "Failed to store credential '{key}'"
-    )?;
+    entry
+        .set_password(&value)
+        .map_err(|e| describe_keyring_error("save the key", &e))?;
 
     // Log the key name only (never the value) for debugging and auditing
     log::info!("Credential '{key}' stored securely");
@@ -219,7 +219,7 @@ pub async fn get_credential(key: String) -> Result<Option<String>, String> {
         Err(keyring::Error::NoEntry) => Ok(None),
         // Any other error indicates a system-level problem:
         // locked keychain, permission denied, backend unavailable, etc.
-        Err(e) => Err(format!("Failed to retrieve credential '{key}': {e}")),
+        Err(e) => Err(describe_keyring_error("read the saved key", &e)),
     }
 }
 
@@ -271,7 +271,7 @@ pub async fn delete_credential(key: String) -> Result<(), String> {
             Ok(())
         }
         // Any other error is a real failure (locked keychain, etc.)
-        Err(e) => Err(format!("Failed to delete credential '{key}': {e}")),
+        Err(e) => Err(describe_keyring_error("delete the saved key", &e)),
     }
 }
 
@@ -331,8 +331,7 @@ pub async fn validate_musickit_credentials(
     }
 
     // 2. Get private key from OS keychain
-    let private_key = apple_music_api::get_private_key_from_keychain()
-        .map_err(|e| format!("Keychain error: {e}"))?
+    let private_key = apple_music_api::get_private_key_from_keychain()?
         .ok_or(
             "MusicKit private key not found in OS keychain. \
              Paste your .p8 private key content in Settings > Advanced > API Credentials and click 'Save to Keychain'.",
@@ -449,7 +448,10 @@ pub fn has_embedded_musickit_token() -> bool {
 /// The web player token is extracted opportunistically from the Apple Music
 /// login window during cookie import. It serves as a last-resort fallback for
 /// premium API features when the user has no MusicKit credentials.
-#[tauri::command]
+///
+/// Runs off the main thread: the secure store may stop to ask the person to
+/// unlock it, and the window must stay usable while it waits.
+#[tauri::command(async)]
 pub fn has_webplayer_token() -> bool {
     crate::services::apple_music_api::has_webplayer_token()
 }
@@ -526,7 +528,10 @@ const DEV_ACCESS_SENTINEL: &str = "meedya-dev-active";
 ///
 /// Checks both the OS keychain sentinel and the `dev_access_enabled`
 /// settings field. Either being active is sufficient.
-#[tauri::command]
+///
+/// Runs off the main thread: the secure store may stop to ask the person to
+/// unlock it, and the window must stay usable while it waits.
+#[tauri::command(async)]
 pub fn check_dev_access(app: tauri::AppHandle) -> bool {
     // Fast path: check settings first (in-memory, no keychain I/O)
     if let Ok(settings) = crate::services::config_service::load_settings(&app) {

@@ -1553,6 +1553,13 @@ pub fn run() {
                 );
             }
 
+            // Linux: earlier builds saved keys in the kernel keyring, which
+            // is emptied at restart. Move any it still holds into the desktop's
+            // keyring. On its own thread, because the desktop keyring may stop
+            // to ask for it to be unlocked.
+            #[cfg(target_os = "linux")]
+            std::thread::spawn(services::bundle_migration::move_linux_kernel_keys);
+
             // macOS self-relocation eligibility check (#1057). Deliberately
             // placed immediately AFTER the bundle-identifier migration
             // above (both read `current_exe()`-adjacent OS state early and

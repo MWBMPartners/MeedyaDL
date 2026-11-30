@@ -207,3 +207,9 @@ pub mod wrapper_address;
 /// stored dates, so their text form never drifts from what older versions
 /// of the app wrote.
 pub mod time_compat;
+
+/// Plain wording for failures of the computer's secure store (macOS
+/// Keychain, Windows Credential Manager, the Linux desktop keyring).
+///
+/// Used by: `commands::credentials`, `services::apple_music_api`
+pub mod secure_store;
