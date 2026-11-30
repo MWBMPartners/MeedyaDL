@@ -12,7 +12,7 @@ metadata:
 ## What changed
 
 - **`.github/workflows/{nightly,weekly,monthly}-release.yml` deleted.** No more cron-driven builds.
-- **`.github/rulesets/protected-cron-channels.json` deleted.** The `apply-branch-rulesets.yml` reconciliation logic will auto-prune the leftover ruleset on the GitHub side on next run.
+- **`.github/rulesets/protected-cron-channels.json` deleted.** The applier of that time was expected to remove the leftover ruleset on GitHub. Since 30 November 2026 (D-041, #1510) `apply-branch-rulesets.yml` never deletes a ruleset: it only creates and updates, and warns about any with no file, which is then removed by hand.
 - **`UpdateChannel` enum (Rust + TS)**: Nightly/Weekly/Monthly variants kept in Rust ONLY for backwards-compat settings deserialisation; hidden from the UI; `from_tag()` classifies legacy tag suffixes as Alpha. TS type narrowed to `'alpha' | 'beta' | 'rc' | 'stable'`.
 - **Settings migration v6 → v7**: `UpdateChannel::migrate_deprecated_to_alpha()` promotes any Nightly/Weekly/Monthly user to Alpha on first load post-upgrade. Logged in the activity log.
 - **UI**: `ChannelSwitchWarning.tsx` label map cleaned; `GeneralTab.tsx` channel dropdown options + comments updated; only Alpha remains gated behind Dev Access.

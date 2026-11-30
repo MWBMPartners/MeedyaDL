@@ -105,7 +105,7 @@ below, which covers the same "latest work-in-progress" need.)
 | **Release** (`release.yml`) | Tag push (`v*`) or manual `workflow_dispatch` | Builds the app on all 6 platforms | **Yes** — this is the only workflow that produces installable binaries |
 | **Changelog** (`changelog.yml`) | Push to `main`, or manual `workflow_dispatch` | Regenerates `CHANGELOG.md` via git-cliff | **No** — just updates the changelog file |
 | **Alpha / Beta / RC Release** (`alpha-release.yml`, `beta-release.yml`, `release-candidate-release.yml`) | Every push to the matching long-lived branch | Bumps the version to `X.Y.Z-{channel}.N` and pushes a tag to trigger `release.yml` | **Yes** — via the tag they push |
-| **Apply Branch Rulesets** (`apply-branch-rulesets.yml`) | Push to `main` touching `.github/rulesets/*.json` (or the workflow itself), or manual `workflow_dispatch` | Idempotently applies every ruleset in `.github/rulesets/` via the GitHub API, and deletes any branch ruleset on the repository that has no file there | **No** — repo-config only |
+| **Apply Branch Rulesets** (`apply-branch-rulesets.yml`) | Push to `main` touching `.github/rulesets/*.json` (or the workflow itself), or manual `workflow_dispatch` | Creates or updates every ruleset in `.github/rulesets/` via the GitHub API. Never deletes one; a ruleset with no file is left alone and reported as a warning | **No** — repo-config only |
 | **Auto-Delete Merged Branches** (`auto-delete-merged-branches.yml`) | `pull_request` closed (merged) | Deletes merged PR head branches except the protected channels | **No** — repo-config only |
 
 **Key insight**: When you push code to `main`, you'll see CI and Release Please run. These are fast and lightweight — they do NOT build binaries. The Release workflow only runs after the full release pipeline completes (see below).
@@ -675,6 +675,7 @@ The old `check_pre_releases: bool` setting (the "Include Pre-Release Versions" s
 
 - `.github/rulesets/protected-stable-branches.json` blocks deletion and non-fast-forward pushes on `main`, `release-candidate`, `beta`, and `alpha`. Apply (or re-apply) with `gh workflow run "Apply Branch Rulesets" --ref main`, or through **Actions → Apply Branch Rulesets → Run workflow** in the GitHub UI.
 - `auto-delete-merged-branches.yml` deletes merged PR head branches (so `feat/*` and `fix/*` don't accumulate), while the four channel names are exempted as a soft guardrail. The ruleset is the hard guarantee — the workflow is just quieter.
+- The apply workflow only creates and updates. Removing a ruleset file, or changing the `name` inside it, leaves the old ruleset on GitHub (the run warns about it); delete it by hand if it should go.
 - Requires a `RELEASE_PAT` with `administration:write` to apply rulesets.
 
 ---
@@ -856,7 +857,7 @@ The four long-lived branches — `main`, `release-candidate`, `beta` and `alpha`
 
 **Bypass actors:** none. Note what this ruleset does *not* do: it does not require pull requests or passing checks, so a plain push to one of these branches is still possible. The project rule "never push directly to a release branch without an explicit instruction" is a working rule, not something GitHub enforces.
 
-**The file is the source of truth.** `apply-branch-rulesets.yml` applies every file in `.github/rulesets/` and then **deletes any other branch ruleset set directly on this repository** that has no matching file, failing the run if a deletion does not go through. So a ruleset added by hand in the GitHub web page will be removed the next time the workflow runs — add it as a file instead. (This section used to describe a hand-made `main-protection` ruleset with required checks and an admin bypass. That ruleset no longer exists; checked against the live repository on 24 September 2026.)
+**What the apply workflow does.** `apply-branch-rulesets.yml` creates or updates a ruleset for every file in `.github/rulesets/`. It **never deletes one** (maintainer decision, 30 November 2026, D-041, #1510). A ruleset on this repository that no file names — one made by hand in the GitHub web page, or one left behind when a file is removed or the `name` inside it changes — is left as it is, and the run reports it as a warning; delete it by hand (Settings > Rules > Rulesets) if it should go. (This section used to describe a hand-made `main-protection` ruleset with required checks and an admin bypass. That ruleset no longer exists; checked against the live repository on 24 September 2026.)
 
 **Managing the ruleset:**
 
