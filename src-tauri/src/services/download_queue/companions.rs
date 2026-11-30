@@ -831,6 +831,23 @@ pub(crate) fn is_already_there_skip_line(line: &str) -> bool {
     lower.contains("skipping") && lower.contains("already exist")
 }
 
+/// The file named by a line [`is_already_there_skip_line`] accepts: after
+/// `→` (GAMDL 4.x) or after `already exists:` (GAMDL 3.x).
+pub(crate) fn already_there_path(line: &str) -> Option<&str> {
+    if !is_already_there_skip_line(line) {
+        return None;
+    }
+    let path = if let Some((_, path)) = line.split_once('→') {
+        path
+    } else {
+        // Found without regard to case; ASCII lower-casing keeps positions.
+        let marker = "already exists:";
+        let at = line.to_ascii_lowercase().find(marker)?;
+        &line[at + marker.len()..]
+    };
+    Some(path.trim()).filter(|p| !p.is_empty())
+}
+
 /// Whether a run that produced no new files is still done: some copies
 /// were already there, and the copies already there plus the songs GAMDL
 /// said are not offered in this format cover EVERY song asked for. Then a

@@ -348,6 +348,19 @@ pub struct ItunesLookupResponse {
     pub results: Vec<serde_json::Value>,
 }
 
+/// The address [`fetch_itunes_lookup`] asks. A storefront that is not two
+/// letters is left out rather than put into the address.
+fn itunes_lookup_url(album_id: &str, storefront: Option<&str>) -> String {
+    let mut url = format!("https://itunes.apple.com/lookup?id={album_id}&entity=song&limit=200");
+    if let Some(country) =
+        storefront.filter(|s| s.len() == 2 && s.chars().all(|c| c.is_ascii_alphabetic()))
+    {
+        url.push_str("&country=");
+        url.push_str(&country.to_ascii_lowercase());
+    }
+    url
+}
+
 /// Fetch album + track metadata from the public iTunes Lookup API.
 ///
 /// This API requires NO authentication — it's Apple's public search/lookup
@@ -356,13 +369,18 @@ pub struct ItunesLookupResponse {
 ///
 /// # Arguments
 /// * `album_id` - Apple Music album ID (numeric string, same as plID atom)
+/// * `storefront` - The country store to ask (`gb`, `de`, …); `None` asks
+///   the lookup's own default, the United States store
 ///
 /// # Returns
 /// * `Ok(Some(Vec<ItunesTrackResult>))` — Tracks found
 /// * `Ok(None)` — Album not found or no track results
 /// * `Err(String)` — Network or parse error
-pub async fn fetch_itunes_lookup(album_id: &str) -> Result<Option<Vec<ItunesTrackResult>>, String> {
-    let url = format!("https://itunes.apple.com/lookup?id={album_id}&entity=song&limit=200");
+pub async fn fetch_itunes_lookup(
+    album_id: &str,
+    storefront: Option<&str>,
+) -> Result<Option<Vec<ItunesTrackResult>>, String> {
+    let url = itunes_lookup_url(album_id, storefront);
 
     log::debug!("Querying iTunes Lookup API: {url}");
 
@@ -3285,6 +3303,15 @@ pub async fn fetch_artist_promo_video(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_itunes_lookup_asks_the_links_storefront() {
+        use super::itunes_lookup_url as url;
+        assert!(url("1", Some("GB")).ends_with("&limit=200&country=gb"));
+        for none in [None, Some(""), Some("gbr"), Some("g&")] {
+            assert!(url("1", none).ends_with("&limit=200"), "{none:?}");
+        }
+    }
+
     /// The album request carries the chosen language, in standard form, and
     /// nothing when there is no usable one (#1252).
     #[test]

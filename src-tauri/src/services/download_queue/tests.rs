@@ -8706,3 +8706,57 @@ fn the_finishing_passes_use_the_runs_own_place_when_it_has_one() {
     assert_eq!(item.work_path().as_deref(), Some("/elsewhere/Album"));
     assert_eq!(item.status.output_path.as_deref(), Some("/library/Album"));
 }
+
+// ----------------------------------------------------------
+// The library check's view of GAMDL's skips (#1448, step S2)
+// ----------------------------------------------------------
+
+#[test]
+fn the_skipped_file_is_read_from_either_gamdl_line() {
+    use super::companions::already_there_path;
+    assert_eq!(
+        already_there_path("↷ Song: skipped → /m/A/Album/01 Song.m4a"),
+        Some("/m/A/Album/01 Song.m4a")
+    );
+    assert_eq!(
+        already_there_path(
+            "[WARNING  10:00:00] [Track 1/2] Skipping \"Song\": Media file already exists: /m/A/01 Song.m4a"
+        ),
+        Some("/m/A/01 Song.m4a")
+    );
+    for other in [
+        "↷ Song: skipped (Media is not streamable)",
+        "✓ Song: downloaded → /m/A/01 Song.m4a",
+        "Skipping \"Song\": Requested format is not available",
+    ] {
+        assert_eq!(already_there_path(other), None, "{other}");
+    }
+}
+
+#[test]
+fn files_already_there_are_kept_for_the_current_run_only() {
+    let mut queue = DownloadQueue::new();
+    let id = enqueue_one(&mut queue);
+    let attempt = queue.attempt_of(&id);
+    queue.record_already_there(&attempt, "/m/A/01.m4a");
+    queue.record_already_there(&attempt, "/m/A/01.m4a");
+    assert_eq!(
+        queue.already_there_of(&attempt),
+        [std::path::PathBuf::from("/m/A/01.m4a")]
+    );
+    queue.begin_run(&attempt);
+    assert!(queue.already_there_of(&attempt).is_empty());
+}
+
+/// The check is taken before the main run and compared before any later step
+/// can rename a file.
+#[test]
+fn the_library_check_runs_before_the_download_and_is_compared_right_after() {
+    let processing = include_str!("processing.rs");
+    let at = |what: &str| processing.find(what).expect(what);
+    let look = at("crate::services::library_check::look(");
+    let run = at("let result: Result<(Vec<String>, RunFolder), String>");
+    let compare = at("compare_library_check(&app_clone, &queue_clone, &attempt, picture)");
+    let handled = at("Ok((warnings, run_folder)) => {");
+    assert!(look < run && run < compare && compare < handled);
+}

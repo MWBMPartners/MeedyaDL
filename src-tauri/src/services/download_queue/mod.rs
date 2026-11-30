@@ -198,7 +198,7 @@ impl ShutdownSignal {
 mod companion_lyrics;
 mod companions;
 mod helpers;
-mod lyrics_pass;
+pub(crate) mod lyrics_pass;
 pub(crate) mod lyrics_steps;
 mod notifications;
 mod options;
@@ -311,6 +311,10 @@ pub(crate) struct QueueItem {
     /// starts empty. Cleared where a main download attempt starts
     /// ([`DownloadQueue::begin_run`]), never before the gap-fill run.
     pub reported_paths: Vec<PathBuf>,
+    /// The files the main download runs said they skipped because a file of
+    /// that name was already there, for the library check (#1448). In memory
+    /// only; cleared with `reported_paths`.
+    pub already_there: Vec<PathBuf>,
     /// Where this run's files are while they are being worked on, when that
     /// is not `status.output_path` (#1448). Always `None` today, because
     /// every run writes straight into the library; read it through
@@ -1052,6 +1056,7 @@ impl DownloadQueue {
             storefront_fallback_attempted: false,
             added_template_suffixes: Vec::new(),
             reported_paths: Vec::new(),
+            already_there: Vec::new(),
             run_output: None,
             // A fresh attempt number for a new item (#1432).
             attempt: take_attempt_number(&mut self.next_attempt),
@@ -1744,7 +1749,24 @@ impl DownloadQueue {
     pub(crate) fn begin_run(&mut self, attempt: &Attempt) {
         if let Some(item) = find_owned(&mut self.items, attempt) {
             item.reported_paths.clear();
+            item.already_there.clear();
         }
+    }
+
+    /// Remembers a file GAMDL said was already there (see
+    /// `QueueItem::already_there`). Does nothing for an attempt that no
+    /// longer owns the item.
+    pub(crate) fn record_already_there(&mut self, attempt: &Attempt, path: &str) {
+        if let Some(item) = find_owned(&mut self.items, attempt) {
+            push_reported_path(&mut item.already_there, path);
+        }
+    }
+
+    /// The files this attempt's runs said were already there.
+    pub(crate) fn already_there_of(&mut self, attempt: &Attempt) -> Vec<PathBuf> {
+        find_owned(&mut self.items, attempt)
+            .map(|item| item.already_there.clone())
+            .unwrap_or_default()
     }
 
     /// Marks a download as errored and sets the error message.
@@ -3366,6 +3388,7 @@ impl DownloadQueue {
                 storefront_fallback_attempted: false,
                 added_template_suffixes: Vec::new(),
                 reported_paths: Vec::new(),
+                already_there: Vec::new(),
                 run_output: None,
                 // A fresh attempt number for a restored item (#1432).
                 attempt: take_attempt_number(&mut self.next_attempt),

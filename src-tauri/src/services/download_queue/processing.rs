@@ -1195,6 +1195,23 @@ pub fn process_queue(
                 }
             };
 
+            // The library check (#1448, step S2): before GAMDL writes
+            // anything, note what the library already holds of the songs
+            // asked for. Compared with GAMDL's own "already there" lines
+            // below; nothing else depends on it yet. Not when Overwrite is
+            // on (GAMDL then skips nothing) or when where GAMDL saves is not
+            // known.
+            let library_picture = match run_folder
+                .as_ref()
+                .ok()
+                .and_then(RunFolder::folder_for_installed_gamdl)
+            {
+                Some(root) if download_options.overwrite != Some(true) => {
+                    Some(crate::services::library_check::look(root.to_path_buf(), &urls).await)
+                }
+                _ => None,
+            };
+
             // A new main download attempt: forget the paths an earlier
             // attempt reported. (The gap-fill run below belongs to the same
             // download, so it does not clear them.)
@@ -1228,6 +1245,12 @@ pub fn process_queue(
                 .map(|warnings| (warnings, folder)),
                 Err(why) => Err(why),
             };
+
+            // Before anything renames a file: compare the library check
+            // with what GAMDL skipped. Only after a run that ended cleanly.
+            if let (Some(picture), true) = (library_picture, result.is_ok()) {
+                compare_library_check(&app_clone, &queue_clone, &attempt, picture).await;
+            }
 
             // Handle the result of the download attempt
             match result {
@@ -2502,7 +2525,9 @@ pub fn process_queue(
                                         &enrich_dl_id,
                                         "iTunes API: fetching supplementary metadata...",
                                     );
-                                    match super::apple_music_api::fetch_itunes_lookup(&aid).await {
+                                    match super::apple_music_api::fetch_itunes_lookup(&aid, None)
+                                        .await
+                                    {
                                         Ok(Some(itunes_tracks)) => {
                                             // The tag writes are file work that can wait on a
                                             // slow drive and on the app-wide write lock, so
@@ -7210,6 +7235,45 @@ pub(super) fn classify_error_for_generation(
     }
 }
 
+/// Writes the activity-log line comparing the library check (taken before the
+/// run) with the files GAMDL said it skipped as already there. Changes
+/// nothing else.
+async fn compare_library_check(
+    app: &AppHandle,
+    queue: &QueueHandle,
+    attempt: &Attempt,
+    picture: crate::services::library_check::LibraryPicture,
+) {
+    use crate::services::library_check;
+    if !picture.certain {
+        emit_verbose_download_log(
+            app,
+            &attempt.id,
+            &format!(
+                "Library check: not compared — {}",
+                picture.reason.as_deref().unwrap_or("it could not be sure")
+            ),
+        );
+        return;
+    }
+    let skipped = queue.lock().await.already_there_of(attempt);
+    let comparison = tokio::task::spawn_blocking(move || {
+        let skipped: Vec<_> = skipped
+            .iter()
+            .map(|p| library_check::read::read_found_file(p))
+            .collect();
+        library_check::judge::compare(&picture.songs, &skipped)
+    })
+    .await;
+    if let Ok(comparison) = comparison {
+        emit_download_log(
+            app,
+            &attempt.id,
+            &library_check::comparison_line(&comparison),
+        );
+    }
+}
+
 /// Runs a GAMDL download while forwarding parsed events to both
 /// the queue item (for status tracking) and the frontend (for UI updates).
 ///
@@ -7539,6 +7603,9 @@ pub(crate) async fn run_download_with_events(
                     {
                         let mut q = queue.lock().await;
                         q.update_item_progress(&reader_attempt, &event);
+                        if let Some(path) = already_there_path(&clean_line) {
+                            q.record_already_there(&reader_attempt, path);
+                        }
                     }
 
                     // Collect errors for fallback decisions. CodecSkip events
@@ -7673,6 +7740,9 @@ pub(crate) async fn run_download_with_events(
                     {
                         let mut q = queue.lock().await;
                         q.update_item_progress(&reader_attempt, &event);
+                        if let Some(path) = already_there_path(&clean_line) {
+                            q.record_already_there(&reader_attempt, path);
+                        }
                     }
 
                     // Collect errors + codec-skips for fallback decisions

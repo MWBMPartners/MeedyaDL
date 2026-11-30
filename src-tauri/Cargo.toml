@@ -591,6 +591,13 @@ cookie = "0.18"
 # @see https://docs.rs/url/ -- url crate documentation
 url = "2"
 
+# ---- Unicode composition ----
+# The library check (#1448) compares folder names as composed letters, because
+# a Mac can store an accented letter as two code points. Already built in as
+# a dependency of the url crate.
+# @see https://docs.rs/icu_normalizer/
+icu_normalizer = "2"
+
 # ---- System Locale Detection ----
 
 # sys-locale -- Cross-platform system locale detection.

@@ -632,6 +632,10 @@ pub mod smart_download;
 /// actually failed (versus today's "re-run the whole album URL" path).
 pub mod smart_retry_planner;
 
+/// The library check (#1448, #1437): what the library already holds of the
+/// songs a download asks for.
+pub mod library_check;
+
 /// Pre-queue duplicate detector (#510).
 ///
 /// When an Apple Music artist URL is queued with multiple
