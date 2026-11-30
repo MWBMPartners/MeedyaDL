@@ -1,7 +1,7 @@
 # MeedyaDL — Session Handoff
 
 **Last updated:** 2026-11-30 (late evening) — see the LATEST section below
-**Working branch:** `next-alpha` (pushed; no pull request yet). `alpha` was at `8e479439` when it was brought together. **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
+**Working branch:** `work/tags` (from `next-alpha` at `a47467bf`; pushed; no pull request). `next-alpha` itself has not moved. **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
 
 **Channel versions:** `main` **1.10.14** · `alpha` **1.13.0-alpha.93** · `beta` **1.9.4-beta.26** · `release-candidate` **1.0.0-rc.53** — read from each branch's `package.json` on 30 Nov.
 
@@ -11,7 +11,19 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ---
 
-## ★★★★★★★★★★★★★★★ LATEST — 2026-11-30 (late evening): review findings fixed on next-alpha — START HERE
+## ★★★★★★★★★★★★★★★★ LATEST — 2026-11-30 (night): shared tag list and safe saving built on work/tags — START HERE
+
+**Landed on `work/tags` (pushed, not reviewed):** `08363e3b` library pinned to core #123's head `dfb6fb6`; `05105cf0` five saving settings (schema v16); `97fb97d9` the one save module `src-tauri/src/utils/tag_save.rs`; `e340e5fe` every tag write goes through it, shared names, direct `lofty` removed (#1513); `32d7432e` failed saves finish a download with warnings; `8b7846df` old `tags.toml` removed, help, guard tests, D-100.
+
+**Checked on one Mac only:** fmt, clippy (warnings refused), `cargo test`, `cargo deny check`, type check, frontend tests, lint, format check, build, licence checks, every audit check with `--strict` and their tests. **Not run:** the app, a real download, a save on a real network or cloud drive, a real full disk.
+
+**Known gaps for the review:** problems recorded outside the running item's own tidying-up (a failed or cancelled item's extra copies, an item that ends early) are reported on the next item that finishes; the start-up "Unfinished file changes" message may be sent before the page listens (it is also logged); the extra-format tagging loop does not stop early on a full disk; the new folder list is not kept back when settings are imported; `.claude/CLAUDE.md` and the shared memory still describe the old tag writing.
+
+**Next:** independent review (Opus, and Codex when available) of `a47467bf..work/tags`; wait for core #123 to merge, then re-pin the three crates (plan step C8); merge into `next-alpha`; then warn-only checking of downloads (#1508).
+
+---
+
+## ★★★★★★★★★★★★★★★ Previous — 2026-11-30 (late evening): review findings fixed on next-alpha
 
 **Landed on `next-alpha` (pushed, not yet reviewed):** `babc63c7` library-check folder search stoppable and never piling up; `38fca4e0` one running copy on Linux and Windows (adds `tauri-plugin-single-instance` 2.5.5); `ec8e8e1a` saved keys read off the download threads, callers wait their turn, one activity-log line on failure; `56772e80` two stale notes; `422d99b1` decision records D-077 to D-098 and supersession links.
 
