@@ -23,3 +23,4 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-015](D-015-build-kit-belongs-to-the-docker-repo-session.md) | 2026-11-27 | Two sessions were changing the Docker build kit repository at once: which one looks after it | In force |
 | [D-016](D-016-push-after-opus-review-while-codex-unavailable.md) | 2026-11-27 | Codex reached its usage limit before checking the last fixes: wait for it, or push after the Opus review alone | In force |
 | [D-017](D-017-one-combined-pr-per-branch-then-merge.md) | 2026-11-30 | How should the ten open pull requests be dealt with | In force |
+| [D-018](D-018-include-1494-and-close-originals.md) | 2026-11-30 | Include the late pull request #1494, and close the originals | In force |
