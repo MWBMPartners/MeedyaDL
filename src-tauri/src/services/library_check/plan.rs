@@ -369,6 +369,7 @@ mod tests {
             songs,
             certain: true,
             reason: None,
+            lookup: None,
         }
     }
 

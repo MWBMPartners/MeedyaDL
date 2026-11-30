@@ -23,7 +23,9 @@ pub mod judge;
 pub mod plan;
 pub mod read;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 pub use judge::{Comparison, Format, FoundFile, SongPicture, SongVerdict, WantedAlbum, WantedSong};
@@ -38,6 +40,25 @@ const LOOKUP_LIMIT: usize = 200;
 /// download back.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// In compare-only mode, the longest the work after a download waits for the
+/// check that ran beside it.
+pub const COMPARE_ONLY_WAIT: Duration = Duration::from_secs(2);
+
+/// The song list the check fetched, kept so the tidying-up does not ask for
+/// it a second time.
+#[derive(Debug, Clone)]
+pub struct Lookup {
+    pub album_id: String,
+    pub tracks: Vec<ItunesTrackResult>,
+}
+
+/// The kept song list, when it is for `album_id`.
+pub fn reusable_tracks(lookup: Option<&Lookup>, album_id: &str) -> Option<Vec<ItunesTrackResult>> {
+    lookup
+        .filter(|l| l.album_id == album_id)
+        .map(|l| l.tracks.clone())
+}
+
 /// What the library holds of one album's wanted songs.
 #[derive(Debug, Clone, Default)]
 pub struct LibraryPicture {
@@ -51,6 +72,8 @@ pub struct LibraryPicture {
     pub certain: bool,
     /// Why not, when not certain.
     pub reason: Option<String>,
+    /// The song list fetched, whatever came of the check.
+    pub lookup: Option<Lookup>,
 }
 
 impl LibraryPicture {
@@ -162,16 +185,26 @@ pub fn wanted_from_lookup(
     })
 }
 
-/// Reads the library under `library` for `wanted` and judges it. Does file
-/// work: call it from a blocking thread.
-pub fn picture_of(library: &Path, wanted: WantedAlbum) -> LibraryPicture {
-    let (album_dirs, mut complete) = read::candidate_album_dirs(library, &wanted.name);
+/// Reads the library under `library` for `wanted` and judges it, looking for
+/// the album folder at most `levels` down. With `only`, files not in that list
+/// are ignored: the list of files there before a download, so a reading taken
+/// while GAMDL runs cannot count a new or half-written file. Does file work:
+/// call it from a blocking thread.
+pub fn picture_of(
+    library: &Path,
+    wanted: WantedAlbum,
+    only: Option<&HashSet<PathBuf>>,
+    levels: u32,
+) -> LibraryPicture {
+    let (album_dirs, mut complete) = read::candidate_album_dirs(library, &wanted.name, levels);
     let mut files = Vec::new();
     for dir in &album_dirs {
         let (paths, all_read) = read::album_files(dir);
         complete &= all_read;
         for path in paths {
-            files.push(read::read_found_file(&path));
+            if only.is_none_or(|known| known.contains(&path)) {
+                files.push(read::read_found_file(&path));
+            }
         }
     }
     let songs = judge::judge(&wanted, &files);
@@ -182,12 +215,19 @@ pub fn picture_of(library: &Path, wanted: WantedAlbum) -> LibraryPicture {
         songs,
         certain: complete,
         reason: (!complete).then(|| "part of the download folder could not be read".to_string()),
+        lookup: None,
     }
 }
 
-/// Asks Apple for the songs and reads the library. Never fails: whatever goes
-/// wrong gives a picture that is not certain, with the reason.
-pub async fn look(library: PathBuf, urls: &[String]) -> LibraryPicture {
+/// Asks Apple for the songs and reads the library (see [`picture_of`]). Never
+/// fails: whatever goes wrong gives a picture that is not certain, with the
+/// reason.
+pub async fn look(
+    library: PathBuf,
+    urls: &[String],
+    only: Option<Arc<HashSet<PathBuf>>>,
+    levels: u32,
+) -> LibraryPicture {
     let (storefront, album_id, only_song) = match checkable_link(urls) {
         Ok(link) => link,
         Err(why) => return LibraryPicture::unsure(why),
@@ -204,14 +244,18 @@ pub async fn look(library: PathBuf, urls: &[String]) -> LibraryPicture {
                 return LibraryPicture::unsure("Apple's song list could not be fetched");
             }
         };
-        let wanted = match wanted_from_lookup(&album_id, &storefront, only_song.as_deref(), &tracks)
-        {
-            Ok(wanted) => wanted,
-            Err(why) => return LibraryPicture::unsure(why),
-        };
-        tokio::task::spawn_blocking(move || picture_of(&library, wanted))
+        let wanted = wanted_from_lookup(&album_id, &storefront, only_song.as_deref(), &tracks);
+        let lookup = Some(Lookup { album_id, tracks });
+        let mut picture = match wanted {
+            Ok(wanted) => tokio::task::spawn_blocking(move || {
+                picture_of(&library, wanted, only.as_deref(), levels)
+            })
             .await
-            .unwrap_or_else(|_| LibraryPicture::unsure("reading the download folder failed"))
+            .unwrap_or_else(|_| LibraryPicture::unsure("reading the download folder failed")),
+            Err(why) => LibraryPicture::unsure(why),
+        };
+        picture.lookup = lookup;
+        picture
     };
     tokio::time::timeout(CHECK_TIMEOUT, work)
         .await
@@ -340,11 +384,42 @@ mod tests {
         tag.write_to_path(&path).unwrap();
 
         let wanted = wanted_from_lookup("9", "gb", None, &lookup(2)).unwrap();
-        let picture = picture_of(library.path(), wanted);
+        let picture = picture_of(library.path(), wanted, None, 2);
         assert!(picture.certain, "{:?}", picture.reason);
         assert_eq!(picture.album_dirs, [dir]);
         assert!(matches!(picture.songs[0].verdict, SongVerdict::Have { .. }));
         assert_eq!(picture.songs[1].verdict, SongVerdict::Missing);
+    }
+
+    /// In compare-only mode the folder is read while GAMDL runs, so only the
+    /// files that were there before it started are looked at.
+    #[test]
+    fn a_reading_during_a_download_ignores_files_that_were_not_there_before() {
+        use crate::services::metadata_tag_service::test_support::minimal_m4a;
+        let library = tempfile::tempdir().unwrap();
+        let dir = library.path().join("Artist").join("Album");
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = dir.join("01 Old.m4a");
+        let new = dir.join("02 Half written.m4a");
+        minimal_m4a(&old, 1, 1, false);
+        std::fs::write(&new, b"half").unwrap();
+        let before: std::collections::HashSet<_> = [old.clone()].into();
+        let wanted = wanted_from_lookup("9", "gb", None, &lookup(2)).unwrap();
+        let picture = picture_of(library.path(), wanted, Some(&before), 2);
+        assert!(picture.certain);
+        assert_eq!(picture.files.len(), 1);
+        assert_eq!(picture.files[0].path, old);
+    }
+
+    #[test]
+    fn the_checks_song_list_is_reused_only_for_the_same_album() {
+        let kept = Lookup {
+            album_id: "9".to_string(),
+            tracks: lookup(2),
+        };
+        assert_eq!(reusable_tracks(Some(&kept), "9").map(|t| t.len()), Some(2));
+        assert!(reusable_tracks(Some(&kept), "10").is_none());
+        assert!(reusable_tracks(None, "9").is_none());
     }
 
     #[test]

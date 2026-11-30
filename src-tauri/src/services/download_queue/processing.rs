@@ -1195,28 +1195,50 @@ pub fn process_queue(
                 }
             };
 
-            // The library check (#1448, #1437): before GAMDL writes
-            // anything, note what the library already holds of the songs
-            // asked for. By default it is only compared with GAMDL's own
-            // "already there" lines below. Not when Overwrite is on (GAMDL
+            // The library check (#1448, #1437): what the library already
+            // holds of the songs asked for. Not when Overwrite is on (GAMDL
             // then skips nothing) or when where GAMDL saves is not known.
+            //
+            // Compare only (the default) must not hold the download back, so
+            // it runs beside it and looks only at files that were there
+            // before (`music_before_run`), so nothing new or half written is
+            // counted. Using the check has to know before GAMDL starts.
             let check_mode = load_settings_for_queue(&app_clone).library_check_mode;
-            let library_picture = match run_folder
+            let check_root = run_folder
                 .as_ref()
                 .ok()
                 .and_then(RunFolder::folder_for_installed_gamdl)
-            {
-                Some(root)
-                    if check_mode != LibraryCheckMode::Off
-                        && download_options.overwrite != Some(true) =>
-                {
-                    Some(crate::services::library_check::look(root.to_path_buf(), &urls).await)
+                .map(PathBuf::from)
+                .filter(|_| download_options.overwrite != Some(true));
+            let check_levels = crate::services::library_check::read::album_levels(&[
+                download_options.album_folder_template.as_deref(),
+                download_options.compilation_folder_template.as_deref(),
+            ]);
+            let mut library_check_beside = None;
+            let library_check_started = match (check_mode, check_root) {
+                (LibraryCheckMode::Shadow, Some(root)) => {
+                    if let Some(before) = music_before_run.clone() {
+                        let links = urls.clone();
+                        library_check_beside = Some(tokio::spawn(async move {
+                            crate::services::library_check::look(
+                                root,
+                                &links,
+                                Some(before),
+                                check_levels,
+                            )
+                            .await
+                        }));
+                    }
+                    None
                 }
+                (LibraryCheckMode::Use, Some(root)) => Some(
+                    crate::services::library_check::look(root, &urls, None, check_levels).await,
+                ),
                 _ => None,
             };
             // Only when the person chose to use the check: what GAMDL is
             // asked for, and where. Otherwise the link as given.
-            let request = match (&library_picture, &run_folder) {
+            let request = match (&library_check_started, &run_folder) {
                 (Some(picture), Ok(folder)) if check_mode == LibraryCheckMode::Use => Some(
                     plan_library_request(
                         &app_clone,
@@ -1266,7 +1288,7 @@ pub fn process_queue(
             }
 
             if request.as_ref().is_some_and(|p| p.links == Links::Nothing) {
-                let folder = library_picture
+                let folder = library_check_started
                     .as_ref()
                     .and_then(|p| p.album_dirs.first())
                     .map(|d| d.to_string_lossy().into_owned());
@@ -1299,6 +1321,35 @@ pub fn process_queue(
                 .map(|warnings| (warnings, folder)),
                 Err(why) => Err(why),
             };
+
+            // The check that ran beside the download is waited for only
+            // briefly; a slow one is given up.
+            let library_picture = match library_check_beside {
+                Some(mut task) if result.is_ok() => {
+                    let waited = tokio::time::timeout(
+                        crate::services::library_check::COMPARE_ONLY_WAIT,
+                        &mut task,
+                    )
+                    .await;
+                    if let Ok(Ok(picture)) = waited {
+                        Some(picture)
+                    } else {
+                        task.abort();
+                        emit_verbose_download_log(
+                            &app_clone,
+                            &dl_id,
+                            "Library check: not compared — it had not finished",
+                        );
+                        None
+                    }
+                }
+                Some(task) => {
+                    task.abort();
+                    None
+                }
+                None => library_check_started,
+            };
+            let library_lookup = library_picture.as_ref().and_then(|p| p.lookup.clone());
 
             // Before anything renames a file: compare the library check
             // with what GAMDL skipped. Only after a run that ended cleanly,
@@ -2087,6 +2138,7 @@ pub fn process_queue(
                         // pass must not fetch songs the library check left
                         // out.
                         let enrich_run_urls = run_urls.clone();
+                        let enrich_lookup = library_lookup.clone();
                         let enrich_keeps_folder_name = keeps_folder_name;
                         let enrich_dl_id = dl_id.clone();
                         // The attempt this tidying-up belongs to (#1432): it
@@ -2590,9 +2642,22 @@ pub fn process_queue(
                                         &enrich_dl_id,
                                         "iTunes API: fetching supplementary metadata...",
                                     );
-                                    match super::apple_music_api::fetch_itunes_lookup(&aid, None)
-                                        .await
-                                    {
+                                    // The library check's song list for this
+                                    // album, when it fetched one (asked in the
+                                    // link's own country store), so Apple is
+                                    // not asked twice.
+                                    let kept = crate::services::library_check::reusable_tracks(
+                                        enrich_lookup.as_ref(),
+                                        &aid,
+                                    );
+                                    let looked_up = match kept {
+                                        Some(tracks) => Ok(Some(tracks)),
+                                        None => {
+                                            super::apple_music_api::fetch_itunes_lookup(&aid, None)
+                                                .await
+                                        }
+                                    };
+                                    match looked_up {
                                         Ok(Some(itunes_tracks)) => {
                                             // The tag writes are file work that can wait on a
                                             // slow drive and on the app-wide write lock, so

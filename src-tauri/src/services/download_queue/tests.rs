@@ -8754,7 +8754,7 @@ fn files_already_there_are_kept_for_the_current_run_only() {
 fn the_library_check_runs_before_the_download_and_is_compared_right_after() {
     let processing = include_str!("processing.rs");
     let at = |what: &str| processing.find(what).expect(what);
-    let look = at("crate::services::library_check::look(");
+    let look = at("let library_check_started");
     let run = at("let result: Result<(Vec<String>, RunFolder), String>");
     let compare = at("compare_library_check(&app_clone, &queue_clone, &attempt, picture)");
     let handled = at("Ok((warnings, run_folder)) => {");
@@ -8934,4 +8934,22 @@ async fn a_running_extra_lyrics_download_survives_removing_the_finished_item() {
         .unwrap();
     assert_eq!(rx.recv().await, Some(true));
     assert_eq!(rx.recv().await, Some(true));
+}
+
+/// Compare-only mode never holds the download back: the check is started
+/// beside it and waited for only briefly afterwards, and the song list it
+/// fetched is used again by the tidying-up.
+#[test]
+fn compare_only_does_not_delay_the_download_or_ask_twice() {
+    let processing: String = include_str!("processing.rs")
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    let at = |what: &str| processing.find(what).unwrap_or_else(|| panic!("{what}"));
+    let start = at("(LibraryCheckMode::Shadow,Some(root))=>{");
+    let spawned = start + processing[start..].find("tokio::spawn(").unwrap();
+    assert!(spawned < at("letresult:Result<(Vec<String>,RunFolder),String>"));
+    assert!(!processing[start..spawned].contains(".await"));
+    at("tokio::time::timeout(crate::services::library_check::COMPARE_ONLY_WAIT,");
+    at("reusable_tracks(enrich_lookup.as_ref(),&aid");
 }

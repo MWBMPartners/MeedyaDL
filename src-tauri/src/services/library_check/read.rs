@@ -15,11 +15,6 @@ use mp4ameta::{FreeformIdent, Tag};
 
 use super::judge::{Format, FoundFile};
 use crate::services::metadata_tag_service;
-use crate::utils::fs_walk::walk_dir_depth_reporting;
-
-/// How far below the library folder an album folder is looked for
-/// (`Artist/Album` is two levels; one more for people who group artists).
-const ALBUM_SEARCH_DEPTH: u32 = 2;
 
 /// A folder or album name in the form two spellings of the same album share:
 /// composed letters, lower case, no advisory or format label, no " - Single" /
@@ -59,20 +54,105 @@ pub fn comparable_name(name: &str) -> String {
     cleaned
 }
 
-/// The folders under `library` that could hold the album called
-/// `album_name`, in any letter case, either way of writing accents, and with
-/// or without an `[Explicit]` / `[Clean]` label. MeedyaDL's working folders
-/// are skipped. The second value is false when part of the library could not
-/// be read.
-pub fn candidate_album_dirs(library: &Path, album_name: &str) -> (Vec<PathBuf>, bool) {
+/// How many folder levels below the download folder the album folder sits,
+/// from the folder templates (`{album_artist}/{album}` is two), so the
+/// search goes no deeper than needed. Two when no template says.
+pub fn album_levels(templates: &[Option<&str>]) -> u32 {
+    templates
+        .iter()
+        .flatten()
+        .map(|t| t.split('/').filter(|part| !part.is_empty()).count())
+        .max()
+        .filter(|levels| *levels > 0)
+        .map_or(2, |levels| u32::try_from(levels).unwrap_or(4).min(4))
+}
+
+/// What a folder listing says about one entry, without looking further than
+/// it has to: the entry's own kind, and only for a shortcut the thing it
+/// points to.
+fn entry_is_dir(entry: &std::fs::DirEntry) -> Option<bool> {
+    let kind = entry.file_type().ok()?;
+    if kind.is_symlink() {
+        return Some(std::fs::metadata(entry.path()).is_ok_and(|m| m.is_dir()));
+    }
+    Some(kind.is_dir())
+}
+
+/// Whether a folder is hidden or belongs to the system (a drive's own
+/// bookkeeping, a NAS's thumbnails): not being able to list one says nothing
+/// about the person's music.
+fn hidden_or_system(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    name.starts_with('.')
+        || [
+            "$RECYCLE.BIN",
+            "System Volume Information",
+            "lost+found",
+            "@eaDir",
+            "#recycle",
+        ]
+        .iter()
+        .any(|s| name.eq_ignore_ascii_case(s))
+}
+
+/// Calls `visit` for each entry of `dir` (never MeedyaDL's working folders)
+/// with whether it is a folder. Returns false when something that matters
+/// could not be listed; a folder that does not exist is empty.
+fn list(dir: &Path, visit: &mut dyn FnMut(PathBuf, bool) -> bool) -> bool {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) => return e.kind() == std::io::ErrorKind::NotFound || hidden_or_system(dir),
+    };
+    let mut complete = true;
+    for entry in entries {
+        let Ok(entry) = entry else {
+            complete = false;
+            continue;
+        };
+        if crate::utils::working_folders::is_working_folder(&entry.file_name()) {
+            continue;
+        }
+        match entry_is_dir(&entry) {
+            Some(is_dir) => complete &= visit(entry.path(), is_dir),
+            None => complete = false,
+        }
+    }
+    complete
+}
+
+/// The folders at most `levels` below `library` that could hold the album
+/// called `album_name`, in any letter case, either way of writing accents,
+/// and with or without an `[Explicit]` / `[Clean]` label. A folder that
+/// matches is not looked inside. MeedyaDL's working folders are skipped. The
+/// second value is false when part of the library could not be listed.
+pub fn candidate_album_dirs(library: &Path, album_name: &str, levels: u32) -> (Vec<PathBuf>, bool) {
     let wanted = comparable_name(album_name);
     if wanted.is_empty() {
         return (Vec::new(), false);
     }
-    let (mut dirs, complete) = walk_dir_depth_reporting(library, ALBUM_SEARCH_DEPTH, |path| {
-        let name = path.file_name()?.to_str()?;
-        (comparable_name(name) == wanted && path.is_dir()).then(|| path.to_path_buf())
-    });
+    fn search(dir: &Path, left: u32, wanted: &str, found: &mut Vec<PathBuf>) -> bool {
+        list(dir, &mut |path, is_dir| {
+            if !is_dir {
+                return true;
+            }
+            let matches = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| comparable_name(n) == wanted);
+            if matches {
+                found.push(path);
+                true
+            } else if left > 1 {
+                search(&path, left - 1, wanted, found)
+            } else {
+                true
+            }
+        })
+    }
+    let mut dirs = Vec::new();
+    let complete = search(library, levels.max(1), &wanted, &mut dirs);
     dirs.sort();
     (dirs, complete)
 }
@@ -81,16 +161,27 @@ pub fn candidate_album_dirs(library: &Path, album_name: &str) -> (Vec<PathBuf>, 
 /// (disc folders). The second value is false when something could not be
 /// read.
 pub fn album_files(album_dir: &Path) -> (Vec<PathBuf>, bool) {
-    let (mut files, complete) = walk_dir_depth_reporting(album_dir, 1, |path| {
-        if !path.is_file() || crate::utils::fs_safe::is_filesystem_sidecar(path) {
-            return None;
-        }
-        let ext = path.extension().and_then(|e| e.to_str())?;
-        ["m4a", "m4v", "mp4"]
-            .iter()
-            .any(|x| ext.eq_ignore_ascii_case(x))
-            .then(|| path.to_path_buf())
-    });
+    fn collect(dir: &Path, deeper: bool, files: &mut Vec<PathBuf>) -> bool {
+        list(dir, &mut |path, is_dir| {
+            if is_dir {
+                return !deeper || collect(&path, false, files);
+            }
+            let music = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|ext| {
+                    ["m4a", "m4v", "mp4"]
+                        .iter()
+                        .any(|x| ext.eq_ignore_ascii_case(x))
+                });
+            if music && !crate::utils::fs_safe::is_filesystem_sidecar(&path) {
+                files.push(path);
+            }
+            true
+        })
+    }
+    let mut files = Vec::new();
+    let complete = collect(album_dir, true, &mut files);
     files.sort();
     (files, complete)
 }
@@ -319,7 +410,7 @@ mod tests {
         ] {
             std::fs::create_dir_all(library.path().join(dir)).unwrap();
         }
-        let (found, complete) = candidate_album_dirs(library.path(), "Album");
+        let (found, complete) = candidate_album_dirs(library.path(), "Album", 3);
         assert!(complete);
         let mut relative: Vec<String> = found
             .iter()
@@ -340,7 +431,7 @@ mod tests {
         );
         assert!(!relative.is_empty() && !relative.iter().any(|r| r.contains("Deluxe")));
         // A library that does not exist yet is simply empty.
-        let (none, complete) = candidate_album_dirs(&library.path().join("nope"), "Album");
+        let (none, complete) = candidate_album_dirs(&library.path().join("nope"), "Album", 2);
         assert!(none.is_empty() && complete);
     }
 
@@ -387,6 +478,58 @@ mod tests {
             Format::Lossy(UNLABELLED_LOSSY.to_string())
         );
         assert_eq!(read("f.m4a", &[]), Format::Unknown);
+    }
+
+    #[test]
+    fn album_folders_are_looked_for_no_deeper_than_the_templates_put_them() {
+        let library = tempfile::tempdir().unwrap();
+        for dir in [
+            "Album",
+            "Artist/Album",
+            "Genre/Artist/Album",
+            "x/Album/Album",
+        ] {
+            std::fs::create_dir_all(library.path().join(dir)).unwrap();
+        }
+        let count = |levels| {
+            candidate_album_dirs(library.path(), "Album", levels)
+                .0
+                .len()
+        };
+        assert_eq!(count(1), 1);
+        // "Artist/Album" and "x/Album"; nothing inside a folder that matched.
+        assert_eq!(count(2), 3);
+        assert_eq!(count(3), 4);
+        assert_eq!(album_levels(&[Some("{album_artist}/{album}"), None]), 2);
+        assert_eq!(album_levels(&[Some("{album}"), Some("a/b/{album}")]), 3);
+        assert_eq!(album_levels(&[None, None]), 2);
+    }
+
+    /// A system or hidden folder that cannot be listed (a drive's own
+    /// bookkeeping) does not make the whole check unsure; an ordinary one
+    /// does.
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_hidden_and_system_folders_do_not_make_the_check_unsure() {
+        use std::os::unix::fs::PermissionsExt;
+        let set = |p: &Path, mode| {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        for (name, complete_expected) in [
+            (".Spotlight-V100", true),
+            ("lost+found", true),
+            ("$RECYCLE.BIN", true),
+            ("System Volume Information", true),
+            ("Some Artist", false),
+        ] {
+            let library = tempfile::tempdir().unwrap();
+            let locked = library.path().join(name);
+            std::fs::create_dir(&locked).unwrap();
+            set(&locked, 0o000);
+            let (_, complete) = candidate_album_dirs(library.path(), "Album", 2);
+            set(&locked, 0o755);
+            assert_eq!(complete, complete_expected, "{name}");
+        }
     }
 
     /// Older builds wrote format tags onto whole folders, so a tag that
