@@ -685,11 +685,11 @@ export function AdvancedTab() {
       {/* ── File Options ── */}
       <SettingsSection
         title="File Options"
-        description="Filename truncation and metadata tag exclusions."
+        description="How long file names may be, and which details are left out of your files."
       >
         <Input
           label="Truncate Filenames"
-          description="Maximum filename length (leave empty for no limit)"
+          description="The longest a file name may be. Leave empty for no limit."
           type="number"
           min={10}
           max={255}
@@ -702,7 +702,7 @@ export function AdvancedTab() {
         />
         <Input
           label="Excluded Tags"
-          description="Comma-separated list of metadata tags to exclude from downloaded files"
+          description="Details to leave out of your downloaded files, separated by commas. (Technically: metadata tags to exclude.)"
           value={excludeTags.value.join(', ')}
           placeholder="e.g., lyrics, comment"
           onChange={(e) => {
@@ -722,7 +722,7 @@ export function AdvancedTab() {
       >
         <Toggle
           label="Send Anonymous Crash Reports"
-          description="When enabled, anonymous crash data (error message, stack trace, app version, OS) is sent to our error tracking service to help identify and fix bugs. No personal data, download history, or account information is ever included. Requires an app restart to take effect."
+          description="Sends us an anonymous report when something goes wrong, so we can find and fix the fault. A report holds the error message, where in the program it happened (the stack trace), the app version and your operating system. No personal data, download history, or account information is ever included. Takes effect after you restart MeedyaDL."
           checked={sentryEnabled.value}
           onChange={sentryEnabled.set}
         />
@@ -763,7 +763,7 @@ export function AdvancedTab() {
       </SettingsSection>
 
       {/* ── Diagnostics ── */}
-      <SettingsSection title="Diagnostics" description="Verbose logging for troubleshooting.">
+      <SettingsSection title="Diagnostics" description="Extra detail for tracking down problems.">
         {/* Notification facts (#834, reworked #1431): the saved switch
             and style, the platform, whether this is a development build,
             and on Windows the app identity. Read-only. */}
@@ -778,7 +778,7 @@ export function AdvancedTab() {
 
         <Toggle
           label="Verbose Activity Log"
-          description="Emits detailed [VERBOSE] messages to the Activity Log for issue tracking and debugging. On alpha, beta and release-candidate builds (and any build before 1.0), this setting is kept across restarts. On full releases, it resets to off on each restart as a safety measure."
+          description="Writes much more detail to the Activity Log, to help track down a problem. These lines are marked [VERBOSE]. On alpha, beta and release-candidate builds (and any build before 1.0), this setting is kept across restarts. On full releases, it resets to off on each restart as a safety measure."
           checked={verboseActivityLog.value}
           onChange={verboseActivityLog.set}
         />
@@ -802,7 +802,7 @@ export function AdvancedTab() {
         )}
         <Toggle
           label="Show Full GAMDL Tracebacks"
-          description="Stops MeedyaDL from passing --no-exceptions to GAMDL, so uncaught Python exceptions include the full stack trace instead of a single user-facing line. Useful for reporting bugs against upstream GAMDL; noisy for everyday use because v3.0 structlog lines interleave with raw tracebacks."
+          description="When the download tool (GAMDL) fails unexpectedly, show its whole technical error report instead of one line. Helps when reporting a fault in GAMDL, but fills the Activity Log in everyday use. (Technically: MeedyaDL stops passing --no-exceptions.)"
           checked={verboseGamdlExceptions.value}
           onChange={verboseGamdlExceptions.set}
         />
@@ -956,7 +956,7 @@ export function AdvancedTab() {
       {/* ── Wrapper ── */}
       <SettingsSection
         title="Wrapper"
-        description="Alternative authentication via a locally-running wrapper service."
+        description="Another way to sign in to Apple Music, using a helper program (the wrapper) that you run yourself."
         defaultOpen={false}
       >
         {!supportsWrapper && (
@@ -969,7 +969,7 @@ export function AdvancedTab() {
 
         <Toggle
           label="Use Wrapper"
-          description="Use a locally-running wrapper service for authentication instead of browser cookies. The wrapper handles Apple ID login and DRM key exchange, providing more reliable access to Dolby Atmos and other protected formats. Most users should leave this disabled and use cookies instead."
+          description="Sign in through a helper program (the wrapper) that you run yourself, instead of using browser cookies. It signs in with your Apple ID and can get Dolby Atmos and other protected formats more reliably. Most people should leave this off and use cookies."
           checked={useWrapper.value}
           onChange={useWrapper.set}
           helpTopic="wrapper"
@@ -979,7 +979,7 @@ export function AdvancedTab() {
           <>
             <Toggle
               label="Auto-Retry without Wrapper"
-              description="When a download fails after exhausting all retries, automatically re-queue it with wrapper disabled (falls back to cookie-based authentication). Without this, you'll be prompted to retry manually."
+              description="If a download still fails after all its retries, MeedyaDL queues it again without the wrapper, signing in with your browser cookies instead. With this off, you retry it yourself."
               checked={autoRetryWithoutWrapper.value}
               onChange={autoRetryWithoutWrapper.set}
             />
@@ -1018,13 +1018,13 @@ export function AdvancedTab() {
               <>
                 <Input
                   label="Wrapper Account URL"
-                  description="URL of your locally-running wrapper-v1 service. The default (http://127.0.0.1:30020) works if the wrapper is running on your machine with default settings. See Help > Wrapper for setup instructions."
+                  description="The web address of your older wrapper (wrapper-v1). The standard one, http://127.0.0.1:30020, works if the wrapper runs on this computer with its usual settings. See Help > Wrapper for setup instructions."
                   value={wrapperAccountUrl.value}
                   onChange={(e) => wrapperAccountUrl.set(e.target.value)}
                 />
                 <Input
                   label="Wrapper m3u8 Address"
-                  description="GAMDL 3.1+ fetches the HLS master playlist URL from a TCP socket on this address (default: 127.0.0.1:20020). Your wrapper must expose an m3u8 service on this host:port. Ignored on GAMDL 3.0 and earlier; removed entirely in GAMDL 3.6 (wrapper-v2 replaces this with a single HTTP endpoint)."
+                  description="A second address your wrapper answers on, which the download tool asks for each track's audio location. The standard one is 127.0.0.1:20020. Only GAMDL 3.1 to 3.5 use it. (Technically: the host and port that serve the m3u8 playlist address.)"
                   value={wrapperM3u8Ip.value}
                   onChange={(e) => wrapperM3u8Ip.set(e.target.value)}
                   placeholder="127.0.0.1:20020"
@@ -1765,7 +1765,7 @@ function DevToolsSection() {
   return (
     <SettingsSection
       title="Developer Tools"
-      description="Internal diagnostics and token management."
+      description="Checks and sign-in keys used when developing MeedyaDL."
     >
       <div className="space-y-4">
         {/* Token resolution hierarchy status */}

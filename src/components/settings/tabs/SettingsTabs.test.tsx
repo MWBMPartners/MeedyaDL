@@ -34,7 +34,7 @@ import { MetadataTab } from './MetadataTab';
 import { CoverArtTab } from './CoverArtTab';
 import { FallbackTab } from './FallbackTab';
 import { useSettingsStore } from '@/stores/settingsStore';
-import { storeCredential } from '@/lib/tauri-commands';
+import { getGamdlCapabilities, storeCredential } from '@/lib/tauri-commands';
 
 // Test-only helper that switches the shared i18next instance to German or
 // French without a real network fetch (see src/testing/i18n.ts). Used by
@@ -1012,5 +1012,37 @@ describe('CoverArtTab', () => {
     expect(input).toHaveValue(50);
     /* The invalid value never reached the stored setting. */
     expect(useSettingsStore.getState().settings.cover_size).toBe(5000);
+  });
+});
+
+// =============================================================================
+// Plain first sentences (#1306)
+// =============================================================================
+describe('settings descriptions open in plain words', () => {
+  it('Quality: says what the video file setting does', () => {
+    render(<QualityTab />);
+    expect(
+      screen.getByText(/^The kind of video file your music videos are saved as\./)
+    ).toBeInTheDocument();
+  });
+
+  it('Advanced: error reports, the wrapper and its second address', async () => {
+    const caps = await vi.mocked(getGamdlCapabilities)();
+    vi.mocked(getGamdlCapabilities).mockResolvedValue({ ...caps, wrapper_m3u8_ip: true });
+    useSettingsStore.setState((s) => ({ settings: { ...s.settings, use_wrapper: true } }));
+    render(<AdvancedTab />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Wrapper' }));
+    });
+    for (const start of [
+      /^When the download tool \(GAMDL\) fails unexpectedly/,
+      /^Sign in through a helper program/,
+      /^A second address your wrapper answers on/,
+      /^The web address of your older wrapper/,
+    ]) {
+      expect(await screen.findByText(start)).toBeInTheDocument();
+    }
+    expect(document.body.textContent).not.toMatch(/DRM key exchange|master playlist/);
+    vi.mocked(getGamdlCapabilities).mockResolvedValue(caps);
   });
 });
