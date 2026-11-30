@@ -137,6 +137,24 @@ pub fn existing_folder(picture: &LibraryPicture) -> Option<PathBuf> {
         .then(|| dir.to_path_buf())
 }
 
+/// Whether no file in `dir` sits where a requested song would: none at the
+/// same disc and track, and none whose place is unknown. Such a file could end
+/// up with the same final name as the new download.
+fn nothing_at(picture: &LibraryPicture, dir: &Path, requested: &[&SongPicture]) -> bool {
+    picture
+        .files
+        .iter()
+        .filter(|f| f.path.starts_with(dir))
+        .all(|f| {
+            let (Some(disc), Some(track)) = (f.disc, f.track) else {
+                return false;
+            };
+            !requested
+                .iter()
+                .any(|s| (s.song.disc, s.song.track) == (disc, track))
+        })
+}
+
 /// Whether a proved copy of the song in `codec`'s format is there, under any
 /// name.
 fn has_in(song: &SongPicture, codec: &SongCodec) -> bool {
@@ -169,17 +187,24 @@ pub fn plan_request(
     if picture.songs.is_empty() {
         return RequestPlan::all("there is no song list");
     }
-    let target = existing_folder(picture).filter(|dir| folder_usable(dir));
     let wanted = format_of(primary);
     // Songs to leave out: there in the right format, only under names GAMDL
-    // would not recognise.
+    // would not recognise. (A folder written into holds labelled names only,
+    // so which folder that is does not change this.)
     let left_out = |song: &SongPicture| {
         song.copies
             .iter()
-            .any(|c| c.format == wanted && unseen_by_gamdl(c, picture, target.as_deref()))
+            .any(|c| c.format == wanted && unseen_by_gamdl(c, picture, None))
     };
     let omitted = picture.songs.iter().filter(|s| left_out(s)).count();
     let all_there = picture.songs.iter().all(|s| has_in(s, primary));
+    // An existing folder is only worth writing into, and only safe, when
+    // something really is left out and nothing asked for has a file there.
+    let requested: Vec<&SongPicture> = picture.songs.iter().filter(|s| !left_out(s)).collect();
+    let target = existing_folder(picture)
+        .filter(|_| omitted > 0)
+        .filter(|dir| nothing_at(picture, dir, &requested))
+        .filter(|dir| folder_usable(dir));
 
     if all_there {
         if omitted == 0 {
@@ -205,6 +230,11 @@ pub fn plan_request(
         };
     }
 
+    if omitted == 0 {
+        // Nothing to leave out, so GAMDL is asked exactly as without the
+        // check.
+        return RequestPlan::all("nothing needs to be left out");
+    }
     let mut already_labelled = Vec::new();
     for song in &picture.songs {
         for copy in &song.copies {
@@ -224,23 +254,6 @@ pub fn plan_request(
             dir.file_name().unwrap_or_default().to_string_lossy()
         )
     });
-    if omitted == 0 {
-        // Nothing to leave out, so GAMDL is asked as before, into the usual
-        // folder. (An existing folder is only ever chosen when its copies are
-        // all labelled, and those in the right format are left out.)
-        let Some(dir) = target else {
-            return RequestPlan::all("nothing needs to be left out");
-        };
-        return RequestPlan {
-            links: Links::All,
-            route_line: format!(
-                "Library check: downloading into the existing folder \"{}\"",
-                dir.file_name().unwrap_or_default().to_string_lossy()
-            ),
-            existing_folder: Some(dir),
-            already_labelled,
-        };
-    }
     let links: Option<Vec<String>> = picture
         .songs
         .iter()
@@ -400,12 +413,60 @@ mod tests {
         let planned = plan(&p, ALAC);
         assert_eq!(planned.links, Links::Only(vec![song_link(3)]));
         assert_eq!(planned.existing_folder, Some(PathBuf::from(LABELLED)));
-        // Another format asked for: everything is asked for, still into the
-        // existing folder.
-        let atmos = plan(&p, &[SongCodec::Atmos]);
-        assert_eq!(atmos.links, Links::All);
-        assert_eq!(atmos.existing_folder, Some(PathBuf::from(LABELLED)));
-        assert_eq!(atmos.already_labelled.len(), 2);
+    }
+
+    /// With nothing to leave out, the whole link is asked for into the usual
+    /// folder: pointing GAMDL at the person's folder would download the
+    /// album again right beside their files.
+    #[test]
+    fn with_nothing_left_out_no_existing_folder_is_chosen() {
+        let aac = Format::Lossy(super::super::read::UNLABELLED_LOSSY.to_string());
+        for (format, asked) in [(aac, SongCodec::Aac), (Format::Lossless, SongCodec::Atmos)] {
+            let files = (1..=3)
+                .map(|n| {
+                    file(
+                        &format!("{LABELLED}/0{n} S [Explicit].m4a"),
+                        &[&n.to_string()],
+                        n,
+                        format.clone(),
+                    )
+                })
+                .collect();
+            let planned = plan(&picture(&[LABELLED], files), &[asked]);
+            assert_eq!(planned.links, Links::All);
+            assert_eq!(planned.existing_folder, None);
+            assert!(planned.already_labelled.is_empty());
+        }
+    }
+
+    /// A song that is asked for must not end up with the same final name as a
+    /// file already in the folder written into.
+    #[test]
+    fn no_existing_folder_when_a_requested_song_has_a_file_there() {
+        let atmos_copy = file(
+            &format!("{LABELLED}/02 B [Dolby Atmos].m4a"),
+            &["2"],
+            2,
+            Format::Atmos,
+        );
+        // Not proved to be any song, but at a requested song's place.
+        let unproved = file(
+            &format!("{LABELLED}/03 C [Lossless].m4a"),
+            &["77"],
+            3,
+            Format::Lossless,
+        );
+        let mut unplaced = unproved.clone();
+        unplaced.track = None;
+        for other in [atmos_copy, unproved, unplaced] {
+            let p = picture(
+                &[LABELLED],
+                vec![alac(LABELLED, "01 A [Lossless]", 1), other],
+            );
+            let planned = plan(&p, ALAC);
+            assert!(matches!(planned.links, Links::Only(_)));
+            assert_eq!(planned.existing_folder, None);
+        }
     }
 
     #[test]

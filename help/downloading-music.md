@@ -298,8 +298,9 @@ Before it downloads an album, or one song from an album, MeedyaDL can look at wh
 <details><summary>More detail</summary>
 
 - A song counts as already there only when the details saved inside the file show it is that song, in the format you are asking for first. A file name on its own never counts.
+- **AAC downloads are never narrowed.** An AAC copy's name carries no format label, so MeedyaDL cannot tell which kind of AAC it is, and downloads as before. The same goes for any file whose format cannot be told for sure.
 - Whenever MeedyaDL cannot be sure, it downloads as before. This includes playlists, artist pages, your own library, and files that are stored only in the cloud (those are never opened).
-- If the album already has one labelled folder and every music file in it is labelled, missing songs are added to that folder under its existing name. MeedyaDL then updates the details inside the songs in that folder, as it does after any download into an album folder.
+- If songs are being left out, the album has one labelled folder, every music file in it is labelled, and it holds nothing at the place of a song being downloaded, the missing songs are added to that folder under its existing name. MeedyaDL then updates the details inside the songs in that folder, as it does after any download into an album folder.
 - If every song is there but something else the download would save may be missing (for example music videos or an animated cover are switched on), it downloads as before.
 - The check does nothing when **Overwrite Existing Files** is on.
 
