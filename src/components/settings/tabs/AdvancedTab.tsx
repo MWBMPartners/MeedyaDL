@@ -356,7 +356,9 @@ export function AdvancedTab() {
   const { supportsWrapper } = usePlatform();
 
   /** Wrapper connection test state */
-  const [testState, setTestState] = useState<'idle' | 'testing' | 'success' | 'error'>('idle');
+  const [testState, setTestState] = useState<
+    'idle' | 'testing' | 'success' | 'unchecked' | 'error'
+  >('idle');
   const [testResult, setTestResult] = useState<WrapperTestResult | null>(null);
 
   // ── MusicKit credential state ──
@@ -540,7 +542,9 @@ export function AdvancedTab() {
     try {
       const result = await testWrapperConnection(testAddress);
       setTestResult(result);
-      setTestState(result.reachable ? 'success' : 'error');
+      // An answer is only a success if what answered suits the installed GAMDL.
+      if (!result.reachable || result.compatibility === 'incompatible') setTestState('error');
+      else setTestState(result.compatibility === 'compatible' ? 'success' : 'unchecked');
     } catch {
       setTestResult(null);
       setTestState('error');
@@ -1053,9 +1057,17 @@ export function AdvancedTab() {
                   Connected ({testResult.response_time_ms}ms)
                 </span>
               )}
+              {testState === 'unchecked' && testResult && (
+                <span role="status" className="text-xs text-status-warning-text">
+                  Answered ({testResult.response_time_ms}ms), but not checked.{' '}
+                  {testResult.compatibility_message}
+                </span>
+              )}
               {testState === 'error' && (
                 <span role="alert" className="text-xs text-status-error-text">
-                  {testResult?.error || 'Connection failed'}
+                  {testResult?.compatibility === 'incompatible'
+                    ? `Answered, but this wrapper will not work. ${testResult.compatibility_message}`
+                    : testResult?.error || 'Connection failed'}
                 </span>
               )}
             </div>

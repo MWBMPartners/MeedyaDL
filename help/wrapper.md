@@ -137,13 +137,15 @@ On a single trusted home network you do not need any of these.
 
 ## Check that it works
 
-**Test Connection.** In **Settings > Advanced > Wrapper**, press **Test Connection**. It tries the wrapper address you are using and waits up to 5 seconds. With the newer wrapper that is the **Wrapper URL**; with the older one it is the **Wrapper Account URL**:
+**Test Connection.** In **Settings > Advanced > Wrapper**, press **Test Connection**. It tries the wrapper address you are using, waiting a few seconds for each answer. With the newer wrapper that is the **Wrapper URL**; with the older one it is the **Wrapper Account URL**:
 
-- **Connected (42ms)** (the number will differ): the wrapper answered.
+- **Connected (42ms)** (the number will differ): the wrapper answered, and it suits your GAMDL version.
+- **Answered, but this wrapper will not work:** something answered, but it is not a wrapper your GAMDL version works with (for example an older or newer wrapper, or another program at that address). The message says which wrapper you need.
+- **Answered, but not checked:** something answered, but MeedyaDL could not tell whether it suits your GAMDL. The message says why. The older wrapper (GAMDL 3.0 to 3.5) reports no version, so you will normally see this with it.
 - **Connection timed out (5s):** the wrapper may not be running, or the address is wrong.
 - **Connection refused:** the computer answered but nothing is listening. Is the wrapper running?
 
-The test only talks to addresses on your own computer or your own network. Any other address is refused without being contacted. With the newer wrapper, the **Signed in** / **Wrapper unreachable** line next to **Sign in to wrapper** is the better check.
+The test only talks to addresses on your own computer or your own network. Any other address is refused without being contacted. It does not check or change whether the wrapper is signed in. With the newer wrapper, look at the **Signed in** / **Not signed in** line next to **Sign in to wrapper** for that.
 
 **Automatic check.** Each time the queue starts, MeedyaDL checks that the wrapper answers. If it does not, a yellow message appears. The check is only a warning. Downloads are still tried. The warning goes away by itself once the wrapper answers again. Whether your computer also shows it as a system notification follows **Settings > General > Notifications**.
 
@@ -155,7 +157,7 @@ The test only talks to addresses on your own computer or your own network. Any o
 
 1. Check the address. Wrapper on this computer: `http://127.0.0.1` (or `http://127.0.0.1:8080` for a version 1 wrapper), or `http://127.0.0.1:30020` for the older one. Wrapper on another computer: use that computer's network address, never `127.0.0.1`.
 2. Check the wrapper is running. If you use Docker, run `docker ps` and look for it. If it is missing, start it again with `docker compose up -d`. `docker logs <container>` shows its recent messages.
-3. From the computer running MeedyaDL, run `curl -v <address>`. Any answer at all means the wrapper is reachable. "Connection refused" means nothing is listening. "Timed out" means a network or firewall problem. "Could not resolve host" means the name is wrong.
+3. From the computer running MeedyaDL, run `curl -v <address>`. Any answer at all means something there is reachable. "Connection refused" means nothing is listening. "Timed out" means a network or firewall problem. "Could not resolve host" means the name is wrong.
 
 **"Reachable but not signed in", on every download.** Press **Sign in to wrapper** in **Settings > Advanced > Wrapper**.
 

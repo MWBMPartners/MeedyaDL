@@ -763,6 +763,9 @@ struct MeFailure {
     message: String,
     /// The wrapper did not answer (completely) in time.
     timed_out: bool,
+    /// Something answered, but not the way a wrapper with `/me` answers
+    /// (there is no such page, or the reply is not what it sends).
+    not_this_wrapper: bool,
 }
 
 impl From<String> for MeFailure {
@@ -770,6 +773,7 @@ impl From<String> for MeFailure {
         Self {
             message,
             timed_out: false,
+            not_this_wrapper: false,
         }
     }
 }
@@ -788,26 +792,35 @@ async fn read_wrapper_v2_me(wrapper_url: &str) -> Result<WrapperV2Me, MeFailure>
         MeFailure {
             message: format!("GET {safe_url} failed: {}", http_error_for_message(e)),
             timed_out,
+            not_this_wrapper: false,
         }
     })?;
+    let wrong_answer = |message: String| MeFailure {
+        message,
+        timed_out: false,
+        not_this_wrapper: true,
+    };
     if !resp.status().is_success() {
-        return Err(format!("GET {safe_url} returned HTTP {}", resp.status()).into());
+        let message = format!("GET {safe_url} returned HTTP {}", resp.status());
+        return Err(if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            wrong_answer(message)
+        } else {
+            message.into()
+        });
     }
     match read_limited_json(resp).await {
-        ReplyBody::Json(v) => serde_json::from_value::<WrapperV2Me>(v).map_err(|_| {
-            "Failed to parse /me JSON: unexpected reply"
-                .to_string()
-                .into()
-        }),
-        ReplyBody::TooLarge => Err("The wrapper's /me reply was too large to read"
-            .to_string()
-            .into()),
-        ReplyBody::Unreadable => Err("Failed to parse /me JSON: unreadable reply"
-            .to_string()
-            .into()),
+        ReplyBody::Json(v) => serde_json::from_value::<WrapperV2Me>(v)
+            .map_err(|_| wrong_answer("Failed to parse /me JSON: unexpected reply".to_string())),
+        ReplyBody::TooLarge => Err(wrong_answer(
+            "The wrapper's /me reply was too large to read".to_string(),
+        )),
+        ReplyBody::Unreadable => Err(wrong_answer(
+            "Failed to parse /me JSON: unreadable reply".to_string(),
+        )),
         ReplyBody::TimedOut => Err(MeFailure {
             message: format!("GET {safe_url} timed out before the whole reply arrived"),
             timed_out: true,
+            not_this_wrapper: false,
         }),
     }
 }
@@ -1312,6 +1325,114 @@ fn info_fetch_problem(
         WrapperInfoFetch::Unreadable => Some(format!(
             "The wrapper at {safe_url} gave an answer that MeedyaDL could not read. Check \
              that this address really is a Wrapper v2 {needed}."
+        )),
+    }
+}
+
+/// Whether a wrapper that answered suits the installed GAMDL.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WrapperFit {
+    /// It is a wrapper this GAMDL works with, as far as it can be told.
+    Suits,
+    /// It is not; the sentence says why.
+    DoesNotSuit(String),
+    /// MeedyaDL could not tell; the sentence says why.
+    Unchecked(String),
+}
+
+/// Judges the wrapper answering at `wrapper_url` against the GAMDL release
+/// `gamdl_version` (`None` = not known), for Settings > Advanced > Wrapper >
+/// Test Connection (#1468). `safe_url` is the address as it may be shown.
+///
+/// It only reads: `GET /info`, and `GET /me` for a 0.0.x wrapper. It never
+/// asks about the sign-in of a 1.x wrapper and never restores one
+/// (`docs/decisions/D-007`). The caller must already have checked that the
+/// address is on this computer or this network.
+pub async fn judge_wrapper_fit(
+    wrapper_url: &str,
+    safe_url: &str,
+    gamdl_version: Option<&str>,
+) -> WrapperFit {
+    use crate::services::gamdl_capabilities as caps;
+    let Some((version, era)) =
+        gamdl_version.and_then(|v| caps::wrapper_era_of(v).map(|era| (v, era)))
+    else {
+        return WrapperFit::Unchecked(
+            "MeedyaDL does not know which GAMDL version is installed, so it cannot tell \
+             whether this wrapper suits it."
+                .to_string(),
+        );
+    };
+    let requirement = caps::wrapper_requirement_of(version);
+    let fetch = fetch_wrapper_info(wrapper_url).await;
+
+    if era == caps::WrapperEra::V2Session {
+        let required = requirement.unwrap_or(WrapperRequirement::StableOneX);
+        return match info_fetch_problem(&fetch, safe_url, &required) {
+            None => WrapperFit::Suits,
+            Some(why) => match fetch {
+                WrapperInfoFetch::Status(_)
+                | WrapperInfoFetch::TimedOut
+                | WrapperInfoFetch::Unreachable(_) => WrapperFit::Unchecked(why),
+                _ => WrapperFit::DoesNotSuit(why),
+            },
+        };
+    }
+
+    // Older GAMDL. A Wrapper v2 1.x says what it is at `/info`.
+    if let WrapperInfoFetch::Answer(info) = &fetch {
+        // Only a short, harmless version is ever repeated in a message.
+        let reported = reported_value(info.get("version"));
+        if info.get("version").is_some_and(|v| v.is_string())
+            && WrapperRequirement::StableOneX.accepts(&reported)
+        {
+            return WrapperFit::DoesNotSuit(newer_wrapper_sentence(
+                safe_url,
+                &reported,
+                requirement.as_ref(),
+                caps::current_platform_id(),
+            ));
+        }
+    }
+    let Some(required) = requirement else {
+        return WrapperFit::Unchecked(
+            "The original wrapper reports no version, so MeedyaDL cannot check it any further."
+                .to_string(),
+        );
+    };
+    let needed = required.label();
+    match read_wrapper_v2_me(wrapper_url).await {
+        Ok(me) => match me.version.map(serde_json::Value::String) {
+            Some(raw) if raw.as_str().is_some_and(|v| required.accepts(v)) => WrapperFit::Suits,
+            Some(raw) => {
+                let reported = reported_value(Some(&raw));
+                // GAMDL 3.6 to 3.8.1 never compare versions, so a difference
+                // there is not proof that downloads will fail.
+                if era == caps::WrapperEra::V2Http {
+                    WrapperFit::Unchecked(format!(
+                        "The wrapper at {safe_url} is version {reported}. Your GAMDL goes with \
+                         Wrapper v2 {needed} but does not check this itself, so downloads that \
+                         use the wrapper may fail."
+                    ))
+                } else {
+                    WrapperFit::DoesNotSuit(format!(
+                        "The wrapper at {safe_url} is version {reported}, but your GAMDL works \
+                         only with Wrapper v2 {needed}."
+                    ))
+                }
+            }
+            None => WrapperFit::Unchecked(format!(
+                "The wrapper at {safe_url} did not say which version it is. Your GAMDL goes \
+                 with Wrapper v2 {needed}."
+            )),
+        },
+        Err(failure) if failure.not_this_wrapper => WrapperFit::DoesNotSuit(format!(
+            "What answered at {safe_url} does not answer like Wrapper v2 {needed}, which your \
+             GAMDL needs. Check the address and which wrapper is running."
+        )),
+        Err(_) => WrapperFit::Unchecked(format!(
+            "The wrapper at {safe_url} could not be asked which version it is. Try again in a \
+             moment."
         )),
     }
 }
@@ -3077,6 +3198,91 @@ mod tests {
             }
         });
         (port, seen)
+    }
+
+    // ── Test Connection judges the wrapper (#1468) ──────────────────────
+
+    /// A stand-in wrapper answering `/info` and `/me` with the given JSON
+    /// (`None` = no such page), and 404 to everything else.
+    async fn a_wrapper_with(info: Option<String>, me: Option<String>) -> (u16, SeenRequests) {
+        a_scripted_server(move |key, _| {
+            let body = match key {
+                "GET /info" => info.clone(),
+                "GET /me" => me.clone(),
+                _ => None,
+            };
+            match body {
+                Some(b) => ("200 OK".into(), vec![], b),
+                None => ("404 Not Found".into(), vec![], String::new()),
+            }
+        })
+        .await
+    }
+
+    async fn test_connection(
+        port: u16,
+        gamdl: Option<&str>,
+    ) -> crate::commands::settings::WrapperTestResult {
+        crate::commands::settings::test_wrapper_connection_for(address_with_userinfo(port), gamdl)
+            .await
+            .expect("a local address is tested")
+    }
+
+    fn me_answer(version: &str) -> String {
+        format!(r#"{{"auth":{{"state":"logged_out"}},"version":"{version}"}}"#)
+    }
+
+    #[tokio::test]
+    async fn test_connection_judges_the_wrapper_against_the_installed_gamdl() {
+        use crate::commands::settings::WrapperVerdict::{self, *};
+        let new = || Some(good_info().to_string());
+        let old = |v: &str| Some(me_answer(v));
+        // (what the wrapper answers, installed GAMDL, verdict)
+        type Case = (
+            Option<String>,
+            Option<String>,
+            Option<&'static str>,
+            WrapperVerdict,
+        );
+        let cases: Vec<Case> = vec![
+            // A 1.0.0 wrapper answers 404 at the top address and still suits 4.1.
+            (new(), None, Some("4.1.2"), Compatible),
+            // An older 0.0.2 wrapper does not suit 4.1.
+            (None, old("0.0.2"), Some("4.1.2"), Incompatible),
+            (None, old("0.0.2"), Some("4.0.2"), Compatible),
+            (None, old("0.0.1"), Some("4.0.2"), Incompatible),
+            (new(), None, Some("4.0.2"), Incompatible),
+            (None, None, Some("4.0.2"), Incompatible),
+            (None, old("0.0.1"), Some("3.8.1"), Compatible),
+            (None, old("0.0.2"), Some("3.8.1"), Unchecked),
+            (new(), None, Some("3.9.1"), Incompatible),
+            // The original wrapper reports no version.
+            (None, None, Some("3.5.2"), Unchecked),
+            (new(), None, Some("3.5.2"), Incompatible),
+            (new(), None, None, Unchecked),
+        ];
+        for (info, me, gamdl, expected) in cases {
+            let label = format!("info {} me {me:?} gamdl {gamdl:?}", info.is_some());
+            let (port, seen) = a_wrapper_with(info, me).await;
+            let result = test_connection(port, gamdl).await;
+            assert!(result.reachable, "{label}");
+            assert_eq!(result.compatibility, Some(expected), "{label}");
+            assert_eq!(
+                result.compatibility_message.is_none(),
+                expected == Compatible,
+                "{label}"
+            );
+            if let Some(message) = &result.compatibility_message {
+                assert_no_userinfo(message);
+            }
+            // It only reads, and never touches any sign-in route.
+            for (key, _) in seen.lock().unwrap().iter() {
+                assert!(
+                    matches!(key.as_str(), "GET /" | "GET /info" | "GET /me"),
+                    "{label}: {key}"
+                );
+            }
+        }
     }
 
     fn count_seen(seen: &SeenRequests, key: &str) -> usize {
