@@ -45,8 +45,9 @@ use std::collections::HashMap;
 
 use meedya_lang::{
     build_sidecar_name, canonicalise, from_legacy_three_letter, from_posix_locale,
-    parse_sidecar_name, sort_for_presentation, sort_tracks, LanguageItem, LanguageTag,
-    PresentationContext, PresentationItem, Role, RoleItem, TagKind, TrackItem, TrackType,
+    parse_sidecar_name, select_audio, sort_for_presentation, sort_tracks, Accessibility,
+    LanguageItem, LanguageTag, PresentationContext, PresentationItem, Role, RoleItem,
+    SelectableTrack, TagKind, TrackItem, TrackType,
 };
 
 /// The longest language tag MeedyaDL stores or sends. RFC 5646 section
@@ -285,6 +286,117 @@ pub fn known_file_language(raw: &str) -> Option<String> {
         return None;
     }
     Some(tag.tag)
+}
+
+// ---------------------------------------------------------------------
+// The main audio stream of a file (#1254)
+// ---------------------------------------------------------------------
+
+/// What MeedyaDL knows about one audio stream of a file, as ffprobe or
+/// MediaInfo reported it. Plain data, like [`SubtitleStreamFacts`].
+#[derive(Debug, Clone, Default)]
+pub struct AudioStreamFacts {
+    /// The stream's language exactly as reported, or `None`.
+    pub raw_language: Option<String>,
+    /// The stream is marked as the default one.
+    pub default: bool,
+    /// The stream is marked as being in the original language.
+    pub original: bool,
+    /// The stream is marked as commentary.
+    pub comment: bool,
+    /// The stream is marked as audio description.
+    pub audio_description: bool,
+    /// The stream is marked as something else that is not the programme
+    /// (for example music and effects only, or karaoke).
+    pub other: bool,
+}
+
+/// One audio stream as the crate's selection sees it.
+struct AudioItem {
+    /// The stream's place in the file, as text: the identifier AUTO-010
+    /// uses to break ties.
+    id: String,
+    tag: LanguageTag,
+    roles: Vec<Role>,
+    default: bool,
+    original: bool,
+}
+
+impl LanguageItem for AudioItem {
+    /// The language tag of this stream.
+    fn language(&self) -> &LanguageTag {
+        &self.tag
+    }
+    /// True when the stream is marked original; never guessed (LANG-010).
+    fn is_original(&self) -> bool {
+        self.original
+    }
+}
+
+impl RoleItem for AudioItem {
+    /// The roles the stream's flags give it.
+    fn roles(&self) -> &[Role] {
+        &self.roles
+    }
+}
+
+impl SelectableTrack for AudioItem {
+    type Id = String;
+    /// The stream's identifier.
+    fn id(&self) -> String {
+        self.id.clone()
+    }
+    /// The container's default flag.
+    fn is_default(&self) -> bool {
+        self.default
+    }
+}
+
+/// Which of a file's audio streams is the main one: its position in
+/// `streams`. `None` only when there are none.
+///
+/// The choice is the policy's automatic audio selection (AUTO-020) with no
+/// language preference, made by the shared crate: commentary and "other"
+/// streams are passed over unless there is nothing else; then the original,
+/// then the default, then the best by role (main programme before alternate
+/// before audio description), then the policy's language order. If the crate
+/// cannot choose, the first stream is used.
+pub fn main_audio_stream(streams: &[AudioStreamFacts]) -> Option<usize> {
+    if streams.len() < 2 {
+        return (!streams.is_empty()).then_some(0);
+    }
+    let items: Vec<AudioItem> = streams
+        .iter()
+        .enumerate()
+        .map(|(position, facts)| {
+            let read = facts
+                .raw_language
+                .as_deref()
+                .and_then(from_legacy_three_letter);
+            let mut roles = Vec::new();
+            if facts.audio_description {
+                roles.push(Role::AudioDescription);
+            }
+            if facts.comment {
+                roles.push(Role::Commentary);
+            }
+            if facts.other {
+                roles.push(Role::Other);
+            }
+            AudioItem {
+                id: position.to_string(),
+                tag: read.unwrap_or_else(|| canonicalise("und")),
+                roles,
+                default: facts.default,
+                original: facts.original,
+            }
+        })
+        .collect();
+    let chosen = select_audio(&items, &[], &Accessibility::default())
+        .ok()
+        .flatten()
+        .and_then(|id| id.parse().ok());
+    Some(chosen.unwrap_or(0))
 }
 
 // ---------------------------------------------------------------------

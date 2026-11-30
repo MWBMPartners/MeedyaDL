@@ -288,7 +288,7 @@ fn parse_subtitle_streams(json: &serde_json::Value) -> Vec<SubtitleStream> {
 /// One of ffprobe's disposition flags for a stream (`disposition.forced`
 /// and so on). ffprobe writes them as `0` / `1`; `true` / `false` is also
 /// accepted in case a future version changes that. Missing means not set.
-fn disposition_flag(stream: &serde_json::Value, name: &str) -> bool {
+pub(crate) fn disposition_flag(stream: &serde_json::Value, name: &str) -> bool {
     match stream.get("disposition").and_then(|d| d.get(name)) {
         Some(serde_json::Value::Number(n)) => n.as_i64() == Some(1),
         Some(serde_json::Value::Bool(b)) => *b,

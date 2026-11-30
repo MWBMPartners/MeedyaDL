@@ -3105,7 +3105,7 @@ pub fn get_ffprobe_path(app: &AppHandle) -> Result<PathBuf, String> {
 /// Audio stream information detected by ffprobe.
 ///
 /// Contains the channel configuration, codec name, and profile extracted
-/// from the first audio stream of an M4A file. Used for both channel
+/// from the main audio stream of a file. Used for both channel
 /// tagging and codec detection (to determine actual codec when GAMDL
 /// uses native priority and doesn't report which codec was selected).
 pub struct FfprobeAudioInfo {
@@ -3125,7 +3125,8 @@ pub struct FfprobeAudioInfo {
 
 /// Detect audio stream information from an M4A file using ffprobe.
 ///
-/// Runs ffprobe to inspect the first audio stream and extracts:
+/// Runs ffprobe to inspect the audio streams, picks the main one
+/// ([`main_stream_of`]) and extracts from it:
 /// - Channel count → mapped to configuration string ("2.0", "5.1", etc.)
 /// - Codec name (e.g., "alac", "aac", "eac3") for actual codec detection
 /// - Codec profile (e.g., "LC", "HE-AAC") for AAC variant identification
@@ -3140,7 +3141,7 @@ pub async fn detect_audio_info(ffprobe_path: &Path, file_path: &Path) -> Option<
             "json",
             "-show_streams",
             "-select_streams",
-            "a:0",
+            "a",
         ])
         .arg(file_path)
         .output()
@@ -3152,7 +3153,7 @@ pub async fn detect_audio_info(ffprobe_path: &Path, file_path: &Path) -> Option<
     }
 
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
-    let stream = json.get("streams")?.as_array()?.first()?;
+    let stream = main_stream_of(&json)?;
 
     let channels = stream.get("channels")?.as_u64()?;
     let codec_name = stream.get("codec_name")?.as_str()?.to_string();
@@ -3173,6 +3174,34 @@ pub async fn detect_audio_info(ffprobe_path: &Path, file_path: &Path) -> Option<
         profile,
         duration_secs,
     })
+}
+
+/// The main audio stream in ffprobe's `-show_streams` answer for a file's
+/// audio streams. With several, the stream's flags and language decide
+/// (`utils::language::main_audio_stream`), not its position (#1254).
+fn main_stream_of(json: &serde_json::Value) -> Option<&serde_json::Value> {
+    use super::music_video_subtitle_service::disposition_flag;
+    let streams = json.get("streams")?.as_array()?;
+    let facts: Vec<crate::utils::language::AudioStreamFacts> = streams
+        .iter()
+        .map(|stream| crate::utils::language::AudioStreamFacts {
+            raw_language: stream
+                .get("tags")
+                .and_then(|t| t.get("language"))
+                .and_then(|l| l.as_str())
+                .map(str::to_string),
+            default: disposition_flag(stream, "default"),
+            original: disposition_flag(stream, "original"),
+            comment: disposition_flag(stream, "comment"),
+            audio_description: disposition_flag(stream, "visual_impaired"),
+            // "descriptions" means text descriptions in the policy's table,
+            // so on an audio stream it is only "not the programme".
+            other: disposition_flag(stream, "descriptions")
+                || disposition_flag(stream, "clean_effects")
+                || disposition_flag(stream, "karaoke"),
+        })
+        .collect();
+    streams.get(crate::utils::language::main_audio_stream(&facts)?)
 }
 
 // ============================================================
@@ -3691,6 +3720,51 @@ pub(crate) mod test_support {
 
 #[cfg(test)]
 mod tests {
+    /// With several audio streams the main programme is used, not the first
+    /// (#1254): commentary and audio description are passed over, and the
+    /// original wins over the default.
+    #[test]
+    fn the_main_audio_stream_is_chosen_by_its_flags() {
+        let chosen = |json: serde_json::Value| {
+            super::main_stream_of(&json).map(|s| s["codec_name"].as_str().unwrap().to_string())
+        };
+        assert_eq!(
+            chosen(serde_json::json!({"streams": [
+                {"codec_name": "ac3", "disposition": {"comment": 1, "default": 1}},
+                {"codec_name": "eac3", "disposition": {"visual_impaired": 1}},
+                {"codec_name": "aac", "disposition": {}},
+            ]})),
+            Some("aac".to_string())
+        );
+        assert_eq!(
+            chosen(serde_json::json!({"streams": [
+                {"codec_name": "aac", "tags": {"language": "ger"}, "disposition": {"default": 1}},
+                {"codec_name": "alac", "tags": {"language": "jpn"}, "disposition": {"original": 1}},
+            ]})),
+            Some("alac".to_string())
+        );
+        assert_eq!(
+            chosen(serde_json::json!({"streams": [
+                {"codec_name": "aac", "disposition": {}},
+                {"codec_name": "alac", "disposition": {"default": 1}},
+            ]})),
+            Some("alac".to_string())
+        );
+        // Nothing to go on, and a single stream.
+        assert_eq!(
+            chosen(serde_json::json!({"streams": [
+                {"codec_name": "aac"}, {"codec_name": "alac"},
+            ]})),
+            Some("aac".to_string())
+        );
+        assert_eq!(
+            chosen(serde_json::json!({"streams": [
+                {"codec_name": "ac3", "disposition": {"comment": 1}},
+            ]})),
+            Some("ac3".to_string())
+        );
+        assert_eq!(chosen(serde_json::json!({"streams": []})), None);
+    }
 
     // ---- Apple Music's last-updated date (#1444) ----
 
