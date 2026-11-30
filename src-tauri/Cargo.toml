@@ -321,9 +321,9 @@ toml = "1"
 #     (Tauri's window library).
 #   - "linux-native": the Linux kernel keyring. It is NOT where keys are saved:
 #     it forgets everything on restart, which is where earlier builds kept
-#     them. It stays only so the one-time move in
-#     `services/bundle_migration.rs` can read those keys. With
-#     "sync-secret-service" also on, keyring uses Secret Service by default.
+#     them. It stays only so those keys can be read once and moved: the move
+#     is in `services/key_store/moves.rs`. With "sync-secret-service" also
+#     on, keyring uses Secret Service by default.
 #
 # Do not switch to "async-secret-service": it deadlocks when called from
 # inside the tokio runtime (keyring issue 132).
