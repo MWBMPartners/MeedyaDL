@@ -50,6 +50,20 @@ pub(crate) async fn run_extra_lyrics_downloads(
     build: impl Fn(&LyricsFormat) -> Result<tokio::process::Command, String>,
     report: impl Fn(Option<&LyricsFormat>, ExtraLyricsStep),
 ) {
+    queue.lock().await.begin_extra_lyrics(attempt);
+    extra_lyrics_formats(queue, attempt, shutdown, formats, build, report).await;
+    queue.lock().await.end_extra_lyrics(attempt);
+}
+
+/// The downloads themselves ([`run_extra_lyrics_downloads`]).
+async fn extra_lyrics_formats(
+    queue: &QueueHandle,
+    attempt: &Attempt,
+    shutdown: &ShutdownSignal,
+    formats: &[LyricsFormat],
+    build: impl Fn(&LyricsFormat) -> Result<tokio::process::Command, String>,
+    report: impl Fn(Option<&LyricsFormat>, ExtraLyricsStep),
+) {
     for format in formats {
         if shutdown.is_triggered() {
             log::info!("Lyrics companion downloads stopping early (app shutting down)");

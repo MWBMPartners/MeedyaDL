@@ -434,8 +434,12 @@ pub(crate) enum EndedOutside {
 
 /// Notes a finished item that is about to be removed, so that its extra
 /// lyrics downloads may finish (#1238). Anything not finished is not noted.
-fn remember_removed_finished(list: &mut Vec<(u64, Vec<String>)>, item: &QueueItem) {
-    if item.status.state == DownloadState::Complete {
+fn remember_removed_finished(
+    list: &mut Vec<(u64, Vec<String>)>,
+    lyrics_running: &std::collections::BTreeSet<u64>,
+    item: &QueueItem,
+) {
+    if item.status.state == DownloadState::Complete && lyrics_running.contains(&item.attempt) {
         list.push((item.attempt, item.status.urls.clone()));
     }
 }
@@ -724,6 +728,10 @@ pub struct DownloadQueue {
     /// number and links. Removing a finished item must not stop those
     /// downloads; Abort, and adding the same link again, do.
     removed_finished: Vec<(u64, Vec<String>)>,
+    /// The attempts whose extra lyrics downloads are going now. Only these
+    /// are noted in `removed_finished`, so that list cannot grow with items
+    /// that have nothing left to do.
+    extra_lyrics_running: std::collections::BTreeSet<u64>,
     /// One-shot flag set by [`Self::abort_all`] (#620) and consumed by
     /// [`Self::take_recently_aborted`] when the queue would otherwise fire
     /// its post-queue action. Abort is a user-directed terminal action; the
@@ -965,6 +973,7 @@ impl DownloadQueue {
             gamdl_version: None,
             last_preflight_at: None,
             removed_finished: Vec::new(),
+            extra_lyrics_running: std::collections::BTreeSet::new(),
             recently_aborted: false,
             ran_since_drain: false,
             paused: false,
@@ -1349,7 +1358,11 @@ impl DownloadQueue {
                     self.end_live_stalled_run(n);
                 }
                 if let Some(item) = self.items.remove(idx) {
-                    remember_removed_finished(&mut self.removed_finished, &item);
+                    remember_removed_finished(
+                        &mut self.removed_finished,
+                        &self.extra_lyrics_running,
+                        &item,
+                    );
                 }
                 log::info!("Deleted download {download_id} from queue");
                 Ok(true)
@@ -1365,7 +1378,7 @@ impl DownloadQueue {
     pub fn clear_finished(&mut self) -> usize {
         let before = self.items.len();
         for item in &self.items {
-            remember_removed_finished(&mut self.removed_finished, item);
+            remember_removed_finished(&mut self.removed_finished, &self.extra_lyrics_running, item);
         }
         self.items.retain(|item| {
             !matches!(
@@ -1405,7 +1418,7 @@ impl DownloadQueue {
             self.end_live_stalled_run(n);
         }
         for item in &self.items {
-            remember_removed_finished(&mut self.removed_finished, item);
+            remember_removed_finished(&mut self.removed_finished, &self.extra_lyrics_running, item);
         }
         self.items.retain(|item| {
             matches!(
@@ -2648,6 +2661,25 @@ impl DownloadQueue {
                 .removed_finished
                 .iter()
                 .any(|(number, _)| *number == attempt.number)
+    }
+
+    /// Notes that this attempt's extra lyrics downloads have started.
+    pub(crate) fn begin_extra_lyrics(&mut self, attempt: &Attempt) {
+        self.extra_lyrics_running.insert(attempt.number);
+    }
+
+    /// Forgets this attempt's extra lyrics downloads once they have ended,
+    /// however they ended.
+    pub(crate) fn end_extra_lyrics(&mut self, attempt: &Attempt) {
+        self.extra_lyrics_running.remove(&attempt.number);
+        self.removed_finished
+            .retain(|(number, _)| *number != attempt.number);
+    }
+
+    /// How many removed items are still remembered. Tests only.
+    #[cfg(test)]
+    pub(crate) fn removed_finished_count(&self) -> usize {
+        self.removed_finished.len()
     }
 
     /// Has the item ended from outside this attempt (#1432)? `None` while

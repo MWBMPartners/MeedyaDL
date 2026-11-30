@@ -8836,9 +8836,29 @@ fn finished_item() -> (DownloadQueue, Attempt, String) {
     let mut q = DownloadQueue::new();
     let id = enqueue_one(&mut q);
     let attempt = q.next_pending().unwrap().attempt;
+    q.begin_extra_lyrics(&attempt);
     assert!(q.set_complete(&attempt));
     q.release_slot(&attempt);
     (q, attempt, id)
+}
+
+/// Only items whose extra lyrics are still being downloaded are remembered
+/// after removal, and they are forgotten when that ends.
+#[test]
+fn removed_items_are_remembered_only_while_their_lyrics_work_runs() {
+    let mut q = DownloadQueue::new();
+    let id = enqueue_one(&mut q);
+    let attempt = q.next_pending().unwrap().attempt;
+    assert!(q.set_complete(&attempt));
+    assert!(q.delete(&id).unwrap());
+    assert_eq!(q.removed_finished_count(), 0);
+
+    let (mut q, attempt, id) = finished_item();
+    assert!(q.delete(&id).unwrap());
+    assert_eq!(q.removed_finished_count(), 1);
+    q.end_extra_lyrics(&attempt);
+    assert_eq!(q.removed_finished_count(), 0);
+    assert!(!q.extra_lyrics_may_run(&attempt));
 }
 
 #[test]
@@ -8901,6 +8921,7 @@ async fn a_running_extra_lyrics_download_survives_removing_the_finished_item() {
         (attempt, id)
     };
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<bool>();
+    let (started_tx, mut started) = tokio::sync::mpsc::unbounded_channel::<()>();
     let run = tokio::spawn({
         let queue = queue.clone();
         async move {
@@ -8915,7 +8936,9 @@ async fn a_running_extra_lyrics_download_survives_removing_the_finished_item() {
                     Ok(cmd)
                 },
                 |_, step| match step {
-                    super::companions::ExtraLyricsStep::Starting { .. } => {}
+                    super::companions::ExtraLyricsStep::Starting { .. } => {
+                        let _ = started_tx.send(());
+                    }
                     super::companions::ExtraLyricsStep::Finished(out) => {
                         tx.send(out.status.success()).unwrap();
                     }
@@ -8927,11 +8950,13 @@ async fn a_running_extra_lyrics_download_survives_removing_the_finished_item() {
             .await;
         }
     });
+    started.recv().await.unwrap();
     assert!(queue.lock().await.delete(&id).unwrap());
     tokio::time::timeout(std::time::Duration::from_secs(15), run)
         .await
         .unwrap()
         .unwrap();
+    assert_eq!(queue.lock().await.removed_finished_count(), 0);
     assert_eq!(rx.recv().await, Some(true));
     assert_eq!(rx.recv().await, Some(true));
 }
