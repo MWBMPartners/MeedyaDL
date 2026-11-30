@@ -1565,7 +1565,7 @@ Actual errors (API failures, network issues) are logged at `warn!` level.
 | `hide_animated_artwork` | `bool` | `true` | Settings > Cover Art (conditional) |
 | `musickit_team_id` | `Option<String>` | `None` | Settings > Advanced > API Credentials |
 | `musickit_key_id` | `Option<String>` | `None` | Settings > Advanced > API Credentials |
-| Private key | OS keychain | — | Settings > Advanced > "Save to Keychain" |
+| Private key | OS keychain, or the key file on Linux (`services/key_store/`) | — | Settings > Advanced > "Save key" |
 
 ### Key Files
 

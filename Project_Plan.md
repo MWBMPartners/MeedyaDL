@@ -120,6 +120,7 @@ Build the Rust services that power the application: Python management, GAMDL ins
 - ✅ OS keychain integration via `keyring` crate
 - ✅ Secure storage in the keychain for the MusicKit private key, an Apple Music web player key and a developer-tools marker (the Apple Music sign-in itself is in the cookies file; wrapper addresses and other API keys are in the settings file)
 - ✅ Platform: macOS Keychain, Windows Credential Manager, Linux Secret Service
+- ✅ Linux without a keyring: an opt-in key file readable only by the user's account, moved into a keyring when one appears (#1506)
 
 ---
 

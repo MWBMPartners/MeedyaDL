@@ -63,7 +63,7 @@
 - **Cookie file import** — manual Netscape-format cookie import with domain/expiry validation
 - **Pre-download validation** — multi-provider internet connectivity check (Cloudflare, Google, Apple Music API), output path writability probe (catches disconnected cloud mounts), and cookie validation are checked before every download; offline downloads are queued but deferred until connectivity returns; expired cookies block the download with a link to Settings > Cookies
 - **Wrapper support** — alternative authentication via a locally-running wrapper service for more reliable Dolby Atmos and DRM-protected format access, with optional **auto-retry without wrapper** when wrapper downloads fail (see [Wrapper Authentication](#wrapper-authentication) section below)
-- **Secure credential storage** via OS-native keychains (macOS Keychain, Windows Credential Manager, Linux Secret Service)
+- **Secure credential storage** via OS-native keychains (macOS Keychain, Windows Credential Manager, Linux Secret Service). On Linux computers with no keyring you can choose to keep keys in a file only your account can open (not encrypted)
 
 ### 🖥️ Platform-Adaptive UI
 
