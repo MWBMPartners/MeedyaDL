@@ -62,6 +62,7 @@ import {
 
 import {
   installGamdlVersion,
+  getGamdlWrapperNote,
   getGamdlSupportWindow,
   type GamdlSupportWindow,
   createBackup,
@@ -724,6 +725,13 @@ function classifyLocally(
   return { label: 'Supported', tone: 'success' };
 }
 
+/** One install asked for in GAMDL Version Management. */
+interface GamdlInstallChoice {
+  version: string;
+  /** True for the "Install recommended" button, false for a typed version. */
+  isRecommended: boolean;
+}
+
 /**
  * GAMDL version management section (#522). Renders below Core
  * Dependencies when GAMDL is installed. Lets the user:
@@ -746,6 +754,10 @@ function classifyLocally(
  *   - Type a specific version (e.g., "2.9.3") and force-install it.
  *     Goes outside the tested range on purpose — for power-user
  *     rollback / manual-validation scenarios.
+ *
+ * Both installs first ask the backend whether the chosen version suits the
+ * person's wrapper; if it may not, they are warned and asked before anything
+ * is installed (`docs/decisions/D-004`). Nothing is blocked.
  *
  * The backend (`install_gamdl_version`) warns rather than refuses for
  * anything the user is entitled to judge for themselves: an older
@@ -778,6 +790,69 @@ function GamdlVersionManagement({
   const [versionInput, setVersionInput] = useState('');
   const [isInstallingRecommended, setIsInstallingRecommended] = useState(false);
   const [isInstallingSpecific, setIsInstallingSpecific] = useState(false);
+  /** The install waiting for a yes after a wrapper warning; `null` = none. */
+  const [pendingInstall, setPendingInstall] = useState<
+    (GamdlInstallChoice & { note: string }) | null
+  >(null);
+
+  /** Marks the button that started this install as busy, or not. */
+  const setBusy = (choice: GamdlInstallChoice, busy: boolean) => {
+    if (choice.isRecommended) setIsInstallingRecommended(busy);
+    else setIsInstallingSpecific(busy);
+  };
+
+  /** Installs the chosen version and refreshes the status shown. */
+  const runInstall = async (choice: GamdlInstallChoice) => {
+    setBusy(choice, true);
+    try {
+      const installed = await installGamdlVersion(choice.version);
+      const label = choice.isRecommended ? ' (recommended)' : '';
+      addToast(`GAMDL v${installed}${label} installed successfully.`, 'success');
+      if (!choice.isRecommended) setVersionInput('');
+      await fetchAll();
+    } catch (e) {
+      showError(GAMDL_INSTALL_FAILED, e);
+    } finally {
+      setBusy(choice, false);
+    }
+  };
+
+  /** Asks about the wrapper first, and installs straight away if there is nothing to ask. */
+  const requestInstall = async (choice: GamdlInstallChoice) => {
+    setBusy(choice, true);
+    let note: string | null;
+    try {
+      note = await getGamdlWrapperNote(choice.version);
+    } catch (e) {
+      console.warn('Failed to check the wrapper for GAMDL', e);
+      note =
+        'MeedyaDL could not check whether your wrapper suits this GAMDL version. If you use ' +
+        'the wrapper and it does not suit it, downloads that use the wrapper will stop. If ' +
+        'you do not use the wrapper, this does not matter.';
+    }
+    if (note) {
+      // The button stays busy until the person answers.
+      setPendingInstall({ ...choice, note });
+      confirmWrapper.open();
+    } else {
+      await runInstall(choice);
+    }
+  };
+
+  const confirmWrapper = useConfirmation({
+    title: 'Check your Wrapper first',
+    description: <p>{pendingInstall?.note}</p>,
+    confirmLabel: 'Install anyway',
+    onConfirm: () => {
+      // Not awaited: the dialog closes and the button shows the progress.
+      if (pendingInstall) void runInstall(pendingInstall);
+      setPendingInstall(null);
+    },
+    onCancel: () => {
+      if (pendingInstall) setBusy(pendingInstall, false);
+      setPendingInstall(null);
+    },
+  });
 
   // Fetch the support window once on mount.
   useEffect(() => {
@@ -801,33 +876,12 @@ function GamdlVersionManagement({
     classifyLocally(installedVersion, minimum, maximum_tested);
   const isKnownBad = classification === 'known-bad';
 
-  const handleInstallRecommended = async () => {
-    setIsInstallingRecommended(true);
-    try {
-      const installed = await installGamdlVersion(recommended);
-      addToast(`GAMDL v${installed} (recommended) installed successfully.`, 'success');
-      await fetchAll();
-    } catch (e) {
-      showError(GAMDL_INSTALL_FAILED, e);
-    } finally {
-      setIsInstallingRecommended(false);
-    }
-  };
+  const handleInstallRecommended = () =>
+    requestInstall({ version: recommended, isRecommended: true });
 
-  const handleInstallSpecific = async () => {
+  const handleInstallSpecific = () => {
     const trimmed = versionInput.trim();
-    if (!trimmed) return;
-    setIsInstallingSpecific(true);
-    try {
-      const installed = await installGamdlVersion(trimmed);
-      addToast(`GAMDL v${installed} installed successfully.`, 'success');
-      setVersionInput('');
-      await fetchAll();
-    } catch (e) {
-      showError(GAMDL_INSTALL_FAILED, e);
-    } finally {
-      setIsInstallingSpecific(false);
-    }
+    if (trimmed) void requestInstall({ version: trimmed, isRecommended: false });
   };
 
   const badgeClass =
@@ -895,6 +949,8 @@ function GamdlVersionManagement({
             </span>
           )}
         </div>
+
+        {confirmWrapper.modal}
 
         {/* Install specific version input */}
         <div>

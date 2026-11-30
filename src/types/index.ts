@@ -1680,6 +1680,10 @@ export interface WrapperTestResult {
   response_time_ms: number | null;
   /** Human-readable error message if connection failed */
   error: string | null;
+  /** Whether the wrapper that answered suits the installed GAMDL; null when nothing answered */
+  compatibility: 'compatible' | 'incompatible' | 'unchecked' | null;
+  /** Why it does not suit, or why that could not be told */
+  compatibility_message: string | null;
 }
 
 /**

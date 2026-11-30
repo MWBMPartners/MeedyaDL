@@ -958,8 +958,9 @@ pub fn get_default_output_path() -> Result<String, String> {
 /// `Ok(WrapperTestResult)` for both reachable and unreachable hosts —
 /// it only returns `Err` for invalid URL format or client build failure.
 ///
-/// Any HTTP response (even 404/500) counts as "reachable" since we are
-/// testing network connectivity, not endpoint correctness.
+/// Any HTTP response (even 404/500) counts as "reachable". Whether what
+/// answered suits the installed GAMDL is said separately, in
+/// `compatibility` (#1468).
 #[derive(Debug, Clone, Serialize)]
 pub struct WrapperTestResult {
     /// Whether the wrapper service responded at all
@@ -970,6 +971,20 @@ pub struct WrapperTestResult {
     pub response_time_ms: Option<u64>,
     /// Human-readable error message if connection failed
     pub error: Option<String>,
+    /// Whether the wrapper that answered suits the installed GAMDL;
+    /// `None` when nothing answered.
+    pub compatibility: Option<WrapperVerdict>,
+    /// Why it does not suit, or why that could not be told.
+    pub compatibility_message: Option<String>,
+}
+
+/// The verdict on a wrapper that answered Test Connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WrapperVerdict {
+    Compatible,
+    Incompatible,
+    Unchecked,
 }
 
 /// The wrapper address as it may be shown on screen: built from the PARSED
@@ -1012,6 +1027,16 @@ fn address_for_message(parsed: &url::Url) -> String {
 /// * `Err(String)` - Invalid URL or unexpected error
 #[tauri::command]
 pub async fn test_wrapper_connection(url: String) -> Result<WrapperTestResult, String> {
+    let gamdl = crate::services::gamdl_capabilities::detected_version();
+    test_wrapper_connection_for(url, gamdl.as_deref()).await
+}
+
+/// [`test_wrapper_connection`] for a stated GAMDL version, so that tests do
+/// not depend on which GAMDL has been detected.
+pub(crate) async fn test_wrapper_connection_for(
+    url: String,
+    gamdl_version: Option<&str>,
+) -> Result<WrapperTestResult, String> {
     // Basic URL validation before attempting the request
     let parsed = url::Url::parse(&url).map_err(|e| format!("Invalid URL: {e}"))?;
 
@@ -1081,11 +1106,28 @@ pub async fn test_wrapper_connection(url: String) -> Result<WrapperTestResult, S
     match client.get(&url).send().await {
         Ok(response) => {
             let elapsed_ms = start.elapsed().as_millis() as u64;
+            // Something answered. Now ask whether it is a wrapper the
+            // installed GAMDL works with. The base is the parsed address,
+            // the same one the local-network check above was made on.
+            use crate::services::health_check_service::{judge_wrapper_fit, WrapperFit};
+            let fit = judge_wrapper_fit(
+                parsed.as_str().trim_end_matches('/'),
+                &address_for_message(&parsed),
+                gamdl_version,
+            )
+            .await;
+            let (verdict, message) = match fit {
+                WrapperFit::Suits => (WrapperVerdict::Compatible, None),
+                WrapperFit::DoesNotSuit(why) => (WrapperVerdict::Incompatible, Some(why)),
+                WrapperFit::Unchecked(why) => (WrapperVerdict::Unchecked, Some(why)),
+            };
             Ok(WrapperTestResult {
                 reachable: true,
                 status_code: Some(response.status().as_u16()),
                 response_time_ms: Some(elapsed_ms),
                 error: None,
+                compatibility: Some(verdict),
+                compatibility_message: message,
             })
         }
         Err(e) => {
@@ -1109,6 +1151,8 @@ pub async fn test_wrapper_connection(url: String) -> Result<WrapperTestResult, S
                 status_code: None,
                 response_time_ms: Some(elapsed_ms),
                 error: Some(error_msg),
+                compatibility: None,
+                compatibility_message: None,
             })
         }
     }
