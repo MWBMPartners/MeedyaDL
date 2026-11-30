@@ -24,3 +24,7 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-016](D-016-push-after-opus-review-while-codex-unavailable.md) | 2026-11-27 | Codex reached its usage limit before checking the last fixes: wait for it, or push after the Opus review alone | In force |
 | [D-017](D-017-one-combined-pr-per-branch-then-merge.md) | 2026-11-30 | How should the ten open pull requests be dealt with | In force |
 | [D-018](D-018-include-1494-and-close-originals.md) | 2026-11-30 | Include the late pull request #1494, and close the originals | In force |
+| [D-019](D-019-tauri-2-13-waits-seven-days.md) | 2026-11-30 | When should the Tauri 2.13 update be taken | In force |
+| [D-020](D-020-publish-arch-package-with-in-app-updates.md) | 2026-11-30 | Should an Arch Linux package be published | In force |
+| [D-021](D-021-only-dirs-and-toml-from-the-major-updates.md) | 2026-11-30 | Which major package updates go into #1495 | In force |
+| [D-022](D-022-linux-key-fix-ships-in-1495-and-is-tested-on-alpha.md) | 2026-11-30 | Where the Linux saved-keys fix goes | In force |

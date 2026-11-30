@@ -1,6 +1,6 @@
 # MeedyaDL — Session Handoff
 
-**Last updated:** 2026-11-30 — see ★★★★★★★★★★ LATEST below
+**Last updated:** 2026-11-30 — see ★★★★★★★★★★★ LATEST below
 **Working branch: `work-in-progress`.** This is the branch to continue the next round of development from (maintainer, 13 Oct). It will probably change once it has been merged; until then, start here. It was made from `alpha` at v1.13.0-alpha.79 and combines the two unfinished branches that existed on 13 Oct — `feature/bcp47-language-policy` and `feature/polish-pass` — at the maintainer's request, so there is one work-in-progress branch. **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
 
 **Channel versions:** `main` **1.10.14** (released and published 2 Nov from #1402, `4a3901dd`) · `alpha` **1.13.0-alpha.91** · `beta` **1.9.4-beta.24** · `release-candidate` **1.0.0-rc.51** — read from each branch's `package.json` on 27 Nov.
@@ -11,7 +11,23 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ---
 
-## ★★★★★★★★★★ LATEST — 2026-11-30: the ten open pull requests combined into one per branch — START HERE
+## ★★★★★★★★★★★ LATEST — 2026-11-30 (midday): #1495 now also carries documents, two package updates and the Linux key fix — START HERE
+
+**Done:** `beta` (#1496), `release-candidate` (#1497) and `main` (#1498) merged; `v1.9.4-beta.26` and `v1.0.0-rc.53` published. The repository auto-merged `zip` updates #1499 to #1501.
+
+**In #1495 (into `alpha`), not yet merged:** the combined work, test changes for the code scanner, document corrections (the third-party notices file is now `THIRD_PARTY_NOTICES.md`), `dirs` 7 and `toml` 1, and Linux keys kept in the desktop keyring. Merge (squash) once checks pass and the review is clean; then watch every run, and the alpha build's seven platforms.
+
+**Decided:** D-017 to D-022.
+
+**Next:** about 7 December the Tauri 2.13 update (#1502) with the Arch package (#1504). Then the notifications clean-up the maintainer asked for (mark finished MeedyaDL notifications done, and propose a standing task for this repository and every tool on this computer).
+
+**Waits on the maintainer:** close the remaining replaced pull requests (the assistant is refused permission); hand test Linux keys (#1506); decide the empty offline installer (#1503).
+
+**Not verified:** Codex has not checked `c6b102e5` onwards. Linux-only code has only GitHub's builds. Nothing has run against a real wrapper or GAMDL 4.1 download (#1460).
+
+---
+
+## ★★★★★★★★★★ Previous — 2026-11-30: the ten open pull requests combined into one per branch — START HERE
 
 **What was asked (D-017):** one combined pull request each for `alpha` (#1481, #1485, #1486), `beta` (#1490, #1492), `release-candidate` (#1488, #1491) and `main` (#1487, #1489, #1493); close the originals and delete their branches (including `work-in-progress` on GitHub; the local copy stays); merge when green; watch the runs that follow until they pass.
 
