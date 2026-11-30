@@ -263,8 +263,27 @@ jobs:
             # maintainer signs off on stable release copy (see the
             # ::error below, unchanged from before).
             if [[ "$STRIPPED" == *-* ]]; then
-              gh release view "$TAG" --repo "$REPO" --json body --jq '.body' \
-                > "$LIVE_BODY_FILE" 2>/dev/null || echo "" > "$LIVE_BODY_FILE"
+              # Read the live notes through the shared reader, which tells
+              # a FAILED read apart from an EMPTY one. This used to be
+              # `... 2>/dev/null || echo "" > "$LIVE_BODY_FILE"`: any
+              # failure became an empty file, the commit-speak check below
+              # treats empty as "needs healing", and the healing step then
+              # wrote regenerated notes OVER whatever the release really
+              # said. Found by the batch-4 stand-in, confirmed by Codex.
+              #
+              # On a failed read this leaves the notes alone and lets the
+              # build carry on — deliberately unlike finalize-release,
+              # which stops. That job is the last one, so stopping there
+              # strands nothing. This is the FIRST job and every platform
+              # build waits on it: failing here would cancel a whole
+              # release over a blip in reading its notes, when all that is
+              # at stake is whether the notes get tidied. Re-running this
+              # job later does the tidying; a lost build cannot be got
+              # back that way.
+              if ! bash scripts/release/fetch-release-body.sh "$TAG" "$REPO" > "$LIVE_BODY_FILE"; then
+                echo "::warning::Could not read the current release notes for $TAG after 3 attempts, so they have been LEFT AS THEY ARE rather than checked and possibly rewritten. If they turn out to be raw commit messages, re-run this workflow for $TAG once GitHub is answering, or run: bash scripts/release-notes/apply-notes.sh $TAG"
+                exit 0
+              fi
               if python3 scripts/release-notes/detect-commit-speak.py < "$LIVE_BODY_FILE"; then
                 echo "::notice::Release $TAG exists with a commit-speak/bare body — regenerating ELI5 notes and self-healing (#1046)"
                 SELF_HEAL=1
@@ -1488,6 +1507,12 @@ jobs:
       contents: write
 
     steps:
+      # The notes read below runs a script kept in this repository, so this
+      # job needs the repository on disk. It had no checkout before, because
+      # every step was self-contained shell.
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+
       - name: Resolve release tag
         id: tag
         shell: bash
@@ -1711,8 +1736,51 @@ jobs:
           # Base URL for release assets
           BASE="https://github.com/${REPO}/releases/download/${TAG}"
 
-          # Get the current release body
-          CURRENT_BODY=$(gh release view "$TAG" --repo "$REPO" --json body --jq '.body' 2>/dev/null || echo "")
+          # Get the current release body.
+          #
+          # This has to be read reliably, because the next few steps decide
+          # what to write back based on what it says. Getting this wrong
+          # once destroyed a whole release's notes (see the big comment
+          # right below), so it is worth spelling out exactly what "read
+          # reliably" means here:
+          #
+          #   - GitHub can refuse a request for no real reason — a blip,
+          #     not a fault of ours. The project's own notes record this
+          #     happening TWICE within two seconds during a past incident,
+          #     so one failed attempt proves nothing. We try up to three
+          #     times, two seconds apart, before giving up.
+          #   - If every attempt fails, that is NOT the same thing as "this
+          #     release has no notes yet". A brand-new release genuinely
+          #     has an empty body and `gh` reports that successfully; a
+          #     network hiccup makes `gh` fail outright. Those two cases
+          #     must never be treated the same way.
+          #   - The old version of this step could not tell them apart. It
+          #     wrote `2>/dev/null || echo ""`, so ANY failure — a timeout,
+          #     a rate limit, anything — turned into a silent empty string.
+          #     That empty string then walked through every check below as
+          #     if it were the real (short) body. The "has the guide
+          #     already been added?" check found nothing in it, so the
+          #     step went ahead and wrote the download table over — not
+          #     alongside, over — whatever plain-English release notes a
+          #     person had actually published. A later run would see the
+          #     table, conclude "already done", and never touch it again,
+          #     so the loss was permanent. A failed read must stop this
+          #     step, never stand in for an empty body.
+          #
+          # scripts/release/fetch-release-body.sh is the one place that
+          # talks to GitHub for this read, and the same script guards the
+          # matching read in ensure-release. It used to be a function
+          # written out here; when the same mistake turned up in
+          # ensure-release, a second copy would have meant two versions of
+          # one rule, which is how the second bug outlived the first fix.
+          # It prints the body and exits 0 only when a read genuinely
+          # succeeded, even if what came back was empty. On repeated
+          # failure it exits 1 and prints nothing, and this step treats
+          # that as fatal (see ensure-release for why that job does not).
+          if ! CURRENT_BODY=$(bash scripts/release/fetch-release-body.sh "$TAG" "$REPO"); then
+            echo "::error::Could not read the current release notes for $TAG after 3 attempts. Refusing to write anything, because guessing here (treating the failed read as 'no notes yet') is exactly what previously overwrote a real release's notes with just the download table. Re-run this job once GitHub is answering again."
+            exit 1
+          fi
 
           # Strip any leading "Release in progress..." placeholder + the
           # optional `---` separator that follows it. The placeholder is
