@@ -1131,7 +1131,7 @@ pub(crate) async fn spawn_music_video_companion_inner(
 
     let team_id = settings.musickit_team_id.as_deref();
     let key_id = settings.musickit_key_id.as_deref();
-    let private_key = match super::apple_music_api::get_private_key_from_keychain() {
+    let private_key = match super::apple_music_api::saved_private_key().await {
         Ok(Some(key)) => Some(key),
         _ => None,
     };
@@ -1173,11 +1173,13 @@ pub(crate) async fn spawn_music_video_companion_inner(
     );
 
     // Resolve MusicKit token for API call (premium feature resolver with web player fallback).
-    let (jwt, token_source) = match super::apple_music_api::resolve_premium_feature_token(
+    let (jwt, token_source) = match super::apple_music_api::premium_feature_token(
         team_id,
         key_id,
         private_key.as_deref(),
-    ) {
+    )
+    .await
+    {
         Ok(Some(pair)) => pair,
         Ok(None) => {
             // No token at all — usually means the user enabled MV
@@ -1913,7 +1915,7 @@ pub(crate) async fn try_resolve_mv_album_folder_via_catalog_api(
     // — Tier 4 still gives a correct result.
     let team_id = settings.musickit_team_id.as_deref();
     let key_id = settings.musickit_key_id.as_deref();
-    let private_key = match crate::services::apple_music_api::get_private_key_from_keychain() {
+    let private_key = match crate::services::apple_music_api::saved_private_key().await {
         Ok(Some(key)) => Some(key),
         Ok(None) => None,
         Err(e) => {
@@ -1921,11 +1923,13 @@ pub(crate) async fn try_resolve_mv_album_folder_via_catalog_api(
             return None;
         }
     };
-    let token_pair = match crate::services::apple_music_api::resolve_premium_feature_token(
+    let token_pair = match crate::services::apple_music_api::premium_feature_token(
         team_id,
         key_id,
         private_key.as_deref(),
-    ) {
+    )
+    .await
+    {
         Ok(Some(pair)) => pair,
         Ok(None) => {
             log::debug!("Tier 2 skipped — no MusicKit token available");

@@ -42,7 +42,7 @@ mod worker;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
@@ -65,10 +65,6 @@ const READ_WAIT: Duration = Duration::from_secs(20);
 
 /// How long a save or a move that the person started may take.
 const PERSON_WAIT: Duration = Duration::from_secs(120);
-
-/// A job running longer than this is taken to be waiting for the person to
-/// unlock the store, and new callers are turned away at once.
-const STUCK_AFTER: Duration = Duration::from_secs(5);
 
 /// How long a key that was read stays in memory.
 const KEEP_IN_MEMORY: Duration = Duration::from_secs(10 * 60);
@@ -214,6 +210,8 @@ struct Memory {
     notices: Vec<String>,
     /// "There is no keyring" has been logged once this run.
     said_no_keyring: bool,
+    /// Keys the activity log has already been told could not be read.
+    said_unreadable: HashSet<Account>,
 }
 
 /// Everything the operations work with.
@@ -236,6 +234,35 @@ impl Env {
             self.memory().notices.push(message.clone());
         }
         (self.report)(&event);
+    }
+
+    /// Tells the activity log, once a run for each key, that it could not be
+    /// read. The words are chosen from the kind of failure alone, so nothing
+    /// from the store (least of all a key) can reach the line. The developer
+    /// tools marker is not mentioned.
+    fn say_unreadable(&self, account: Account, kind: KeyErrorKind) {
+        if account == Account::DevAccess || !self.memory().said_unreadable.insert(account) {
+            return;
+        }
+        let why = match kind {
+            KeyErrorKind::Locked => {
+                "your keyring is locked, or the request to unlock it was refused"
+            }
+            KeyErrorKind::NotAnswering => "your keyring did not answer",
+            KeyErrorKind::Busy => {
+                "your computer's secure store did not answer in time. If it is asking for \
+                 permission or to be unlocked, answer it"
+            }
+            KeyErrorKind::File => "the file keys are saved in could not be used",
+            KeyErrorKind::NoKeyring | KeyErrorKind::Other => {
+                "your computer's secure store could not be read"
+            }
+        };
+        self.say(Event::Activity(format!(
+            "MeedyaDL could not read {}: {why}. Anything that needs it is left out until it \
+             can be read.",
+            account.phrase()
+        )));
     }
 
     /// The remembered choice. Always the secure store outside Linux.
@@ -460,7 +487,6 @@ impl KeyStore {
         dir: PathBuf,
         report: Report,
         move_old_identifier_keys: bool,
-        stuck_after: Duration,
     ) -> Self {
         let on_damaged = report.clone();
         let env = Arc::new(Env {
@@ -476,7 +502,7 @@ impl KeyStore {
             memory: Arc::new(Mutex::new(Memory::default())),
         });
         let first = env.clone();
-        let worker = Worker::start(stuck_after, move || {
+        let worker = Worker::start(move || {
             first.startup(move_old_identifier_keys);
         });
         Self {
@@ -502,7 +528,11 @@ impl KeyStore {
         if let Some(value) = self.env.remembered(account) {
             return Ok(Some(value));
         }
-        self.run(self.read_wait, move |env| env.read(account))
+        let result = self.run(self.read_wait, move |env| env.read(account));
+        if let Err(error) = &result {
+            self.env.say_unreadable(account, error.kind);
+        }
+        result
     }
 
     fn set(&self, account: Account, value: &str) -> Result<(), KeyError> {
@@ -564,7 +594,6 @@ pub fn init(app: &AppHandle, app_data_dir: &std::path::Path, move_old_identifier
         app_data_dir.to_path_buf(),
         report,
         move_old_identifier_keys,
-        STUCK_AFTER,
     );
     if STORE.set(started).is_err() {
         log::warn!("The key store was started twice; the first one is kept.");
@@ -579,7 +608,9 @@ fn store() -> Result<&'static KeyStore, KeyError> {
 
 /// The saved value for `account`, or `None` if nothing is saved.
 ///
-/// Waits up to 20 seconds. Call it off the main thread.
+/// Waits up to 20 seconds, including any wait behind other key work, so
+/// async code must call it through a blocking task and never on the main
+/// thread. The first failure for a key is also written to the activity log.
 ///
 /// # Errors
 ///

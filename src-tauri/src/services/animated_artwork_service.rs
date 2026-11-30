@@ -232,7 +232,7 @@ pub async fn process_album_artwork(
     // still continue if a build-time embedded MusicKit token is available.
     let team_id = settings.musickit_team_id.as_deref();
     let key_id = settings.musickit_key_id.as_deref();
-    let private_key = match apple_music_api::get_private_key_from_keychain() {
+    let private_key = match apple_music_api::saved_private_key().await {
         Ok(Some(key)) => Some(key),
         Ok(None) => None,
         Err(e) => {
@@ -255,11 +255,13 @@ pub async fn process_album_artwork(
     };
 
     // --- Step 3: Resolve MusicKit developer token (premium feature resolver with web player fallback) ---
-    let (jwt, token_source) = match apple_music_api::resolve_premium_feature_token(
+    let (jwt, token_source) = match apple_music_api::premium_feature_token(
         team_id,
         key_id,
         private_key.as_deref(),
-    )? {
+    )
+    .await?
+    {
         Some(pair) => pair,
         None => {
             log::info!(
@@ -1369,7 +1371,7 @@ pub async fn download_artist_promo_video(
     let settings = config_service::load_settings(app).unwrap_or_default();
     let team_id = settings.musickit_team_id.as_deref();
     let key_id = settings.musickit_key_id.as_deref();
-    let private_key = match apple_music_api::get_private_key_from_keychain() {
+    let private_key = match apple_music_api::saved_private_key().await {
         Ok(Some(key)) => Some(key),
         Ok(None) => None,
         Err(e) => {
@@ -1378,17 +1380,16 @@ pub async fn download_artist_promo_video(
         }
     };
 
-    let (jwt, token_source) = match apple_music_api::resolve_premium_feature_token(
-        team_id,
-        key_id,
-        private_key.as_deref(),
-    )? {
-        Some(pair) => pair,
-        None => {
-            log::info!("No MusicKit token available, skipping artist promo video");
-            return Ok(false);
-        }
-    };
+    let (jwt, token_source) =
+        match apple_music_api::premium_feature_token(team_id, key_id, private_key.as_deref())
+            .await?
+        {
+            Some(pair) => pair,
+            None => {
+                log::info!("No MusicKit token available, skipping artist promo video");
+                return Ok(false);
+            }
+        };
 
     log::debug!("Artist promo video: using MusicKit token from {token_source}");
 

@@ -203,7 +203,6 @@ impl World {
             self.dir.path().to_path_buf(),
             report,
             move_old,
-            Duration::from_secs(30),
         );
         store.worker.call(Duration::from_secs(30), || {}).unwrap();
         store
@@ -542,7 +541,6 @@ fn the_start_up_moves_finish_before_the_first_read() {
         world.dir.path().to_path_buf(),
         Arc::new(|_| {}),
         true,
-        Duration::from_secs(30),
     );
     assert_eq!(store.get(MUSIC).unwrap().as_deref(), Some("kernel"));
     assert_eq!(store.get(WEB).unwrap().as_deref(), Some("old"));
@@ -612,6 +610,75 @@ fn a_held_thread_gives_a_plain_waiting_message() {
     assert_eq!(error.kind, KeyErrorKind::Busy);
     assert!(error.to_string().contains("waiting for your keyring"));
     release.send(()).unwrap();
+}
+
+#[test]
+fn a_key_that_cannot_be_read_is_said_once_without_its_value() {
+    let world = World::new();
+    let store = world.start();
+    world
+        .keyring
+        .put(Place::Current, MUSIC, "very-secret-value");
+    world.keyring.break_with(Some(KeyringState::Locked));
+    for account in [MUSIC, MUSIC, WEB, WEB, MARKER, MARKER] {
+        let _ = store.get(account);
+    }
+    let said = world.said();
+    assert_eq!(
+        said.matches("could not read your MusicKit private key")
+            .count(),
+        1
+    );
+    assert_eq!(
+        said.matches("could not read the Apple Music web player key")
+            .count(),
+        1
+    );
+    assert!(!said.contains("developer"), "{said}");
+    assert!(!said.contains("very-secret-value"), "{said}");
+}
+
+/// Async code reads keys only through the forms that wait on a blocking
+/// thread. The direct, waiting forms are named in these files only.
+#[test]
+fn waiting_key_reads_are_not_called_from_other_files() {
+    fn walk(dir: &std::path::Path, found: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                if !path.ends_with("key_store") {
+                    walk(&path, found);
+                }
+                continue;
+            }
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if ["apple_music_api.rs", "profile_bundle.rs", "credentials.rs"]
+                .contains(&name.as_str())
+            {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            for line in text.lines().filter(|l| !l.trim_start().starts_with("//")) {
+                if [
+                    "get_private_key_from_keychain(",
+                    "resolve_premium_feature_token(",
+                    "get_webplayer_token_from_keychain(",
+                    "key_store::get(",
+                ]
+                .iter()
+                .any(|call| line.contains(call))
+                {
+                    found.push(format!("{name}: {}", line.trim()));
+                }
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut found,
+    );
+    assert!(found.is_empty(), "{found:#?}");
 }
 
 #[test]
@@ -919,7 +986,6 @@ mod linux {
             dir.to_path_buf(),
             Arc::new(|_| {}),
             false,
-            Duration::from_secs(30),
         );
         store.worker.call(Duration::from_secs(30), || {}).unwrap();
         store

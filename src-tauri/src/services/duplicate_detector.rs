@@ -148,7 +148,7 @@ pub async fn plan_artist_deduplication(
     // Resolve the MusicKit developer token — same priority chain as
     // enrichment (user creds → embedded → web-session). If nothing
     // resolves, we can't fetch from the catalog, so fall back.
-    let jwt = match resolve_jwt(settings) {
+    let jwt = match resolve_jwt(settings).await {
         Some(jwt) => jwt,
         None => {
             log::info!(
@@ -439,7 +439,7 @@ pub async fn plan_playlist_deduplication(
     }
 
     // Resolve JWT. Without it we can't fetch the playlist's tracks.
-    let Some(jwt) = resolve_jwt(settings) else {
+    let Some(jwt) = resolve_jwt(settings).await else {
         log::info!(
             "Playlist dedup: no MusicKit token available for {playlist_id}, keeping original URL"
         );
@@ -625,7 +625,7 @@ pub async fn plan_album_deduplication(
         return None;
     }
 
-    let Some(jwt) = resolve_jwt(settings) else {
+    let Some(jwt) = resolve_jwt(settings).await else {
         log::info!(
             "Album dedup: no MusicKit token available for album {}, keeping original URL",
             parsed.album_id
@@ -834,7 +834,7 @@ pub async fn plan_batch_deduplication(
 
     // Resolve the MusicKit token once — without it we can't fetch any
     // of the batch's track lists.
-    let Some(jwt) = resolve_jwt(settings) else {
+    let Some(jwt) = resolve_jwt(settings).await else {
         log::info!("Batch dedup: no MusicKit token available, skipping batch dedup");
         return None;
     };
@@ -1111,10 +1111,10 @@ fn fallback_plan(modes: &[ArtistAutoSelect]) -> DedupPlan {
 /// Resolve a MusicKit developer token using the shared priority chain
 /// already implemented in `apple_music_api`. Returns `None` if no token
 /// source is configured.
-fn resolve_jwt(settings: &AppSettings) -> Option<String> {
+async fn resolve_jwt(settings: &AppSettings) -> Option<String> {
     let team_id = settings.musickit_team_id.as_deref();
     let key_id = settings.musickit_key_id.as_deref();
-    let private_key = match apple_music_api::get_private_key_from_keychain() {
+    let private_key = match apple_music_api::saved_private_key().await {
         Ok(Some(key)) => Some(key),
         Ok(None) => None,
         Err(e) => {

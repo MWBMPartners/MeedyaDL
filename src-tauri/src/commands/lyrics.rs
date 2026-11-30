@@ -109,14 +109,13 @@ pub async fn test_lyrics_connection(app: AppHandle) -> Result<TestLyricsConnecti
     // Resolve JWT via the PREMIUM resolver (same inputs/order as
     // download_queue.rs Step 1b) so web-player-token users are tested
     // accurately rather than reported as "not configured".
-    let private_key = apple_music_api::get_private_key_from_keychain()
-        .ok()
-        .flatten();
-    let token_pair = apple_music_api::resolve_premium_feature_token(
+    let private_key = apple_music_api::saved_private_key().await.ok().flatten();
+    let token_pair = apple_music_api::premium_feature_token(
         settings.musickit_team_id.as_deref(),
         settings.musickit_key_id.as_deref(),
         private_key.as_deref(),
     )
+    .await
     .map_err(|e| format!("JWT error: {e}"))?;
 
     let Some((jwt, source)) = token_pair else {

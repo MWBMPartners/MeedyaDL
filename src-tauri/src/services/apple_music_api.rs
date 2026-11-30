@@ -793,6 +793,42 @@ pub fn get_private_key_from_keychain() -> Result<Option<String>, String> {
     key_store::get(Account::MusicKitKey).map_err(|e| e.to_string())
 }
 
+/// [`get_private_key_from_keychain`] for async code: the wait happens on a
+/// blocking thread, so downloads and the window carry on.
+///
+/// # Errors
+///
+/// As [`get_private_key_from_keychain`].
+pub async fn saved_private_key() -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(get_private_key_from_keychain)
+        .await
+        .map_err(|e| format!("The saved-key task stopped unexpectedly: {e}"))?
+}
+
+/// [`resolve_premium_feature_token`] for async code. It may read the saved web
+/// player key, so it runs on a blocking thread.
+///
+/// # Errors
+///
+/// As [`resolve_premium_feature_token`].
+pub async fn premium_feature_token(
+    team_id: Option<&str>,
+    key_id: Option<&str>,
+    private_key_pem: Option<&str>,
+) -> Result<Option<(String, TokenSource)>, String> {
+    let [team_id, key_id, private_key_pem] =
+        [team_id, key_id, private_key_pem].map(|v| v.map(str::to_string));
+    tokio::task::spawn_blocking(move || {
+        resolve_premium_feature_token(
+            team_id.as_deref(),
+            key_id.as_deref(),
+            private_key_pem.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| format!("The saved-key task stopped unexpectedly: {e}"))?
+}
+
 /// Store the MusicKit private key (#876 P4 import path). Called by the
 /// profile-bundle import flow after decrypting the encrypted credentials blob.
 ///

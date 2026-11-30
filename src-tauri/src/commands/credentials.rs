@@ -283,7 +283,7 @@ pub async fn validate_musickit_credentials(
     }
 
     // 2. Get the saved private key
-    let private_key = apple_music_api::get_private_key_from_keychain()?.ok_or(
+    let private_key = apple_music_api::saved_private_key().await?.ok_or(
         "No MusicKit private key is saved. Paste your .p8 private key content in \
              Settings > Advanced > API Credentials and choose 'Save key'.",
     )?;
@@ -400,11 +400,13 @@ pub fn has_embedded_musickit_token() -> bool {
 /// login window during cookie import. It serves as a last-resort fallback for
 /// premium API features when the user has no MusicKit credentials.
 ///
-/// Runs off the main thread: the secure store may stop to ask the person to
-/// unlock it, and the window must stay usable while it waits.
-#[tauri::command(async)]
-pub fn has_webplayer_token() -> bool {
-    crate::services::apple_music_api::has_webplayer_token()
+/// Reads the key on a blocking thread: the secure store may stop to ask the
+/// person to unlock it, and the window and downloads must carry on meanwhile.
+#[tauri::command]
+pub async fn has_webplayer_token() -> bool {
+    tauri::async_runtime::spawn_blocking(crate::services::apple_music_api::has_webplayer_token)
+        .await
+        .unwrap_or(false)
 }
 
 /// Deletes the saved web player developer token.
@@ -481,10 +483,10 @@ const DEV_ACCESS_SENTINEL: &str = "meedya-dev-active";
 /// Checks both the saved sentinel and the `dev_access_enabled` settings
 /// field. Either being active is sufficient.
 ///
-/// Runs off the main thread: the secure store may stop to ask the person to
-/// unlock it, and the window must stay usable while it waits.
-#[tauri::command(async)]
-pub fn check_dev_access(app: tauri::AppHandle) -> bool {
+/// Reads the key on a blocking thread: the secure store may stop to ask the
+/// person to unlock it, and the window and downloads must carry on meanwhile.
+#[tauri::command]
+pub async fn check_dev_access(app: tauri::AppHandle) -> bool {
     // Fast path: check settings first (in-memory, no key store)
     if let Ok(settings) = crate::services::config_service::load_settings(&app) {
         if settings.dev_access_enabled {
@@ -493,7 +495,8 @@ pub fn check_dev_access(app: tauri::AppHandle) -> bool {
     }
 
     // Slow path: check the saved sentinel
-    matches!(key_store::get(Account::DevAccess), Ok(Some(val)) if val == DEV_ACCESS_SENTINEL)
+    let saved = off_runtime(|| key_store::get(Account::DevAccess)).await;
+    matches!(saved, Ok(Some(val)) if val == DEV_ACCESS_SENTINEL)
 }
 
 /// A passphrase record read out of [`DEV_ACCESS_HASH`].

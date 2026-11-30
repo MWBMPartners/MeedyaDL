@@ -229,7 +229,13 @@ pub async fn export_profile(
                 "Credentials cannot be included without a password — set a password in the export dialog.".to_string(),
             );
         };
-        match collect_credentials_blob(&app) {
+        // On a blocking thread: reading the saved keys may wait for the
+        // secure store.
+        let blob_app = app.clone();
+        let collected = tokio::task::spawn_blocking(move || collect_credentials_blob(&blob_app))
+            .await
+            .map_err(|e| format!("The saved-key task stopped unexpectedly: {e}"))?;
+        match collected {
             Ok(plaintext) if !plaintext.is_empty() => {
                 let encrypted = encrypt_credentials(password, &plaintext)
                     .map_err(|e| format!("Failed to encrypt credentials: {e}"))?;
@@ -1051,7 +1057,15 @@ pub async fn import_profile(
                 }
                 other => format!("Failed to decrypt credentials: {other}"),
             })?;
-        restore_credentials_blob(&app, &plaintext, &pre_import_settings)?;
+        // On a blocking thread: saving the keys may wait for the secure
+        // store.
+        let restore_app = app.clone();
+        let anchor = pre_import_settings.clone();
+        tokio::task::spawn_blocking(move || {
+            restore_credentials_blob(&restore_app, &plaintext, &anchor)
+        })
+        .await
+        .map_err(|e| format!("The saved-key task stopped unexpectedly: {e}"))??;
 
         // P4 success path — clear the "skipped" flag (default false) so
         // the frontend doesn't show the misleading "skipped" toast.

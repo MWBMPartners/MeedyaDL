@@ -105,7 +105,8 @@ pub async fn audit_album_fields(
         .filter(|s| !s.is_empty())
         .ok_or("MusicKit Key ID not configured")?;
 
-    let private_key = apple_music_api::get_private_key_from_keychain()?
+    let private_key = apple_music_api::saved_private_key()
+        .await?
         .ok_or("MusicKit private key not found in keychain")?;
 
     // Generate JWT and fetch raw JSON

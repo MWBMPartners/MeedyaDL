@@ -3163,7 +3163,7 @@ pub(crate) async fn resolve_enrichment_jwt(
     // The private key is a saved key (see `services::key_store`).
     // A missing key may still be okay when a build-time
     // embedded token is available.
-    let private_key = match apple_music_api::get_private_key_from_keychain() {
+    let private_key = match apple_music_api::saved_private_key().await {
         Ok(Some(key)) => Some(key),
         Ok(None) => None,
         Err(e) => {
@@ -3172,7 +3172,7 @@ pub(crate) async fn resolve_enrichment_jwt(
         }
     };
 
-    match apple_music_api::resolve_premium_feature_token(team_id, key_id, private_key.as_deref()) {
+    match apple_music_api::premium_feature_token(team_id, key_id, private_key.as_deref()).await {
         Ok(pair) => {
             let Some((jwt, token_source)) = pair else {
                 log_event(

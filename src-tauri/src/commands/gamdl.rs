@@ -3357,8 +3357,8 @@ pub async fn check_library_scan_freshness(
     manifest_date: Option<String>,
 ) -> Result<LibraryScanFreshness, String> {
     use crate::services::apple_music_api::{
-        fetch_album_metadata_with_fallback, get_private_key_from_keychain, parse_apple_music_url,
-        resolve_musickit_developer_token,
+        fetch_album_metadata_with_fallback, parse_apple_music_url,
+        resolve_musickit_developer_token, saved_private_key,
     };
 
     let Some(manifest_date) = manifest_date.filter(|s| !s.is_empty()) else {
@@ -3386,7 +3386,7 @@ pub async fn check_library_scan_freshness(
     let settings = crate::services::config_service::load_settings(&app).unwrap_or_default();
     let team_id = settings.musickit_team_id.as_deref();
     let key_id = settings.musickit_key_id.as_deref();
-    let private_key = match get_private_key_from_keychain() {
+    let private_key = match saved_private_key().await {
         Ok(pk) => pk,
         Err(_) => {
             return Ok(LibraryScanFreshness::Unknown {
@@ -3471,12 +3471,13 @@ pub async fn fetch_syllable_lyrics(
     // fetch syllable lyrics -- matching the enrichment pipeline's own Step
     // 1b resolution in `download_queue.rs`.
     let settings = config_service::load_settings(&app).unwrap_or_default();
-    let private_key = apple_music_api::get_private_key_from_keychain()?;
-    let jwt = apple_music_api::resolve_premium_feature_token(
+    let private_key = apple_music_api::saved_private_key().await?;
+    let jwt = apple_music_api::premium_feature_token(
         settings.musickit_team_id.as_deref(),
         settings.musickit_key_id.as_deref(),
         private_key.as_deref(),
     )
+    .await
     .map_err(|e| format!("JWT error: {e}"))?
     .map(|(jwt, _src)| jwt)
     .ok_or(
