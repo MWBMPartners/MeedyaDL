@@ -924,10 +924,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
 dependencies = [
  "iana-time-zone",
- "js-sys",
  "num-traits",
  "serde",
- "wasm-bindgen",
  "windows-link",
 ]
 
@@ -1294,19 +1292,6 @@ dependencies = [
  "darling_core",
  "quote",
  "syn 3.0.10",
-]
-
-[[package]]
-name = "dashmap"
-version = "5.5.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "978747c1d849a7d2ee5e8adc0159961c48fb7e5db2f06af6723b80123bb53856"
-dependencies = [
- "cfg-if",
- "hashbrown 0.14.5",
- "lock_api",
- "once_cell",
- "parking_lot_core",
 ]
 
 [[package]]
@@ -1929,21 +1914,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "42703706b716c37f96a77aea830392ad231f44c9e9a67872fa5548707e11b11c"
 
 [[package]]
-name = "futures"
-version = "0.3.34"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9a31d2a3fbaaeb2af2368bbdd904aa8e812d3c04a1ee10d3171f52d556e5d0a3"
-dependencies = [
- "futures-channel",
- "futures-core",
- "futures-executor",
- "futures-io",
- "futures-sink",
- "futures-task",
- "futures-util",
-]
-
-[[package]]
 name = "futures-channel"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2028,18 +1998,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cd417de3d1d015fc3bfd2b1ea46dfc7bab72ef86f1cc7cc9c78e728b34a6d1fd"
 
 [[package]]
-name = "futures-timer"
-version = "3.0.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af43fadb8a98512d547e37b4e92e0ced13e205c061b87b4623eff01d918d6968"
-
-[[package]]
 name = "futures-util"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0d50a92467f8ba5dd6e3ee5d4bd04d73ab2e4e1c44474a0674821dfce14b79bc"
 dependencies = [
- "futures-channel",
  "futures-core",
  "futures-io",
  "futures-macro",
@@ -2048,15 +2011,6 @@ dependencies = [
  "memchr",
  "pin-project-lite",
  "slab",
-]
-
-[[package]]
-name = "fuzzy-matcher"
-version = "0.3.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "54614a3312934d066701a80f20f15fa3b56d67ac7722b39eea5b4c9dd1d66c94"
-dependencies = [
- "thread_local",
 ]
 
 [[package]]
@@ -2327,26 +2281,6 @@ dependencies = [
  "glib-sys",
  "libc",
  "system-deps",
-]
-
-[[package]]
-name = "governor"
-version = "0.6.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "68a7f542ee6b35af73b06abc0dad1c1bae89964e4e253bc4b587b91c9637867b"
-dependencies = [
- "cfg-if",
- "dashmap",
- "futures",
- "futures-timer",
- "no-std-compat",
- "nonzero_ext",
- "parking_lot",
- "portable-atomic",
- "quanta",
- "rand 0.8.8",
- "smallvec",
- "spinning_top",
 ]
 
 [[package]]
@@ -3368,21 +3302,6 @@ dependencies = [
 
 [[package]]
 name = "lofty"
-version = "0.21.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c8bc4717ff10833a623b009e9254ae8667c7a59edc3cfb01c37aeeef4b6d54a7"
-dependencies = [
- "byteorder",
- "data-encoding",
- "flate2",
- "lofty_attr",
- "log",
- "ogg_pager 0.6.1",
- "paste",
-]
-
-[[package]]
-name = "lofty"
 version = "0.22.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca260c51a9c71f823fbfd2e6fbc8eb2ee09834b98c00763d877ca8bfa85cde3e"
@@ -3392,7 +3311,7 @@ dependencies = [
  "flate2",
  "lofty_attr",
  "log",
- "ogg_pager 0.7.2",
+ "ogg_pager",
  "paste",
 ]
 
@@ -3512,28 +3431,7 @@ name = "meedya-core"
 version = "0.2.0"
 source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=dfb6fb6e95926fcb3c0457fc44622845c461aab6#dfb6fb6e95926fcb3c0457fc44622845c461aab6"
 dependencies = [
- "meedya-codecs",
- "meedya-db",
- "meedya-fingerprint",
- "meedya-library-import",
- "meedya-lyrics",
  "meedya-metadata",
- "meedya-providers",
- "meedya-tags-extended",
-]
-
-[[package]]
-name = "meedya-db"
-version = "0.2.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=dfb6fb6e95926fcb3c0457fc44622845c461aab6#dfb6fb6e95926fcb3c0457fc44622845c461aab6"
-dependencies = [
- "chrono",
- "meedya-codecs",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
 ]
 
 [[package]]
@@ -3562,22 +3460,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "meedya-library-import"
-version = "0.2.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=dfb6fb6e95926fcb3c0457fc44622845c461aab6#dfb6fb6e95926fcb3c0457fc44622845c461aab6"
-dependencies = [
- "log",
- "percent-encoding",
- "plist",
-]
-
-[[package]]
 name = "meedya-lyrics"
 version = "0.2.0"
 source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=dfb6fb6e95926fcb3c0457fc44622845c461aab6#dfb6fb6e95926fcb3c0457fc44622845c461aab6"
 dependencies = [
  "async-trait",
- "lofty 0.22.4",
+ "lofty",
  "meedya-metadata",
  "quick-xml 0.36.2",
  "reqwest 0.12.28",
@@ -3591,7 +3479,7 @@ name = "meedya-metadata"
 version = "0.2.0"
 source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=dfb6fb6e95926fcb3c0457fc44622845c461aab6#dfb6fb6e95926fcb3c0457fc44622845c461aab6"
 dependencies = [
- "lofty 0.22.4",
+ "lofty",
  "log",
  "meedya-codecs",
  "meedya-fingerprint",
@@ -3604,37 +3492,6 @@ dependencies = [
  "toml 0.8.2",
  "winapi-util",
  "xattr",
-]
-
-[[package]]
-name = "meedya-providers"
-version = "0.2.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=dfb6fb6e95926fcb3c0457fc44622845c461aab6#dfb6fb6e95926fcb3c0457fc44622845c461aab6"
-dependencies = [
- "async-trait",
- "fuzzy-matcher",
- "governor",
- "keyring",
- "meedya-codecs",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "meedya-tags-extended"
-version = "0.2.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=dfb6fb6e95926fcb3c0457fc44622845c461aab6#dfb6fb6e95926fcb3c0457fc44622845c461aab6"
-dependencies = [
- "chrono",
- "lofty 0.21.1",
- "log",
- "serde",
- "serde_json",
- "toml 0.8.2",
 ]
 
 [[package]]
@@ -3912,18 +3769,6 @@ dependencies = [
  "cfg_aliases",
  "libc",
 ]
-
-[[package]]
-name = "no-std-compat"
-version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b93853da6d84c2e3c7d730d6473e8817692dd89be387eb01b94d7f108ecb5b8c"
-
-[[package]]
-name = "nonzero_ext"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38bf9645c8b145698bb0b18a4637dcacbc421ea49bef2317e4fd8065a387cf21"
 
 [[package]]
 name = "normpath"
@@ -4312,15 +4157,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dd229a0361b9d0d4396176e02d65897f487eebeab7caa6d443855ee152ca0b9c"
 dependencies = [
  "memchr",
-]
-
-[[package]]
-name = "ogg_pager"
-version = "0.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "87b0bef808533c5890ab77279538212efdbbbd9aa4ef1ccdfcfbf77a42f7e6fa"
-dependencies = [
- "byteorder",
 ]
 
 [[package]]
@@ -4907,21 +4743,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
 
 [[package]]
-name = "quanta"
-version = "0.12.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3ab5a9d756f0d97bdc89019bd2e4ea098cf9cde50ee7564dde6b81ccc8f06c7"
-dependencies = [
- "crossbeam-utils",
- "libc",
- "once_cell",
- "raw-cpuid",
- "wasi",
- "web-sys",
- "winapi",
-]
-
-[[package]]
 name = "quick-error"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5106,15 +4927,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "caa0f4137e1c0a72f4c651489402276c8e8e1cf081f3b0ba156d2cbeef09e86a"
 dependencies = [
  "rand_core 0.10.1",
-]
-
-[[package]]
-name = "raw-cpuid"
-version = "11.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "498cd0dc59d73224351ee52a95fee0f1a617a2eae0e7d9d720cc622c73a54186"
-dependencies = [
- "bitflags 2.13.2",
 ]
 
 [[package]]
@@ -6301,15 +6113,6 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps",
-]
-
-[[package]]
-name = "spinning_top"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9cf02766a1eb909bc7653557c66b384e44edc3ad979e6257c6173c65ea51bc7d"
-dependencies = [
- "lock_api",
 ]
 
 [[package]]

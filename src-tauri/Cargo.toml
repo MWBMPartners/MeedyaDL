@@ -97,8 +97,10 @@ tauri-build = { version = "2", features = [] }
 # the v1.8 bumper bundle caught this; the rev pin prevents the same
 # class of breakage from recurring.
 #
-# `features = ["full"]` enables every module (metadata + codecs +
-# fingerprint + lyrics + providers + tags-extended + library-import + db).
+# Only the `metadata` module is switched on, the one MeedyaDL uses through
+# this crate (fingerprint and lyrics are direct dependencies below). The
+# `full` set also pulls in modules that depend on `chrono`, which is no longer
+# maintained (RUSTSEC-2026-0543; MeedyaDL stopped using it in #1449).
 #
 # **Currently pinned to the head of core's pull request #123** (`dfb6fb6`),
 # which brings the shared tag list and safe saving. `meedya-fingerprint` and
@@ -113,7 +115,7 @@ tauri-build = { version = "2", features = [] }
 #   3. `cargo update -p meedya-core -p meedya-fingerprint -p meedya-lyrics`
 #      to refresh Cargo.lock.
 #   4. Run the full test suite — upstream may have changed APIs.
-meedya-core = { git = "https://github.com/MWBMPartners/MeedyaSuite-core", rev = "dfb6fb6e95926fcb3c0457fc44622845c461aab6", features = ["full"] }
+meedya-core = { git = "https://github.com/MWBMPartners/MeedyaSuite-core", rev = "dfb6fb6e95926fcb3c0457fc44622845c461aab6", default-features = false, features = ["metadata"] }
 
 # meedya-lang -- The shared implementation of the Media Language & BCP 47
 # Policy (MWBM-MEDIA-LANG 1.0.0): reading, putting into standard form,
