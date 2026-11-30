@@ -301,7 +301,7 @@ sha2 = "0.10"
 # MP4Box). The TOML file is compiled into the binary via include_str!() and
 # parsed at runtime by the dependency manager for version comparison.
 # @see https://docs.rs/toml/ -- toml crate documentation
-toml = "0.9"
+toml = "1"
 
 # ---- Secure Credential Storage ----
 
@@ -492,7 +492,7 @@ rand = "0.8"
 #   - dirs::cache_dir()  -- ~/Library/Caches (macOS), %LOCALAPPDATA% (Windows), ~/.cache (Linux)
 # Used to determine where to store GAMDL's Python environment, config, and cached data.
 # @see https://docs.rs/dirs/ -- dirs crate documentation
-dirs = "6"
+dirs = "7"
 
 # ---- Regex ----
 

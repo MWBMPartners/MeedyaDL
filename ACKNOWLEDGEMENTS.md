@@ -61,7 +61,7 @@ exact number.
 | arboard | 3.7 | MIT/Apache-2.0 | Cross-platform clipboard access |
 | base64 | 0.22 | MIT/Apache-2.0 | Base64 encoding/decoding (animated artwork, API payloads) |
 | cookie | 0.18 | MIT/Apache-2.0 | HTTP cookie parsing |
-| dirs | 6.0 | MIT/Apache-2.0 | Platform-standard directories |
+| dirs | 7.0 | MIT/Apache-2.0 | Platform-standard directories |
 | flate2 | 1.1 | MIT/Apache-2.0 | Gzip compression/decompression |
 | fs2 | 0.4 | MIT/Apache-2.0 | Filesystem free-space + advisory locking (disk-space preflight) |
 | jsonwebtoken | 10.4 | MIT | MusicKit JWT generation |
@@ -93,7 +93,7 @@ exact number.
 | thiserror | 2.0 | MIT/Apache-2.0 | Derive macro for ergonomic error types |
 | time | 0.3 | MIT/Apache-2.0 | Date and time library (every stored date goes through one helper, `utils/time_compat.rs`; replaced chrono, #1449) |
 | tokio | 1.54 | MIT | Async runtime |
-| toml | 0.9 | MIT/Apache-2.0 | TOML configuration parsing |
+| toml | 1.2 | MIT/Apache-2.0 | TOML configuration parsing |
 | tracing | 0.1 | MIT | Structured logging |
 | tracing-appender | 0.2 | MIT | Daily-rotating file output for `tracing` logs |
 | tracing-subscriber | 0.3 | MIT | `tracing` event collector and formatter (stderr + file) |
