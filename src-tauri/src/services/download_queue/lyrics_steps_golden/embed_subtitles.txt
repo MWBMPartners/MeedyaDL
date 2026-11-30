@@ -1,6 +1,10 @@
 === 01 Word.m4a ===
 Fourcc(Fourcc(disk)) = Data::Reserved([0, 0, 0, 1, 0, 0, 0, 0])
 Fourcc(Fourcc(trkn)) = Data::Reserved([0, 0, 0, 1, 0, 0, 0, 0])
+Freeform { mean: "MeedyaMeta", name: "SubtitlesSrtLanguage" } = en-US
+Freeform { mean: "MeedyaMeta", name: "SubtitlesSrtPurpose" } = lyrics
+Freeform { mean: "MeedyaMeta", name: "SubtitlesVttLanguage" } = en-US
+Freeform { mean: "MeedyaMeta", name: "SubtitlesVttPurpose" } = lyrics
 Freeform { mean: "com.apple.iTunes", name: "subtitles-srt" } = 1
 00:00:01,000 --> 00:00:02,000
 Hello
@@ -55,6 +59,8 @@ Fourcc(Fourcc(trkn)) = Data::Reserved([0, 0, 0, 1, 0, 0, 0, 0])
 === 03 Srt only.m4a ===
 Fourcc(Fourcc(disk)) = Data::Reserved([0, 0, 0, 1, 0, 0, 0, 0])
 Fourcc(Fourcc(trkn)) = Data::Reserved([0, 0, 0, 1, 0, 0, 0, 0])
+Freeform { mean: "MeedyaMeta", name: "SubtitlesSrtLanguage" } = und
+Freeform { mean: "MeedyaMeta", name: "SubtitlesSrtPurpose" } = lyrics
 Freeform { mean: "com.apple.iTunes", name: "subtitles-srt" } = 1
 00:00:01,000 --> 00:00:02,000
 Hello
@@ -75,6 +81,8 @@ Fourcc(Fourcc(trkn)) = Data::Reserved([0, 0, 0, 1, 0, 0, 0, 0])
 === 05 Vtt only.m4a ===
 Fourcc(Fourcc(disk)) = Data::Reserved([0, 0, 0, 1, 0, 0, 0, 0])
 Fourcc(Fourcc(trkn)) = Data::Reserved([0, 0, 0, 1, 0, 0, 0, 0])
+Freeform { mean: "MeedyaMeta", name: "SubtitlesVttLanguage" } = und
+Freeform { mean: "MeedyaMeta", name: "SubtitlesVttPurpose" } = lyrics
 Freeform { mean: "com.apple.iTunes", name: "subtitles-vtt" } = WEBVTT
 
 00:00:01.000 --> 00:00:02.000
@@ -113,6 +121,10 @@ mine lyrics
 === 07 Has outputs.m4a ===
 Fourcc(Fourcc(disk)) = Data::Reserved([0, 0, 0, 1, 0, 0, 0, 0])
 Fourcc(Fourcc(trkn)) = Data::Reserved([0, 0, 0, 1, 0, 0, 0, 0])
+Freeform { mean: "MeedyaMeta", name: "SubtitlesSrtLanguage" } = en-US
+Freeform { mean: "MeedyaMeta", name: "SubtitlesSrtPurpose" } = lyrics
+Freeform { mean: "MeedyaMeta", name: "SubtitlesVttLanguage" } = en-US
+Freeform { mean: "MeedyaMeta", name: "SubtitlesVttPurpose" } = lyrics
 Freeform { mean: "com.apple.iTunes", name: "subtitles-srt" } = plain srt
 Freeform { mean: "com.apple.iTunes", name: "subtitles-vtt" } = mine vtt
 === 07 Has outputs.srt ===

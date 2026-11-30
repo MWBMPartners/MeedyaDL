@@ -313,6 +313,14 @@ fn clean_vtt_tags(line: &str) -> String {
 /// - `subtitles-srt` — SRT subtitle content
 /// - `subtitles-vtt` — WebVTT subtitle content
 ///
+/// Beside each text it writes, in the `MeedyaMeta` namespace (#1253):
+/// - `SubtitlesSrtLanguage` / `SubtitlesVttLanguage` — the language of the
+///   `.ttml` the text comes from ([`ttml_language_tag`]), `und` when it is
+///   not known;
+/// - `SubtitlesSrtPurpose` / `SubtitlesVttPurpose` — `lyrics`.
+///
+/// The text atoms themselves keep their names and content.
+///
 /// Takes no write lock itself. The caller's per-file loop must hold the
 /// app-wide lock for `file_path` (`utils::file_locks::global()`), because
 /// the lock is not re-entrant.
@@ -320,6 +328,7 @@ pub fn embed_subtitles_in_file(
     file_path: &Path,
     srt_content: Option<&str>,
     vtt_content: Option<&str>,
+    language: &str,
 ) -> Result<(), String> {
     use mp4ameta::{Data, FreeformIdent, Tag};
 
@@ -331,6 +340,12 @@ pub fn embed_subtitles_in_file(
             FreeformIdent::new_static(ITUNES_NAMESPACE, "subtitles-srt"),
             Data::Utf8(srt.to_string()),
         );
+        label_embedded_text(
+            &mut tag,
+            "SubtitlesSrtLanguage",
+            "SubtitlesSrtPurpose",
+            language,
+        );
     }
 
     if let Some(vtt) = vtt_content {
@@ -338,12 +353,53 @@ pub fn embed_subtitles_in_file(
             FreeformIdent::new_static(ITUNES_NAMESPACE, "subtitles-vtt"),
             Data::Utf8(vtt.to_string()),
         );
+        label_embedded_text(
+            &mut tag,
+            "SubtitlesVttLanguage",
+            "SubtitlesVttPurpose",
+            language,
+        );
     }
 
     tag.write_to_path(file_path)
         .map_err(|e| format!("Failed to write subtitle metadata: {e}"))?;
 
     Ok(())
+}
+
+/// What the embedded texts are for. MeedyaDL makes them from a song's
+/// lyrics; it is not one of the policy's track roles.
+const EMBEDDED_TEXT_PURPOSE: &str = "lyrics";
+
+/// Writes the language and purpose labels of one embedded text. The names are
+/// MeedyaDL's own, to be added to the shared MeedyaSuite tag list.
+fn label_embedded_text(
+    tag: &mut mp4ameta::Tag,
+    language_name: &'static str,
+    purpose_name: &'static str,
+    language: &str,
+) {
+    use mp4ameta::{Data, FreeformIdent};
+    let namespace = super::metadata_tag_service::MEEDYADL_NAMESPACE;
+    tag.set_data(
+        FreeformIdent::new_static(namespace, language_name),
+        Data::Utf8(language.to_string()),
+    );
+    tag.set_data(
+        FreeformIdent::new_static(namespace, purpose_name),
+        Data::Utf8(EMBEDDED_TEXT_PURPOSE.to_string()),
+    );
+}
+
+/// The language to record for text made from a `.ttml`: the `xml:lang` of
+/// its root element, as a standard tag, or `und` when there is no `.ttml`,
+/// it cannot be read, or it states no recognisable language.
+pub(crate) fn ttml_language_tag(ttml: Option<&str>) -> String {
+    let doc = ttml.and_then(|t| roxmltree::Document::parse(t).ok());
+    crate::utils::language::stored_file_language(
+        doc.as_ref()
+            .and_then(|d| d.root_element().attribute((roxmltree::NS_XML_URI, "lang"))),
+    )
 }
 
 // ============================================================

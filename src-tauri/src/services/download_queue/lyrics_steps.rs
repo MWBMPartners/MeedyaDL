@@ -220,7 +220,8 @@ pub(crate) fn step_rich_srt(i: &StepInput) -> StepDone {
 
 /// Step 2e: embeds the `.srt` and `.vtt` text in the music file. Not gated
 /// on keeping separate files. With the source from another file and no `.srt`
-/// of its own on disk, the source's `.srt` text is embedded.
+/// of its own on disk, the source's `.srt` text is embedded. The language
+/// recorded beside the texts is the source `.ttml`'s (#1253).
 pub(crate) fn step_embed_subtitles(i: &StepInput) -> StepDone {
     let mut done = StepDone::default();
     let srt = read_text(&i.audio.with_extension("srt")).or_else(|| {
@@ -236,6 +237,7 @@ pub(crate) fn step_embed_subtitles(i: &StepInput) -> StepDone {
             i.audio,
             srt.as_deref(),
             vtt.as_deref(),
+            &super::rich_srt_service::ttml_language_tag(i.source.ttml.as_deref()),
         ) {
             Ok(_) => done.wrote = true,
             Err(e) => log::debug!("Lyrics step: could not embed subtitles: {e}"),

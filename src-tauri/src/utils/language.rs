@@ -288,6 +288,16 @@ pub fn known_file_language(raw: &str) -> Option<String> {
     Some(tag.tag)
 }
 
+/// The language tag to record beside text stored in a file, from the value
+/// its source states (`None` when it states none): the standard tag, read
+/// with the policy's reader for values from files (LANG-002), or `und` when
+/// the value is missing or not recognised. Never a guessed language
+/// (LANG-003), and no script or region the source did not give (LANG-024).
+pub fn stored_file_language(raw: Option<&str>) -> String {
+    raw.and_then(from_legacy_three_letter)
+        .map_or_else(|| "und".to_string(), |tag| tag.tag)
+}
+
 // ---------------------------------------------------------------------
 // The main audio stream of a file (#1254)
 // ---------------------------------------------------------------------
@@ -665,6 +675,22 @@ pub fn order_for_display(
 
 #[cfg(test)]
 mod tests {
+    /// What is recorded beside stored subtitles (#1253).
+    #[test]
+    fn a_stored_language_is_the_standard_tag_or_und() {
+        for (raw, tag) in [
+            (Some("EN-us"), "en-US"),
+            (Some("ger"), "de"),
+            (Some("zh-Hant"), "zh-Hant"),
+            (Some("und-Latn"), "und-Latn"),
+            (Some("English"), "und"),
+            (Some(""), "und"),
+            (None, "und"),
+        ] {
+            assert_eq!(super::stored_file_language(raw), tag, "{raw:?}");
+        }
+    }
+
     use super::*;
 
     // ── Reading a value that may be a tag or a locale name ─────────────
