@@ -10,6 +10,8 @@ pub enum KeyErrorKind {
     Locked,
     /// There is no keyring to use (Linux).
     NoKeyring,
+    /// The Linux keyring did not answer.
+    NotAnswering,
     /// The secure store has not answered in time.
     Busy,
     /// The key file, or the remembered choice, could not be used.
@@ -75,6 +77,31 @@ impl KeyError {
         }
     }
 
+    /// The Linux keyring did not answer a save or a read.
+    #[must_use]
+    pub fn not_answering(action: &str) -> Self {
+        Self {
+            kind: KeyErrorKind::NotAnswering,
+            message: format!(
+                "MeedyaDL could not {action} because your keyring did not answer. Try again, \
+                 or choose where keys are saved in Settings > Advanced."
+            ),
+        }
+    }
+
+    /// The Linux keyring did not answer a removal. Never says the key is gone.
+    #[must_use]
+    pub fn not_answering_to_remove(action: &str) -> Self {
+        Self {
+            kind: KeyErrorKind::NotAnswering,
+            message: format!(
+                "MeedyaDL could not {action} because your keyring did not answer, so a key \
+                 saved there may still be there. Try again, or choose where keys are saved in \
+                 Settings > Advanced."
+            ),
+        }
+    }
+
     /// The secure store has not answered. `on_linux` picks the name the
     /// person knows it by.
     #[must_use]
@@ -133,6 +160,8 @@ mod tests {
             KeyError::no_keyring_to_remove("remove the key"),
             KeyError::busy(true),
             KeyError::busy(false),
+            KeyError::not_answering("save the key"),
+            KeyError::not_answering_to_remove("remove the key"),
         ] {
             let text = error.to_string();
             assert!(text.starts_with("MeedyaDL "), "{text}");

@@ -15,11 +15,14 @@
 //! - Reading, saving and removing a key use the chosen store only. With the
 //!   file chosen, those three never contact the keyring ([`route`]). The
 //!   settings screen's status, a move and the checks at start-up do look.
-//! - The file is chosen only by the person. A missing or locked keyring never
-//!   switches stores by itself.
+//! - The file is chosen only by the person. A missing, silent or locked
+//!   keyring never switches stores by itself.
 //! - Keys are moved when the person asks, with one exception: at start-up, if
-//!   the file was chosen because there was no keyring and an unlocked keyring
-//!   is there now, the keys are moved into it ([`moves`]).
+//!   the file was chosen because there was no usable keyring and an unlocked
+//!   keyring is there now, any keys are moved into it and it is chosen again
+//!   ([`moves`]).
+//! - A key removed while the file is in use is recorded by name, and a copy of
+//!   it in the keyring is removed by the next move.
 //! - All of it runs on one thread ([`worker`]), with time limits.
 //!
 //! No key value is ever logged, or returned by the settings screen's commands.
@@ -281,6 +284,14 @@ impl Env {
                 log::warn!("The keyring is locked (could not {action}): {error}");
                 Some(KeyError::locked(action))
             }
+            Route::Fail(Failure::NotAnswering) => {
+                log::warn!("The keyring did not answer (could not {action}): {error}");
+                Some(if op == Op::Delete {
+                    KeyError::not_answering_to_remove(action)
+                } else {
+                    KeyError::not_answering(action)
+                })
+            }
             Route::Fail(Failure::NoKeyring) => {
                 log::warn!("No usable keyring (could not {action}): {error}");
                 Some(if op == Op::Delete {
@@ -348,9 +359,12 @@ impl Env {
         let action = format!("remove {}", account.phrase());
         self.memory().cache.remove(&account);
         match decide(self.choice()?.store, Op::Delete, None) {
-            Route::File => {
-                self.file.remove(account.name()).map_err(KeyError::file)?;
-            }
+            // A keyring may still hold an older copy, so the removal is
+            // recorded for the next move.
+            Route::File => self
+                .file
+                .remove_and_record(account.name())
+                .map_err(KeyError::file)?,
             _ => match self
                 .backend
                 .entry(account)
@@ -500,8 +514,10 @@ impl KeyStore {
         self.run(self.person_wait, move |env| env.remove(account))
     }
 
-    fn switch_to(&self, target: StoreKind) -> Result<MoveReport, KeyError> {
-        self.run(self.person_wait, move |env| env.switch_to(target))
+    fn switch_to(&self, target: StoreKind, leave_unreadable: bool) -> Result<MoveReport, KeyError> {
+        self.run(self.person_wait, move |env| {
+            env.switch_to(target, leave_unreadable)
+        })
     }
 
     fn resolve_conflict(&self, account: Account, keep: StoreKind) -> Result<MoveReport, KeyError> {
@@ -605,11 +621,15 @@ pub fn status() -> Result<KeyStoreStatus, KeyError> {
 
 /// Moves the keys into `target` and remembers it as the chosen store (Linux).
 ///
+/// `leave_unreadable` is the person's agreement, when moving to the file, that
+/// keys a keyring does not answer about stay in the keyring. It never applies
+/// to a locked keyring.
+///
 /// # Errors
 ///
 /// When the move could not be made; nothing is changed then.
-pub fn switch_to(target: StoreKind) -> Result<MoveReport, KeyError> {
-    store()?.switch_to(target)
+pub fn switch_to(target: StoreKind, leave_unreadable: bool) -> Result<MoveReport, KeyError> {
+    store()?.switch_to(target, leave_unreadable)
 }
 
 /// Keeps the copy of `account` held in `keep`, and finishes the move that was

@@ -48,6 +48,11 @@ vi.mock('@/lib/tauri-commands', () => ({
 
 vi.mock('@tauri-apps/plugin-shell', () => ({ open: vi.fn() }));
 
+const platform = vi.hoisted(() => ({ current: 'linux' }));
+vi.mock('@/hooks/usePlatform', () => ({
+  usePlatform: () => ({ platform: platform.current, supportsWrapper: false }),
+}));
+
 const LINUX: KeyStoreStatus = {
   supported: true,
   store: 'keyring',
@@ -85,6 +90,7 @@ async function saveAKey() {
 }
 
 beforeEach(() => {
+  platform.current = 'linux';
   vi.mocked(getCredential).mockReset().mockResolvedValue(null);
   vi.mocked(storeCredential).mockReset().mockResolvedValue(undefined);
   vi.mocked(getKeyStoreStatus).mockReset().mockResolvedValue(LINUX);
@@ -93,25 +99,31 @@ beforeEach(() => {
 });
 
 describe('saving a key', () => {
-  it.each(['not_running', 'no_default'] as const)(
-    'offers the file when there is no keyring (%s)',
-    async (keyring) => {
-      vi.mocked(getKeyStoreStatus).mockResolvedValue({ ...LINUX, keyring });
-      vi.mocked(storeCredential).mockRejectedValueOnce('No keyring.');
-      await saveAKey();
+  it.each([
+    ['not_running', 'has no desktop keyring running', false],
+    ['no_default', 'has no default keyring set up', false],
+    ['not_answering', 'Your keyring did not answer', true],
+  ] as const)('offers the file and says why (%s)', async (keyring, words, leaves) => {
+    vi.mocked(getKeyStoreStatus).mockResolvedValue({ ...LINUX, keyring });
+    vi.mocked(storeCredential).mockRejectedValueOnce('No keyring.');
+    await saveAKey();
 
-      expect(screen.getByRole('dialog')).toHaveTextContent('No keyring to save the key in');
-      expect(screen.getByRole('dialog')).toHaveTextContent("isn't locked with a password");
-      expect(screen.getByRole('button', { name: 'How to set up a keyring' })).toBeInTheDocument();
-
-      await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: 'Save in a file' }));
-      });
-      expect(switchKeyStore).toHaveBeenCalledWith('file');
-      expect(storeCredential).toHaveBeenLastCalledWith('musickit_private_key', 'not a real key');
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent(words);
+    expect(dialog).toHaveTextContent("isn't locked with a password");
+    expect(dialog.textContent?.includes('cannot be read stay there')).toBe(leaves);
+    if (keyring === 'no_default') {
+      expect(dialog).not.toHaveTextContent('running');
     }
-  );
+    expect(screen.getByRole('button', { name: 'How to set up a keyring' })).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save in a file' }));
+    });
+    expect(switchKeyStore).toHaveBeenCalledWith('file', leaves);
+    expect(storeCredential).toHaveBeenLastCalledWith('musickit_private_key', 'not a real key');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
 
   it('saves nothing in a file when the person cancels', async () => {
     vi.mocked(getKeyStoreStatus).mockResolvedValue({ ...LINUX, keyring: 'not_running' });
@@ -136,11 +148,15 @@ describe('saving a key', () => {
     expect(screen.getByText(unlock)).toBeInTheDocument();
   });
 
+  const NO_CHOICE = { ...LINUX, supported: false };
+
   it.each([
-    [LINUX, 'Saved in your keyring'],
-    [{ ...LINUX, store: 'file' as const }, "Saved in MeedyaDL's key file"],
-    [{ ...LINUX, supported: false }, "Saved in your computer's keychain"],
-  ])('says where the key was saved', async (status, words) => {
+    ['linux', LINUX, 'Saved in your keyring'],
+    ['linux', { ...LINUX, store: 'file' as const }, "Saved in MeedyaDL's key file"],
+    ['macos', NO_CHOICE, "Saved in your computer's keychain"],
+    ['windows', NO_CHOICE, 'Saved in Windows Credential Manager'],
+  ])('says where the key was saved (%s)', async (system, status, words) => {
+    platform.current = system;
     vi.mocked(getKeyStoreStatus).mockResolvedValue(status);
     await saveAKey();
     expect(screen.getByText(words)).toBeInTheDocument();
@@ -155,6 +171,22 @@ describe('Where keys are saved', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it.each([
+    ['not_answering', true],
+    ['ready', true],
+    ['locked', false],
+  ] as const)('warns about keys left behind unless locked (%s)', async (keyring, leaves) => {
+    render(<KeyStoreSettings status={{ ...LINUX, keyring }} onChanged={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Use a file instead' }));
+    expect(screen.getByRole('dialog').textContent?.includes('cannot be read stay there')).toBe(
+      leaves
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save in a file' }));
+    });
+    expect(switchKeyStore).toHaveBeenCalledWith('file', leaves);
+  });
+
   it('asks before moving the keys into a file', async () => {
     const onChanged = vi.fn();
     render(<KeyStoreSettings status={LINUX} onChanged={onChanged} />);
@@ -163,7 +195,7 @@ describe('Where keys are saved', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Save in a file' }));
     });
-    expect(switchKeyStore).toHaveBeenCalledWith('file');
+    expect(switchKeyStore).toHaveBeenCalledWith('file', true);
     expect(onChanged).toHaveBeenCalled();
   });
 

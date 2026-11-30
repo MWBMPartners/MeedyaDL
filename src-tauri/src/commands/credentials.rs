@@ -181,14 +181,19 @@ pub async fn get_key_store_status() -> Result<KeyStoreStatus, String> {
 /// **Frontend caller:** `switchKeyStore(store)` in `src/lib/tauri-commands.ts`
 ///
 /// If the two stores hold different values for a key, nothing is changed and
-/// the answer names those keys.
+/// the answer names those keys. `leave_unreadable` is the person's agreement,
+/// when choosing the file, that keys an unanswering keyring cannot give stay in
+/// it; it never applies to a locked keyring.
 ///
 /// # Errors
 ///
 /// Returns a plain sentence if the move could not be made.
 #[tauri::command]
-pub async fn switch_key_store(store: StoreKind) -> Result<MoveReport, String> {
-    off_runtime(move || key_store::switch_to(store)).await
+pub async fn switch_key_store(
+    store: StoreKind,
+    leave_unreadable: bool,
+) -> Result<MoveReport, String> {
+    off_runtime(move || key_store::switch_to(store, leave_unreadable)).await
 }
 
 /// Keeps one of two differing copies of a key (Linux). Never returns a key.
@@ -622,7 +627,14 @@ fn passphrase_is_accepted(passphrase: &str, configured: Option<&str>) -> bool {
 /// Returns whether activation succeeded: if either save fails, nothing is left
 /// turned on.
 ///
-/// On failure, returns `false` silently (no error hint to prevent brute-forcing).
+/// # Errors
+///
+/// Only for an accepted passphrase whose marker the key store refused to save
+/// (for example, Linux with no keyring): the plain reason, so that it does not
+/// look like a wrong passphrase.
+///
+/// A refused passphrase returns `false` silently (no error hint to prevent
+/// brute-forcing).
 ///
 /// **Rate-limited** at 5 attempts per 60-second sliding window (#940), which
 /// slows guessing through the app itself (post-XSS, hostile markdown, a
@@ -632,14 +644,17 @@ fn passphrase_is_accepted(passphrase: &str, configured: Option<&str>) -> bool {
 /// existing rate-limiter pattern used by `start_download`,
 /// `import_cookies_from_browser`, and `check_all_updates`.
 #[tauri::command]
-pub async fn activate_dev_access(app: tauri::AppHandle, passphrase: String) -> bool {
-    // Reject after 5 attempts in the rolling 60-second window. The IPC
-    // returns `-> bool` (not Result) so we map the rate-limit Err to
-    // a plain `false` — visually indistinguishable to the attacker from
-    // a wrong-passphrase rejection, denying them a usable oracle.
+pub async fn activate_dev_access(
+    app: tauri::AppHandle,
+    passphrase: String,
+) -> Result<bool, String> {
+    // Reject after 5 attempts in the rolling 60-second window. The rate
+    // limit answers a plain `false` — visually indistinguishable to the
+    // attacker from a wrong-passphrase rejection, denying them a usable
+    // oracle.
     if crate::utils::rate_limiter::check_rate_limit("activate_dev_access", 5, 60).is_err() {
         log::warn!("activate_dev_access: rate-limited (possible brute-force attempt)");
-        return false;
+        return Ok(false);
     }
 
     // The check runs hundreds of thousands of hash rounds on purpose, which can
@@ -651,13 +666,13 @@ pub async fn activate_dev_access(app: tauri::AppHandle, passphrase: String) -> b
     .await
     .unwrap_or(false);
     if !accepted {
-        return false;
+        return Ok(false);
     }
 
     // Save the sentinel. If the key store refuses, developer access stays off.
     if let Err(e) = off_runtime(|| key_store::set(Account::DevAccess, DEV_ACCESS_SENTINEL)).await {
         log::error!("Developer access not activated: {e}");
-        return false;
+        return Err(format!("Developer access was not turned on. {e}"));
     }
 
     // Enable in settings: one field, written on its own, so nothing else
@@ -672,11 +687,11 @@ pub async fn activate_dev_access(app: tauri::AppHandle, passphrase: String) -> b
         if let Err(e) = off_runtime(|| key_store::delete(Account::DevAccess)).await {
             log::warn!("The developer access marker could not be removed again: {e}");
         }
-        return false;
+        return Ok(false);
     }
 
     log::info!("Developer access activated");
-    true
+    Ok(true)
 }
 
 /// Deactivates developer access.

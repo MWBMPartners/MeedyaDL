@@ -16,7 +16,7 @@ import { useState } from 'react';
 
 import { Button, InlineError, Modal, TextButton } from '@/components/common';
 import { explainError } from '@/lib/errorMessages';
-import { hasNoKeyring } from '@/lib/keyStore';
+import type { FileOfferReason } from '@/lib/keyStore';
 import { useConfirmation } from '@/lib/useConfirmation';
 import {
   resolveKeyConflict,
@@ -32,9 +32,37 @@ const FILE_WARNING =
   "open the file, but it isn't locked with a password: programs you run, and backups of your " +
   'home folder, can read it.';
 
+/** Added where choosing the file may leave keys behind in the keyring. */
+const LEFT_BEHIND_WARNING =
+  'If your keyring does not answer, keys in it that cannot be read stay there.';
+
+/** What the question says for each reason it is asked. */
+const OFFER_WORDS: Record<FileOfferReason, { title: string; cause: string; instead: string }> = {
+  not_running: {
+    title: 'No keyring to save the key in',
+    cause: "This computer has no desktop keyring running, so MeedyaDL can't save keys there.",
+    instead:
+      'To use a keyring instead, install and start one (GNOME Keyring or KWallet), create a ' +
+      'default keyring in its app, then save the key again.',
+  },
+  no_default: {
+    title: 'No default keyring to save the key in',
+    cause: "Your desktop keyring has no default keyring set up, so MeedyaDL can't save keys there.",
+    instead:
+      'To use the keyring instead, open its app, create a default keyring, then save the key ' +
+      'again.',
+  },
+  not_answering: {
+    title: 'Your keyring is not answering',
+    cause: "Your keyring did not answer, so MeedyaDL couldn't save the key there.",
+    instead: 'To keep using the keyring, restart it (or your computer), then save the key again.',
+  },
+};
+
 /** Props for {@link NoKeyringDialog}. */
 interface NoKeyringDialogProps {
-  open: boolean;
+  /** Why the file is offered; null keeps the question closed. */
+  reason: FileOfferReason | null;
   /** True while the file is being set up and the key saved. */
   busy: boolean;
   /** What went wrong if saving in the file failed. */
@@ -45,23 +73,24 @@ interface NoKeyringDialogProps {
 
 /** Asked when saving a key finds no keyring to save it in. */
 export function NoKeyringDialog({
-  open,
+  reason,
   busy,
   error,
   onSaveInFile,
   onCancel,
 }: NoKeyringDialogProps) {
   const navigateToHelp = useUiStore((s) => s.navigateToHelp);
+  if (reason === null) return null;
+  const words = OFFER_WORDS[reason];
   return (
-    <Modal open={open} onClose={onCancel} title="No keyring to save the key in">
+    <Modal open onClose={onCancel} title={words.title}>
       <div className="space-y-3 text-sm text-content-secondary">
         <p>
-          This computer has no desktop keyring running, so MeedyaDL can&apos;t save keys there.{' '}
-          {FILE_WARNING}
+          {words.cause} {FILE_WARNING}
         </p>
+        {reason === 'not_answering' && <p>{LEFT_BEHIND_WARNING}</p>}
         <p>
-          To use a keyring instead, install and start one (GNOME Keyring or KWallet), create a
-          default keyring in its app, then save the key again.{' '}
+          {words.instead}{' '}
           <TextButton onClick={() => navigateToHelp('troubleshooting')}>
             How to set up a keyring
           </TextButton>
@@ -89,7 +118,7 @@ function moveNotes(report: KeyMoveReport): string[] {
     notes.push('Nothing was moved yet. Choose which copy to keep below.');
   }
   if (report.left_in_keyring) {
-    notes.push("Keys saved in a keyring that isn't running stay there.");
+    notes.push('Keys that could not be read from the keyring stay there.');
   }
   if (report.left_behind.length > 0) {
     const names = report.left_behind.map((k) => k.label).join(', ');
@@ -125,11 +154,19 @@ export function KeyStoreSettings({ status, onChanged }: KeyStoreSettingsProps) {
     }
   };
 
+  // A locked keyring is only ever unlocked, never left behind.
+  const mayLeaveKeys = status?.keyring !== 'locked';
+
   const confirmFile = useConfirmation({
     title: 'Use a file instead',
-    description: <p className="text-sm text-content-secondary">{FILE_WARNING}</p>,
+    description: (
+      <div className="space-y-2 text-sm text-content-secondary">
+        <p>{FILE_WARNING}</p>
+        {mayLeaveKeys && <p>{LEFT_BEHIND_WARNING}</p>}
+      </div>
+    ),
     confirmLabel: 'Save in a file',
-    onConfirm: () => run(() => switchKeyStore('file')),
+    onConfirm: () => run(() => switchKeyStore('file', mayLeaveKeys)),
   });
 
   if (!status?.supported) return null;
@@ -152,10 +189,18 @@ export function KeyStoreSettings({ status, onChanged }: KeyStoreSettingsProps) {
             : 'When MeedyaDL starts and finds an unlocked keyring, it moves your keys into it.'}
         </p>
       )}
-      {hasNoKeyring(status) && (
+      {!inFile && status.keyring === 'not_running' && (
         <p className="text-xs text-status-warning-text">
-          No desktop keyring is available, so keys cannot be saved there.
+          No desktop keyring is running, so keys cannot be saved there.
         </p>
+      )}
+      {!inFile && status.keyring === 'no_default' && (
+        <p className="text-xs text-status-warning-text">
+          Your desktop keyring has no default keyring set up, so keys cannot be saved there.
+        </p>
+      )}
+      {!inFile && status.keyring === 'not_answering' && (
+        <p className="text-xs text-status-warning-text">Your keyring is not answering.</p>
       )}
       {!inFile && status.keyring === 'locked' && (
         <p className="text-xs text-status-warning-text">

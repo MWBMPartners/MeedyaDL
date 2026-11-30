@@ -2170,7 +2170,8 @@ export function deleteCredential(key: string): Promise<void> {
 export type KeyStoreKind = 'keyring' | 'file';
 
 /** The state of the Linux desktop keyring. */
-export type KeyringState = 'ready' | 'locked' | 'no_default' | 'not_running' | 'other';
+export type KeyringState =
+  'ready' | 'locked' | 'no_default' | 'not_running' | 'not_answering' | 'other';
 
 /** One saved key, named without its value. */
 export interface SavedKeyRef {
@@ -2225,11 +2226,17 @@ export function getKeyStoreStatus(): Promise<KeyStoreStatus> {
 
 /**
  * Moves the saved keys to `store` and remembers it (Linux).
+ * `leaveUnreadable` is the person's agreement, when choosing the file, that
+ * keys an unanswering keyring cannot give stay in it. It never applies to a
+ * locked keyring.
  *
  * Rust handler: `switch_key_store()` in `src-tauri/src/commands/credentials.rs`
  */
-export function switchKeyStore(store: KeyStoreKind): Promise<KeyMoveReport> {
-  return invoke<KeyMoveReport>('switch_key_store', { store });
+export function switchKeyStore(
+  store: KeyStoreKind,
+  leaveUnreadable = false
+): Promise<KeyMoveReport> {
+  return invoke<KeyMoveReport>('switch_key_store', { store, leaveUnreadable });
 }
 
 /**

@@ -99,7 +99,8 @@ import { useKonamiCode } from './hooks/useKonamiCode';
 /** Sets the page title AND the native window title (see Fix 14 below). */
 import { setWindowTitle } from './lib/windowTitle';
 import { useClipboardMonitor } from './hooks/useClipboardMonitor';
-import { activateDevAccess, checkAppRelocation } from './lib/tauri-commands';
+import { checkAppRelocation } from './lib/tauri-commands';
+import { turnOnDevAccess } from './lib/devAccess';
 
 /* ─── Zustand Stores ─────────────────────────────────────────────────── */
 /*
@@ -335,22 +336,16 @@ function App() {
   const handleKonami = useCallback(() => setShowDevPrompt(true), []);
   useKonamiCode(handleKonami);
 
-  // Sends the typed passphrase for checking, closes the prompt and, on success,
-  // records `dev_access_enabled` in the page's copy of the settings.
+  // Sends the typed passphrase for checking and closes the prompt.
+  // `turnOnDevAccess` records the result, or says why it could not be saved.
   const handleDevSubmit = useCallback(async () => {
     // Do not even ask when nothing has been typed (#1162). The backend refuses
     // an empty passphrase too, but sending one would burn one of the five
     // attempts allowed per minute for no reason.
     if (devPassphrase.trim().length === 0) return;
-    const ok = await activateDevAccess(devPassphrase);
+    await turnOnDevAccess(devPassphrase);
     setShowDevPrompt(false);
     setDevPassphrase('');
-    if (ok) {
-      // Activation writes only `dev_access_enabled = true`, so only that
-      // field is updated here. Reloading every setting from disk would throw
-      // away unsaved changes on the Settings screen (#1439).
-      useSettingsStore.getState().syncSaved({ dev_access_enabled: true });
-    }
   }, [devPassphrase]);
 
   /*

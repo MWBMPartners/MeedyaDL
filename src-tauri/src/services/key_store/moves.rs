@@ -9,10 +9,14 @@
 //!
 //! 1. Look at every key in both stores. If any has two different values,
 //!    change nothing and ask the person which to keep.
-//! 2. Copy each key into the new store and read it back. If that fails,
+//! 2. Remove the keyring's copy of every key recorded as removed while the
+//!    file was in use, and take it off the record once it is gone. Going into
+//!    the keyring, a failure here gives the move up, so the key cannot come
+//!    back.
+//! 3. Copy each key into the new store and read it back. If that fails,
 //!    remove the copies just made.
-//! 3. Remember the new store as the chosen one.
-//! 4. Remove each old copy, and an emptied key file.
+//! 4. Remember the new store as the chosen one.
+//! 5. Remove each old copy, and an emptied key file.
 
 use serde::Serialize;
 
@@ -149,14 +153,66 @@ impl Env {
         }
     }
 
+    /// The keys recorded as removed while the file is the chosen store.
+    ///
+    /// A record found while the keyring is chosen is out of date (a move
+    /// could not clear it), so it is cleared and not acted on: the keyring's
+    /// copy may have been saved since.
+    fn recorded_removals(&self, current: StoreKind) -> Result<Vec<Account>, KeyError> {
+        let recorded: Vec<Account> = self
+            .file
+            .removals()
+            .map_err(|e| KeyError::file(e).nothing_changed())?
+            .iter()
+            .filter_map(|name| Account::from_name(name))
+            .collect();
+        if current == StoreKind::File {
+            return Ok(recorded);
+        }
+        for account in recorded {
+            self.forget_removal(account);
+        }
+        Ok(Vec::new())
+    }
+
+    /// Takes `account` off the record of removed keys.
+    fn forget_removal(&self, account: Account) {
+        if let Err(e) = self.file.forget_removal(account.name()) {
+            log::warn!("{e}");
+        }
+    }
+
+    /// Removes the keyring's copy of a removed key, and takes it off the
+    /// record once the keyring no longer has it.
+    fn apply_removal(&self, account: Account) -> keyring::Result<()> {
+        if self.look(StoreKind::Keyring, account)?.is_some() {
+            match self.backend.entry(account)?.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => {}
+                Err(e) => return Err(e),
+            }
+            if self.look(StoreKind::Keyring, account)?.is_some() {
+                return Err(keyring::Error::PlatformFailure(
+                    "the removed key is still there".into(),
+                ));
+            }
+        }
+        self.forget_removal(account);
+        Ok(())
+    }
+
     /// Moves every key into `target` and chooses it, at the person's request.
-    pub(super) fn switch_to(&self, target: StoreKind) -> Result<MoveReport, KeyError> {
+    /// `leave_unreadable` is described at [`super::switch_to`].
+    pub(super) fn switch_to(
+        &self,
+        target: StoreKind,
+        leave_unreadable: bool,
+    ) -> Result<MoveReport, KeyError> {
         if !self.on_linux {
             return Err(KeyError::other(
                 "On this computer MeedyaDL always keeps keys in the system's secure store.",
             ));
         }
-        let report = self.move_all(target, Trigger::Person)?;
+        let report = self.move_all(target, Trigger::Person, leave_unreadable)?;
         // Keys an earlier version left behind can now be moved too.
         let waiting = self.memory().old_keys_waiting;
         if report.conflicts.is_empty() && waiting {
@@ -165,7 +221,12 @@ impl Env {
         Ok(report)
     }
 
-    fn move_all(&self, target: StoreKind, trigger: Trigger) -> Result<MoveReport, KeyError> {
+    fn move_all(
+        &self,
+        target: StoreKind,
+        trigger: Trigger,
+        leave_unreadable: bool,
+    ) -> Result<MoveReport, KeyError> {
         self.memory().cache.clear();
         let current = self.choice()?.store;
         let source = target.other();
@@ -176,6 +237,13 @@ impl Env {
             );
         }
 
+        let removed = self.recorded_removals(current)?;
+        // The person agreed to leave what cannot be read, and the keyring is
+        // not answering at all: do not wait on it key by key.
+        let leave_keyring = leave_unreadable
+            && source == StoreKind::Keyring
+            && self.backend.probe().state == KeyringState::NotAnswering;
+
         // Step 1: look.
         let mut report = MoveReport {
             store: target,
@@ -184,13 +252,23 @@ impl Env {
         // (account, value to move, already in the new store)
         let mut plan: Vec<(Account, String, bool)> = Vec::new();
         let mut differing: Vec<Account> = Vec::new();
+        report.left_in_keyring = leave_keyring;
         for account in Account::ALL {
+            // A removed key is never copied, in either direction.
+            if leave_keyring || removed.contains(&account) {
+                continue;
+            }
             let value = match self.look(source, account) {
                 Ok(Some(value)) => value,
                 Ok(None) => continue,
-                // Leaving a keyring that is not there: nothing can be read.
+                // Leaving a keyring that is not there, or one the person
+                // agreed to leave unanswered: nothing can be read.
                 Err(e)
-                    if source == StoreKind::Keyring && self.backend.state_of(&e).is_missing() =>
+                    if source == StoreKind::Keyring
+                        && match self.backend.state_of(&e) {
+                            KeyringState::NotAnswering => leave_unreadable,
+                            state => state.is_missing(),
+                        } =>
                 {
                     report.left_in_keyring = true;
                     continue;
@@ -214,7 +292,27 @@ impl Env {
             return Ok(report);
         }
 
-        // Step 2: copy and check.
+        // Step 2: what was removed in the file goes from the keyring too.
+        for account in removed {
+            if leave_keyring {
+                break;
+            }
+            if let Err(e) = self.apply_removal(account) {
+                if target == StoreKind::Keyring {
+                    return Err(self.move_failure(StoreKind::Keyring, &e));
+                }
+                // The file stays chosen, so the record stays for next time.
+                log::warn!(
+                    "Could not remove the keyring's copy of {}: {e}",
+                    account.log_label()
+                );
+                if !self.backend.state_of(&e).is_unavailable() {
+                    report.left_behind.push(KeyRef::from(account));
+                }
+            }
+        }
+
+        // Step 3: copy and check.
         let mut made = Vec::new();
         for (account, value, there) in &plan {
             if *there {
@@ -227,11 +325,11 @@ impl Env {
             }
         }
 
-        // Step 3: choose. Choosing the file by hand while a keyring is there
-        // means it stays chosen until the person changes it.
+        // Step 4: choose. Choosing the file by hand while a keyring is there
+        // to use means it stays chosen until the person changes it.
         let keep_file = target == StoreKind::File
             && trigger == Trigger::Person
-            && !self.backend.probe().state.is_missing();
+            && !self.backend.probe().state.is_unavailable();
         let chosen = choice::Choice {
             store: target,
             keep_file,
@@ -242,7 +340,7 @@ impl Env {
         }
         self.memory().pending = None;
 
-        // Step 4: remove the old copies.
+        // Step 5: remove the old copies.
         for (account, value, _) in &plan {
             report.moved.push(KeyRef::from(*account));
             if !self.remove_old_copy(source, *account, value) {
@@ -291,7 +389,7 @@ impl Env {
         waiting.accounts.retain(|a| *a != account);
         if waiting.accounts.is_empty() {
             self.memory().pending = None;
-            return self.switch_to(waiting.target);
+            return self.switch_to(waiting.target, false);
         }
         let report = MoveReport {
             store: self.choice()?.store,
@@ -360,6 +458,10 @@ impl Env {
                 return;
             }
         };
+        let removed = match store {
+            StoreKind::File => self.file.removals().unwrap_or_default(),
+            StoreKind::Keyring => Vec::new(),
+        };
         let mut waiting = false;
         for account in Account::ALL {
             let label = account.log_label();
@@ -378,6 +480,13 @@ impl Env {
                     log::debug!("Could not look in the kernel keyring for {label}: {e}");
                     continue;
                 }
+            }
+            if removed.iter().any(|name| name == account.name()) {
+                // Removed in the file since: it must not come back.
+                if let Err(e) = from.delete_credential() {
+                    log::warn!("Could not remove {label} from the kernel keyring: {e}");
+                }
+                continue;
             }
             if store == StoreKind::Keyring && self.backend.probe().state.is_missing() {
                 log::warn!("{label} is waiting in the kernel keyring: there is no keyring yet");
@@ -412,8 +521,10 @@ impl Env {
         memory.cache.clear();
     }
 
-    /// At start-up: if the file was chosen because there was no keyring, and
-    /// an unlocked keyring is there now, moves the keys into it.
+    /// At start-up: if the file was chosen because there was no usable
+    /// keyring, and an unlocked keyring is there now, moves any keys into it,
+    /// removes from it what was removed since, and chooses it again. This
+    /// happens also when the file holds no keys.
     ///
     /// Nothing is done that would ask the person to unlock anything: the
     /// keyring must be open, and so must every entry of ours in it. Otherwise
@@ -423,22 +534,15 @@ impl Env {
             Ok(chosen) if chosen.store == StoreKind::File && !chosen.keep_file => {}
             _ => return,
         }
-        let has_keys = self
-            .file
-            .names()
-            .is_ok_and(|names| names.iter().any(|name| Account::from_name(name).is_some()));
-        if !has_keys {
-            return;
-        }
         let found = self.backend.probe();
         if found.state != KeyringState::Ready || found.locked_items {
             log::info!(
-                "Keys stay in the key file for now: no unlocked keyring ({:?})",
+                "The key file stays in use for now: no unlocked keyring ({:?})",
                 found.state
             );
             return;
         }
-        match self.move_all(StoreKind::Keyring, Trigger::Startup) {
+        match self.move_all(StoreKind::Keyring, Trigger::Startup, false) {
             Ok(report) if !report.conflicts.is_empty() => self.say(Event::Notice(format!(
                 "Your keyring and MeedyaDL's key file hold different copies of {}, so \
                  MeedyaDL has not moved your keys. Choose which to keep in Settings > \

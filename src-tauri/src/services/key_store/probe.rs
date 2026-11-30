@@ -47,7 +47,9 @@ pub fn probe() -> Probe {
     };
 
     let mut found = Probe::state(state);
-    if state == KeyringState::NotRunning {
+    // Searching a keyring that is not there, or not answering, only waits
+    // again.
+    if matches!(state, KeyringState::NotRunning | KeyringState::NotAnswering) {
         return found;
     }
     for account in Account::ALL {

@@ -9,11 +9,13 @@
 //! ```
 //!
 //! - No file means the keyring, which is what every earlier version did.
+//!   Finding that out takes no lock, so a lock file that cannot be locked does
+//!   not stop the keyring being used.
 //! - `keep_file` is true when the person chose the file while a keyring was
-//!   there to use. `MeedyaDL` then never moves the keys into the keyring by
-//!   itself. When the file was chosen because there was no keyring, it is
-//!   false (and left out), and the keys are moved at a later start once an
-//!   unlocked keyring is found.
+//!   there to use. `MeedyaDL` then never goes back to the keyring by itself.
+//!   When the file was chosen because there was no keyring, or one that did
+//!   not answer, it is false (and left out), and at a later start that finds
+//!   an unlocked keyring any keys are moved into it and it is chosen again.
 //!
 //! It is a file of its own, not a setting, so that settings exports, imports,
 //! backups and profile bundles cannot carry the choice to another computer,
@@ -37,7 +39,7 @@ const FORMAT: u32 = 1;
 pub struct Choice {
     /// The store in use.
     pub store: StoreKind,
-    /// Never move keys out of the file by itself (see the module notes).
+    /// Never go back to the keyring by itself (see the module notes).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep_file: bool,
 }
@@ -53,9 +55,10 @@ struct OnDisk {
 /// Reads the choice kept beside `key_file`.
 ///
 /// A file that cannot be understood is moved aside and reported through
-/// `on_damaged`. If the key file then holds keys, the file stays the chosen
-/// store (and is written down as such, with `keep_file`), so that saved keys
-/// do not seem to vanish.
+/// `on_damaged`. If the key file then holds keys or records of removals, the
+/// file stays the chosen store (and is written down as such, with
+/// `keep_file`), so that saved keys do not seem to vanish and removed ones do
+/// not come back.
 ///
 /// # Errors
 ///
@@ -66,6 +69,14 @@ pub fn load(
     on_damaged: &dyn Fn(Option<&std::path::Path>),
 ) -> Result<Choice, String> {
     let path = key_file.dir().join(CHOICE_FILE);
+    // Looked for without the lock (see the module notes). The file is only
+    // ever replaced as a whole, so it cannot be half there.
+    if matches!(
+        std::fs::symlink_metadata(&path),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound
+    ) {
+        return Ok(Choice::default());
+    }
     with_lock(key_file.dir(), || {
         let Some(bytes) = read_private_file(&path)? else {
             return Ok(Choice::default());
@@ -81,7 +92,7 @@ pub fn load(
                         path.display()
                     ));
                 }
-                if key_file.names_while_locked()?.is_empty() {
+                if !key_file.holds_anything_while_locked()? {
                     return Ok(Choice::default());
                 }
                 let recovered = Choice {
@@ -142,6 +153,23 @@ mod tests {
             !dir.path().join(CHOICE_FILE).exists(),
             "reading writes nothing"
         );
+    }
+
+    #[test]
+    fn with_no_choice_file_no_lock_is_needed() {
+        let (dir, file) = key_file();
+        // A folder where the lock file should be: it can be neither opened
+        // nor locked.
+        std::fs::create_dir(dir.path().join(super::super::file_store::LOCK_FILE)).unwrap();
+        assert_eq!(load(&file, &|_| panic!()).unwrap(), Choice::default());
+    }
+
+    #[test]
+    fn a_damaged_file_never_brings_removed_keys_back() {
+        let (dir, file) = key_file();
+        file.remove_and_record("a").unwrap();
+        std::fs::write(dir.path().join(CHOICE_FILE), "nonsense").unwrap();
+        assert_eq!(load(&file, &|_| {}).unwrap().store, StoreKind::File);
     }
 
     #[test]

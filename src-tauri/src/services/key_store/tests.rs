@@ -33,6 +33,8 @@ struct FakeState {
     /// `None` means ready.
     broken: Option<KeyringState>,
     locked_items: bool,
+    /// Removing anything from the desktop keyring fails.
+    refuse_removal: bool,
     /// Saves are accepted but a different value is kept.
     corrupt_saves: bool,
     /// Calls made on the desktop keyring (not the kernel keyring).
@@ -114,7 +116,11 @@ impl keyring::credential::CredentialApi for FakeEntry {
             .ok_or(keyring::Error::NoEntry)
     }
     fn delete_credential(&self) -> keyring::Result<()> {
-        self.call()?
+        let mut state = self.call()?;
+        if state.refuse_removal && self.place == Place::Current {
+            return Err(keyring::Error::PlatformFailure("refused".into()));
+        }
+        state
             .items
             .remove(&(self.place, self.account))
             .map(|_| ())
@@ -141,6 +147,7 @@ impl Backend for Fake {
             KeyringState::Locked,
             KeyringState::NoDefault,
             KeyringState::NotRunning,
+            KeyringState::NotAnswering,
         ]
         .into_iter()
         .find(|s| text.contains(&format!("{s:?}")))
@@ -151,7 +158,7 @@ impl Backend for Fake {
         let kind = state.broken.unwrap_or(KeyringState::Ready);
         let mut probe = Probe::state(kind);
         probe.locked_items = state.locked_items;
-        if kind != KeyringState::NotRunning {
+        if !matches!(kind, KeyringState::NotRunning | KeyringState::NotAnswering) {
             probe.has = Account::ALL
                 .into_iter()
                 .filter(|a| state.items.contains_key(&(Place::Current, *a)))
@@ -210,7 +217,7 @@ impl World {
     fn with_file_chosen(&self) -> KeyStore {
         self.keyring.break_with(Some(KeyringState::NotRunning));
         let store = self.start();
-        store.switch_to(StoreKind::File).unwrap();
+        store.switch_to(StoreKind::File, false).unwrap();
         store
     }
 
@@ -288,7 +295,7 @@ fn choosing_the_file_with_no_keyring_saves_there_and_is_remembered() {
     {
         let store = world.start();
         world.keyring.break_with(Some(KeyringState::NotRunning));
-        let report = store.switch_to(StoreKind::File).unwrap();
+        let report = store.switch_to(StoreKind::File, false).unwrap();
         assert!(report.left_in_keyring);
         assert_eq!(world.choice_text().as_deref(), Some(FILE_CHOSEN));
 
@@ -361,12 +368,12 @@ fn a_file_chosen_by_hand_while_there_was_a_keyring_stays() {
             let store = world.start();
             store.set(MUSIC, "music").unwrap();
             // A locked keyring is unlocked when the person's move asks.
-            let report = store.switch_to(StoreKind::File).unwrap();
+            let report = store.switch_to(StoreKind::File, false).unwrap();
             assert_eq!(report.moved, [KeyRef::from(MUSIC)]);
             if state.is_some() {
                 // Chosen again while the keyring is locked: still deliberate.
                 world.keyring.break_with(state);
-                assert!(store.switch_to(StoreKind::File).is_err());
+                assert!(store.switch_to(StoreKind::File, false).is_err());
             }
         }
         assert_eq!(world.choice_text().as_deref(), Some(FILE_KEPT));
@@ -379,7 +386,7 @@ fn a_file_chosen_by_hand_while_there_was_a_keyring_stays() {
         assert!(store.env.status().unwrap().keep_file);
 
         // Until the person moves them back.
-        store.switch_to(StoreKind::Keyring).unwrap();
+        store.switch_to(StoreKind::Keyring, false).unwrap();
         assert_eq!(world.keyring.saved(MUSIC).as_deref(), Some("music"));
         assert_eq!(world.choice_text().as_deref(), Some(KEYRING_CHOSEN));
         assert_eq!(world.key_file_text(), None);
@@ -477,7 +484,7 @@ fn a_copy_that_reads_back_wrong_changes_nothing() {
     assert_eq!(store.get(MUSIC).unwrap().as_deref(), Some("music"));
     assert!(world.said().contains("Nothing was changed."));
 
-    let error = store.switch_to(StoreKind::Keyring).unwrap_err();
+    let error = store.switch_to(StoreKind::Keyring, false).unwrap_err();
     assert!(error.to_string().ends_with("Nothing was changed."));
 }
 
@@ -486,7 +493,7 @@ fn moving_into_a_missing_keyring_is_refused() {
     let world = World::new();
     let store = world.with_file_chosen();
     store.set(MUSIC, "music").unwrap();
-    let error = store.switch_to(StoreKind::Keyring).unwrap_err();
+    let error = store.switch_to(StoreKind::Keyring, false).unwrap_err();
     assert_eq!(error.kind, KeyErrorKind::NoKeyring);
     assert_eq!(world.choice_text().as_deref(), Some(FILE_CHOSEN));
     assert_eq!(store.get(MUSIC).unwrap().as_deref(), Some("music"));
@@ -498,7 +505,7 @@ fn a_refused_unlock_during_a_move_changes_nothing() {
     let store = world.start();
     store.set(MUSIC, "music").unwrap();
     world.keyring.break_with(Some(KeyringState::Locked));
-    let error = store.switch_to(StoreKind::File).unwrap_err();
+    let error = store.switch_to(StoreKind::File, false).unwrap_err();
     assert_eq!(error.kind, KeyErrorKind::Locked);
     assert!(error.to_string().ends_with("Nothing was changed."));
     assert_eq!(world.choice_text(), None);
@@ -517,7 +524,7 @@ fn kernel_keys_wait_for_a_store_and_then_move_into_the_file() {
         Some("kernel")
     );
 
-    store.switch_to(StoreKind::File).unwrap();
+    store.switch_to(StoreKind::File, false).unwrap();
     assert!(!store.env.status().unwrap().old_keys_waiting);
     assert_eq!(world.keyring.at(Place::Kernel, MUSIC), None);
     assert_eq!(store.get(MUSIC).unwrap().as_deref(), Some("kernel"));
@@ -577,7 +584,7 @@ fn a_read_key_is_remembered_until_it_is_saved_removed_or_moved() {
     assert_eq!(store.get(MUSIC).unwrap(), None);
 
     store.set(MUSIC, "third").unwrap();
-    store.switch_to(StoreKind::File).unwrap();
+    store.switch_to(StoreKind::File, false).unwrap();
     assert!(store.env.memory().cache.is_empty());
     assert_eq!(store.get(MUSIC).unwrap().as_deref(), Some("third"));
 }
@@ -630,7 +637,7 @@ fn status_reports_a_key_file_left_beside_the_keyring() {
     let status = store.env.status().unwrap();
     assert!(status.supported && status.stray_key_file);
     assert_eq!(status.store, StoreKind::Keyring);
-    store.switch_to(StoreKind::Keyring).unwrap();
+    store.switch_to(StoreKind::Keyring, false).unwrap();
     assert!(!store.env.status().unwrap().stray_key_file);
     assert_eq!(world.keyring.saved(MUSIC).as_deref(), Some("left over"));
 }
@@ -646,7 +653,7 @@ fn other_systems_only_ever_use_the_secure_store() {
     assert_eq!(world.keyring.saved(MUSIC).as_deref(), Some("secret"));
     assert_eq!(world.key_file_text(), None);
     assert!(!store.env.status().unwrap().supported);
-    assert!(store.switch_to(StoreKind::File).is_err());
+    assert!(store.switch_to(StoreKind::File, false).is_err());
     assert_eq!(
         world.keyring.at(Place::Kernel, MUSIC).as_deref(),
         Some("kernel")
@@ -656,6 +663,195 @@ fn other_systems_only_ever_use_the_secure_store() {
     let error = store.set(WEB, "x").unwrap_err();
     assert_eq!(error.kind, KeyErrorKind::Other);
     assert!(error.to_string().starts_with("MeedyaDL could not save"));
+}
+
+// ------------------------------------------------------------------
+// Keys removed while the file is in use stay removed.
+// ------------------------------------------------------------------
+
+const MARKER: Account = Account::DevAccess;
+
+/// The file chosen while the keyring, which holds two keys, was not running.
+/// Both are then removed while the file is in use.
+fn removed_while_the_keyring_was_away() -> World {
+    let world = World::new();
+    world.keyring.put(Place::Current, MUSIC, "old");
+    world.keyring.put(Place::Current, MARKER, "old-marker");
+    let store = world.with_file_chosen();
+    store.set(WEB, "web").unwrap();
+    store.delete(MUSIC).unwrap();
+    store.delete(MARKER).unwrap();
+    drop(store);
+    world.keyring.break_with(None);
+    world
+}
+
+#[test]
+fn the_start_up_move_removes_what_was_removed_in_the_file() {
+    let world = removed_while_the_keyring_was_away();
+    let store = world.start();
+    assert_eq!(world.choice_text().as_deref(), Some(KEYRING_CHOSEN));
+    assert_eq!(world.keyring.saved(MUSIC), None);
+    assert_eq!(world.keyring.saved(MARKER), None);
+    assert_eq!(world.keyring.saved(WEB).as_deref(), Some("web"));
+    assert_eq!(store.get(MUSIC).unwrap(), None);
+    assert_eq!(world.key_file_text(), None, "the record is cleared too");
+}
+
+#[test]
+fn saving_a_key_again_takes_it_off_the_record() {
+    let world = removed_while_the_keyring_was_away();
+    {
+        world.keyring.break_with(Some(KeyringState::NotRunning));
+        world.start().set(MUSIC, "new").unwrap();
+    }
+    world.keyring.break_with(None);
+    // The keyring's older copy differs, so the person is asked: it is not
+    // silently removed or replaced.
+    let store = world.start();
+    assert_eq!(store.env.status().unwrap().conflicts, [KeyRef::from(MUSIC)]);
+    assert_eq!(world.keyring.saved(MUSIC).as_deref(), Some("old"));
+    assert_eq!(world.keyring.saved(MARKER).as_deref(), Some("old-marker"));
+    store.resolve_conflict(MUSIC, StoreKind::File).unwrap();
+    assert_eq!(world.keyring.saved(MUSIC).as_deref(), Some("new"));
+    assert_eq!(world.keyring.saved(MARKER), None);
+}
+
+#[test]
+fn a_removal_that_cannot_be_applied_gives_the_move_up() {
+    let world = removed_while_the_keyring_was_away();
+    world.keyring.state().refuse_removal = true;
+    let store = world.start();
+    assert_eq!(world.choice_text().as_deref(), Some(FILE_CHOSEN));
+    assert_eq!(world.keyring.saved(MUSIC).as_deref(), Some("old"));
+    assert_eq!(world.keyring.saved(WEB), None, "copies are taken back");
+    assert_eq!(store.get(MUSIC).unwrap(), None);
+    assert!(store
+        .env
+        .file
+        .removals()
+        .unwrap()
+        .contains(&MUSIC.name().to_string()));
+    let error = store.switch_to(StoreKind::Keyring, false).unwrap_err();
+    assert!(error.to_string().ends_with("Nothing was changed."));
+
+    // Choosing the file again must not copy it back either.
+    let report = store.switch_to(StoreKind::File, false).unwrap();
+    assert!(report.left_behind.contains(&KeyRef::from(MUSIC)));
+    assert_eq!(store.get(MUSIC).unwrap(), None);
+
+    world.keyring.state().refuse_removal = false;
+    store.switch_to(StoreKind::Keyring, false).unwrap();
+    assert_eq!(world.keyring.saved(MUSIC), None);
+    assert_eq!(world.keyring.saved(WEB).as_deref(), Some("web"));
+}
+
+#[test]
+fn an_out_of_date_record_never_removes_a_key_from_the_keyring() {
+    let world = World::new();
+    let store = world.start();
+    store.set(MUSIC, "kept").unwrap();
+    store.env.file.remove_and_record(MUSIC.name()).unwrap();
+    store.switch_to(StoreKind::Keyring, false).unwrap();
+    assert_eq!(world.keyring.saved(MUSIC).as_deref(), Some("kept"));
+    assert!(store.env.file.removals().unwrap().is_empty());
+}
+
+#[test]
+fn a_removed_key_does_not_return_from_the_kernel_keyring() {
+    let world = World::new();
+    world.with_file_chosen().delete(MUSIC).unwrap();
+    world.keyring.put(Place::Kernel, MUSIC, "kernel");
+    let store = world.start();
+    assert_eq!(store.get(MUSIC).unwrap(), None);
+    assert_eq!(world.keyring.at(Place::Kernel, MUSIC), None);
+}
+
+#[test]
+fn a_file_with_no_keys_gives_way_to_a_keyring_unless_chosen_by_hand() {
+    let world = World::new();
+    world.keyring.put(Place::Current, WEB, "still-there");
+    drop(world.with_file_chosen());
+    world.keyring.break_with(None);
+    let store = world.start();
+    assert_eq!(world.choice_text().as_deref(), Some(KEYRING_CHOSEN));
+    assert_eq!(store.get(WEB).unwrap().as_deref(), Some("still-there"));
+    assert!(notices(&store).is_empty(), "nothing was moved");
+
+    // Chosen by hand: it stays, even with nothing in it.
+    store.delete(WEB).unwrap();
+    store.switch_to(StoreKind::File, false).unwrap();
+    drop(store);
+    let _again = world.start();
+    assert_eq!(world.choice_text().as_deref(), Some(FILE_KEPT));
+}
+
+#[test]
+fn a_keyring_that_does_not_answer_can_be_left_only_with_agreement() {
+    let world = World::new();
+    world.keyring.put(Place::Current, MUSIC, "unreachable");
+    world.keyring.break_with(Some(KeyringState::NotAnswering));
+    let store = world.start();
+    for error in [
+        store.get(MUSIC).unwrap_err(),
+        store.set(MUSIC, "new").unwrap_err(),
+        store.delete(MUSIC).unwrap_err(),
+        store.switch_to(StoreKind::File, false).unwrap_err(),
+    ] {
+        assert_eq!(error.kind, KeyErrorKind::NotAnswering, "{error}");
+    }
+    assert_eq!(world.choice_text(), None);
+    assert_eq!(world.key_file_text(), None);
+
+    let before = world.keyring.calls();
+    let report = store.switch_to(StoreKind::File, true).unwrap();
+    assert!(report.left_in_keyring);
+    assert_eq!(world.keyring.calls(), before, "it is not waited on again");
+    // Chosen for want of a keyring that answers, so not kept for good.
+    assert_eq!(world.choice_text().as_deref(), Some(FILE_CHOSEN));
+    store.set(MUSIC, "new").unwrap();
+    assert_eq!(store.get(MUSIC).unwrap().as_deref(), Some("new"));
+    assert_eq!(world.keyring.saved(MUSIC).as_deref(), Some("unreachable"));
+}
+
+#[test]
+fn agreement_to_leave_keys_never_applies_to_a_locked_keyring() {
+    let world = World::new();
+    world.keyring.put(Place::Current, MUSIC, "locked-away");
+    world.keyring.break_with(Some(KeyringState::Locked));
+    let store = world.start();
+    let error = store.switch_to(StoreKind::File, true).unwrap_err();
+    assert_eq!(error.kind, KeyErrorKind::Locked);
+    assert_eq!(world.choice_text(), None);
+}
+
+#[test]
+fn the_keyring_still_works_when_the_lock_file_cannot_be_locked() {
+    let world = World::new();
+    std::fs::create_dir(world.dir.path().join(super::file_store::LOCK_FILE)).unwrap();
+    let store = world.start();
+    store.set(MUSIC, "secret").unwrap();
+    assert_eq!(store.get(MUSIC).unwrap().as_deref(), Some("secret"));
+    store.delete(MUSIC).unwrap();
+    assert_eq!(world.choice_text(), None);
+}
+
+#[test]
+fn a_move_by_hand_removes_what_was_removed_in_the_file() {
+    let world = World::new();
+    let store = world.start();
+    store.set(MUSIC, "music").unwrap();
+    // The old copy cannot be removed when moving to the file.
+    world.keyring.state().refuse_removal = true;
+    let report = store.switch_to(StoreKind::File, false).unwrap();
+    assert_eq!(report.left_behind, [KeyRef::from(MUSIC)]);
+    world.keyring.state().refuse_removal = false;
+
+    store.delete(MUSIC).unwrap();
+    store.switch_to(StoreKind::Keyring, false).unwrap();
+    assert_eq!(world.keyring.saved(MUSIC), None);
+    assert_eq!(store.get(MUSIC).unwrap(), None);
+    assert_eq!(world.key_file_text(), None);
 }
 
 /// A profile bundle's saved keys must come through the key store, so that it
@@ -791,7 +987,7 @@ mod linux {
                 assert_eq!(refused.kind, KeyErrorKind::NoKeyring, "{refused}");
                 let refused = store.delete(MUSIC).unwrap_err();
                 assert_eq!(refused.kind, KeyErrorKind::NoKeyring, "{refused}");
-                store.switch_to(StoreKind::File).unwrap();
+                store.switch_to(StoreKind::File, false).unwrap();
                 store.set(MUSIC, "a test value").unwrap();
             }
             let again = real_store(dir.path());
@@ -811,6 +1007,22 @@ mod linux {
             assert_eq!(refused.kind, KeyErrorKind::NoKeyring, "{refused}");
             let refused = store.delete(MUSIC).unwrap_err();
             assert_eq!(refused.kind, KeyErrorKind::NoKeyring, "{refused}");
+        });
+    }
+
+    #[test]
+    #[ignore = "needs a stopped keyring service; run by the CI Secret Service check"]
+    fn linux_keyring_that_does_not_answer() {
+        within_30_seconds(|| {
+            assert_eq!(SystemStore.probe().state, KeyringState::NotAnswering);
+            let dir = TempDir::new().unwrap();
+            let store = real_store(dir.path());
+            let refused = store.set(MUSIC, "a test value").unwrap_err();
+            assert_eq!(refused.kind, KeyErrorKind::NotAnswering, "{refused}");
+            let report = store.switch_to(StoreKind::File, true).unwrap();
+            assert!(report.left_in_keyring);
+            store.set(MUSIC, "a test value").unwrap();
+            assert_eq!(store.get(MUSIC).unwrap().as_deref(), Some("a test value"));
         });
     }
 

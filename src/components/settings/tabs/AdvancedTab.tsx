@@ -204,7 +204,7 @@ import {
   showBackendError,
   showError,
 } from '@/lib/errorMessages';
-import { hasNoKeyring, keyPlace, useKeyStoreStatus } from '@/lib/keyStore';
+import { fileOfferReason, keyPlace, useKeyStoreStatus, type FileOfferReason } from '@/lib/keyStore';
 import { KeyStoreSettings, NoKeyringDialog } from './KeyStorage';
 
 /**
@@ -353,7 +353,7 @@ export function AdvancedTab() {
   const setupCompleted = useSettingsField('setup_completed');
   const devAccessEnabled = useSettingsField('dev_access_enabled');
   /** Platform detection for Wrapper feature gating (Linux x86_64 only) */
-  const { supportsWrapper } = usePlatform();
+  const { platform, supportsWrapper } = usePlatform();
 
   /** Wrapper connection test state */
   const [testState, setTestState] = useState<'idle' | 'testing' | 'success' | 'error'>('idle');
@@ -371,8 +371,8 @@ export function AdvancedTab() {
   /** Where keys are kept; Linux has a choice (see KeyStorage.tsx). */
   const keyStore = useKeyStoreStatus();
   const refreshKeyStore = keyStore.refresh;
-  /** Whether the "no keyring" question is open. */
-  const [askAboutFile, setAskAboutFile] = useState(false);
+  /** Why the "save in a file?" question is open, or null when it is closed. */
+  const [fileOffer, setFileOffer] = useState<FileOfferReason | null>(null);
   /** True while the file is being set up and the key saved in it. */
   const [savingInFile, setSavingInFile] = useState(false);
   /** What went wrong when saving in the file. */
@@ -548,9 +548,10 @@ export function AdvancedTab() {
   };
 
   /**
-   * Saves the MusicKit private key. If that fails on Linux because there is
-   * no keyring, asks whether to save it in a file instead. A locked keyring
-   * only ever shows the backend's "unlock it" message.
+   * Saves the MusicKit private key. If that fails on Linux because the
+   * keyring is missing or not answering, asks whether to save it in a file
+   * instead. A locked keyring only ever shows the backend's "unlock it"
+   * message.
    */
   const handleSaveKey = useCallback(async () => {
     if (!keyInput.trim()) return;
@@ -566,9 +567,10 @@ export function AdvancedTab() {
       // running and so on), so keep it to show under the button.
       setKeySaveError(err);
       setKeyStatus('error');
-      if (hasNoKeyring(await refreshKeyStore())) {
+      const reason = fileOfferReason(await refreshKeyStore());
+      if (reason) {
         setFileSaveError(null);
-        setAskAboutFile(true);
+        setFileOffer(reason);
       }
     }
   }, [keyInput, refreshKeyStore]);
@@ -578,9 +580,13 @@ export function AdvancedTab() {
     setSavingInFile(true);
     setFileSaveError(null);
     try {
-      await switchKeyStore('file');
+      // Keys may be left in the keyring only if the question said so.
+      const report = await switchKeyStore('file', fileOffer === 'not_answering');
+      if (report.conflicts.length > 0) {
+        throw 'Nothing was moved. Close this, and under Where keys are saved choose which copy to keep.';
+      }
       await storeCredential('musickit_private_key', keyInput.trim());
-      setAskAboutFile(false);
+      setFileOffer(null);
       setKeyStatus('saved');
       setKeyStored(true);
       setKeyInput('');
@@ -590,7 +596,7 @@ export function AdvancedTab() {
       setSavingInFile(false);
       await refreshKeyStore();
     }
-  }, [keyInput, refreshKeyStore]);
+  }, [fileOffer, keyInput, refreshKeyStore]);
 
   /** After keys are moved: ask again what is saved and where. */
   const handleKeysMoved = useCallback(() => {
@@ -1198,8 +1204,8 @@ export function AdvancedTab() {
             </label>
             <p className="text-xs text-content-secondary">
               {keyStored
-                ? `A private key is saved in ${keyPlace(keyStore.status)}. Paste a new key below to replace it.`
-                : `Paste the contents of your .p8 private key file. It is saved in ${keyPlace(keyStore.status)}, not in settings files.`}
+                ? `A private key is saved in ${keyPlace(keyStore.status, platform)}. Paste a new key below to replace it.`
+                : `Paste the contents of your .p8 private key file. It is saved in ${keyPlace(keyStore.status, platform)}, not in settings files.`}
             </p>
             <textarea
               id={musicKitPrivateKeyId}
@@ -1224,24 +1230,24 @@ export function AdvancedTab() {
               {/* Fix 13 (a11y audit): same as Test Connection above. */}
               {keyStatus === 'saved' && (
                 <span role="status" className="text-xs text-status-success-text">
-                  Saved in {keyPlace(keyStore.status)}
+                  Saved in {keyPlace(keyStore.status, platform)}
                 </span>
               )}
               {keyStored && keyStatus === 'idle' && (
                 <span className="text-xs text-status-success-text">Key saved</span>
               )}
             </div>
-            {keyStatus === 'error' && !askAboutFile && (
+            {keyStatus === 'error' && fileOffer === null && (
               <InlineError
                 {...explainError('MeedyaDL could not save the key. Try again.', keySaveError)}
               />
             )}
             <NoKeyringDialog
-              open={askAboutFile}
+              reason={fileOffer}
               busy={savingInFile}
               error={fileSaveError}
               onSaveInFile={handleSaveInFile}
-              onCancel={() => setAskAboutFile(false)}
+              onCancel={() => setFileOffer(null)}
             />
           </div>
           <KeyStoreSettings status={keyStore.status} onChanged={handleKeysMoved} />

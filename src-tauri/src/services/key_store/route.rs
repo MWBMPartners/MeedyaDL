@@ -43,6 +43,8 @@ pub enum KeyringState {
     NoDefault,
     /// No keyring service could be reached.
     NotRunning,
+    /// A keyring service seems to be there but did not answer in time.
+    NotAnswering,
     /// Something else went wrong.
     Other,
 }
@@ -53,6 +55,13 @@ impl KeyringState {
     #[must_use]
     pub fn is_missing(self) -> bool {
         matches!(self, Self::NoDefault | Self::NotRunning)
+    }
+
+    /// True when the keyring cannot be used and nobody can make it usable by
+    /// unlocking it: missing, or not answering.
+    #[must_use]
+    pub fn is_unavailable(self) -> bool {
+        self.is_missing() || self == Self::NotAnswering
     }
 }
 
@@ -75,6 +84,9 @@ pub enum Failure {
     /// There is no keyring to use. For a save, the settings screen offers the
     /// key file.
     NoKeyring,
+    /// The keyring did not answer. For a save, the settings screen offers the
+    /// key file.
+    NotAnswering,
     /// Any other problem.
     Other,
 }
@@ -101,7 +113,8 @@ pub enum Route {
 /// - Chosen store is the keyring, and there is no keyring (not running, or no
 ///   default keyring): a read finds nothing saved; a save or a removal fails,
 ///   so that nothing is ever claimed to be saved or removed when it was not.
-/// - A locked keyring is a failure for every operation.
+/// - A locked keyring, or one that does not answer, is a failure for every
+///   operation.
 ///
 /// No rule moves an operation from the keyring to the file.
 #[must_use]
@@ -116,6 +129,7 @@ pub fn decide(choice: StoreKind, op: Op, keyring_problem: Option<KeyringState>) 
             Op::Save | Op::Delete => Route::Fail(Failure::NoKeyring),
         },
         Some(KeyringState::Locked) => Route::Fail(Failure::Locked),
+        Some(KeyringState::NotAnswering) => Route::Fail(Failure::NotAnswering),
         Some(_) => Route::Fail(Failure::Other),
     }
 }
@@ -124,8 +138,8 @@ pub fn decide(choice: StoreKind, op: Op, keyring_problem: Option<KeyringState>) 
 ///
 /// D-Bus is the Linux message system the desktop keyring is reached through.
 /// Only names that mean "there is nothing to talk to" count as not running,
-/// because that answer leads to offering the key file. A time-out, for
-/// example, does not: a keyring may well be there.
+/// A time-out is kept apart as "not answering": a keyring may well be there,
+/// and may hold keys.
 #[cfg(any(target_os = "linux", test))]
 #[must_use]
 pub fn state_for_dbus_error(name: &str) -> KeyringState {
@@ -138,6 +152,10 @@ pub fn state_for_dbus_error(name: &str) -> KeyringState {
         | "org.freedesktop.DBus.Error.FileNotFound"
         | "org.freedesktop.DBus.Error.NotSupported" => KeyringState::NotRunning,
         "org.freedesktop.Secret.Error.IsLocked" => KeyringState::Locked,
+        // Nothing came back in time.
+        "org.freedesktop.DBus.Error.NoReply"
+        | "org.freedesktop.DBus.Error.Timeout"
+        | "org.freedesktop.DBus.Error.TimedOut" => KeyringState::NotAnswering,
         // The bus tried to start a program for the service and could not.
         _ if name.starts_with("org.freedesktop.DBus.Error.Spawn.") => KeyringState::NotRunning,
         _ => KeyringState::Other,
@@ -166,6 +184,7 @@ mod tests {
                 Some(S::Locked),
                 Some(S::NoDefault),
                 Some(S::NotRunning),
+                Some(S::NotAnswering),
                 Some(S::Other),
             ] {
                 table.push((File, op, problem, R::File));
@@ -173,6 +192,7 @@ mod tests {
             table.push((Keyring, op, None, R::Keyring));
             table.push((Keyring, op, Some(S::Locked), R::Fail(F::Locked)));
             table.push((Keyring, op, Some(S::Other), R::Fail(F::Other)));
+            table.push((Keyring, op, Some(S::NotAnswering), R::Fail(F::NotAnswering)));
             // An error from a keyring that looks fine is just an error.
             table.push((Keyring, op, Some(S::Ready), R::Fail(F::Other)));
         }
@@ -213,6 +233,15 @@ mod tests {
         for name in [
             "org.freedesktop.DBus.Error.NoReply",
             "org.freedesktop.DBus.Error.Timeout",
+            "org.freedesktop.DBus.Error.TimedOut",
+        ] {
+            assert_eq!(
+                state_for_dbus_error(name),
+                KeyringState::NotAnswering,
+                "{name}"
+            );
+        }
+        for name in [
             "org.freedesktop.DBus.Error.AccessDenied",
             "org.freedesktop.DBus.Error.Disconnected",
             "",
