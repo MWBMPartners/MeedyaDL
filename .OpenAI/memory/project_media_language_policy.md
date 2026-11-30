@@ -217,6 +217,7 @@ did not change.
 - The `.lyrics` (Lyricsfile) language comes from the shared `meedya-lyrics`
   crate and is fixed there, not patched in MeedyaDL.
 
-**Not built yet (follow-ups):** album/track details fetched without the chosen
-language (#1252); embedded subtitles carry no language or role (#1253); code
-that assumes the first audio stream is the main one (#1254).
+**Follow-ups, built on `next-alpha` on 30 Nov 2026 (not yet merged, not run against
+real files or storefronts):** album/track details are asked for in the chosen language
+(#1252, D-036); embedded subtitles are labelled with language and purpose (#1253,
+D-037); the main audio stream is picked by its flags, not its position (#1254).

@@ -1,9 +1,9 @@
 # MeedyaDL — Session Handoff
 
-**Last updated:** 2026-11-30 — see ★★★★★★★★★★★ LATEST below
-**Working branch:** the open work is pull request #1495 (branch `consolidate/alpha-2026-11-30`, into `alpha`); after it merges, start the next piece from `alpha`. `work-in-progress` is retired once #1481 is closed (D-017). **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
+**Last updated:** 2026-11-30 — see ★★★★★★★★★★★★ LATEST below
+**Working branch:** `next-alpha` (pushed; no pull request yet). `alpha` was at `8e479439` when it was brought together. **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
 
-**Channel versions:** `main` **1.10.14** (released and published 2 Nov from #1402, `4a3901dd`) · `alpha` **1.13.0-alpha.91** · `beta` **1.9.4-beta.26** · `release-candidate` **1.0.0-rc.53** — read from each branch's `package.json` on 30 Nov.
+**Channel versions:** `main` **1.10.14** · `alpha` **1.13.0-alpha.93** · `beta` **1.9.4-beta.26** · `release-candidate` **1.0.0-rc.53** — read from each branch's `package.json` on 30 Nov.
 
 (This line goes stale faster than it looks, and nothing checks it. A push to `alpha` cuts the next version by itself, so the commit that updates this line will often tag the next version moments later — leaving it wrong the instant it was written. It has been wrong twice already: once saying alpha.65 when the writing commit had just produced .66, and once carrying a beta number a release behind. **Re-read each number from that branch's own `package.json` rather than trusting what is written here.**)
 
@@ -11,7 +11,23 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ---
 
-## ★★★★★★★★★★★ LATEST — 2026-11-30 (midday): #1495 now also carries documents, two package updates and the Linux key fix — START HERE
+## ★★★★★★★★★★★★ LATEST — 2026-11-30 (afternoon): next-alpha holds the four finished work branches — START HERE
+
+**Where the work is:** branch `next-alpha`, for the next pull request into `alpha` (#1508). **Not opened as a pull request; nothing merged.** It already held the Linux key and GAMDL 4.1.3 document work; `work/cleanup`, `work/wrapper`, `work/polish` and `work/backend` were merged into it (one conflict, in `help/settings.md`; both changes kept).
+
+**On top of the merges:** decision records D-034 to D-046; the ruleset step on this branch never deletes (#1510, same file as `fix/main-safety-checks`); project notes and memory brought up to date.
+
+**Checked on the merged code:** `cargo fmt --check`, clippy (all targets, warnings refused), full `cargo test` (2,830 passed, 8 ignored), `cargo deny check`, type check, 1,198 frontend tests, lint, format, build, licence checks, actionlint (as CI runs it, errors only), every audit check with `--strict` and their tests, the language-policy copy check. All passed, on one Mac only.
+
+**Not verified:** none of the merged work is independently reviewed. The app was not launched. Nothing ran against a real wrapper, GAMDL 4.1 download, multi-language storefront or multi-track file (#1460). The ruleset step has not run on GitHub.
+
+**Next:** build #1448 with #1437 (in this same pull request, D-040; being planned); review the whole branch (`codex review --base alpha`, and Opus); documentation sweep; then ask before opening the pull request. After this work: the Linux in-app update fix to `beta`, `release-candidate` and `main`, one pull request each (D-045).
+
+**Waits on others:** #1511 (the `main` safety checks) is open. About 7 December the Tauri 2.13 update (#1502) with the Arch package (#1504). Also open: #1509 (mirror licence duties), #1444 shared tag list (D-039), #1295 remaining design questions (D-046 settles some).
+
+---
+
+## ★★★★★★★★★★★ Previous — 2026-11-30 (midday): #1495 now also carries documents, two package updates and the Linux key fix — START HERE
 
 **Done:** `beta` (#1496), `release-candidate` (#1497) and `main` (#1498) merged; `v1.9.4-beta.26` and `v1.0.0-rc.53` published. The repository auto-merged `zip` updates #1499 to #1501.
 

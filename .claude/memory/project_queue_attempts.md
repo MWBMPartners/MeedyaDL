@@ -30,4 +30,5 @@ A source-reading test guards that; such tests must accept Windows line endings (
 `end_of_function` in `download_queue/tests.rs`) — one that did not failed on Windows only.
 
 **Follow-ups:** #1451 (the same stuck/retry rule for every service — maintainer wants it
-consistent), #1452 (saved-files check after a retry can count an earlier attempt's files).
+consistent). #1452 (saved-files check after a retry could count an earlier attempt's files)
+was fixed on `next-alpha` on 30 Nov 2026 (not yet merged).
