@@ -414,7 +414,11 @@ If a notice has been showing for a long time, check [GitHub Releases](https://gi
 
 ### Notifications Don't Appear
 
-Messages always appear inside MeedyaDL. Your computer shows them as system notifications only when the settings in **Settings > General > Notifications** allow it. Check these first:
+Messages appear inside MeedyaDL, and your computer also shows them as system notifications when the settings in **Settings > General > Notifications** allow it.
+
+The exception is **Notification Style: System only**. There, success and other plain messages are sent to your computer instead of being shown in the app, and if your computer blocks them, MeedyaDL cannot tell, so they are lost. Errors and warnings still show in the app. If you are missing messages, choose **System and in-app**.
+
+Check these first:
 
 - **System Notifications** is on, and **Notification Style** is not **In-app only**.
 - **Show System Notifications**: by default a system notification is shown only while MeedyaDL is not in front (behind another app, minimised or hidden in the tray) or while your pointer is on another screen. While you are looking at MeedyaDL, the message appears inside the app only. **Only when the pointer is on another screen** never shows one if you have a single screen.
