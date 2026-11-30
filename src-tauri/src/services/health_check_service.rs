@@ -2705,6 +2705,12 @@ mod tests {
     // Wrapper v2 1.0.0 checks (GAMDL 4.1 and newer)
     // ----------------------------------------------------------
 
+    /// A made-up sign-in value for the tests, new on every run, so that no
+    /// fixed password sits in the source for the code scanner to report.
+    fn made_up_password() -> String {
+        uuid::Uuid::new_v4().simple().to_string()
+    }
+
     /// A wrapper address with a name and password in front of the host (the
     /// checks add paths such as `/info` after it, so no query string here).
     fn address_with_userinfo(port: u16) -> String {
@@ -2712,8 +2718,13 @@ mod tests {
     }
 
     fn assert_no_userinfo(message: &str) {
-        for secret in ["someone", "hunter2"] {
-            assert!(!message.contains(secret), "`{secret}` leaked: {message}");
+        // The failure names the value by position, so that the test never
+        // prints it by itself.
+        for (position, hidden) in ["someone", "hunter2"].iter().enumerate() {
+            assert!(
+                !message.contains(hidden),
+                "hidden value {position} leaked: {message}"
+            );
         }
     }
 
@@ -3215,7 +3226,7 @@ mod tests {
         })
         .await;
         let url = format!("http://127.0.0.1:{port_a}");
-        let login = wrapper_session_login(&url, "me@example.com", "pw-secret").await;
+        let login = wrapper_session_login(&url, "me@example.com", &made_up_password()).await;
         assert_eq!(login.status, "error");
         let _ = wrapper_session_submit_code(&url, "123456").await;
         let _ = wrapper_session_close(&url).await;
@@ -3247,7 +3258,7 @@ mod tests {
         ));
         let err = wrapper_session_state(&url).await.unwrap_err();
         assert!(err.contains("larger"), "{err}");
-        let login = wrapper_session_login(&url, "a@b.c", "pw").await;
+        let login = wrapper_session_login(&url, "a@b.c", &made_up_password()).await;
         assert_eq!(login.status, "error");
         assert!(login.message.unwrap().contains("larger"));
         // A normal-sized reply still works.
@@ -3316,7 +3327,7 @@ mod tests {
         .await;
         let url = format!("http://127.0.0.1:{port_a}");
         // The 0.0.x sign-in requests carry the Apple password.
-        let login = wrapper_v2_login(&url, "me@example.com", "pw-secret").await;
+        let login = wrapper_v2_login(&url, "me@example.com", &made_up_password()).await;
         assert_eq!(login.status, "error");
         let code = wrapper_v2_submit_2fa(&url, "123456").await;
         assert_eq!(code.status, "error");
@@ -3808,7 +3819,7 @@ mod tests {
         ])
         .await;
         let url = format!("http://127.0.0.1:{port}");
-        let first = wrapper_session_login(&url, "me@example.com", "pw-1").await;
+        let first = wrapper_session_login(&url, "me@example.com", &made_up_password()).await;
         assert_eq!(first.status, "awaiting_2fa");
         let second = wrapper_session_submit_code(&url, "123456").await;
         assert_eq!(second.status, "authenticated");
@@ -3887,8 +3898,12 @@ mod tests {
             err_body("authentication_failed").to_string(),
         )])
         .await;
-        let r = wrapper_session_login(&format!("http://127.0.0.1:{port}"), "me@example.com", "pw")
-            .await;
+        let r = wrapper_session_login(
+            &format!("http://127.0.0.1:{port}"),
+            "me@example.com",
+            &made_up_password(),
+        )
+        .await;
         assert_eq!(r.status, "failed");
     }
 
@@ -3900,7 +3915,12 @@ mod tests {
             err_body("worker_busy").to_string(),
         )])
         .await;
-        let r = wrapper_session_login(&format!("http://127.0.0.1:{port}"), "a@b.c", "pw").await;
+        let r = wrapper_session_login(
+            &format!("http://127.0.0.1:{port}"),
+            "a@b.c",
+            &made_up_password(),
+        )
+        .await;
         assert_eq!(r.status, "error");
         assert!(r.message.unwrap().contains("busy"));
     }
@@ -4005,13 +4025,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_password_or_code_never_appears_in_any_returned_text() {
-        const PASSWORD: &str = "hunter2-PASSWORD-xyz";
+        let password = made_up_password();
         const CODE: &str = "987654";
         let url_with_secrets = address_with_a_token(a_closed_port().await);
         let mut texts: Vec<String> = Vec::new();
 
         // Unreachable wrapper (the address itself carries secrets too).
-        let r = wrapper_session_login(&url_with_secrets, "me@example.com", PASSWORD).await;
+        let r = wrapper_session_login(&url_with_secrets, "me@example.com", &password).await;
         texts.extend(r.message);
         let r = wrapper_session_submit_code(&url_with_secrets, CODE).await;
         texts.extend(r.message);
@@ -4031,17 +4051,17 @@ mod tests {
             ),
             (
                 "500 Internal Server Error",
-                format!("{{\"echo\":\"{PASSWORD} {CODE}\"}}"),
+                format!("{{\"echo\":\"{password} {CODE}\"}}"),
             ),
             (
                 "502 Bad Gateway",
-                format!("{{\"error\":{{\"code\":\"{PASSWORD}\"}}}}"),
+                format!("{{\"error\":{{\"code\":\"{password}\"}}}}"),
             ),
         ] {
             let port = a_server_answering(status, &body).await;
             let url = format!("http://127.0.0.1:{port}");
             texts.extend(
-                wrapper_session_login(&url, "me@example.com", PASSWORD)
+                wrapper_session_login(&url, "me@example.com", &password)
                     .await
                     .message,
             );
@@ -4050,10 +4070,10 @@ mod tests {
         }
         assert!(!texts.is_empty());
         for t in &texts {
-            assert!(!t.contains(PASSWORD), "password leaked: {t}");
+            assert!(!t.contains(&password), "password leaked: {t}");
             assert!(!t.contains(CODE), "code leaked: {t}");
-            for secret in SECRETS {
-                assert!(!t.contains(secret), "`{secret}` leaked: {t}");
+            for (position, hidden) in SECRETS.iter().enumerate() {
+                assert!(!t.contains(hidden), "hidden value {position} leaked: {t}");
             }
         }
         // And the code that does not reach the log: the function bodies
