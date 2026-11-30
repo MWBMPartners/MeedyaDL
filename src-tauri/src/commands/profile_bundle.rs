@@ -482,7 +482,7 @@ struct CredentialsBlobV1 {
     webplayer_developer_token: Option<String>,
 }
 
-/// Read the install's credentials from disk + keychain and
+/// Read the install's credentials from disk and the saved keys and
 /// JSON-serialise them. Returns `Ok(Vec::new())` (empty blob)
 /// when the install has no credentials at all — caller can
 /// short-circuit without adding the credentials section.
@@ -522,7 +522,7 @@ fn collect_credentials_blob(app: &AppHandle) -> Result<Vec<u8>, String> {
 /// Restore the credentials blob into the install: cookies file
 /// gets written to `anchor_settings.cookies_path` (or a default
 /// `{app_data}/cookies.txt` if unset), private key + web-player
-/// token get re-injected into the OS keychain. Called by the
+/// token get saved again in the store in use. Called by the
 /// import path on the user's confirmation of the credentials
 /// section.
 ///
@@ -545,7 +545,12 @@ fn restore_credentials_blob(
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).ok();
         }
-        std::fs::write(&path, content).map_err(|e| format!("Failed to write cookies file: {e}"))?;
+        // Private: the cookies are a signed-in Apple Music session.
+        crate::utils::atomic_write::atomic_write_private(
+            &path,
+            content.as_bytes(),
+            "cookies file",
+        )?;
     }
 
     if let Some(pem) = blob.musickit_private_key {
