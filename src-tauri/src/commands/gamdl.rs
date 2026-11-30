@@ -2790,17 +2790,8 @@ pub async fn import_manifest(app: AppHandle) -> Result<Vec<String>, String> {
             let resolved = path
                 .as_path()
                 .ok_or_else(|| "Failed to resolve manifest file path".to_string())?;
-            let contents = std::fs::read_to_string(resolved)
-                .map_err(|e| format!("Failed to read manifest file: {e}"))?;
-            let manifest: crate::models::manifest::ManifestFile =
-                serde_json::from_str(&contents)
-                    .map_err(|e| format!("Invalid manifest file: {e}"))?;
-
-            let urls: Vec<String> = manifest.sources.iter().map(|s| s.url.clone()).collect();
-
-            if urls.is_empty() {
-                return Err("Manifest contains no download sources".to_string());
-            }
+            // The page tells these failures apart by their wording (#1220).
+            let urls = crate::models::manifest::read_manifest_links(resolved)?;
 
             log::info!("Imported manifest with {} source(s)", urls.len());
             Ok(urls)

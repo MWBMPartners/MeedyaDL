@@ -24,7 +24,7 @@
  * @see src/components/download/DownloadForm.tsx
  */
 
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import { useDownloadStore } from '@/stores/downloadStore';
 import { useUiStore } from '@/stores/uiStore';
 import { DownloadForm } from '@/components/download/DownloadForm';
@@ -46,11 +46,17 @@ vi.mock('@/lib/tauri-commands', () => ({
   checkOutputPathBeforeDownload: vi.fn().mockResolvedValue({ writable: true }),
   checkRedownloadStatus: vi.fn().mockResolvedValue(null),
   importManifest: vi.fn().mockResolvedValue(null),
+  scanFolderForManifests: vi.fn(),
   // The one-off after-queue menu's own write, and its failure path's read
   // of what is really on disk. Set per test below.
   setStoredPreference: vi.fn(),
   getAfterQueueStatus: vi.fn(),
 }));
+
+// The Link List button's file picker and file reading.
+const files = vi.hoisted(() => ({ open: vi.fn(), readTextFile: vi.fn() }));
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open: files.open }));
+vi.mock('@tauri-apps/plugin-fs', () => ({ readTextFile: files.readTextFile }));
 
 /**
  * Reset every store between tests so one test's side-effects (URL
@@ -513,5 +519,73 @@ describe('DownloadForm', () => {
       expect(useSettingsStore.getState().savedSettings.after_queue_once).toBeNull();
       expect(useSettingsStore.getState().settings.after_queue_once).toBeNull();
     });
+  });
+});
+
+/**
+ * Import, Scan and Link List (#1220): one limit on how many links they add,
+ * and a message for every failure except closing the file picker.
+ */
+describe('adding links from a file', () => {
+  const links = (n: number) =>
+    Array.from({ length: n }, (_, i) => `https://music.apple.com/us/album/a/${i}`);
+  const boxLines = () => useDownloadStore.getState().urlInput.split('\n').length;
+  const messages = () => useUiStore.getState().toasts.map((t) => t.message);
+  const press = async (name: RegExp) => {
+    render(<DownloadForm />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name }));
+    });
+  };
+  const routes: Array<[string, RegExp, () => void]> = [
+    ['Import', /^import$/i, () => vi.mocked(commands.importManifest).mockResolvedValue(links(501))],
+    [
+      'Scan',
+      /^scan$/i,
+      () =>
+        vi
+          .mocked(commands.scanFolderForManifests)
+          .mockResolvedValue([{ urls: links(501), track_count: 1 }] as never),
+    ],
+    [
+      'Link List',
+      /link list/i,
+      () => {
+        files.open.mockResolvedValue('/tmp/links.txt');
+        files.readTextFile.mockResolvedValue(links(501).join('\r\n'));
+      },
+    ],
+  ];
+
+  it.each(routes)('%s adds at most 500 links and says so', async (_label, button, arrange) => {
+    arrange();
+    await press(button);
+    await waitFor(() => expect(boxLines()).toBe(500));
+    expect(messages()).toEqual([expect.stringMatching(/has 501 links; only the first 500/)]);
+  });
+
+  it.each([
+    ['Invalid manifest file: expected value', /not a MeedyaDL download record/],
+    ['Manifest contains no download sources', /has no links in it/],
+    ['Failed to read manifest file: denied', /could not read that file/],
+  ])('Import says what went wrong: %s', async (reason, expected) => {
+    vi.mocked(commands.importManifest).mockRejectedValue(reason);
+    await press(/^import$/i);
+    expect(messages()).toEqual([expect.stringMatching(expected)]);
+  });
+
+  it('Import says nothing when the file picker is closed', async () => {
+    vi.mocked(commands.importManifest).mockRejectedValue('Import cancelled');
+    await press(/^import$/i);
+    expect(messages()).toEqual([]);
+  });
+
+  it('Link List says so when the file cannot be read', async () => {
+    files.open.mockResolvedValue('/tmp/links.txt');
+    files.readTextFile.mockRejectedValue(new Error('denied'));
+    await press(/link list/i);
+    await waitFor(() =>
+      expect(messages()).toEqual([expect.stringMatching(/could not read that file/)])
+    );
   });
 });

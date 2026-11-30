@@ -243,6 +243,23 @@ impl ManifestFile {
 // Unit tests
 // ============================================================
 
+/// Reads the download links out of a `.meedyadl` file on disk.
+///
+/// Used by both ways the backend reads one: the Import button and a file
+/// opened in the file manager. The Download page matches on the start of
+/// these messages (`handleImportManifest` in `DownloadForm.tsx`), so change
+/// the two together.
+pub fn read_manifest_links(path: &std::path::Path) -> Result<Vec<String>, String> {
+    let contents =
+        std::fs::read_to_string(path).map_err(|e| format!("Failed to read manifest file: {e}"))?;
+    let manifest: ManifestFile =
+        serde_json::from_str(&contents).map_err(|e| format!("Invalid manifest file: {e}"))?;
+    if manifest.sources.is_empty() {
+        return Err("Manifest contains no download sources".to_string());
+    }
+    Ok(manifest.sources.into_iter().map(|s| s.url).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
