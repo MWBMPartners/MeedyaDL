@@ -56,9 +56,10 @@
 //! ## Pacing
 //!
 //! Only one Odesli request is ever in flight for the whole process at
-//! a time, no matter how many albums happen to be enriching in
-//! parallel — there is one shared limiter, not one per album. Without
-//! a key we wait 6.5 seconds between requests (nine a minute,
+//! a time — there is one shared limiter, not one per album. The queue
+//! normally works on one download at a time, so lookups usually follow
+//! one another anyway; the limiter does not rely on that, and holds
+//! even if two lookups ever overlap. Without a key we wait 6.5 seconds between requests (nine a minute,
 //! comfortably under the ten we know are allowed); with a key we wait
 //! 1.1 seconds (about fifty-four a minute, comfortably under the
 //! sixty we're assuming). [`request_gap`] is the single place that
@@ -155,9 +156,8 @@ struct Limiter {
 }
 
 /// One limiter for the whole process, so every album's Odesli lookup
-/// — however many are enriching in parallel — queues through the same
-/// gate instead of each keeping its own clock and racing the others
-/// into the same rate limit.
+/// queues through the same gate instead of each keeping its own clock
+/// and racing the others into the same rate limit.
 static LIMITER: LazyLock<Mutex<Limiter>> = LazyLock::new(|| {
     Mutex::new(Limiter {
         last_request_at: None,
