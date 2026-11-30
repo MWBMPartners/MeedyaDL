@@ -515,6 +515,9 @@ jobs:
       #     move from the key file into it;
       #   - the same session after the keyring is locked: reported as locked;
       #   - a GNOME Keyring with no default keyring: reported as such;
+      #   - a GNOME Keyring that has been stopped, so it is there but does not
+      #     answer: reported as such, and left for the key file only with the
+      #     person's agreement;
       #   - no reachable D-Bus session at all: reported quickly as an error,
       #     reported as not running, and a key saved in the key file after
       #     choosing it, then read back.
@@ -600,6 +603,25 @@ jobs:
           one_test services::key_store::tests::linux::linux_probe_no_default_keyring no-default
           SCRIPT
           dbus-run-session -- bash "$RUNNER_TEMP/no-default-check.sh"
+
+          cat > "$RUNNER_TEMP/no-answer-check.sh" <<'SCRIPT'
+          set -euo pipefail
+          source "$RUNNER_TEMP/one-test.sh"
+          new_keyring_home
+          printf 'login' > "$XDG_DATA_HOME/keyrings/default"
+          head -c 24 /dev/urandom | base64 \
+            | gnome-keyring-daemon --daemonize --unlock --components=secrets > /dev/null
+          wait_for_keyring
+          # Stop the keyring process: it keeps its place on the bus and
+          # answers nothing.
+          keyring_pid="$(dbus-send --session --print-reply --dest=org.freedesktop.DBus \
+            /org/freedesktop/DBus org.freedesktop.DBus.GetConnectionUnixProcessID \
+            string:org.freedesktop.secrets | awk '/uint32/ {print $2}')"
+          kill -STOP "$keyring_pid"
+          trap 'kill -KILL "$keyring_pid"' EXIT
+          one_test services::key_store::tests::linux::linux_keyring_that_does_not_answer no-answer
+          SCRIPT
+          dbus-run-session -- bash "$RUNNER_TEMP/no-answer-check.sh"
 
           source "$RUNNER_TEMP/one-test.sh"
           export DBUS_SESSION_BUS_ADDRESS="unix:path=$RUNNER_TEMP/no-such-bus"
