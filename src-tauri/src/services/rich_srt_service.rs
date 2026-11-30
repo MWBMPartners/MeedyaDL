@@ -29,6 +29,10 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use meedya_core::metadata::names;
+
+use crate::utils::tag_save::{self, SaveWhat};
+
 // ============================================================
 // Constants
 // ============================================================
@@ -36,9 +40,6 @@ use std::path::Path;
 /// TTML Styling namespace (W3C standard) for tts:* attributes.
 /// Shared with `ass_subtitle_service` via `pub(crate)`.
 pub(crate) const TTS_NS: &str = "http://www.w3.org/ns/ttml#styling";
-
-/// Apple iTunes freeform atom namespace for subtitle embedding.
-const ITUNES_NAMESPACE: &str = "com.apple.iTunes";
 
 // ============================================================
 // Style Types
@@ -306,8 +307,9 @@ fn clean_vtt_tags(line: &str) -> String {
 
 /// Embed subtitle content as freeform atoms in a media file.
 ///
-/// Uses the `mp4ameta` crate to write subtitle text as freeform atoms
-/// in the `com.apple.iTunes` namespace. Preserves all existing metadata.
+/// Writes the subtitle text as freeform atoms in the `com.apple.iTunes`
+/// namespace, saved through `utils::tag_save`. Preserves all existing
+/// metadata.
 ///
 /// Atom names:
 /// - `subtitles-srt` — SRT subtitle content
@@ -330,49 +332,42 @@ pub fn embed_subtitles_in_file(
     vtt_content: Option<&str>,
     language: &str,
 ) -> Result<(), String> {
-    use mp4ameta::{Data, FreeformIdent, Tag};
+    use mp4ameta::{Data, FreeformIdent};
 
-    let mut tag = Tag::read_from_path(file_path)
-        .map_err(|e| format!("Failed to read media file metadata: {e}"))?;
+    tag_save::edit_mp4(file_path, SaveWhat::Subtitles, |tag| {
+        if let Some(srt) = srt_content {
+            tag.set_data(
+                FreeformIdent::new_static(names::ITUNES_NAMESPACE, names::SUBTITLES_SRT),
+                Data::Utf8(srt.to_string()),
+            );
+            label_embedded_text(
+                tag,
+                names::SUBTITLES_SRT_LANGUAGE,
+                names::SUBTITLES_SRT_PURPOSE,
+                language,
+            );
+        }
 
-    if let Some(srt) = srt_content {
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "subtitles-srt"),
-            Data::Utf8(srt.to_string()),
-        );
-        label_embedded_text(
-            &mut tag,
-            "SubtitlesSrtLanguage",
-            "SubtitlesSrtPurpose",
-            language,
-        );
-    }
-
-    if let Some(vtt) = vtt_content {
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "subtitles-vtt"),
-            Data::Utf8(vtt.to_string()),
-        );
-        label_embedded_text(
-            &mut tag,
-            "SubtitlesVttLanguage",
-            "SubtitlesVttPurpose",
-            language,
-        );
-    }
-
-    tag.write_to_path(file_path)
-        .map_err(|e| format!("Failed to write subtitle metadata: {e}"))?;
+        if let Some(vtt) = vtt_content {
+            tag.set_data(
+                FreeformIdent::new_static(names::ITUNES_NAMESPACE, names::SUBTITLES_VTT),
+                Data::Utf8(vtt.to_string()),
+            );
+            label_embedded_text(
+                tag,
+                names::SUBTITLES_VTT_LANGUAGE,
+                names::SUBTITLES_VTT_PURPOSE,
+                language,
+            );
+        }
+    })
+    .map_err(|e| format!("Failed to write subtitle metadata: {e}"))?;
 
     Ok(())
 }
 
-/// What the embedded texts are for. MeedyaDL makes them from a song's
-/// lyrics; it is not one of the policy's track roles.
-const EMBEDDED_TEXT_PURPOSE: &str = "lyrics";
-
-/// Writes the language and purpose labels of one embedded text. The names are
-/// MeedyaDL's own, to be added to the shared MeedyaSuite tag list.
+/// Writes the language and purpose labels of one embedded text, under the
+/// names in the shared MeedyaSuite tag list.
 fn label_embedded_text(
     tag: &mut mp4ameta::Tag,
     language_name: &'static str,
@@ -380,14 +375,14 @@ fn label_embedded_text(
     language: &str,
 ) {
     use mp4ameta::{Data, FreeformIdent};
-    let namespace = super::metadata_tag_service::MEEDYADL_NAMESPACE;
+    let namespace = names::MEEDYA_NAMESPACE;
     tag.set_data(
         FreeformIdent::new_static(namespace, language_name),
         Data::Utf8(language.to_string()),
     );
     tag.set_data(
         FreeformIdent::new_static(namespace, purpose_name),
-        Data::Utf8(EMBEDDED_TEXT_PURPOSE.to_string()),
+        Data::Utf8(names::SUBTITLES_PURPOSE_LYRICS_VALUE.to_string()),
     );
 }
 

@@ -3653,7 +3653,6 @@ dependencies = [
  "jsonwebtoken",
  "keyring",
  "libc",
- "lofty 0.22.4",
  "log",
  "lzma-rs",
  "meedya-core",

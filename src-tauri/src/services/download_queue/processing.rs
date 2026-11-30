@@ -2646,10 +2646,15 @@ pub fn process_queue(
                             );
 
                             // --- Step 0: iTunes Lookup API enrichment (#454) ---
-                            // Run FIRST (no auth required). Writes baseline metadata
-                            // (country, disc count) that Apple Music API can overwrite.
+                            // Run FIRST (no auth required). Looks up the details
+                            // (country, disc count, track address) that Step 1
+                            // writes in the same save as the rest, before the
+                            // Apple Music details.
                             // Skipped for library URLs (#871) — iTunes Lookup keys
                             // off the catalog album ID, which library IDs are not.
+                            let mut itunes_tracks: Option<
+                                Vec<super::apple_music_api::ItunesTrackResult>,
+                            > = None;
                             if !is_library {
                                 let link = enrich_urls
                                     .iter()
@@ -2692,32 +2697,7 @@ pub fn process_queue(
                                         );
                                     }
                                     match looked_up {
-                                        Ok(Some(itunes_tracks)) => {
-                                            // The tag writes are file work that can wait on a
-                                            // slow drive and on the app-wide write lock, so
-                                            // they run on a blocking thread (which is also
-                                            // where that lock may be waited for), held in the
-                                            // in-flight tracker like the other writing jobs.
-                                            let step0_dir = album_dir.clone();
-                                            let count = super::lyrics_steps::run_blocking_held(
-                                                &enrich_in_flight,
-                                                move || {
-                                                    super::metadata_tag_service::apply_itunes_supplementary_tags(
-                                                        &step0_dir,
-                                                        &itunes_tracks,
-                                                    )
-                                                },
-                                            )
-                                            .await
-                                            .unwrap_or(0);
-                                            if count > 0 {
-                                                emit_download_log(
-                                                    &enrich_app,
-                                                    &enrich_dl_id,
-                                                    &format!("iTunes API: enriched {count} file(s) with supplementary metadata (country, disc count)"),
-                                                );
-                                            }
-                                        }
+                                        Ok(Some(tracks)) => itunes_tracks = Some(tracks),
                                         Ok(None) => {
                                             emit_download_log(
                                                 &enrich_app,
@@ -2877,10 +2857,18 @@ pub fn process_queue(
                                     Some(&enrich_in_flight),
                                     &date_stamp_files,
                                     false,
+                                    itunes_tracks.as_deref(),
                                 )
                                 .await
                                 {
                                     Ok(result) => {
+                                        if result.itunes_count > 0 {
+                                            emit_download_log(
+                                                &enrich_app,
+                                                &enrich_dl_id,
+                                                &format!("iTunes API: enriched {} file(s) with supplementary metadata (country, disc count)", result.itunes_count),
+                                            );
+                                        }
                                         let count = result.tagged_count;
                                         if count > 0 {
                                             let api_note = if album_metadata.is_some() {
@@ -2916,6 +2904,32 @@ pub fn process_queue(
                                     }
                                 }
                             } else {
+                                // No format to tag for: the iTunes details
+                                // still go in, on their own. The writes can wait
+                                // on a slow drive and on the app-wide write lock,
+                                // so they run on a blocking thread, held in the
+                                // in-flight tracker like the other writing jobs.
+                                if let Some(tracks) = itunes_tracks.take() {
+                                    let itunes_dir = album_dir.clone();
+                                    let count = super::lyrics_steps::run_blocking_held(
+                                        &enrich_in_flight,
+                                        move || {
+                                            super::metadata_tag_service::apply_itunes_supplementary_tags(
+                                                &itunes_dir,
+                                                &tracks,
+                                            )
+                                        },
+                                    )
+                                    .await
+                                    .unwrap_or(0);
+                                    if count > 0 {
+                                        emit_download_log(
+                                            &enrich_app,
+                                            &enrich_dl_id,
+                                            &format!("iTunes API: enriched {count} file(s) with supplementary metadata (country, disc count)"),
+                                        );
+                                    }
+                                }
                                 (Vec::new(), Vec::new(), Vec::new())
                             };
 
@@ -3028,6 +3042,7 @@ pub fn process_queue(
                                                 Some(&enrich_in_flight),
                                                 &other_fresh,
                                                 true,
+                                                None,
                                             )
                                             .await
                                             {
@@ -4311,7 +4326,7 @@ pub fn process_queue(
                             //
                             // AcoustID and ReplayGain both rewrite the SAME M4A files, so
                             // running them at the same time on their own would race —
-                            // two `Tag::write_to_path` calls on one file can corrupt each
+                            // two saves of one file at the same time would lose each
                             // other's changes even though they're setting different
                             // atoms. What actually makes this safe is a per-file lock
                             // (`enrich_file_locks`, built a little further down and
@@ -4407,8 +4422,8 @@ pub fn process_queue(
 
                             // Per-file write-coordination map (#779 Option 2).
                             // AcoustID and ReplayGain both write freeform
-                            // atoms to the SAME M4A files via
-                            // `mp4ameta::Tag::write_to_path`. The locks
+                            // atoms to the SAME M4A files
+                            // (`utils::tag_save`). The locks
                             // serialise their writes at the granularity of a
                             // single file so the slow per-file analyses
                             // (chromaprint, FFmpeg ebur128) can run truly in
@@ -4890,7 +4905,7 @@ pub fn process_queue(
                             };
 
                             // Step 6d (#295): write the links into the audio
-                            // files, one `MeedyaMeta:<Service>Url` tag per
+                            // files, one `MeedyaMeta:SongLink<Service>Url` tag per
                             // service, so tag editors like MusicBrainz Picard
                             // and beets can show them. Uses the same per-file
                             // locks as the fingerprinting and loudness stages.

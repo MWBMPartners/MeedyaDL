@@ -7095,13 +7095,14 @@ fn every_tag_write_site_takes_the_app_wide_lock() {
     let lyrics_steps = include_str!("lyrics_steps.rs");
     let processing = include_str!("processing.rs");
 
-    // T1: Step 0 iTunes tags, per file.
-    let t1 = function_text(tag_service, "pub fn apply_itunes_supplementary_tags(");
-    assert!(locks_before(t1, "lock_blocking(", ".write_to_path("), "T1");
-    // T2: Step 1, around the read and write.
+    // T2: Step 1 (with the iTunes details), around the save.
     let t2 = function_text(tag_service, "async fn enrich_single_file(");
     assert!(
-        locks_before(t2, "lock_blocking(&tag_path)", ".write_to_path(&tag_path)"),
+        locks_before(
+            t2,
+            "lock_blocking(&tag_path)",
+            "tag_save::edit_mp4(&tag_path"
+        ),
         "T2"
     );
     // T3: the extra-format tier tags, per file.
@@ -7151,16 +7152,6 @@ fn every_tag_write_site_takes_the_app_wide_lock() {
             "async fn write_replaygain_tags(",
         ),
         (
-            "replaygain mp4",
-            include_str!("../replaygain_service.rs"),
-            "async fn write_replaygain_mp4(",
-        ),
-        (
-            "replaygain lofty",
-            include_str!("../replaygain_service.rs"),
-            "async fn write_replaygain_lofty(",
-        ),
-        (
             "song.link",
             include_str!("../odesli_service.rs"),
             "pub async fn write_url_atoms(",
@@ -7171,18 +7162,16 @@ fn every_tag_write_site_takes_the_app_wide_lock() {
             !text.contains(".lock(") && !text.contains("lock_blocking("),
             "{name}: the lock is taken outside the blocking job"
         );
-        if name != "replaygain tags" {
-            assert!(
-                text.contains("run_blocking_locked("),
-                "{name}: the write does not hold the lock inside its blocking job"
-            );
-            // AcoustID's fingerprint step legitimately runs on its own blocking
-            // thread; it takes no lock and writes nothing.
-            assert!(
-                name == "acoustid" || !text.contains("spawn_blocking("),
-                "{name}: a bare spawn_blocking came back"
-            );
-        }
+        assert!(
+            text.contains("run_blocking_locked(") && text.contains("tag_save::"),
+            "{name}: the write does not hold the lock inside its blocking job"
+        );
+        // AcoustID's fingerprint step legitimately runs on its own blocking
+        // thread; it takes no lock and writes nothing.
+        assert!(
+            name == "acoustid" || !text.contains("spawn_blocking("),
+            "{name}: a bare spawn_blocking came back"
+        );
     }
     // All three get the download's in-flight tracker.
     assert!(
@@ -7792,7 +7781,7 @@ fn other_folder_files_never_reach_the_main_lists() {
     );
     let flat: String = pass.split_whitespace().collect();
     assert!(
-        flat.contains("&other_fresh,true,)"),
+        flat.contains("&other_fresh,true,None,)"),
         "the pass must ask for no per-file skip lines"
     );
     for forbidden in [
@@ -7823,7 +7812,7 @@ fn other_folder_files_never_reach_the_main_lists() {
     let flat: String = main_call[..main_call.find(".await").unwrap()]
         .split_whitespace()
         .collect();
-    assert!(flat.ends_with("&date_stamp_files,false,)"));
+    assert!(flat.ends_with("&date_stamp_files,false,itunes_tracks.as_deref(),)"));
 }
 
 /// The look-through runs only for GAMDL 3.x (or an unknown version) on a

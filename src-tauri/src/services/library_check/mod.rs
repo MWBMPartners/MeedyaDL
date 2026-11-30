@@ -539,6 +539,10 @@ mod tests {
         for t in &mut tracks {
             t.country = Some(store.to_uppercase());
             t.track_view_url = Some(format!("https://music.apple.com/{store}/{:?}", t.track_id));
+            // What the lookup itself would have sent, which the tags are
+            // written from.
+            t.raw_json = serde_json::to_value(&*t).unwrap();
+            t.raw_json["wrapperType"] = "track".into();
         }
         tracks
     }
@@ -549,11 +553,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("02 Song.m4a");
         tags::test_support::minimal_m4a(&path, 2, 1, false);
-        assert_eq!(
-            tags::apply_itunes_supplementary_tags(&dir.path().to_string_lossy(), tracks),
-            1
-        );
-        let tag = mp4ameta::Tag::read_from_path(&path).unwrap();
+        let mut tag = mp4ameta::Tag::read_from_path(&path).unwrap();
+        assert!(tags::apply_itunes_layer(
+            &mut tag,
+            tracks,
+            meedya_core::metadata::writer::StandardAtoms::Keep,
+        ));
         ["Country", "DiscCount", "iTunesTrackURL"]
             .map(|name| {
                 tag.strings_of(&mp4ameta::FreeformIdent::new_static(

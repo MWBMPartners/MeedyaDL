@@ -253,7 +253,7 @@ pub mod replaygain_service;
 /// BPM (tempo) analysis service.
 ///
 /// Detects BPM from audio files using bpm-analyzer crate (wavelet decomposition)
-/// and writes metadata tags (tmpo for M4A, TBPM for MP3, BPM for FLAC).
+/// and writes the `tmpo` tag into M4A/MP4 files only.
 ///
 /// Used by: `download_queue` (post-download enrichment, when `bpm_analysis_enabled`)
 pub mod bpm_service;

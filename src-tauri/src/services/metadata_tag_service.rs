@@ -21,37 +21,25 @@
 //      - `isMedley = Y` (when title contains "Medley")
 //      - `ChannelConfig = 2.0 / 5.1 / 7.1 / etc.` (via ffprobe)
 //
-//   3. **Apple Music API metadata** (when Apple Music album details can be
-//      fetched). Which atoms are written comes from the tag registry, which
-//      is the shared MeedyaSuite-core list (see `models/tag_registry.rs`);
-//      this project's `tags.toml` is not read. `com.apple.iTunes` names are
-//      given first, `MeedyaMeta` names second.
+//   3. **iTunes Store details** (when the public lookup lists the track):
+//      country, disc count and track address.
 //
-//      Per album: UPC, Barcode / AppleUPC; Label / RecordLabel; Copyright /
-//        Copyright; ReleaseDate / AlbumReleaseDate; IsCompilation; IsSingle;
-//        IsComplete; IsAppleDigitalMaster; TrackCount; AlbumAdvisory /
-//        AlbumContentRating; ArtistID / AppleArtistID; ArtistName /
-//        AlbumArtistName; Genre / AlbumGenre; EditorialNotes; and, under
-//        MeedyaMeta only, MotionArtworkSquareURL and MotionArtworkTallURL.
-//      Per track: ISRC; iTunesAdvisory / ContentRating; ArtistID /
-//        AppleArtistID; CatalogID / AppleSongID; IsAppleDigitalMaster;
-//        ReleaseDate / TrackReleaseDate; Composer; Genre / Genres; and, under
-//        MeedyaMeta only, AudioTraits, DurationMs, HasLyrics, PlayParamsID,
-//        AppleMusicURL and PreviewURL.
-//
-//      Where an album and a track use the same atom name (ReleaseDate,
-//      ArtistID, Genre, IsAppleDigitalMaster) the track's value is written
-//      last and wins. A value Apple Music does not send is not written.
+//   4. **Apple Music API metadata** (when Apple Music album details can be
+//      fetched). Which atoms are written comes from the shared MeedyaSuite-core
+//      tag list (`meedya_core::metadata`, see `models/tag_registry.rs`), and
+//      its `docs/tags.md` lists every name. The source tags in 2 are written
+//      only for a file Apple Music's catalogue confirmed.
 //
 //      Written by this file as well: the last-updated date and Apple Music's
-//      current and earlier numbers (see `write_album_stamp`), and the
-//      standard album artist atom is corrected from the album details.
+//      current and earlier numbers (see `write_album_stamp`). Standard details
+//      another program put in a file (album artist, genre and the like) are
+//      kept unless the person chose to replace them.
 //
 // All tags are stored as MP4 "freeform" atoms (the `----` box type), which
 // is the standard mechanism for custom metadata in the iTunes/M4A ecosystem.
-// The `mp4ameta` crate's `set_data()` + `write_to_path()` only modifies the
-// MP4 metadata container atoms without re-encoding or touching the audio
-// stream data. Existing tags written by GAMDL are fully preserved.
+// Every change is saved through `utils/tag_save.rs`, which changes a copy of
+// the file and swaps it in only once it reads back whole. The audio is not
+// re-encoded, and other tags in the file are kept.
 //
 // ## Integration
 //
@@ -66,25 +54,23 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use meedya_core::metadata as mm;
+use mm::codec_tags::{
+    clear_binaural_downmix_tags, write_atmos_tags, write_binaural_tags, write_dolby_digital_tags,
+    write_downmix_tags, write_lossless_tags,
+};
+use mm::writer::StandardAtoms;
+use mm::{names, PlatformItem};
 use mp4ameta::{Data, FreeformIdent, Tag};
 use tauri::AppHandle;
 use tokio::process::Command;
 
 use crate::models::codec_registry::codec_suffix_from_registry;
 use crate::models::gamdl_options::SongCodec;
-use crate::models::tag_registry::{self, TagRegistry, TAG_REGISTRY};
+use crate::models::tag_registry::{self, TAG_REGISTRY};
 use crate::services::apple_music_api::AlbumMetadata;
 use crate::services::{apple_music_api, config_service, dependency_manager, mediainfo_service};
-
-/// Apple iTunes freeform atom namespace. This is the standard "mean" value
-/// used by iTunes, Apple Music, and third-party tagging tools for custom
-/// metadata in M4A/MP4 files.
-const ITUNES_NAMESPACE: &str = "com.apple.iTunes";
-
-/// MeedyaDL-branded freeform atom namespace. Provides a dedicated namespace
-/// for MeedyaDL-specific tags, preventing collisions with any current or
-/// future Apple-defined atoms.
-pub(crate) const MEEDYADL_NAMESPACE: &str = "MeedyaMeta";
+use crate::utils::tag_save::{self, NotSaved, SaveWhat};
 
 /// Applies codec-specific custom metadata tags to all M4A files in the
 /// given output directory.
@@ -190,21 +176,10 @@ pub(crate) fn apply_codec_metadata_tags(
     Ok(tagged_count)
 }
 
-/// Tags a single M4A file by opening it, applying the tag writer function,
-/// and saving the modified metadata back to disk. Takes no write lock: the
-/// caller's per-file loop holds the app-wide lock for the file.
-fn tag_single_file(path: &Path, tag_writer: &dyn Fn(&mut Tag)) -> Result<(), String> {
-    // Open the M4A file and read its existing metadata
-    let mut tag = Tag::read_from_path(path)
-        .map_err(|e| format!("Failed to read M4A metadata from {}: {}", path.display(), e))?;
-
-    // Apply the codec-specific custom tags
-    tag_writer(&mut tag);
-
-    // Write the modified metadata back to the file
-    tag.write_to_path(path)
-        .map_err(|e| format!("Failed to write M4A metadata to {}: {}", path.display(), e))?;
-
+/// Applies the tag writer to a single M4A file and saves it. Takes no write
+/// lock: the caller's per-file loop holds the app-wide lock for the file.
+fn tag_single_file(path: &Path, tag_writer: &dyn Fn(&mut Tag)) -> Result<(), NotSaved> {
+    tag_save::edit_mp4(path, SaveWhat::FormatLabels, |tag| tag_writer(tag))?;
     log::debug!("Tagged: {}", path.display());
     Ok(())
 }
@@ -218,9 +193,12 @@ fn tag_single_file(path: &Path, tag_writer: &dyn Fn(&mut Tag)) -> Result<(), Str
 /// (Album/Disc 1/track.m4a). Visitor returns `Some(())` per
 /// successfully-tagged file; `result.len()` is the count. Filesystem
 /// sidecars (._*, .DS_Store, Thumbs.db) skipped (#577).
+///
+/// Once the disk is full, the remaining files are left alone.
 fn tag_directory_recursive(dir: &Path, tag_writer: &dyn Fn(&mut Tag)) -> usize {
+    let disk_full = std::cell::Cell::new(false);
     crate::utils::fs_walk::walk_dir_depth(dir, 3, |path| {
-        if crate::utils::fs_safe::is_filesystem_sidecar(path) {
+        if disk_full.get() || crate::utils::fs_safe::is_filesystem_sidecar(path) {
             return None;
         }
         if !path.is_file() || !is_m4a(path) {
@@ -229,127 +207,13 @@ fn tag_directory_recursive(dir: &Path, tag_writer: &dyn Fn(&mut Tag)) -> usize {
         match tag_single_file(path, tag_writer) {
             Ok(()) => Some(()),
             Err(e) => {
+                disk_full.set(e.is_no_space());
                 log::debug!("Skipping {}: {}", path.display(), e);
                 None
             }
         }
     })
     .len()
-}
-
-/// Writes lossless (ALAC) identification tags to an M4A file's metadata.
-///
-/// Tags written:
-///   - `----:com.apple.iTunes:isLossless` → "Y"
-fn write_lossless_tags(tag: &mut Tag) {
-    // isLossless = Y under the Apple iTunes namespace
-    let ident = FreeformIdent::new_static(ITUNES_NAMESPACE, "isLossless");
-    tag.set_data(ident, Data::Utf8("Y".to_owned()));
-}
-
-/// Writes Dolby Atmos (spatial audio) identification tags to an M4A file's
-/// metadata. Two tags are written in different namespaces for maximum
-/// discoverability by different tools.
-///
-/// Tags written:
-///   - `----:com.apple.iTunes:SpatialType` → "Dolby Atmos"
-///   - `----:MeedyaMeta:SpatialType`       → "Dolby Atmos"
-fn write_atmos_tags(tag: &mut Tag) {
-    // SpatialType under the Apple iTunes namespace (standard discovery)
-    let itunes_ident = FreeformIdent::new_static(ITUNES_NAMESPACE, "SpatialType");
-    tag.set_data(itunes_ident, Data::Utf8("Dolby Atmos".to_owned()));
-
-    // SpatialType under the MeedyaMeta namespace (MeedyaDL-branded)
-    let meedya_ident = FreeformIdent::new_static(MEEDYADL_NAMESPACE, "SpatialType");
-    tag.set_data(meedya_ident, Data::Utf8("Dolby Atmos".to_owned()));
-}
-
-/// Writes Dolby Digital (AC-3) surround audio identification tags to an M4A
-/// file's metadata. AC-3 is a legacy surround format that encodes 5.1 channel
-/// audio — it is distinct from Dolby Atmos (E-AC-3 JOC) but still a spatial
-/// format. Two tags are written in different namespaces.
-///
-/// Tags written:
-///   - `----:com.apple.iTunes:SpatialType` → "Dolby Digital"
-///   - `----:MeedyaMeta:SpatialType`       → "Dolby Digital"
-fn write_dolby_digital_tags(tag: &mut Tag) {
-    let itunes_ident = FreeformIdent::new_static(ITUNES_NAMESPACE, "SpatialType");
-    tag.set_data(itunes_ident, Data::Utf8("Dolby Digital".to_owned()));
-
-    let meedya_ident = FreeformIdent::new_static(MEEDYADL_NAMESPACE, "SpatialType");
-    tag.set_data(meedya_ident, Data::Utf8("Dolby Digital".to_owned()));
-}
-
-/// Writes binaural audio identification tags to an M4A file's metadata.
-///
-/// Binaural codecs (AAC Binaural, AAC-HE Binaural) are stereo renderings of
-/// spatial audio designed for headphone listening. They cannot be distinguished
-/// from standard stereo AAC by analysing the audio stream — the codec identity
-/// at download time is the only way to know.
-///
-/// Tags written:
-///   - `----:com.apple.iTunes:isBinaural` → "Y"
-///   - `----:MeedyaMeta:isBinaural`       → "Y"
-fn write_binaural_tags(tag: &mut Tag) {
-    tag.set_data(
-        FreeformIdent::new_static(ITUNES_NAMESPACE, "isBinaural"),
-        Data::Utf8("Y".to_owned()),
-    );
-    tag.set_data(
-        FreeformIdent::new_static(MEEDYADL_NAMESPACE, "isBinaural"),
-        Data::Utf8("Y".to_owned()),
-    );
-}
-
-/// Writes downmix audio identification tags to an M4A file's metadata.
-///
-/// Downmix codecs (AAC Downmix, AAC-HE Downmix) are stereo downmixes of
-/// spatial/surround masters. Like binaural, they cannot be distinguished from
-/// standard stereo AAC by audio analysis alone.
-///
-/// Tags written:
-///   - `----:com.apple.iTunes:isDownmix` → "Y"
-///   - `----:MeedyaMeta:isDownmix`       → "Y"
-fn write_downmix_tags(tag: &mut Tag) {
-    tag.set_data(
-        FreeformIdent::new_static(ITUNES_NAMESPACE, "isDownmix"),
-        Data::Utf8("Y".to_owned()),
-    );
-    tag.set_data(
-        FreeformIdent::new_static(MEEDYADL_NAMESPACE, "isDownmix"),
-        Data::Utf8("Y".to_owned()),
-    );
-}
-
-/// Removes isBinaural and isDownmix tags from an M4A file's metadata.
-///
-/// Apple Music's servers or GAMDL's `--fetch-extra-tags` may embed these
-/// delivery-mode indicators into files regardless of which codec was actually
-/// downloaded. This function strips them when the effective codec is not
-/// binaural or downmix, preventing incorrect tagging on AAC Legacy, standard
-/// AAC, ALAC, or other non-spatial formats.
-fn clear_binaural_downmix_tags(tag: &mut Tag) {
-    let binaural_itunes = FreeformIdent::new_static(ITUNES_NAMESPACE, "isBinaural");
-    let binaural_meedya = FreeformIdent::new_static(MEEDYADL_NAMESPACE, "isBinaural");
-    let downmix_itunes = FreeformIdent::new_static(ITUNES_NAMESPACE, "isDownmix");
-    let downmix_meedya = FreeformIdent::new_static(MEEDYADL_NAMESPACE, "isDownmix");
-
-    // Only log if we actually removed something (avoid noise)
-    let had_binaural = tag.strings_of(&binaural_itunes).next().is_some()
-        || tag.strings_of(&binaural_meedya).next().is_some();
-    let had_downmix = tag.strings_of(&downmix_itunes).next().is_some()
-        || tag.strings_of(&downmix_meedya).next().is_some();
-
-    tag.remove_data_of(&binaural_itunes);
-    tag.remove_data_of(&binaural_meedya);
-    tag.remove_data_of(&downmix_itunes);
-    tag.remove_data_of(&downmix_meedya);
-
-    if had_binaural || had_downmix {
-        log::debug!(
-            "Cleared inherited binaural/downmix tags (binaural={had_binaural}, downmix={had_downmix})"
-        );
-    }
 }
 
 /// Checks whether a file path has an `.m4a` extension (case-insensitive).
@@ -392,6 +256,12 @@ fn is_m4a(path: &Path) -> bool {
 /// than one) is not announced in the activity log one by one; the caller
 /// counts them from the result (`tagged_count` minus `file_albums`).
 ///
+/// `itunes`: the iTunes Store's song list for the album, written to each file
+/// it lists (by track and disc number) in the same save, before the Apple
+/// Music details.
+///
+/// When the disk is full, the remaining files are left alone.
+///
 /// # Errors
 ///
 /// Returns `Err(String)` if the output path does not exist or cannot be read.
@@ -413,6 +283,7 @@ pub async fn apply_enriched_metadata_tags(
     in_flight_writes: Option<&std::sync::Arc<tokio::sync::RwLock<()>>>,
     date_stamp_files: &std::collections::HashSet<PathBuf>,
     quiet_album_skips: bool,
+    itunes: Option<&[apple_music_api::ItunesTrackResult]>,
 ) -> Result<EnrichedTagsResult, String> {
     // Collect the M4A files to tag. When the renames are deferred, only the
     // primary download's own files are tagged: by the time this runs the
@@ -430,8 +301,12 @@ pub async fn apply_enriched_metadata_tags(
             file_codecs: Vec::new(),
             album_matched_files: Vec::new(),
             file_albums: Vec::new(),
+            itunes_count: 0,
         });
     }
+    // Shared, not copied, between the files' tagging jobs.
+    let itunes = itunes.map(|tracks| Arc::new(tracks.to_vec()));
+    let mut itunes_count = 0;
 
     // Get ffprobe path (optional — channel detection and codec detection
     // are best-effort; enrichment proceeds without ffprobe)
@@ -515,11 +390,13 @@ pub async fn apply_enriched_metadata_tags(
             event_context,
             in_flight_writes,
             stamps_last_modified(file_path, date_stamp_files),
+            itunes.clone(),
         )
         .await
         {
-            Ok((detected_codec, album_index)) => {
+            Ok((detected_codec, album_index, itunes_written)) => {
                 tagged_count += 1;
+                itunes_count += usize::from(itunes_written);
                 file_codecs.push((file_path.clone(), detected_codec));
                 record_file_album(
                     &mut file_albums,
@@ -531,6 +408,9 @@ pub async fn apply_enriched_metadata_tags(
             }
             Err(e) => {
                 log::debug!("Failed to enrich {}: {}", file_path.display(), e);
+                if e.no_space {
+                    break;
+                }
             }
         }
     }
@@ -565,6 +445,7 @@ pub async fn apply_enriched_metadata_tags(
         file_codecs,
         album_matched_files,
         file_albums,
+        itunes_count,
     })
 }
 
@@ -612,6 +493,22 @@ pub struct EnrichedTagsResult {
     /// Each tagged file and the album it was tagged from, as an index into
     /// [`DownloadAlbums::albums`]. A file that matched no album is left out.
     pub file_albums: Vec<(PathBuf, usize)>,
+    /// How many saved files got iTunes Store details.
+    pub itunes_count: usize,
+}
+
+/// Why one file was not enriched.
+#[derive(Debug)]
+struct NotEnriched {
+    message: String,
+    /// The disk is full, so the other files are not tried.
+    no_space: bool,
+}
+
+impl std::fmt::Display for NotEnriched {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
 }
 
 /// Renames the primary download's files once every lyrics step has run:
@@ -873,7 +770,8 @@ async fn enrich_single_file(
     event_context: Option<(&tauri::AppHandle, &str)>,
     in_flight_writes: Option<&std::sync::Arc<tokio::sync::RwLock<()>>>,
     stamp_last_modified: bool,
-) -> Result<(SongCodec, Option<usize>), String> {
+    itunes: Option<Arc<Vec<apple_music_api::ItunesTrackResult>>>,
+) -> Result<(SongCodec, Option<usize>, bool), NotEnriched> {
     // Try MediaInfo first (more accurate for Atmos/AC3 detection), then ffprobe as fallback.
     let mediainfo_result = if let Some(mi_path) = mediainfo_path {
         super::mediainfo_service::detect_codec(mi_path, file_path).await
@@ -1017,9 +915,8 @@ async fn enrich_single_file(
     // cross into the blocking thread, which outlives this function.
     let log_context = event_context.map(|(app, dl_id)| (app.clone(), dl_id.to_string()));
 
-    // Offload all Tag I/O to a blocking thread. Tag::read_from_path and
-    // Tag::write_to_path are synchronous file I/O that can block for
-    // seconds on slow FUSE mounts (CloudMounter, NFS, etc.).
+    // Offload all tag I/O to a blocking thread: saving a file is synchronous
+    // work that can take seconds on slow mounts (CloudMounter, NFS, etc.).
     // Which album the file belongs to (so the file is that album's
     // track) — returned to the caller.
     // A shared hold on the caller's in-flight tracker, taken BEFORE the job
@@ -1029,69 +926,109 @@ async fn enrich_single_file(
         Some(tracker) => Some(tracker.clone().read_owned().await),
         None => None,
     };
-    let album_index = tokio::task::spawn_blocking(move || {
+    let (album_index, itunes_written) = tokio::task::spawn_blocking(move || {
         let _in_flight_hold = in_flight_hold;
-        // The app-wide write lock for this file, around the whole read and
-        // write below. Taken here (a blocking thread, where waiting is fine)
-        // and not inside any smaller write function.
+        // The app-wide write lock for this file, around the whole save
+        // below. Taken here (a blocking thread, where waiting is fine) and not
+        // inside any smaller write function.
         let _write_guard = crate::utils::file_locks::global().lock_blocking(&tag_path);
+        let standard = tag_save::standard_atoms();
         let mut album_index: Option<usize> = None;
-        // Open the M4A file for reading/writing
-        let mut tag = Tag::read_from_path(&tag_path).map_err(|e| {
-            format!(
-                "Failed to read M4A metadata from {}: {}",
-                tag_path.display(),
-                e
-            )
-        })?;
+        let mut itunes_written = false;
+        let mut last_pick: Option<AlbumPick> = None;
+        let mut file_album: Option<String> = None;
+
+        let saved = tag_save::edit_mp4(&tag_path, SaveWhat::Details, |tag| {
+            // This may run again on a fresh reading of the file.
+            album_index = None;
+            itunes_written = false;
+            last_pick = None;
+            file_album = None;
 
         // --- Layer 1: Codec-specific tags (ALAC/Atmos/AC3/Binaural/Downmix) ---
         // Uses the effective codec (ffprobe-detected when native priority,
         // or requested codec when single-codec mode).
         match effective_codec {
-            SongCodec::Alac => write_lossless_tags(&mut tag),
-            SongCodec::Atmos => write_atmos_tags(&mut tag),
-            SongCodec::Ac3 => write_dolby_digital_tags(&mut tag),
+            SongCodec::Alac => write_lossless_tags(tag),
+            SongCodec::Atmos => write_atmos_tags(tag),
+            SongCodec::Ac3 => write_dolby_digital_tags(tag),
             SongCodec::AacBinaural | SongCodec::AacHeBinaural => {
-                write_binaural_tags(&mut tag);
+                write_binaural_tags(tag);
             }
             SongCodec::AacDownmix | SongCodec::AacHeDownmix => {
-                write_downmix_tags(&mut tag);
+                write_downmix_tags(tag);
             }
             _ => {
                 // Explicitly remove binaural/downmix tags that may have been
                 // inherited from Apple's servers or GAMDL's --fetch-extra-tags.
                 // These are delivery-mode indicators that only apply to specific
                 // codec variants, not to AAC Legacy/standard AAC/ALAC etc.
-                clear_binaural_downmix_tags(&mut tag);
+                clear_binaural_downmix_tags(tag);
             }
         }
 
-        // --- Layer 2: Source & format tags (always-on, no API needed) ---
-        write_local_tags(&mut tag);
-
         // --- Layer 3: Channel configuration (via ffprobe) ---
         if let Some(ref config) = channel_config {
-            let ident = FreeformIdent::new_static(ITUNES_NAMESPACE, "ChannelConfig");
+            let ident = FreeformIdent::new_static(names::ITUNES_NAMESPACE, "ChannelConfig");
             tag.set_data(ident, Data::Utf8(config.clone()));
         }
 
+        // --- iTunes Store details (#454) ---
+        // Written before the Apple Music details, which come second.
+        if let Some(ref tracks) = itunes {
+            itunes_written = apply_itunes_layer(tag, tracks, standard);
+        }
+
         // --- Layer 4: Apple Music API metadata (if available) ---
-        // Uses the tag definitions in the tag registry (the shared
-        // MeedyaSuite-core list; this project's tags.toml is not read). The
-        // registry defines JSON paths, value types, and atom names.
+        // Uses the shared tag list, and writes the source tags (Layer 2) for
+        // a file Apple Music's catalogue confirms.
         //
         // The file is tagged from the ONE album it belongs to (#1446). The
         // guard (#452) still applies: a file whose embedded album name does
         // not match the album is left without API metadata, to prevent
         // cross-contamination between concurrent downloads.
         if !albums.is_empty() {
-            let pick =
-                apply_album_layer(&mut tag, &albums, stamp_last_modified, single_album_download);
-            match pick {
-                AlbumPick::Chosen { index, .. } => album_index = Some(index),
-                AlbumPick::NoMatch => {
-                    let file_album = tag.album().map(|s| s.to_string());
+            file_album = tag.album().map(str::to_string);
+            let pick = apply_album_layer(
+                tag,
+                &albums,
+                stamp_last_modified,
+                single_album_download,
+                standard,
+            );
+            if let AlbumPick::Chosen { index, .. } = pick {
+                album_index = Some(index);
+            }
+            last_pick = Some(pick);
+        }
+
+        // --- Layer 5: ISRC extraction from Vendor tag (fallback) ---
+        // GAMDL preserves the Apple Music Vendor string, which contains the
+        // ISRC in the format "Label:isrc:ISRCCODE". Extract and write to the
+        // standardised ISRC atom if not already set by the API (Layer 4).
+        mm::writer::extract_isrc_from_vendor(tag);
+
+        // --- Layer 5b: Spatial ISRC annotation ---
+        // When the detected codec is Atmos or AC3 (spatial), tag the file
+        // with MeedyaMeta:SpatialAudioCodec so downstream tools know this
+        // ISRC is from the spatial version of the track. The Apple Music API
+        // returns a single ISRC per track — this marker helps identify
+        // spatial variants for future cross-platform ISRC matching.
+        let spatial_codecs = [SongCodec::Atmos, SongCodec::Ac3, SongCodec::AacBinaural];
+        if spatial_codecs.contains(&effective_codec) {
+            let spatial_ident = FreeformIdent::new_static(names::MEEDYA_NAMESPACE, names::SPATIAL_AUDIO_CODEC);
+            tag.set_data(
+                spatial_ident,
+                Data::Utf8(effective_codec.to_cli_string().to_string()),
+            );
+        }
+
+        });
+
+        // Say which files got no Apple Music details, now the save is done.
+        match last_pick {
+                Some(AlbumPick::Chosen { .. }) | None => {}
+                Some(AlbumPick::NoMatch) => {
                     let api_album = if has_primary {
                         albums[0].album_name.as_deref()
                     } else {
@@ -1140,7 +1077,7 @@ async fn enrich_single_file(
                         crate::utils::activity_log::emit_download_log(app, download_id, &message);
                     }
                 }
-                AlbumPick::Ambiguous => {
+                Some(AlbumPick::Ambiguous) => {
                     log::warn!(
                         "Skipping API metadata for {} — it matches more than one album in this download",
                         tag_path.display(),
@@ -1159,46 +1096,22 @@ async fn enrich_single_file(
                         );
                     }
                 }
-            }
         }
 
-        // --- Layer 5: ISRC extraction from Vendor tag (fallback) ---
-        // GAMDL preserves the Apple Music Vendor string, which contains the
-        // ISRC in the format "Label:isrc:ISRCCODE". Extract and write to the
-        // standardised ISRC atom if not already set by the API (Layer 4).
-        extract_isrc_from_vendor(&mut tag);
-
-        // --- Layer 5b: Spatial ISRC annotation ---
-        // When the detected codec is Atmos or AC3 (spatial), tag the file
-        // with MeedyaMeta:SpatialAudioCodec so downstream tools know this
-        // ISRC is from the spatial version of the track. The Apple Music API
-        // returns a single ISRC per track — this marker helps identify
-        // spatial variants for future cross-platform ISRC matching.
-        let spatial_codecs = [SongCodec::Atmos, SongCodec::Ac3, SongCodec::AacBinaural];
-        if spatial_codecs.contains(&effective_codec) {
-            let spatial_ident = FreeformIdent::new_static(MEEDYADL_NAMESPACE, "SpatialAudioCodec");
-            tag.set_data(
-                spatial_ident,
-                Data::Utf8(effective_codec.to_cli_string().to_string()),
-            );
-        }
-
-        // Write all changes back to the file in a single operation
-        tag.write_to_path(&tag_path).map_err(|e| {
-            format!(
-                "Failed to write M4A metadata to {}: {}",
-                tag_path.display(),
-                e
-            )
+        saved.map_err(|e| NotEnriched {
+            no_space: e.is_no_space(),
+            message: e.to_string(),
         })?;
-
         log::debug!("Enriched: {}", tag_path.display());
-        Ok::<Option<usize>, String>(album_index)
+        Ok::<(Option<usize>, bool), NotEnriched>((album_index, itunes_written))
     })
     .await
-    .map_err(|e| format!("Metadata enrichment task panicked: {e}"))??;
+    .map_err(|e| NotEnriched {
+        message: format!("Metadata enrichment task panicked: {e}"),
+        no_space: false,
+    })??;
 
-    Ok((return_codec, album_index))
+    Ok((return_codec, album_index, itunes_written))
 }
 
 // ============================================================
@@ -1682,8 +1595,8 @@ fn write_id_pair(
     if current.is_empty() {
         return;
     }
-    let current_ident = FreeformIdent::new_static(MEEDYADL_NAMESPACE, current_name);
-    let former_ident = FreeformIdent::new_static(MEEDYADL_NAMESPACE, former_name);
+    let current_ident = FreeformIdent::new_static(names::MEEDYA_NAMESPACE, current_name);
+    let former_ident = FreeformIdent::new_static(names::MEEDYA_NAMESPACE, former_name);
     let old_current = tag.strings_of(&current_ident).next().map(str::to_string);
     let old_former: Vec<String> = tag.strings_of(&former_ident).map(str::to_string).collect();
     let merged = merge_former_ids(old_current.as_deref(), &old_former, current, new_former);
@@ -1735,16 +1648,18 @@ pub(crate) fn write_album_stamp(
 ///
 /// Reads the file's song number, album and artist, picks the album
 /// ([`pick_album_for_file`]), and on a match writes that album's tags from
-/// the tag registry, corrects the album artist, and, only when the file is
-/// one this download wrote (`fresh`) and the album is certain (the whole
-/// download is one album, or the song number named it), the album's
-/// last-updated date. Returns the pick, so the caller can log a skipped
-/// file. Takes no lock: the caller holds the file's write lock.
+/// the shared tag list and the source tags, and, only when the file is one
+/// this download wrote (`fresh`) and the album is certain (the whole download
+/// is one album, or the song number named it), the album's last-updated date.
+/// `standard` says what happens to standard details already in the file.
+/// Returns the pick, so the caller can log a skipped file. Takes no lock: the
+/// caller holds the file's write lock.
 pub(crate) fn apply_album_layer(
     tag: &mut Tag,
     albums: &[AlbumMetadata],
     fresh: bool,
     single_album_download: bool,
+    standard: StandardAtoms,
 ) -> AlbumPick {
     let song_id = song_id_of(tag);
     let file_album = tag.album().map(str::to_string);
@@ -1767,12 +1682,15 @@ pub(crate) fn apply_album_layer(
     let track_num = tag.track_number();
     let disc_num = tag.disc_number().unwrap_or(1);
     let matched_track = match_track_to_metadata(track_num, disc_num, &album.tracks);
-    write_tags_from_registry(
-        tag,
-        &TAG_REGISTRY,
-        &album.raw_json,
-        matched_track.map(|t| &t.raw_json),
-    );
+    // Only what Apple Music's catalogue itself returned is written under its
+    // name: the track when it is confirmed, else the album.
+    let item = matched_track
+        .and_then(|t| PlatformItem::apple_music_track(&album.raw_json, &t.raw_json))
+        .or_else(|| PlatformItem::apple_music_album(&album.raw_json));
+    if let Some(item) = item {
+        mm::writer::write_tags_from_registry_with(tag, &TAG_REGISTRY, &item, standard);
+        mm::writer::write_local_tags(tag, &item);
+    }
 
     // The date Apple Music last updated the album (#1444), only for files
     // this download wrote, and only when the album is certain.
@@ -1798,232 +1716,20 @@ pub(crate) fn apply_album_layer(
         write_album_stamp(tag, &stamp, song_track, true);
     }
 
-    // Correct the STANDARD album-artist (`aART`) atom from the
-    // catalog's full album-artist string (#326). GAMDL tags `aART`
-    // with only the FIRST artist on multi-artist albums ("Drake"
-    // instead of "Drake & 21 Savage"); the catalog `artistName`
-    // carries the complete display string. This only runs for the
-    // chosen album, so a sibling album's artist can never leak in.
-    // The registry only writes the freeform `AlbumArtistSort`
-    // atom — most players read the standard `aART`, which is what we
-    // fix here.
-    if let Some(ref api_album_artist) = album.artist_name {
-        let current = tag.album_artist().map(str::to_string);
-        if current.as_deref() != Some(api_album_artist.as_str()) {
-            log::debug!(
-                "Correcting album-artist (aART): '{}' -> '{}'",
-                current.as_deref().unwrap_or("<none>"),
-                api_album_artist,
-            );
-            tag.set_album_artist(api_album_artist.clone());
-        }
-    }
     pick
-}
-
-/// Turns the date a service sent for "last updated" into the form the file
-/// carries: UTC, `YYYY-MM-DDTHH:MM:SSZ` (ISO 8601 / RFC 3339), for example
-/// `2026-11-17T04:12:35Z`. A date with an offset is converted to UTC,
-/// fractional seconds are dropped, and a date with no time becomes midnight
-/// UTC. Anything else returns `None`, so nothing is written (#1444).
-pub(crate) fn normalise_last_modified(raw: &str) -> Option<String> {
-    let raw = raw.trim();
-    let parsed = match crate::utils::time_compat::parse_rfc3339(raw) {
-        Some(dt) => dt,
-        None => crate::utils::time_compat::parse_date_only_utc(raw)?,
-    };
-    // A date with no UTC form (past the year 9999) is not written at all,
-    // rather than writing a date nobody sent.
-    let utc = crate::utils::time_compat::to_utc(parsed)?;
-    Some(crate::utils::time_compat::to_tag_utc_seconds(utc))
 }
 
 /// Writes the date the service the file came from last updated the release,
 /// as `MeedyaMeta:LastModified` and, with the same value,
 /// `com.apple.iTunes:AlbumLastModified`, in UTC (see
-/// [`normalise_last_modified`], #1444). Writes nothing, and leaves any date the file already has alone,
-/// when the service sent no date or one that cannot be read (logged at debug
-/// level). Does not read or write the file and takes no lock: the caller
-/// holds the file's write lock.
+/// [`mm::normalise_utc_datetime`], #1444). Writes nothing, and leaves any date
+/// the file already has alone, when the service sent no date or one that
+/// cannot be read (logged at debug level). Does not read or write the file and
+/// takes no lock: the caller holds the file's write lock.
 pub(crate) fn write_source_last_modified(tag: &mut Tag, date: Option<&str>) {
-    let Some(raw) = date.map(str::trim).filter(|d| !d.is_empty()) else {
-        return;
-    };
-    let Some(value) = normalise_last_modified(raw) else {
-        log::debug!("Last-updated date not written: cannot read \"{raw}\" as a date");
-        return;
-    };
-    tag.set_data(
-        FreeformIdent::new_static(ITUNES_NAMESPACE, tag_registry::ITUNES_LAST_MODIFIED_TAG),
-        Data::Utf8(value.clone()),
-    );
-    tag.set_data(
-        FreeformIdent::new_static(MEEDYADL_NAMESPACE, tag_registry::SOURCE_LAST_MODIFIED_TAG),
-        Data::Utf8(value),
-    );
-}
-
-/// Write always-on local tags that don't require any API calls.
-///
-/// Tags written:
-///   - `SourceStore = Apple Music` (iTunes + `MeedyaMeta` namespaces)
-///   - `EncodeSource = Web`
-///   - `iTunesMediaType = Music`
-///   - `isMedley = Y` (only when title contains "Medley", case-insensitive)
-fn write_local_tags(tag: &mut Tag) {
-    // Extract isMedley flag before any mutable operations (avoids borrow conflict)
-    let is_medley = tag
-        .title()
-        .is_some_and(|t| t.to_ascii_lowercase().contains("medley"));
-
-    // SourceStore in both namespaces
-    tag.set_data(
-        FreeformIdent::new_static(ITUNES_NAMESPACE, "SourceStore"),
-        Data::Utf8("Apple Music".to_owned()),
-    );
-    tag.set_data(
-        FreeformIdent::new_static(MEEDYADL_NAMESPACE, "SourceStore"),
-        Data::Utf8("Apple Music".to_owned()),
-    );
-
-    // EncodeSource — all Apple Music downloads come via the web API
-    tag.set_data(
-        FreeformIdent::new_static(ITUNES_NAMESPACE, "EncodeSource"),
-        Data::Utf8("Web".to_owned()),
-    );
-
-    // iTunesMediaType — M4A files are always "Music" (music videos are M4V)
-    tag.set_data(
-        FreeformIdent::new_static(ITUNES_NAMESPACE, "iTunesMediaType"),
-        Data::Utf8("Music".to_owned()),
-    );
-
-    // isMedley — flag tracks whose title contains "Medley"
-    if is_medley {
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "isMedley"),
-            Data::Utf8("Y".to_owned()),
-        );
-    }
-}
-
-/// Reconcile ISRC between the standardised ISRC atom and the Apple Vendor tag.
-///
-/// Apple Music M4A files contain a freeform atom under `com.apple.iTunes`
-/// with the name `Vendor`, whose value follows the pattern
-/// `Label:isrc:ISRCCODE` (e.g., `Warner:isrc:USAT22504136`).
-///
-/// Three cases:
-///   1. ISRC blank, Vendor has ISRC → copy Vendor ISRC to standardised tag
-///   2. ISRC set, Vendor has ISRC → if different, append Vendor ISRC as
-///      additional value; if identical, do nothing
-///   3. ISRC set, no Vendor ISRC → do nothing
-fn extract_isrc_from_vendor(tag: &mut Tag) {
-    // Try to read the Vendor freeform atom under the iTunes namespace
-    let vendor_ident = FreeformIdent::new_static(ITUNES_NAMESPACE, "Vendor");
-    let vendor_value = match tag.strings_of(&vendor_ident).next() {
-        Some(v) => v.to_owned(),
-        None => return, // Case 3 (no Vendor tag at all)
-    };
-
-    // Parse the ISRC from the Vendor string.
-    // Format: "Label:isrc:ISRCCODE" — find ":isrc:" (case-insensitive)
-    let lower = vendor_value.to_ascii_lowercase();
-    let vendor_isrc = match lower.find(":isrc:") {
-        Some(pos) => {
-            let isrc_start = pos + ":isrc:".len();
-            let extracted = vendor_value[isrc_start..].trim();
-            if extracted.is_empty() {
-                return; // Vendor has `:isrc:` but no actual code
-            }
-            extracted.to_string()
-        }
-        None => return, // Case 3 (Vendor exists but no ISRC in it)
-    };
-
-    let isrc_ident = FreeformIdent::new_static(ITUNES_NAMESPACE, "ISRC");
-    let existing_isrc: Option<String> = tag.strings_of(&isrc_ident).next().map(|s| s.to_owned());
-
-    match existing_isrc {
-        None => {
-            // Case 1: ISRC blank → set from Vendor
-            log::debug!("ISRC empty — setting from Vendor tag: {vendor_isrc}");
-            tag.set_data(isrc_ident, Data::Utf8(vendor_isrc));
-        }
-        Some(ref current) if current == &vendor_isrc => {
-            // Case 2a: identical — do nothing
-            log::debug!("ISRC matches Vendor tag: {vendor_isrc}");
-        }
-        Some(ref current) => {
-            // Case 2b: different — append Vendor ISRC as second value
-            // Write both ISRCs separated by " / " (common multi-value convention)
-            let combined = format!("{current} / {vendor_isrc}");
-            log::debug!(
-                "ISRC mismatch — API={current}, Vendor={vendor_isrc} — storing both: {combined}"
-            );
-            tag.set_data(isrc_ident, Data::Utf8(combined));
-        }
-    }
-}
-
-// ============================================================
-// Internal: Registry-Driven Tag Writing
-// ============================================================
-
-/// Write API-sourced metadata tags using definitions from the tag registry.
-///
-/// Iterates the registry's tag definitions (the shared MeedyaSuite-core list,
-/// see `models/tag_registry.rs`), extracts values from the raw API JSON using
-/// dotted paths, converts them to strings, and writes freeform atoms to the
-/// M4A file.
-///
-/// Album-scope tags are written from `album_json` (same value on every track).
-/// Track-scope tags are written from `track_json` (matched by track/disc number).
-fn write_tags_from_registry(
-    tag: &mut Tag,
-    registry: &TagRegistry,
-    album_json: &serde_json::Value,
-    track_json: Option<&serde_json::Value>,
-) {
-    // Skip if raw JSON is null (e.g., pre-fetched metadata from older queue format)
-    if album_json.is_null() {
-        return;
-    }
-
-    // Write album-scope tags (same value written to every track in the album)
-    // Entries marked `auto_write = false` are written by this app itself.
-    for def in registry.album_tags.iter().filter(|d| d.auto_write) {
-        if let Some(raw_value) = tag_registry::extract_json_value(album_json, &def.json_path) {
-            if let Some(string_value) = tag_registry::value_to_string(&raw_value, &def.value_type) {
-                for atom in &def.atoms {
-                    tag.set_data(
-                        FreeformIdent::new_borrowed(atom.namespace, &atom.name),
-                        Data::Utf8(string_value.clone()),
-                    );
-                }
-            }
-        }
-    }
-
-    // Write track-scope tags (value specific to the matched track)
-    if let Some(track_json) = track_json {
-        if !track_json.is_null() {
-            for def in registry.track_tags.iter().filter(|d| d.auto_write) {
-                if let Some(raw_value) =
-                    tag_registry::extract_json_value(track_json, &def.json_path)
-                {
-                    if let Some(string_value) =
-                        tag_registry::value_to_string(&raw_value, &def.value_type)
-                    {
-                        for atom in &def.atoms {
-                            tag.set_data(
-                                FreeformIdent::new_borrowed(atom.namespace, &atom.name),
-                                Data::Utf8(string_value.clone()),
-                            );
-                        }
-                    }
-                }
-            }
+    if !mm::writer::write_last_modified(tag, date) {
+        if let Some(raw) = date.map(str::trim).filter(|d| !d.is_empty()) {
+            log::debug!("Last-updated date not written: cannot read \"{raw}\" as a date");
         }
     }
 }
@@ -2560,14 +2266,40 @@ fn rename_folder_with_advisory(
 // iTunes API Supplementary Tags (#454)
 // ============================================================
 
-/// Apply supplementary metadata from the iTunes Lookup API.
-///
-/// Writes iTunes-exclusive fields (price, currency, country, disc count)
-/// to M4A files as freeform atoms. Only writes fields not already present
-/// from the Apple Music API enrichment. Matches tracks by track number
+/// The iTunes Store's own entry for the file with this tag, matched by track
 /// and disc number.
+fn itunes_item<'a>(
+    tag: &Tag,
+    tracks: &'a [apple_music_api::ItunesTrackResult],
+) -> Option<PlatformItem<'a>> {
+    let track_num = tag.track_number();
+    let disc_num = tag.disc_number().unwrap_or(1);
+    let matched = tracks.iter().find(|t| {
+        t.track_number.map(|n| n as u16) == track_num
+            && t.disc_number.unwrap_or(1) as u16 == disc_num
+    })?;
+    PlatformItem::itunes_store_track(&matched.raw_json)
+}
+
+/// Writes the iTunes Store details for the file with this tag, when the song
+/// list holds it. Returns whether it did. Takes no lock.
+pub(crate) fn apply_itunes_layer(
+    tag: &mut Tag,
+    tracks: &[apple_music_api::ItunesTrackResult],
+    standard: StandardAtoms,
+) -> bool {
+    let Some(item) = itunes_item(tag, tracks) else {
+        return false;
+    };
+    mm::writer::write_tags_from_registry_with(tag, &TAG_REGISTRY, &item, standard);
+    true
+}
+
+/// Writes the iTunes Store details to the M4A files under `output_path`, for
+/// a download that gets no other tagging step. A file the song list does not
+/// hold is not rewritten.
 ///
-/// Returns the number of files enriched.
+/// Returns the number of files saved. Stops when the disk is full.
 ///
 /// Takes the app-wide write lock for each file, so it must be called from a
 /// blocking thread (`spawn_blocking`) or a plain thread, never directly on
@@ -2577,6 +2309,7 @@ pub fn apply_itunes_supplementary_tags(
     itunes_tracks: &[apple_music_api::ItunesTrackResult],
 ) -> usize {
     let files = collect_m4a_files(output_path);
+    let standard = tag_save::standard_atoms();
     let mut count = 0;
 
     for file_path in &files {
@@ -2584,68 +2317,24 @@ pub fn apply_itunes_supplementary_tags(
         // (taken here in the per-file loop). Must be called from a blocking
         // thread (`spawn_blocking`), never straight from async code.
         let _write_guard = crate::utils::file_locks::global().lock_blocking(file_path);
-        let tag = match mp4ameta::Tag::read_from_path(file_path) {
-            Ok(t) => t,
-            Err(_) => continue,
-        };
-
-        let track_num = tag.track_number();
-        let disc_num = tag.disc_number().unwrap_or(1);
-        drop(tag);
-
-        // Match to iTunes track by track/disc number
-        let matched = itunes_tracks.iter().find(|t| {
-            t.track_number.map(|n| n as u16) == track_num
-                && t.disc_number.unwrap_or(1) as u16 == disc_num
-        });
-
-        let Some(itunes) = matched else {
+        let listed = Tag::read_from_path(file_path)
+            .is_ok_and(|tag| itunes_item(&tag, itunes_tracks).is_some());
+        if !listed {
             continue;
-        };
-
-        // Re-open for writing
-        let mut tag = match mp4ameta::Tag::read_from_path(file_path) {
-            Ok(t) => t,
-            Err(_) => continue,
-        };
-
-        let mut wrote_any = false;
-
-        // Write iTunes-exclusive fields as supplementary atoms
-        // Note: Currency excluded (locale-dependent, changes with storefront)
-        if let Some(ref country) = itunes.country {
-            tag.set_data(
-                mp4ameta::FreeformIdent::new_static(ITUNES_NAMESPACE, "Country"),
-                mp4ameta::Data::Utf8(country.clone()),
-            );
-            wrote_any = true;
         }
-        // Note: TrackPrice/CollectionPrice/Currency excluded from file metadata
-        // because they are locale-dependent and change over time. Available in
-        // the ItunesTrackResult struct for future use if needed.
-        if let Some(disc_count) = itunes.disc_count {
-            tag.set_data(
-                mp4ameta::FreeformIdent::new_static(ITUNES_NAMESPACE, "DiscCount"),
-                mp4ameta::Data::Utf8(disc_count.to_string()),
-            );
-            wrote_any = true;
-        }
-        if let Some(ref view_url) = itunes.track_view_url {
-            tag.set_data(
-                mp4ameta::FreeformIdent::new_static(ITUNES_NAMESPACE, "iTunesTrackURL"),
-                mp4ameta::Data::Utf8(view_url.clone()),
-            );
-            wrote_any = true;
-        }
-
-        if wrote_any {
-            if let Err(e) = tag.write_to_path(file_path) {
+        let mut wrote = false;
+        match tag_save::edit_mp4(file_path, SaveWhat::ITunesDetails, |tag| {
+            wrote = apply_itunes_layer(tag, itunes_tracks, standard);
+        }) {
+            Ok(_) => count += usize::from(wrote),
+            Err(e) => {
                 log::debug!(
                     "Failed to write iTunes tags to {}: {e}",
                     file_path.display()
                 );
-            } else {
-                count += 1;
+                if e.is_no_space() {
+                    break;
+                }
             }
         }
     }
@@ -3483,8 +3172,14 @@ mod tests {
                 .map(str::to_string)
                 .collect()
         };
-        let meedya = values(MEEDYADL_NAMESPACE, tag_registry::SOURCE_LAST_MODIFIED_TAG);
-        let itunes = values(ITUNES_NAMESPACE, tag_registry::ITUNES_LAST_MODIFIED_TAG);
+        let meedya = values(
+            names::MEEDYA_NAMESPACE,
+            tag_registry::SOURCE_LAST_MODIFIED_TAG,
+        );
+        let itunes = values(
+            names::ITUNES_NAMESPACE,
+            tag_registry::ITUNES_LAST_MODIFIED_TAG,
+        );
         assert_eq!(meedya, itunes, "the two last-updated tags must match");
         assert!(meedya.len() <= 1, "one date at most: {meedya:?}");
         meedya.into_iter().next()
@@ -3502,7 +3197,7 @@ mod tests {
 
     #[test]
     fn last_modified_is_normalised_to_utc() {
-        let n = normalise_last_modified;
+        let n = mm::normalise_utc_datetime;
         assert_eq!(
             n("2026-11-17T04:12:35Z").as_deref(),
             Some("2026-11-17T04:12:35Z")
@@ -3544,8 +3239,17 @@ mod tests {
             "attributes": {"name": "X", "lastModifiedDate": "2024-03-15T07:12:45Z"},
             "meta": {"formerIds": ["123"]}
         });
-        write_tags_from_registry(&mut tag, &TAG_REGISTRY, &album, None);
-        let wrong = FreeformIdent::new_static(MEEDYADL_NAMESPACE, "AppleLastModified");
+        let mut album = album;
+        album["id"] = "1".into();
+        album["type"] = "albums".into();
+        let item = PlatformItem::apple_music_album(&album).expect("a catalogue album");
+        mm::writer::write_tags_from_registry_with(
+            &mut tag,
+            &TAG_REGISTRY,
+            &item,
+            StandardAtoms::Keep,
+        );
+        let wrong = FreeformIdent::new_static(names::MEEDYA_NAMESPACE, "AppleLastModified");
         assert!(tag.strings_of(&wrong).next().is_none());
         assert_eq!(last_modified_of(&tag), None);
     }
@@ -3557,7 +3261,7 @@ mod tests {
         let without = dir.path().join("b.m4a");
         test_support::minimal_m4a(&with, 1, 1, false);
         test_support::minimal_m4a(&without, 1, 1, false);
-        let spatial = FreeformIdent::new_static(MEEDYADL_NAMESPACE, "SpatialType");
+        let spatial = FreeformIdent::new_static(names::MEEDYA_NAMESPACE, "SpatialType");
 
         let stamps = DownloadStamps {
             albums: vec![AlbumStamp {
@@ -4593,7 +4297,9 @@ mod tests {
         .unwrap();
         meta.artist_name = Some(artist.to_string());
         meta.last_modified_date = date.map(str::to_string);
-        meta.raw_json = serde_json::json!({"attributes": {"recordLabel": label}});
+        meta.raw_json = serde_json::json!({
+            "id": id, "type": "albums", "attributes": {"recordLabel": label}
+        });
         meta.tracks = songs
             .iter()
             .map(|(song_id, disc, track)| {
@@ -4669,7 +4375,7 @@ mod tests {
     // ---- Apple Music's current and earlier numbers (#1447) ----
 
     fn ids_of(tag: &Tag, name: &'static str) -> Vec<String> {
-        tag.strings_of(&FreeformIdent::new_static(MEEDYADL_NAMESPACE, name))
+        tag.strings_of(&FreeformIdent::new_static(names::MEEDYA_NAMESPACE, name))
             .map(str::to_string)
             .collect()
     }
@@ -4777,11 +4483,11 @@ mod tests {
             &[("100", 1, 1)],
         )];
         let mut tag = fixture_tag(Some(100), "A", "X", 1, 1);
-        apply_album_layer(&mut tag, &albums, false, true);
+        apply_album_layer(&mut tag, &albums, false, true, StandardAtoms::Keep);
         assert!(ids_of(&tag, tag_registry::APPLE_MUSIC_ALBUM_ID_TAG).is_empty());
         assert!(ids_of(&tag, tag_registry::APPLE_MUSIC_SONG_ID_TAG).is_empty());
         let mut fresh = fixture_tag(Some(100), "A", "X", 1, 1);
-        apply_album_layer(&mut fresh, &albums, true, true);
+        apply_album_layer(&mut fresh, &albums, true, true, StandardAtoms::Keep);
         assert_eq!(
             ids_of(&fresh, tag_registry::APPLE_MUSIC_ALBUM_ID_TAG),
             ["1"]
@@ -4804,7 +4510,7 @@ mod tests {
         )];
         // cnID 999 is in no track of the album; disc 1 track 1 would match song 100.
         let mut tag = fixture_tag(Some(999), "A", "X", 1, 1);
-        apply_album_layer(&mut tag, &albums, true, true);
+        apply_album_layer(&mut tag, &albums, true, true, StandardAtoms::Keep);
         assert_eq!(ids_of(&tag, tag_registry::APPLE_MUSIC_ALBUM_ID_TAG), ["1"]);
         assert!(ids_of(&tag, tag_registry::APPLE_MUSIC_SONG_ID_TAG).is_empty());
         assert!(ids_of(&tag, tag_registry::APPLE_MUSIC_FORMER_SONG_IDS_TAG).is_empty());
@@ -4846,7 +4552,7 @@ mod tests {
 
     fn label_of(tag: &Tag) -> Option<String> {
         tag.strings_of(&FreeformIdent::new_static(
-            MEEDYADL_NAMESPACE,
+            names::MEEDYA_NAMESPACE,
             "AppleMusicRecordLabel",
         ))
         .next()
@@ -5052,7 +4758,7 @@ mod tests {
     fn album_layer_tags_each_file_from_its_own_album() {
         let albums = twin_albums();
         let mut tag = fixture_tag(Some(200), "Same", "Art", 1, 1);
-        let pick = apply_album_layer(&mut tag, &albums, true, false);
+        let pick = apply_album_layer(&mut tag, &albums, true, false, StandardAtoms::Keep);
         assert_eq!(
             pick,
             AlbumPick::Chosen {
@@ -5068,7 +4774,7 @@ mod tests {
         );
 
         let mut first = fixture_tag(Some(100), "Same", "Art", 1, 1);
-        apply_album_layer(&mut first, &albums, true, false);
+        apply_album_layer(&mut first, &albums, true, false, StandardAtoms::Keep);
         assert_eq!(label_of(&first).as_deref(), Some("LabelA"));
         assert_eq!(
             last_modified_of(&first).as_deref(),
@@ -5078,7 +4784,7 @@ mod tests {
         // A file that fits no album (or two) gets nothing from either.
         let mut stray = fixture_tag(None, "Same", "Art", 1, 1);
         assert_eq!(
-            apply_album_layer(&mut stray, &albums, true, false),
+            apply_album_layer(&mut stray, &albums, true, false, StandardAtoms::Keep),
             AlbumPick::Ambiguous
         );
         assert_eq!(label_of(&stray), None);
@@ -5108,12 +4814,12 @@ mod tests {
         // Matched by name only, in a download of several albums: tagged, but
         // no date (the album is not certain).
         let mut by_name = fixture_tag(None, "Beta", "Art", 1, 1);
-        apply_album_layer(&mut by_name, &albums, true, false);
+        apply_album_layer(&mut by_name, &albums, true, false, StandardAtoms::Keep);
         assert_eq!(label_of(&by_name).as_deref(), Some("B"));
         assert_eq!(last_modified_of(&by_name), None);
         // With its song number it gets its album's date.
         let mut by_id = fixture_tag(Some(200), "Beta", "Art", 1, 1);
-        apply_album_layer(&mut by_id, &albums, true, false);
+        apply_album_layer(&mut by_id, &albums, true, false, StandardAtoms::Keep);
         assert_eq!(
             last_modified_of(&by_id).as_deref(),
             Some("2025-02-02T00:00:00Z")
@@ -5121,7 +4827,7 @@ mod tests {
         // A download that is one album stamps by name too.
         let one = vec![albums[1].clone()];
         let mut single = fixture_tag(None, "Beta", "Art", 1, 1);
-        apply_album_layer(&mut single, &one, true, true);
+        apply_album_layer(&mut single, &one, true, true, StandardAtoms::Keep);
         assert_eq!(
             last_modified_of(&single).as_deref(),
             Some("2025-02-02T00:00:00Z")
@@ -5132,7 +4838,7 @@ mod tests {
     fn album_layer_not_fresh_writes_no_date() {
         let albums = twin_albums();
         let mut tag = fixture_tag(Some(200), "Same", "Art", 1, 1);
-        let pick = apply_album_layer(&mut tag, &albums, false, true);
+        let pick = apply_album_layer(&mut tag, &albums, false, true, StandardAtoms::Keep);
         assert!(matches!(pick, AlbumPick::Chosen { index: 1, .. }));
         // The album's tags are written, the date is not: an older file
         // holds an older version of the album.
@@ -5256,7 +4962,7 @@ mod tests {
             }
         );
         let mut tag = fixture_tag(Some(100), "Same", "Art", 1, 1);
-        apply_album_layer(&mut tag, &albums, true, false);
+        apply_album_layer(&mut tag, &albums, true, false, StandardAtoms::Keep);
         assert_eq!(label_of(&tag).as_deref(), Some("LabelA"));
         // The same rule for the copies' stamps.
         let stamps = DownloadStamps::from_albums(&DownloadAlbums::new(None, albums, false));
@@ -5318,7 +5024,7 @@ mod tests {
         let albums = Arc::new(twin_albums());
         let mut indexes = Vec::new();
         for p in [&a, &b] {
-            let (_, index) = enrich_single_file(
+            let (_, index, _) = enrich_single_file(
                 p,
                 &SongCodec::Alac,
                 false,
@@ -5331,6 +5037,7 @@ mod tests {
                 None,
                 None,
                 true,
+                None,
             )
             .await
             .unwrap();
@@ -5379,5 +5086,219 @@ mod tests {
         assert!(two.is_file(), "the second album's file must keep its name");
         // ...and a file with no recorded album gets no guessed label.
         assert!(stray.is_file(), "a file with no album must keep its name");
+    }
+
+    // ----------------------------------------------------------
+    // The shared tag list and safe saving (#1444)
+    // ----------------------------------------------------------
+
+    fn catalogue_album() -> AlbumMetadata {
+        let mut album = fixture_album("1", "Album", "Art", None, "L", &[("100", 1, 1)]);
+        album.raw_json = serde_json::json!({
+            "id": "1", "type": "albums",
+            "attributes": {
+                "name": "Album", "artistName": "Art & Friend", "recordLabel": "L",
+                "upc": "0602445790128", "copyright": "C", "genreNames": ["Pop"],
+                "releaseDate": "2024-03-15", "isSingle": false, "trackCount": 1
+            }
+        });
+        album.tracks[0].raw_json = serde_json::json!({
+            "id": "100", "type": "songs",
+            "attributes": {
+                "isrc": "GBAAA0000001", "composerName": "Composer",
+                "durationInMillis": 1000, "genreNames": ["Pop"],
+                "url": "https://music.apple.com/gb/album/x/1?i=100"
+            }
+        });
+        album
+    }
+
+    fn store_tracks() -> Vec<apple_music_api::ItunesTrackResult> {
+        let raw = serde_json::json!({
+            "wrapperType": "track", "kind": "song", "trackId": 100,
+            "collectionId": 1, "artistId": 2, "trackNumber": 1, "discNumber": 1,
+            "discCount": 1, "country": "GBR",
+            "trackViewUrl": "https://music.apple.com/gb/album/x/1?i=100"
+        });
+        let mut track: apple_music_api::ItunesTrackResult =
+            serde_json::from_value(raw.clone()).unwrap();
+        track.raw_json = raw;
+        vec![track]
+    }
+
+    fn album_file(path: &Path) {
+        test_support::minimal_m4a(path, 1, 1, false);
+        let mut tag = Tag::read_from_path(path).unwrap();
+        tag.set_album("Album");
+        tag.set_album_artist("Art");
+        tag.write_to_path(path).unwrap();
+    }
+
+    async fn enrich(
+        path: &Path,
+        albums: Vec<AlbumMetadata>,
+        itunes: Option<Vec<apple_music_api::ItunesTrackResult>>,
+    ) -> bool {
+        let has_primary = !albums.is_empty();
+        let (_, _, itunes_written) = enrich_single_file(
+            path,
+            &SongCodec::Atmos,
+            false,
+            None,
+            None,
+            Arc::new(albums),
+            has_primary,
+            true,
+            false,
+            None,
+            None,
+            true,
+            itunes.map(Arc::new),
+        )
+        .await
+        .unwrap();
+        itunes_written
+    }
+
+    /// Every freeform detail in the file, as (group, name).
+    fn freeform_names(path: &Path) -> Vec<(String, String)> {
+        let tag = Tag::read_from_path(path).unwrap();
+        tag.data()
+            .filter_map(|(ident, _)| match ident {
+                mp4ameta::DataIdent::Freeform { mean, name } => {
+                    Some((mean.to_string(), name.to_string()))
+                }
+                mp4ameta::DataIdent::Fourcc(_) => None,
+            })
+            .collect()
+    }
+
+    fn text_of(path: &Path, group: &'static str, name: &'static str) -> Option<String> {
+        Tag::read_from_path(path)
+            .unwrap()
+            .strings_of(&FreeformIdent::new_static(group, name))
+            .next()
+            .map(str::to_string)
+    }
+
+    #[tokio::test]
+    async fn one_save_writes_the_store_and_catalogue_details_under_live_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("01.m4a");
+        album_file(&path);
+
+        assert!(enrich(&path, vec![catalogue_album()], Some(store_tracks())).await);
+
+        assert_eq!(
+            text_of(&path, names::MEEDYA_NAMESPACE, "iTunesCountry").as_deref(),
+            Some("GBR")
+        );
+        assert_eq!(
+            text_of(&path, names::ITUNES_NAMESPACE, names::ITUNES_COUNTRY).as_deref(),
+            Some("GBR")
+        );
+        let links = std::collections::BTreeMap::from([
+            (
+                "spotify".to_string(),
+                "https://open.spotify.com/album/a".to_string(),
+            ),
+            (
+                "youtubeMusic".to_string(),
+                "https://music.youtube.com/a".to_string(),
+            ),
+            ("tidal".to_string(), "https://tidal.com/album/1".to_string()),
+        ]);
+        let written = crate::services::odesli_service::write_url_atoms(
+            &dir.path().to_string_lossy(),
+            &links,
+            None,
+            None,
+            || false,
+        )
+        .await;
+        assert_eq!(written, 1);
+
+        let live = meedya_core::metadata::registry::all_atoms();
+        let found = freeform_names(&path);
+        assert!(found.len() > 10, "{found:?}");
+        for (group, name) in &found {
+            let song_link = group == names::MEEDYA_NAMESPACE
+                && name.starts_with("SongLink")
+                && name.ends_with("Url");
+            let known: Vec<bool> = live
+                .iter()
+                .filter(|a| a.namespace == group && a.name == name)
+                .map(|a| a.is_alias)
+                .collect();
+            assert!(
+                known.contains(&false) || (song_link && known.is_empty()),
+                "{group}:{name} is not a current name"
+            );
+        }
+        for name in [
+            "SongLinkSpotifyUrl",
+            "SongLinkYouTubeMusicUrl",
+            "SongLinkTidalUrl",
+        ] {
+            assert!(found.iter().any(|(_, n)| n == name), "{name}: {found:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_old_link_name_moves_when_the_file_is_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("01.m4a");
+        album_file(&path);
+        let mut tag = Tag::read_from_path(&path).unwrap();
+        tag.set_data(
+            FreeformIdent::new_static(names::MEEDYA_NAMESPACE, "SpotifyUrl"),
+            Data::Utf8("https://open.spotify.com/album/old".to_string()),
+        );
+        tag.write_to_path(&path).unwrap();
+
+        enrich(&path, Vec::new(), None).await;
+
+        assert_eq!(
+            text_of(&path, names::MEEDYA_NAMESPACE, "SongLinkSpotifyUrl").as_deref(),
+            Some("https://open.spotify.com/album/old")
+        );
+        assert_eq!(text_of(&path, names::MEEDYA_NAMESPACE, "SpotifyUrl"), None);
+    }
+
+    #[tokio::test]
+    async fn without_a_catalogue_answer_no_source_store_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("01.m4a");
+        album_file(&path);
+        // No album at all, and one that is not a catalogue answer.
+        let mut unconfirmed = catalogue_album();
+        unconfirmed.raw_json = serde_json::Value::Null;
+        for albums in [Vec::new(), vec![unconfirmed]] {
+            enrich(&path, albums, Some(store_tracks())).await;
+            for name in [names::SOURCE_STORE, names::ENCODE_SOURCE] {
+                assert_eq!(
+                    text_of(&path, names::ITUNES_NAMESPACE, name),
+                    None,
+                    "{name}"
+                );
+            }
+            assert_eq!(
+                text_of(&path, names::MEEDYA_NAMESPACE, names::SOURCE_STORE),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn the_album_artist_in_the_file_is_kept_unless_replacing_is_chosen() {
+        let albums = [catalogue_album()];
+        for (standard, expected) in [
+            (StandardAtoms::Keep, "Art"),
+            (StandardAtoms::Replace, "Art & Friend"),
+        ] {
+            let mut tag = fixture_tag(Some(100), "Album", "Art", 1, 1);
+            apply_album_layer(&mut tag, &albums, false, true, standard);
+            assert_eq!(tag.album_artist(), Some(expected));
+        }
     }
 }

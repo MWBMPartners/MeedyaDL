@@ -134,7 +134,7 @@ pub mod atomic_write;
 
 /// Per-file write-coordination locks for concurrent enrichment stages
 /// (#779 Option 2). When AcoustID and ReplayGain both write freeform
-/// atoms to the same M4A file via `mp4ameta::Tag::write_to_path`, the
+/// atoms to the same M4A file (`tag_save`), the
 /// read-modify-write cycle races at the byte level — last write wins,
 /// losing the other stage's atoms. `FileWriteLocks` serialises writes
 /// at the granularity of a single file so the slow per-file analyses

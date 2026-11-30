@@ -1322,7 +1322,7 @@ pub struct AppSettings {
     /// Look up links to the same album on other music services using
     /// song.link (#295). When this is on, the enrichment step sends the
     /// album's link to song.link and writes whatever comes back into
-    /// each track as `MeedyaMeta:<Service>Url` tags, and into the
+    /// each track as `MeedyaMeta:SongLink<Service>Url` tags, and into the
     /// album's manifest file.
     ///
     /// Odesli closed free public access to song.link in 2026, so this

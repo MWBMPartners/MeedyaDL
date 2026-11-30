@@ -56,11 +56,27 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use mp4ameta::{Data, FreeformIdent, Tag};
+use meedya_core::metadata::CommonTag;
 use tokio::time::sleep;
 
-/// Apple iTunes freeform atom namespace (matches `MusicBrainz` Picard's convention).
-const ITUNES_NAMESPACE: &str = "com.apple.iTunes";
+use crate::utils::tag_save::{self, SaveWhat};
+
+/// Why one file was not fingerprinted and tagged.
+#[derive(Debug)]
+struct Untagged {
+    message: String,
+    /// The disk is full, so the other files are not tried.
+    no_space: bool,
+}
+
+impl From<String> for Untagged {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            no_space: false,
+        }
+    }
+}
 
 // `AcoustID` API endpoint constant moved to the shared
 // `meedya-fingerprint::acoustid` module (#353 Phase 1). MeedyaDL
@@ -116,7 +132,7 @@ pub fn resolve_api_key(user_key: &str) -> Option<String> {
 ///   Pass `|_, _| {}` if you don't need progress updates.
 /// * `file_locks` - Optional shared per-file write-coordination map
 ///   (#779 Option 2). When supplied, each per-file
-///   `Tag::write_to_path` call acquires the lock for that file so
+///   save acquires the lock for that file so
 ///   it serialises with any other stage that's writing to the same
 ///   file (notably ReplayGain). Pass `None` for standalone use.
 ///
@@ -165,7 +181,10 @@ pub async fn process_acoustid_for_directory(
                 log::debug!("No AcoustID match for {}", file_path.display());
             }
             Err(e) => {
-                log::debug!("AcoustID failed for {}: {}", file_path.display(), e);
+                log::debug!("AcoustID failed for {}: {}", file_path.display(), e.message);
+                if e.no_space {
+                    break;
+                }
             }
         }
     }
@@ -191,15 +210,14 @@ pub async fn process_acoustid_for_directory(
 ///
 /// `file_locks` (when supplied) is used to serialise the write phase with
 /// any concurrent stage touching the same M4A file (#779 Option 2). The
-/// lock is held ONLY around the `Tag::read_from_path` → `set_data` →
-/// `Tag::write_to_path` cycle, so the slow fingerprint + API-lookup work
+/// lock is held ONLY around the save, so the slow fingerprint + API-lookup work
 /// runs without blocking other stages.
 async fn process_single_file(
     file_path: &Path,
     api_key: &str,
     file_locks: Option<&std::sync::Arc<crate::utils::file_locks::FileWriteLocks>>,
     in_flight: Option<&std::sync::Arc<tokio::sync::RwLock<()>>>,
-) -> Result<bool, String> {
+) -> Result<bool, Untagged> {
     // Step 1: Generate Chromaprint fingerprint (embedded, no external binary).
     // This is CPU-intensive (decodes the entire audio file), so we run it
     // on a blocking thread to avoid starving the async runtime.
@@ -221,29 +239,26 @@ async fn process_single_file(
     // the write really ends even if this future is abandoned (#1442).
     let tag_path = file_path.to_path_buf();
     crate::utils::file_locks::run_blocking_locked(file_locks, in_flight, file_path, move || {
-        let mut tag =
-            Tag::read_from_path(&tag_path).map_err(|e| format!("Failed to read M4A: {e}"))?;
-
-        // Acoustid Id — the UUID from acoustid.org
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "Acoustid Id"),
-            Data::Utf8(acoustid),
-        );
-
-        // Acoustid Fingerprint — encoded Chromaprint fingerprint string
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "Acoustid Fingerprint"),
-            Data::Utf8(fingerprint),
-        );
-
-        tag.write_to_path(&tag_path)
-            .map_err(|e| format!("Failed to write M4A: {e}"))?;
+        // The AcoustID UUID from acoustid.org, and the encoded Chromaprint
+        // fingerprint.
+        tag_save::write_common(
+            &tag_path,
+            SaveWhat::Fingerprint,
+            &[
+                (CommonTag::AcoustId, acoustid),
+                (CommonTag::AcoustIdFingerprint, fingerprint),
+            ],
+        )
+        .map_err(|e| Untagged {
+            no_space: e.is_no_space(),
+            message: format!("Failed to write tags: {e}"),
+        })?;
 
         log::debug!("AcoustID tagged: {}", tag_path.display());
-        Ok::<bool, String>(true)
+        Ok::<bool, Untagged>(true)
     })
     .await
-    .map_err(|e| format!("AcoustID tag task panicked: {e}"))?
+    .map_err(|e| Untagged::from(format!("AcoustID tag task panicked: {e}")))?
 }
 
 // ============================================================

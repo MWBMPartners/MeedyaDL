@@ -28,6 +28,8 @@ use std::path::{Path, PathBuf};
 
 use mp4ameta::{Img, ImgFmt, Tag};
 
+use crate::utils::tag_save::{self, SaveWhat};
+
 /// Outcome of an embed-and-delete attempt for one video.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EmbedOutcome {
@@ -93,20 +95,11 @@ pub fn embed_and_remove_sidecar(video_path: &Path) -> EmbedOutcome {
     let fmt = detect_image_fmt(&sidecar_path, &bytes);
     let img = Img { fmt, data: bytes };
 
-    // Open the MP4, set the artwork, write back. mp4ameta handles
-    // the read-modify-write atomicity internally — it serialises
-    // the whole atom tree on `write_to_path`.
-    let mut tag = match Tag::read_from_path(video_path) {
-        Ok(t) => t,
-        Err(e) => {
-            return EmbedOutcome::Failed {
-                sidecar_filename,
-                reason: format!("could not read MP4 tag atoms: {e}"),
-            };
-        }
-    };
-    tag.set_artwork(img);
-    if let Err(e) = tag.write_to_path(video_path) {
+    // Set the artwork and save, through the shared safe save: a copy is
+    // changed and swapped in only once it reads back whole.
+    if let Err(e) = tag_save::edit_mp4(video_path, SaveWhat::Cover, |tag| {
+        tag.set_artwork(img.clone());
+    }) {
         return EmbedOutcome::Failed {
             sidecar_filename,
             reason: format!("could not write covr atom to MP4: {e}"),

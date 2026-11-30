@@ -336,6 +336,9 @@ pub struct ItunesTrackResult {
     /// Wrapper type ("track", "collection", "artist")
     #[serde(rename = "wrapperType")]
     pub wrapper_type: Option<String>,
+    /// The whole track entry as the lookup sent it, for the shared tag list.
+    #[serde(skip)]
+    pub raw_json: serde_json::Value,
 }
 
 /// Response from the iTunes Lookup API.
@@ -419,7 +422,9 @@ pub async fn fetch_itunes_lookup(
             // Only include "track" entries, not the "collection" header
             let wrapper = val.get("wrapperType")?.as_str()?;
             if wrapper == "track" {
-                serde_json::from_value(val).ok()
+                let mut track: ItunesTrackResult = serde_json::from_value(val.clone()).ok()?;
+                track.raw_json = val;
+                Some(track)
             } else {
                 None
             }
