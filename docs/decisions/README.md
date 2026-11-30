@@ -28,3 +28,10 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-020](D-020-publish-arch-package-with-in-app-updates.md) | 2026-11-30 | Should an Arch Linux package be published | In force |
 | [D-021](D-021-only-dirs-and-toml-from-the-major-updates.md) | 2026-11-30 | Which major package updates go into #1495 | In force |
 | [D-022](D-022-linux-key-fix-ships-in-1495-and-is-tested-on-alpha.md) | 2026-11-30 | Where the Linux saved-keys fix goes | In force |
+| [D-023](D-023-pr-1493-closed-not-merged.md) | 2026-11-30 | Should pull request #1493 (a build-tools update already on `main`) be merged | Carried out |
+| [D-024](D-024-hold-automatic-update-1507.md) | 2026-11-30 | Hold the automatic package update #1507 for later | Could not be applied |
+| [D-025](D-025-dismiss-glib-alert-until-tauri-2-13.md) | 2026-11-30 | The `glib` security alert until Tauri 2.13 | In force |
+| [D-026](D-026-linux-key-file-readable-only-by-the-user.md) | 2026-11-30 | How the Linux key file is protected | Chosen, not yet carried out |
+| [D-027](D-027-when-the-linux-key-file-is-used.md) | 2026-11-30 | When MeedyaDL starts using the Linux key file | Chosen, not yet carried out |
+| [D-028](D-028-move-keys-into-a-keyring-that-appears.md) | 2026-11-30 | What happens to the key file when a keyring appears later | Chosen, not yet carried out |
+| [D-029](D-029-gamdl-4-1-0-to-4-1-2-not-refused-for-the-hang.md) | 2026-11-30 | Refuse GAMDL 4.1.0 to 4.1.2 for the wrapper-download hang | In force |
