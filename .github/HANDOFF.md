@@ -1,6 +1,6 @@
 # MeedyaDL — Session Handoff
 
-**Last updated:** 2026-11-27 — see ★★★★★★★★★ LATEST below
+**Last updated:** 2026-11-30 — see ★★★★★★★★★★ LATEST below
 **Working branch: `work-in-progress`.** This is the branch to continue the next round of development from (maintainer, 13 Oct). It will probably change once it has been merged; until then, start here. It was made from `alpha` at v1.13.0-alpha.79 and combines the two unfinished branches that existed on 13 Oct — `feature/bcp47-language-policy` and `feature/polish-pass` — at the maintainer's request, so there is one work-in-progress branch. **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
 
 **Channel versions:** `main` **1.10.14** (released and published 2 Nov from #1402, `4a3901dd`) · `alpha` **1.13.0-alpha.91** · `beta` **1.9.4-beta.24** · `release-candidate` **1.0.0-rc.51** — read from each branch's `package.json` on 27 Nov.
@@ -11,7 +11,17 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ---
 
-## ★★★★★★★★★ LATEST — 2026-11-27: GAMDL 4.1.2 built, reviewed and in pull request #1481 — START HERE
+## ★★★★★★★★★★ LATEST — 2026-11-30: the ten open pull requests combined into one per branch — START HERE
+
+**What was asked (D-017):** one combined pull request each for `alpha` (#1481, #1485, #1486), `beta` (#1490, #1492), `release-candidate` (#1488, #1491) and `main` (#1487, #1489, #1493); close the originals and delete their branches (including `work-in-progress` on GitHub; the local copy stays); merge when green; watch the runs that follow until they pass.
+
+**State when this was written:** the four branches `consolidate/<alpha|beta|rc|main>-2026-11-30` were built with no conflicts. For anything later, read the pull requests and `gh run list`, not this section.
+
+**Not verified:** Codex has still not checked `c6b102e5` onwards (usage limit again on 30 Nov); run `codex review --base dd00a1f6` when it is available. Nothing has run against a real wrapper or a real GAMDL 4.1 download, and the app was not launched (#1460).
+
+---
+
+## ★★★★★★★★★ Previous — 2026-11-27: GAMDL 4.1.2 built, reviewed and in pull request #1481 — START HERE
 
 **Where the work is:** `work-in-progress`, pushed. Pull request **#1481** (into `alpha`) is the one combined pull request (D-013): GAMDL 4.1.0 to 4.1.2, Wrapper v2 1.x, and the `cookie`/`url` lock-file fixes. **Not merged; the maintainer merges it. Squash-merge**, so the `Release-Note:` lines in its description are used. Any further push to this branch changes that pull request.
 

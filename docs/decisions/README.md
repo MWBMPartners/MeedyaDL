@@ -18,7 +18,8 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-010](D-010-build-kit-moves-to-wrapper-1-0-1.md) | 2026-11-26 | Should our Docker build kit move from Wrapper v2 1.0.0 to 1.0.1 | Carried out in the Docker repo's pull request #12 (not merged) |
 | [D-011](D-011-build-kit-warns-on-unknown-apple-file.md) | 2026-11-26 | When the Apple app file given to the kit's build has a different whole-file fingerprint from the known one, what should happen | Carried out in the Docker repo's pull request #12 (not merged) |
 | [D-012](D-012-gamdl-4-1-0-and-4-1-1-not-refused.md) | 2026-11-26 | Should MeedyaDL label GAMDL 4.1.0 and 4.1.1 as having a known problem and refuse new installs, because they cannot use wrapper 1.0.1 | In force |
-| [D-013](D-013-pr-1481-is-the-combined-pr.md) | 2026-11-27 | What should happen to pull request #1481, opened as a small security fix but now carrying all of work-in-progress | In force |
+| [D-013](D-013-pr-1481-is-the-combined-pr.md) | 2026-11-27 | What should happen to pull request #1481, opened as a small security fix but now carrying all of work-in-progress | Superseded by D-017 |
 | [D-014](D-014-push-once-reviews-are-clean.md) | 2026-11-27 | When this round's build and reviews pass, should the work branches be pushed | Partly superseded by D-015; MeedyaDL part carried out |
 | [D-015](D-015-build-kit-belongs-to-the-docker-repo-session.md) | 2026-11-27 | Two sessions were changing the Docker build kit repository at once: which one looks after it | In force |
 | [D-016](D-016-push-after-opus-review-while-codex-unavailable.md) | 2026-11-27 | Codex reached its usage limit before checking the last fixes: wait for it, or push after the Opus review alone | In force |
+| [D-017](D-017-one-combined-pr-per-branch-then-merge.md) | 2026-11-30 | How should the ten open pull requests be dealt with | In force |
