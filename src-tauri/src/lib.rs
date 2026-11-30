@@ -2106,7 +2106,8 @@ mod second_launch_tests {
         assert!(source.contains(
             r#"#[cfg(any(target_os="linux",windows))]letbuilder=builder.plugin(tauri_plugin_single_instance::init(second_launch));"#
         ));
-        let manifest = include_str!("../Cargo.toml");
+        // A Windows checkout may end lines with "\r\n".
+        let manifest = include_str!("../Cargo.toml").replace('\r', "");
         let table = manifest
             .find("[target.'cfg(any(target_os = \"linux\", windows))'.dependencies]")
             .unwrap();
