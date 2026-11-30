@@ -756,6 +756,17 @@ dbus-secret-service = { version = "4.2", default-features = false }
 # action plays (`services::notification_service::play_alert_sound`, #1431).
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_UI_WindowsAndMessaging"] }
 
+# tauri-plugin-single-instance -- Keeps MeedyaDL to one running copy on Linux
+# and Windows. Opening a `.meedyadl` file or a `meedyadl://` link while
+# MeedyaDL runs starts the program again there; without this the second copy
+# stayed open and restored and processed the same saved queue. The second copy
+# now hands its arguments to the running one and ends. The `deep-link` feature
+# passes a link on to the deep link plugin. Not used on macOS, which sends the
+# running app an event instead (see `register_single_instance` in lib.rs).
+# License: MIT / Apache-2.0
+[target.'cfg(any(target_os = "linux", windows))'.dependencies]
+tauri-plugin-single-instance = { version = "2.5.5", features = ["deep-link"] }
+
 # ============================================================
 # [patch.crates-io] -- our own copy of rookie (#1413)
 # ============================================================

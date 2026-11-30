@@ -703,6 +703,107 @@ fn opened_file_from_args(
     url::Url::from_file_path(path).ok()
 }
 
+/// What a second launch asks the running app to open: a `meedyadl://` link
+/// or a file, when that is its one argument.
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+fn opening_from_args(
+    args: &[std::ffi::OsString],
+    current_dir: &std::path::Path,
+) -> Option<url::Url> {
+    if let [_program, argument] = args {
+        let link = argument.to_str().and_then(|a| url::Url::parse(a).ok());
+        if let Some(link) = link.filter(|url| url.scheme() == "meedyadl") {
+            return Some(link);
+        }
+    }
+    opened_file_from_args(args, current_dir)
+}
+
+/// Keeps what second launches ask to open until the window can hear about it.
+/// A second launch can arrive while this one is still starting, and an event
+/// sent then would be lost.
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+struct OpenGate {
+    /// `Some` until the window is taken to be listening.
+    waiting: std::sync::Mutex<Option<Vec<url::Url>>>,
+}
+
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+impl OpenGate {
+    const fn new() -> Self {
+        Self {
+            waiting: std::sync::Mutex::new(Some(Vec::new())),
+        }
+    }
+
+    /// Hands `url` back to be opened now, or keeps it for [`OpenGate::open`].
+    fn offer(&self, url: url::Url) -> Option<url::Url> {
+        let mut waiting = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+        match waiting.as_mut() {
+            Some(kept) => {
+                kept.push(url);
+                None
+            }
+            None => Some(url),
+        }
+    }
+
+    /// The window is listening: returns what was kept, in the order it came.
+    fn open(&self) -> Vec<url::Url> {
+        let mut waiting = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+        waiting.take().unwrap_or_default()
+    }
+}
+
+static SECOND_LAUNCH_OPENS: OpenGate = OpenGate::new();
+
+/// Brings the main window forward, also when it is minimised or hidden.
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+fn bring_to_front(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+/// Called in the running app when MeedyaDL is started again (Linux and
+/// Windows): shows the window and opens what the new launch was given. The
+/// new launch has already ended, or is about to.
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+fn second_launch(app: &tauri::AppHandle, args: Vec<String>, current_dir: String) {
+    log::info!("MeedyaDL was started again; showing the running window");
+    bring_to_front(app);
+    let args: Vec<std::ffi::OsString> = args.into_iter().map(Into::into).collect();
+    let Some(url) = opening_from_args(&args, std::path::Path::new(&current_dir)) else {
+        return;
+    };
+    if let Some(url) = SECOND_LAUNCH_OPENS.offer(url) {
+        // Off this thread: reading the file may be slow, and the new launch
+        // waits until this call returns.
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || handle_deep_link_urls(&app, vec![url]));
+    }
+}
+
+/// Keeps MeedyaDL to one running copy on Linux and Windows, where opening a
+/// `.meedyadl` file or a `meedyadl://` link starts the program again. A second
+/// copy would restore and process the same saved queue. This must be the
+/// first plugin registered: the second copy ends while it is being set up,
+/// before anything else runs.
+///
+/// Not used on macOS: the system sends the file or link to the running app,
+/// and moving to Applications starts the moved copy on purpose.
+///
+/// Restarting (after an update, or from Settings) is not affected: Tauri lets
+/// go of the one-copy mark before it starts the new process.
+fn register_single_instance(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
+    #[cfg(any(target_os = "linux", windows))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(second_launch));
+    builder
+}
+
 /// Handles a list of deep link URLs by parsing each one and emitting a
 /// `deep-link-download` event to the frontend for the first valid URL.
 ///
@@ -850,6 +951,11 @@ fn setup_deep_link_handler(app: &tauri::App) {
             Err(e) => {
                 log::debug!("Could not check startup deep link: {e}");
             }
+        }
+
+        // What further launches asked to open while this one was starting.
+        for url in SECOND_LAUNCH_OPENS.open() {
+            handle_deep_link_urls(&startup_handle, vec![url]);
         }
     });
 
@@ -1132,7 +1238,8 @@ pub fn run() {
     // `Builder::default()` creates a new builder with sensible defaults.
     // Each chained method returns the builder, allowing fluent configuration.
     // Reference: https://docs.rs/tauri/latest/tauri/struct.Builder.html
-    let builder = tauri::Builder::default()
+    // The one-copy plugin goes on first, before every other plugin.
+    let builder = register_single_instance(tauri::Builder::default())
         // ---------------------------------------------------------------
         // Managed State
         // ---------------------------------------------------------------
@@ -1946,6 +2053,64 @@ mod file_argument_tests {
         ] {
             assert_eq!(opened(&args, dir.path()), None, "{args:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod second_launch_tests {
+    //! One running copy on Linux and Windows (#1508).
+    use super::{opening_from_args, OpenGate};
+    use std::ffi::OsString;
+
+    #[test]
+    fn a_second_launch_passes_on_a_link_or_a_file_and_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let opening = |args: &[&str]| {
+            let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+            opening_from_args(&args, dir.path())
+        };
+        let link = "meedyadl://download?url=https://music.apple.com/gb/album/x/1";
+        assert_eq!(opening(&["meedyadl", link]).unwrap().as_str(), link);
+        let file = opening(&["meedyadl", "a.meedyadl"]).unwrap();
+        assert_eq!(file.to_file_path().unwrap(), dir.path().join("a.meedyadl"));
+        for nothing in [
+            vec!["meedyadl"],
+            vec!["meedyadl", "--flag"],
+            vec!["meedyadl", "https://example.com/"],
+            vec!["meedyadl", link, "more"],
+        ] {
+            assert_eq!(opening(&nothing), None, "{nothing:?}");
+        }
+    }
+
+    #[test]
+    fn openings_wait_until_the_window_is_listening() {
+        let gate = OpenGate::new();
+        let url = |n: u32| url::Url::parse(&format!("meedyadl://download?url={n}")).unwrap();
+        assert_eq!(gate.offer(url(1)), None);
+        assert_eq!(gate.offer(url(2)), None);
+        assert_eq!(gate.open(), [url(1), url(2)]);
+        assert_eq!(gate.offer(url(3)), Some(url(3)));
+        assert!(gate.open().is_empty());
+    }
+
+    #[test]
+    fn the_one_copy_plugin_goes_on_first_and_not_on_macos() {
+        let source: String = include_str!("lib.rs")
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        let run = &source[source.find("pubfnrun(){").unwrap()..];
+        let first = run.find("register_single_instance(tauri::Builder::default())");
+        assert!(first.unwrap() < run.find(".plugin(").unwrap());
+        assert!(source.contains(
+            r#"#[cfg(any(target_os="linux",windows))]letbuilder=builder.plugin(tauri_plugin_single_instance::init(second_launch));"#
+        ));
+        let manifest = include_str!("../Cargo.toml");
+        let table = manifest
+            .find("[target.'cfg(any(target_os = \"linux\", windows))'.dependencies]")
+            .unwrap();
+        assert!(manifest.find("\ntauri-plugin-single-instance").unwrap() > table);
     }
 }
 

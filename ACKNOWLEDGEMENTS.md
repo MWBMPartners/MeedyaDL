@@ -122,6 +122,7 @@ same dual licence.
 | tauri-plugin-os | MIT/Apache-2.0 | OS detection |
 | tauri-plugin-process | MIT/Apache-2.0 | Process management |
 | tauri-plugin-shell | MIT/Apache-2.0 | External command execution (and opening web addresses) |
+| tauri-plugin-single-instance | MIT/Apache-2.0 | One running copy on Linux and Windows |
 | tauri-plugin-updater | MIT/Apache-2.0 | In-app auto-updates |
 
 ---
