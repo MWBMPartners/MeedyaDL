@@ -198,6 +198,10 @@ impl ShutdownSignal {
 pub(crate) mod checking;
 mod companion_lyrics;
 mod companions;
+// A developer's recorder of file details (#1521); only a test.
+#[cfg(test)]
+#[path = "facts_record/tests.rs"]
+mod facts_record;
 mod helpers;
 pub(crate) mod lyrics_pass;
 pub(crate) mod lyrics_steps;
