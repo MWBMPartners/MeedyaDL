@@ -20,6 +20,6 @@ The full descriptions are in `.claude/CLAUDE.md` ("Saving changes into files", "
 
 **Not verified:** whether two downloads of one AAC song carry the same sound data (if not, AAC repair never replaces anything); real FFmpeg verdicts on real downloads (no false "damaged" results); real network or cloud drives; a real second launch on Linux or Windows.
 
-**Before `alpha`:** re-pin `meedya-core`, `meedya-fingerprint` and `meedya-lyrics` to the merge commit on core `main` (#1508).
+**Shared library:** `meedya-core`, `meedya-fingerprint` and `meedya-lyrics` are pinned to `eb0c45da`, a merge commit on core `main`. Pull request #1526 into `alpha` is open and not merged; the real-machine checks (#1522) run on the published alpha build (D-108).
 
 Follow-ups: #1516, #1517, #1518, #1520.

@@ -602,7 +602,7 @@ The combined pull request #1495 into `alpha` was merged on 30 Nov, and #1481, #1
 | [#1438](https://github.com/MWBMPartners/MeedyaDL/issues/1438) | Make GAMDL 4 the routine install, after real-download tests on each platform |
 | [#1444](https://github.com/MWBMPartners/MeedyaDL/issues/1444) | Which tags MeedyaDL really writes: the shared tag names and safe saving are on `next-alpha`; the issue is still open |
 | [#1448](https://github.com/MWBMPartners/MeedyaDL/issues/1448) | Download into a hidden staging folder and move files into place only when finished — first steps on `next-alpha`; the file-moving steps are for the second `alpha` release (D-067) |
-| [#1508](https://github.com/MWBMPartners/MeedyaDL/issues/1508) | The next pull request into `alpha` (from `next-alpha`): not opened yet; waits for the shared library to merge and for a real-download test |
+| [#1508](https://github.com/MWBMPartners/MeedyaDL/issues/1508) | The next pull request into `alpha` (from `next-alpha`): #1526, open, not merged; the real-machine checks (#1522) run on the published alpha build (D-108) |
 | [#1450](https://github.com/MWBMPartners/MeedyaDL/issues/1450) | Later move of date handling from `time` to `jiff` |
 | [#1451](https://github.com/MWBMPartners/MeedyaDL/issues/1451) | Make stuck-download and retry behaviour the same for every service |
 | [#1452](https://github.com/MWBMPartners/MeedyaDL/issues/1452) | After a retry, the "did the download save anything?" check can count an earlier attempt's files |

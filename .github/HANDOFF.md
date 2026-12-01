@@ -1,7 +1,7 @@
 # MeedyaDL — Session Handoff
 
 **Last updated:** 2026-12-01 — see the LATEST section below
-**Working branch:** `next-alpha` (pushed; no pull request). `work/checking` was at the same commit (`dac0e599`) before the documentation sweep. **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
+**Working branch:** `next-alpha` (pushed; pull request #1526 into `alpha` open, not merged). `work/checking` was at the same commit (`dac0e599`) before the documentation sweep. **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
 
 **Channel versions:** `main` **1.10.14** · `alpha` **1.13.0-alpha.93** · `beta` **1.9.4-beta.26** · `release-candidate` **1.0.0-rc.53** — read from each branch's `package.json` on 1 Dec.
 
@@ -21,7 +21,9 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 **Test installers:** the ones #1522 links to were built from `7d0847d2`, before this re-pin.
 
-**Next:** see #1526's checks through; the maintainer decides on the merge (by squash, so the description's release-note lines are the ones published) and runs #1522 on the published alpha.
+**Decided (D-108):** the checks in #1522 run on the **published** alpha build, not before it; this replaces "before the first alpha" wherever #1522 or an older section says it. It is not approval to merge.
+
+**Next:** the maintainer decides whether to merge #1526 (by squash, so the description's release-note lines are the ones published). After the alpha build is published, the maintainer works through #1522 on it. Every check passed on #1526 at `2beff903`; see the pull request for later commits.
 
 ---
 
