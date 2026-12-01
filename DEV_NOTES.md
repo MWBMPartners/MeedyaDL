@@ -44,7 +44,7 @@ Defines all Rust crates used by the Tauri backend. These are compiled into the n
 - **Async runtime** (tokio) — concurrent I/O for downloads and subprocess management
 - **HTTP client** (reqwest) — downloading tools, querying APIs
 - **Cryptography** (sha2, jsonwebtoken) — checksum verification, MusicKit JWT signing
-- **Audio** (mp4ameta, meedya-metadata, meedya-fingerprint) — metadata tagging, fingerprinting
+- **Audio** (mp4ameta, meedya-core, meedya-fingerprint) — metadata tagging, safe saving, file checks, fingerprinting
 - **Logging** (tracing, sentry) — structured diagnostics, optional error tracking
 
 Version bumped automatically by release-please. Do not edit the version manually.
@@ -1165,7 +1165,7 @@ MeedyaDL/
 
 │       │   └── get_iplayer_options.rs# BBC iPlayer CLI options stub
 
-│       ├── services/           #    Business logic (67 modules: 63 files + 4 directory submodules)
+│       ├── services/           #    Business logic (72 modules: 66 files + 6 directory submodules)
 
 │       │   ├── python_manager.rs    # Portable Python download/install
 
@@ -1175,7 +1175,7 @@ MeedyaDL/
 
 │       │   ├── config_service.rs    # JSON settings + INI sync
 
-│       │   ├── download_queue/      # Queue manager module (companions.rs, companion_lyrics.rs, helpers.rs, lyrics_pass.rs, lyrics_steps.rs, notifications.rs, options.rs, persistence.rs, processing.rs, tests.rs)
+│       │   ├── download_queue/      # Queue manager module (companions.rs, companion_lyrics.rs, helpers.rs, lyrics_pass.rs, lyrics_steps.rs, notifications.rs, options.rs, persistence.rs, processing.rs, tests.rs, run_folder.rs, checking.rs, repair.rs, repair_app.rs and their tests)
 
 │       │   ├── update_checker.rs    # Version update checker
 
@@ -1212,6 +1212,14 @@ MeedyaDL/
 │       │   │   ├── relations.rs    # Shape-tolerant relation parser (2026-11-30 upgrade)
 
 │       │   │   └── search.rs       # Guarded search fallback (S1/S2) + advisory era probe
+
+│       │   ├── download_check.rs    # Checks downloaded files (#1508; download_check_tests.rs)
+
+│       │   ├── check_records.rs     # Check results for files with no manifest (#1508)
+
+│       │   ├── key_store/           # Saved keys: system keyring, or the Linux key file (#1506)
+
+│       │   ├── library_check/       # Compares an album with the library before downloading (#1448)
 
 │       │   ├── history_service.rs   # Download history persistence
 
@@ -1307,7 +1315,7 @@ MeedyaDL/
 
 │       │   └── youtube_service.rs   # yt-dlp version checks (M10 stub)
 
-│       └── utils/              #    Utility modules (21 files)
+│       └── utils/              #    Utility modules (25 files)
 
 │           ├── platform.rs     #    OS detection & paths
 
@@ -1328,6 +1336,12 @@ MeedyaDL/
 │           ├── error_context.rs#    `context_err!` macro for consistent error wrapping
 
 │           ├── file_locks.rs   #    The one app-wide per-file write lock (`file_locks::global()`) every tag write takes (#1442)
+
+│           ├── tag_save.rs     #    The only module that saves changes into music and video files (#1444)
+
+│           ├── working_folders.rs #  Names of MeedyaDL's working folders, skipped by searches (#1448)
+
+│           ├── secure_store.rs #    Plain wording for failures of the secure store
 
 │           ├── fs_safe.rs      #    Safe filesystem helpers (path-traversal guards, etc.)
 
@@ -1635,6 +1649,8 @@ The post-download enrichment pipeline runs inside `tokio::spawn(async move {...}
 
 **Fix (two layers):**
 
+(Since #1444 these services save through `utils/tag_save.rs`; no service writes a file's tags itself.)
+
 1. Tag I/O wrapped in `tokio::task::spawn_blocking()` in all 4 services
 2. `tokio::task::yield_now().await` added between all enrichment steps
 
@@ -1928,6 +1944,7 @@ One queue item runs this sequence. The code lives in `src-tauri/src/services/dow
    - Step 3 onward: animated artwork, AcoustID, ReplayGain, music videos, song.link.
 3. **Extra-format ("companion") downloads** run after the renames. They never overwrite anything. On a mixed album they ask only for the songs that need a copy, as per-song links. Only this download's files are renamed or tagged. After the tiers finish, each new copy gets the same lyrics files as the main download (`companion_lyrics.rs`), and a better lyrics file from a copy can upgrade the main download's lyrics. A final pass adds `[Explicit]`/`[Clean]` labels to the new copies.
 4. The completion task waits for enrichment and the extra-format task, with timeouts from `compute_total_timeout`. Any lyrics work enrichment did not finish is caught up here.
+5. Last, the files an Apple Music run wrote are checked and any damaged ones repaired (see "Checking and Repairing Downloaded Files"); then the item is marked finished, finished with warnings, or failed.
 
 ### Rules that keep this safe
 
@@ -2131,7 +2148,7 @@ When a user re-downloads an album they have previously downloaded, MeedyaDL can 
 
 4. **Written into the music files (#1444)**: The date is also written as the service-neutral tag `MeedyaMeta:LastModified` (name in `SOURCE_LAST_MODIFIED_TAG`, `models/tag_registry.rs`) and, with the same value, as `com.apple.iTunes:AlbumLastModified` (`ITUNES_LAST_MODIFIED_TAG`; maintainer's decision, MeedyaSuite-core#115), normalised to UTC `YYYY-MM-DDTHH:MM:SSZ` by `normalise_last_modified()` (an unreadable date writes nothing). It goes on every `.m4a` this download wrote that passes the album check (Step 1, files judged fresh at the snapshot, never older files left in the folder; library and other non-album links get no date) and on its extra-format copies (through the companion gate). **Per album, not first-album-only (#1446):** a download can span several albums (an artist item or playlist turned into song links), so enrichment fetches the details of every album link (`lyrics_pass::other_albums_to_fetch`, one lookup per distinct album, at most 25; `metadata_tag_service::try_fetch_other_albums`, one at a time, stopping at the first failed request) next to the primary album's and keeps them as `DownloadAlbums`. Each file is tagged from the album it belongs to (`pick_album_for_file`: the file's own song number (`cnID`, now or as an earlier ID from `meta.formerIds`) names the album, and the album and artist name guard (#452, `file_matches_album`) must still agree; with no song number the names decide and a tie is refused, never guessed). The date follows the same certainty rule: a one-album download stamps every fresh file, a several-album download stamps a file only when its song number named the album. The extra-format copies use `DownloadStamps::pick` the same way (song number first; a one-album download gives every copy its album's date; several albums with no song number give no date). The renames' `[Explicit]`/`[Clean]` label is likewise read from each file's own album (this also fixes a second album's file in the same folder getting the first album's disc 1 track 1 label). Consumers that work on the first album only (folder rename, cover art, lyrics steps, manifest) are unchanged; songs in other album folders are tagged too, see the next paragraph. The update check still reads the manifest.
 
-   **Apple Music current and former IDs (#1447).** Written in the SAME single tag write as the date (`write_album_stamp` -> `write_apple_music_ids`), to the same files under the same conditions (Step 1 fresh files with a certain album, copies via `DownloadStamps::pick`, other album folders' files written this run; never older files). Tags (`models/tag_registry.rs`, `MeedyaMeta`): `AppleMusicAlbumId` (the album answer's own `id`, not the requested one, via `AlbumStamp::from_metadata`), `AppleMusicFormerAlbumIds` (`meta.formerIds`, one freeform atom with several values through mp4ameta `set_all_data`), `AppleMusicSongId` (written only when the song is known; normally the same value as the shared `AppleSongID`, which stays; the two can differ in rare cases, because `AppleSongID` is matched by disc and track while `AppleMusicSongId` is matched by the file's song number) and `AppleMusicFormerSongIds` (when Apple sends `meta.formerIds` on the track, or the song's number changed: the merge moves the file's old song number into the list). Merge rule (`merge_former_ids`, never loses an ID): the file's existing former IDs, then its old current ID if it differs from the new one, then the newly sent former IDs; trimmed, empties dropped, repeats removed keeping the first, the new current ID never listed as former; an atom is never removed. The write helpers take no lock (the per-file loops hold `file_locks::global()`). A test keeps the shared registry from writing any of the four names. Whether Apple really sends `meta.formerIds` on albums and songs is still to be confirmed against a real dump. **Old link IDs (maintainer's decision, 17 Nov 2026):** when the link used an older album ID and Apple answers with a new `id`, the link's ID is NOT added to the former list by MeedyaDL itself; only the IDs Apple lists in `meta.formerIds` are recorded, because it is not confirmed that Apple always answers an old link with the same album rather than an equivalent one.
+   **Apple Music current and former IDs (#1447).** Written in the SAME single tag write as the date (`write_album_stamp` -> `write_apple_music_ids`), to the same files under the same conditions (Step 1 fresh files with a certain album, copies via `DownloadStamps::pick`, other album folders' files written this run; never older files). Tags (`models/tag_registry.rs`, `MeedyaMeta`): `AppleMusicAlbumId` (the album answer's own `id`, not the requested one, via `AlbumStamp::from_metadata`), `AppleMusicFormerAlbumIds` (`meta.formerIds`, one freeform atom with several values through mp4ameta `set_all_data`), `AppleMusicSongId` (written only when the song is known, matched by the file's song number; an older `AppleSongID` tag in the file is moved to it) and `AppleMusicFormerSongIds` (when Apple sends `meta.formerIds` on the track, or the song's number changed: the merge moves the file's old song number into the list). Merge rule (`merge_former_ids`, never loses an ID): the file's existing former IDs, then its old current ID if it differs from the new one, then the newly sent former IDs; trimmed, empties dropped, repeats removed keeping the first, the new current ID never listed as former; an atom is never removed. The write helpers take no lock (the per-file loops hold `file_locks::global()`). A test keeps the shared registry from writing any of the four names. Whether Apple really sends `meta.formerIds` on albums and songs is still to be confirmed against a real dump. **Old link IDs (maintainer's decision, 17 Nov 2026):** when the link used an older album ID and Apple answers with a new `id`, the link's ID is NOT added to the former list by MeedyaDL itself; only the IDs Apple lists in `meta.formerIds` are recorded, because it is not confirmed that Apple always answers an old link with the same album rather than an equivalent one.
 
    **Other album folders (#1446).** A download can write songs into several album folders. Enrichment tags only files THIS RUN WROTE in the folders other than the main one: a file counts when it is not in the list of `.m4a` files taken before the run (`lyrics_pass::files_before_run`, one walk shared with the audio count and the video list; PLAIN paths under the download folder, held in an `Arc`, and `None` when any folder could not be read, via `fs_walk::walk_dir_depth_reporting`, because a list that may be missing files would make every older file look new), or, when the run had overwrite on (the only time GAMDL can rewrite an existing file), was modified since the start (`written_this_run`; without the list the file-time rule alone decides). A file GAMDL skipped as already there is in that list and has an old time, so it is never touched (GAMDL 3.x's "Media file already exists" line is deliberately not read for paths, since it can only name older files). Candidates come from (1) every file path the main runs reported (`QueueItem::reported_paths`, from `Complete` events: GAMDL 4.x `✓`/`↷ … → path` lines, so skipped files are reported but dropped by the rule above; cleared by `DownloadQueue::begin_run` where a primary attempt starts and not before the gap-fill run; in memory only, capped at 5000; taken, so freed, when enrichment reads it), and (2) because GAMDL 3.x prints no saved path at its normal log level, one look through the download folder for a several-album download on GAMDL 3.x or an unknown version (`needs_fresh_walk`, `walk_fresh_m4a_stoppable`: `.m4a` files this run wrote, up to ten levels; skipped when already cancelled, stopped inside every folder on cancel or shutdown, and stopped by a drop guard (`StopOnDrop`) if the enrichment task is aborted). Folder names are never guessed. Every candidate must pass `lyrics_pass::other_album_files`: each is RESOLVED only to judge where the file really is (`..`, letter case, links) and is then mapped back under the plain download folder, and the folders and files returned (and stored in the gate, and given to Step 1) are always those plain paths, because the extra-format tagging compares them with plain listings (resolved paths, `\\?\C:\…` on Windows or a link's target, would never match), an existing `.m4a` under the download folder and not under the main album folder, written this run, whose own song number (`cnID`) is one of `download_song_ids` (only albums whose details were actually looked up, now and earlier numbers; albums past the 25-lookup cap or whose lookup failed add nothing); at most 2000 files, and the "Only the first 2000…" line is written only when files were actually left out. Only Step 1 runs on them (the same `apply_enriched_metadata_tags` with a file list, so no renames, and `quiet_album_skips = true`, so a file matching no album gets no per-file line, only one summary line); their results never reach the main folder's lists (`this_download_paths`, lyrics targets, renames, advisory scope). The folders are handed to the companion gate (`CompanionGate::set_other_album_dirs`), so extra-format copies landing there get their format tags and their own album's stamps through `tag_tier_additions` (`tier_tag_folders` takes them as known folders); they get no lyrics, renames or advisory pass. Lock rule unchanged: per-file locks are taken at the existing Step 1 and tier-tagging sites, and the new helpers only read.
 
@@ -2166,7 +2183,7 @@ When disabled, the pre-download history check is skipped entirely.
 | `src-tauri/src/models/manifest.rs` | `ManifestSource.last_modified_date` field |
 | `src-tauri/src/models/settings.rs` | `smart_redownload_detection` setting |
 | `src-tauri/src/services/metadata_tag_service.rs` | `normalise_last_modified()`, `write_source_last_modified()` |
-| `src-tauri/src/models/tag_registry.rs` | `SOURCE_LAST_MODIFIED_TAG`; the shared entry set aside |
+| `src-tauri/src/models/tag_registry.rs` | Re-exports the shared names, including `SOURCE_LAST_MODIFIED_TAG`; the shared entry for the date is one the app writes itself |
 | `src/components/download/DownloadForm.tsx` | Frontend integration (history check + info toast) |
 | `src/lib/tauri-commands.ts` | `checkRedownloadStatus()` IPC wrapper |
 | `src/components/settings/tabs/GeneralTab.tsx` | Settings toggle UI |
@@ -2601,7 +2618,7 @@ GAMDL 4.x is a rewrite (no `python -m gamdl`, a `rip` command, renamed options, 
 
 ## Settings File Version
 
-`CURRENT_SETTINGS_VERSION` in `src-tauri/src/models/settings.rs` is **14**. `migrate_settings()` in `config_service.rs` runs the steps in order on load. Version 14 made an empty `wrapper_url` mean automatic (`utils::wrapper_address::effective_wrapper_url`: `http://127.0.0.1` up to GAMDL 4.0.x, `http://127.0.0.1:8080` from 4.1) and empties the old untouched default; the maintainer decided this (`docs/decisions/D-003-wrapper-url-automatic-when-empty.md`, #1459). Version 13 made a blank `wrapper_decrypt_ip` mean "work it out from the wrapper address" (`utils/wrapper_address.rs`). Version 12 added the notification settings (`native_notification_when`, `native_notification_scope`, per-event switches). Keep this number in step with the constant.
+`CURRENT_SETTINGS_VERSION` in `src-tauri/src/models/settings.rs` is **18**. `migrate_settings()` in `config_service.rs` runs the steps in order on load. Version 18 added `repair_damaged_downloads` (on), version 17 `download_check_depths` (the recommended depths; this replaced the older sample check), version 16 the five "saving changes to files" settings, and version 15 `library_check_mode` (compare only); each of these is filled with its default. Version 14 made an empty `wrapper_url` mean automatic (`utils::wrapper_address::effective_wrapper_url`: `http://127.0.0.1` up to GAMDL 4.0.x, `http://127.0.0.1:8080` from 4.1) and empties the old untouched default; the maintainer decided this (`docs/decisions/D-003-wrapper-url-automatic-when-empty.md`, #1459). Version 13 made a blank `wrapper_decrypt_ip` mean "work it out from the wrapper address" (`utils/wrapper_address.rs`). Version 12 added the notification settings (`native_notification_when`, `native_notification_scope`, per-event switches). Keep this number in step with the constant.
 
 ---
 
