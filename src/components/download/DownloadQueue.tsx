@@ -534,8 +534,13 @@ export function DownloadQueue() {
   const handleRetry = useCallback(
     async (id: string) => {
       try {
-        await retryDownload(id);
-        addToast('Download requeued', 'info');
+        const queued = await retryDownload(id);
+        addToast(
+          queued === false
+            ? 'Files checked again. Nothing was downloaded; see the warnings on the item.'
+            : 'Download requeued',
+          'info'
+        );
       } catch (err) {
         // The backend says why a retry is refused (for example, every
         // track is already on disk) in a plain sentence; that is shown.
@@ -951,7 +956,11 @@ export function DownloadQueue() {
     const targets = useDownloadStore
       .getState()
       .queueItems.filter(
-        (i) => selectedVisibleIds.includes(i.id) && (i.state === 'error' || i.state === 'cancelled')
+        (i) =>
+          selectedVisibleIds.includes(i.id) &&
+          (i.state === 'error' ||
+            i.state === 'cancelled' ||
+            (i.state === 'complete' && i.check_retry))
       );
     // Per-item failures do not stop the loop (one glitch should not halt
     // the rest), but they are counted: the message used to say "Retried N

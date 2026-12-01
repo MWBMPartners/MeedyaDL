@@ -1132,6 +1132,9 @@ export interface QueueItemStatus {
   engine?: string | null;
   /** Current state in the download lifecycle */
   state: DownloadState;
+  /** Files failed their check or could not be checked, so a finished item
+   *  still offers Retry. */
+  check_retry?: boolean;
   /** Download progress as a percentage (0-100) */
   progress: number;
   /** Name of the track currently being downloaded, or null if not started */

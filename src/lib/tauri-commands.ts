@@ -1245,10 +1245,14 @@ export function isQueuePaused(): Promise<boolean> {
  * Called by: DownloadQueue item retry button
  *
  * @param downloadId - UUID of the download to retry
- * @returns Promise resolving when the retry is queued
+ * A download with files that failed their check, or could not be checked,
+ * looks at those files again first, which can take a while.
+ *
+ * @returns `true` when the download was queued again; `false` when the files
+ * were only checked again and nothing needed downloading
  */
-export function retryDownload(downloadId: string): Promise<void> {
-  return invoke<void>('retry_download', { downloadId });
+export function retryDownload(downloadId: string): Promise<boolean> {
+  return invoke<boolean>('retry_download', { downloadId });
 }
 
 /**

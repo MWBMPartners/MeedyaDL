@@ -540,6 +540,17 @@ function QueueItemComponent({
           },
         ]
       : []),
+    // A finished download with files that did not pass their check (#1508).
+    ...(item.state === 'complete' && item.check_retry
+      ? [
+          {
+            label: 'Retry Download',
+            icon: <RotateCcw size={14} />,
+            onClick: () => onRetry(item.id),
+            separator: !item.output_path,
+          },
+        ]
+      : []),
     // Available for failed or cancelled downloads
     ...(item.state === 'error' || item.state === 'cancelled'
       ? [
@@ -733,7 +744,9 @@ function QueueItemComponent({
               onClick={() => onCancel(item.id)}
             />
           )}
-          {(item.state === 'error' || item.state === 'cancelled') && (
+          {(item.state === 'error' ||
+            item.state === 'cancelled' ||
+            (item.state === 'complete' && item.check_retry)) && (
             <IconButton
               icon={<RotateCcw size={14} />}
               label="Retry download"
@@ -1023,7 +1036,8 @@ function arePropsEqual(prev: QueueItemProps, next: QueueItemProps): boolean {
     // for our purposes; if the array is rebuilt, the content has
     // genuinely changed.
     a.urls === b.urls &&
-    a.warnings === b.warnings
+    a.warnings === b.warnings &&
+    a.check_retry === b.check_retry
   );
 }
 

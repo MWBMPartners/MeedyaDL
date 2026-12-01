@@ -130,7 +130,8 @@ pub(crate) async fn check_for_attempt(
 }
 
 /// Lists this run's files, checks them and remembers the ones that did not
-/// pass.
+/// pass. `None` when the item was cancelled or replaced, or MeedyaDL is
+/// quitting, before anything was looked at.
 pub(crate) async fn check_download(
     app: &AppHandle,
     queue: &QueueHandle,
@@ -139,9 +140,9 @@ pub(crate) async fn check_download(
     run: RunFiles,
     depths: CheckDepths,
     retries: RetrySettings,
-) -> Checked {
+) -> Option<Checked> {
     if shutdown.is_triggered() || !queue.lock().await.should_keep_running(attempt) {
-        return Checked::default();
+        return None;
     }
     let listing = {
         let run = run.clone();
@@ -160,21 +161,22 @@ pub(crate) async fn check_download(
         .flatten()
     };
     let Some(files) = listing else {
-        return Checked {
+        let stopped = shutdown.is_triggered() || !queue.lock().await.should_keep_running(attempt);
+        return (!stopped).then(|| Checked {
             not_listed: true,
             ..Checked::default()
-        };
+        });
     };
     let reports = check_for_attempt(app, queue, attempt, shutdown, files, depths, retries).await;
     let record_warnings = match run.folder {
         Some(folder) => remember(app, reports.clone(), PathBuf::from(folder)).await,
         None => Vec::new(),
     };
-    Checked {
+    Some(Checked {
         reports,
         not_listed: false,
         record_warnings,
-    }
+    })
 }
 
 /// Says in the activity log that this item's service is not checked yet.

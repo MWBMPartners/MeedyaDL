@@ -1518,12 +1518,15 @@ pub async fn move_queue_item_down(
 ///
 /// # Events Emitted
 /// * `"download-queued"` - Emitted with the download ID after successful re-queue.
+/// Returns `true` when the download was put back in the queue, and `false`
+/// when its files were only checked again and nothing needs downloading
+/// (#1508).
 #[tauri::command]
 pub async fn retry_download(
     app: AppHandle,
     queue: State<'_, QueueHandle>,
     download_id: String,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     log::info!("Retry requested for download: {download_id}");
 
     // Remote feature-availability gate (enqueue seam). A retry is a request
@@ -1563,14 +1566,32 @@ pub async fn retry_download(
     // (e.g., switching from AAC to ALAC after a failed attempt).
     let settings = crate::services::config_service::load_settings(&app).unwrap_or_default();
 
+    // Files that failed their check, or could not be checked, are looked at
+    // again first (#1508). It may leave nothing to download.
+    let queue_handle = queue.inner().clone();
+    if download_queue::recheck_before_retry(&app, &queue_handle, &download_id).await?
+        == download_queue::Recheck::NothingToDownload
+    {
+        download_queue::save_queue_to_disk(&app, &queue_handle).await;
+        let _ = app.emit("queue-updated", &download_id);
+        return Ok(false);
+    }
+
     // Smart retry preview (#667). Peek at what the planner would produce
     // BEFORE mutating queue state, so a "nothing to retry — every track
     // is already on disk" outcome surfaces as a friendly Err message
     // instead of the generic `cannot be retried`. The peek is read-only
     // and doesn't change item state.
-    let smart_preview = {
+    let (smart_preview, finished) = {
         let q = queue.lock().await;
-        q.peek_smart_retry_outcome(&download_id)
+        let finished = q.get_status().iter().any(|s| {
+            s.id == download_id && s.state == crate::models::download::DownloadState::Complete
+        });
+        // A retry for checked files does not use the planner.
+        let preview = (!finished && !q.failed_by_check(&download_id))
+            .then(|| q.peek_smart_retry_outcome(&download_id))
+            .flatten();
+        (preview, finished)
     };
     if let Some(crate::services::smart_retry_planner::PlanOutcome::AllPresent { total_tracks }) =
         smart_preview
@@ -1608,7 +1629,10 @@ pub async fn retry_download(
     };
 
     if retried {
-        crate::services::history_service::remove_entries_for_urls(&app, &retry_urls);
+        // A finished download keeps its History entry.
+        if !finished {
+            crate::services::history_service::remove_entries_for_urls(&app, &retry_urls);
+        }
 
         // Persist the updated queue (retried item now Queued again)
         let queue_handle = queue.inner().clone();
@@ -1622,7 +1646,13 @@ pub async fn retry_download(
         if settings.auto_start_queue {
             download_queue::process_queue(app, queue_handle).await;
         }
-        Ok(())
+        Ok(true)
+    } else if finished {
+        Err(
+            "MeedyaDL cannot ask for the damaged file(s) one at a time. Delete them, then add \
+             the link again."
+                .to_string(),
+        )
     } else {
         Err(format!("Download {download_id} cannot be retried"))
     }
@@ -1767,11 +1797,33 @@ pub async fn retry_failed_bulk(
     // us report skips with precise reasons.
     let mut skipped: Vec<BulkRetrySkipped> = Vec::new();
     let mut retry_candidates: Vec<(String, Vec<String>)> = Vec::new();
+    // Files that failed their check are looked at again first (#1508),
+    // before the lock below, because a check takes a while.
+    let queue_handle = queue.inner().clone();
+    let mut checked_only: Vec<String> = Vec::new();
+    for id in &download_ids {
+        let reason = match download_queue::recheck_before_retry(&app, &queue_handle, id).await {
+            Ok(download_queue::Recheck::Continue) => continue,
+            Ok(download_queue::Recheck::NothingToDownload) => {
+                "Its files were checked again; there is nothing to download".to_string()
+            }
+            Err(why) => why,
+        };
+        checked_only.push(id.clone());
+        skipped.push(BulkRetrySkipped {
+            id: id.clone(),
+            reason,
+        });
+    }
+    if !checked_only.is_empty() {
+        download_queue::save_queue_to_disk(&app, &queue_handle).await;
+        let _ = app.emit("queue-updated", "check-retry");
+    }
     {
         let q = queue.lock().await;
         let statuses: std::collections::HashMap<String, Vec<String>> =
             q.get_status().into_iter().map(|s| (s.id, s.urls)).collect();
-        for id in &download_ids {
+        for id in download_ids.iter().filter(|id| !checked_only.contains(id)) {
             let urls = match statuses.get(id) {
                 Some(urls) => urls.clone(),
                 None => {
@@ -1785,7 +1837,9 @@ pub async fn retry_failed_bulk(
             // Smart-retry peek — same call `retry_download` makes per-item.
             if let Some(crate::services::smart_retry_planner::PlanOutcome::AllPresent {
                 total_tracks,
-            }) = q.peek_smart_retry_outcome(id)
+            }) = (!q.failed_by_check(id))
+                .then(|| q.peek_smart_retry_outcome(id))
+                .flatten()
             {
                 skipped.push(BulkRetrySkipped {
                     id: id.clone(),

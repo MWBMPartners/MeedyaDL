@@ -224,3 +224,32 @@ describe('QueueItem — speed and time left (polish pass, L5)', () => {
     expect(classes.some((c) => c.includes('lg:hidden'))).toBe(true);
   });
 });
+
+describe('QueueItem — Retry for files that did not pass their check (#1508)', () => {
+  it('offers Retry on a finished item only when it has such files', () => {
+    const onRetry = vi.fn();
+    const { rerender } = render(
+      <QueueItem
+        item={makeQueueItem({ state: 'complete' })}
+        isSelected={false}
+        canMoveUp
+        canMoveDown
+        {...noopHandlers}
+        onRetry={onRetry}
+      />
+    );
+    expect(screen.queryByRole('button', { name: 'Retry download' })).toBeNull();
+    rerender(
+      <QueueItem
+        item={makeQueueItem({ state: 'complete', check_retry: true })}
+        isSelected={false}
+        canMoveUp
+        canMoveDown
+        {...noopHandlers}
+        onRetry={onRetry}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Retry download' }));
+    expect(onRetry).toHaveBeenCalledOnce();
+  });
+});
