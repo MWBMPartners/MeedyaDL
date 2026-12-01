@@ -15,7 +15,9 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 **Why:** an Opus review of `dbe461cd` found that Retry could overwrite a healthy file and report falsely, and that a finished item could turn Failed. The maintainer chose "Check again only" (D-102; comments on #1448, #1437, #1508).
 
-**Landed on `work/checking` (pushed; this fix not yet reviewed):** the commit after `dbe461cd`. Retry on a finished download, or one that failed by its check, only checks again; the per-song re-download and the planner change are gone. This replaces what the section below says about Retry.
+**Landed on `work/checking` (pushed; this fix not yet reviewed):** `70708521`. Retry on a finished download, or one that failed by its check, only checks again; the per-song re-download and the planner change are gone. This replaces what the section below says about Retry.
+
+**Checked:** on one Mac, fmt, clippy (warnings refused), `cargo test` (2,930 and 14 more passed), `cargo deny check`, type check, lint, format check, 1,205 frontend tests, build, licence checks, language-policy copies, audit checks with `--strict` and their tests. CI run 46558060328 on `70708521` passed every job. The app has not been launched; "Check Again" has not been pressed in a running app.
 
 **Next:** independent review of the fix; follow-ups on #1518; then as below.
 
