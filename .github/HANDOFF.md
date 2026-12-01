@@ -11,7 +11,21 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ---
 
-## ★★★★★★★★★★★★★★★★★★★ LATEST — 2026-12-01: automatic repair of damaged downloads built on work/checking — START HERE
+## ★★★★★★★★★★★★★★★★★★★★ LATEST — 2026-12-01: review follow-ups to automatic repair, including AAC — START HERE
+
+**Why:** an independent review of automatic repair found one must-fix (untrue messages), recommended repairing AAC by comparing the sound, and named safety gaps.
+
+**Landed on `work/checking` (pushed, not reviewed):** `7822b443` true messages, AAC repair confirmed by matching sound packets (D-104), repair refused without a nameable private folder, the main download's silence limit, last looks made under the file lock; `c1793aba` documents. Follow-ups: #1520.
+
+**Checked:** on one Mac, fmt, clippy (warnings refused), `cargo test` (2,960 and 14 more passed), 1,201 frontend tests, type check, lint (3 older warnings), format check, build, licence checks, audit checks with `--strict` and their tests; real FFmpeg 9.0.2 on made-up files. CI run 46589806725 on `c1793aba` passed every job (Linux, Windows, macOS).
+
+**Not measured:** whether Apple Music sends identical sound packets for the same song and AAC kind twice. If not, AAC repair never replaces anything. To check, see `compare_two_files_sound_packets` in `DEV_NOTES.md`. No real download or repair run; the app was not launched.
+
+**Next:** independent review of `57dd4521..work/checking`; the packet measurement with two real downloads; merge core and re-pin; the real-download gate.
+
+---
+
+## ★★★★★★★★★★★★★★★★★★★ Previous — 2026-12-01: automatic repair of damaged downloads built on work/checking
 
 **Why:** the maintainer decided MeedyaDL repairs damaged downloads by itself, asks nothing of the person, and the first `alpha` waits for it (D-103).
 
