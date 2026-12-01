@@ -11,7 +11,21 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ---
 
-## ★★★★★★★★★★★★★★★★★★★★★★★★ LATEST — 2026-12-01: shared library re-pinned for the FFmpeg 7 and 8 fixes — START HERE
+## ★★★★★★★★★★★★★★★★★★★★★★★★★ LATEST — 2026-12-01: shared library pinned to core `main`; pull request into `alpha` to be opened — START HERE
+
+**Where the work is:** `next-alpha`. The maintainer approved **opening** (not merging) its pull request into `alpha` once MeedyaDL was on the merged core.
+
+**Landed (not yet reviewed):** the commit holding this section moves `meedya-core`, `meedya-fingerprint` and `meedya-lyrics` from core `351097f7` to `eb0c45da`, the merge commit of MeedyaSuite-core pull request #135 on core `main` (its CI passed on Linux and Windows). Between the two, core gained a Windows check job and two small library fixes (the Windows can-it-be-written check now happens under the file lock; a folder given as the new copy is refused as "not a file"). No dependency list changed; only those crates' source lines moved in `Cargo.lock`. `meedya-lang` did not move (#1255). This replaces every older "re-pin to core `main`" note below.
+
+**Checked:** on one Mac, `cargo fmt --check`, clippy (warnings refused), `cargo test` (2,965, 8 and 6 passed; 5 ignored), `cargo deny check`, 1,201 frontend tests, type check, lint, format check, build, licence checks, language-policy copies, every audit check with `--strict` and their tests. All exit 0.
+
+**Test installers:** the ones #1522 links to were built from `7d0847d2`, before this re-pin.
+
+**Next:** open the pull request into `alpha`, watch its checks, do **not** merge; the maintainer runs #1522 on the published alpha. Merge by squash.
+
+---
+
+## ★★★★★★★★★★★★★★★★★★★★★★★ Previous — 2026-12-01: shared library re-pinned for the FFmpeg 7 and 8 fixes
 
 **Where the work is:** `next-alpha`, pushed. No pull request.
 
