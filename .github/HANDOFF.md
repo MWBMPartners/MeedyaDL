@@ -11,7 +11,23 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ---
 
-## ★★★★★★★★★★★★★★★★★★★★★★ LATEST — 2026-12-01: documentation sweep on next-alpha before the alpha pull request — START HERE
+## ★★★★★★★★★★★★★★★★★★★★★★★ LATEST — 2026-12-01: testing helpers for the real-machine checks built — START HERE
+
+**Where the work is:** `next-alpha`, pushed. No pull request. #1521 is built (D-107) and stays open until merged. The checklist #1522 now uses it.
+
+**Landed (not yet reviewed):** `b6a18c34`, `2878fb3d` damage helper (`tools/real-machine/`); `5d40deb5` file-details recorder (ignored test `record_file_facts`); `9ef39285` Test Build workflow; `bd6a286e` developer notes and D-107.
+
+**Test installers:** run 46603633350 (Mac, Windows x64 and ARM64, Linux), built from `9ef39285`, deleted by GitHub on 15 Dec. For new ones: `git push origin next-alpha:test-build/next-alpha`.
+
+**Checked:** helper tests on Mac, Windows and Linux in that run; the helper on files made with FFmpeg; on one Mac `cargo test` (2,965, 8 and 6 passed), clippy, fmt, audit checks with `--strict` and their tests, actionlint on the new workflow. CI run 46603652682 on `9ef39285` passed every job. The Mac installer's ad-hoc signature verifies.
+
+**Not verified:** no installer has been installed or opened; the macOS "Open Anyway", Windows and Linux install steps in #1522 are untried; neither helper has run against a real download, a cloud folder, a stick or a network drive; the recorder was run by hand on a Mac only.
+
+**Next:** independent review of `9c18757b..next-alpha`; the maintainer works through #1522; then the items in the section below.
+
+---
+
+## ★★★★★★★★★★★★★★★★★★★★★★ Previous — 2026-12-01: documentation sweep on next-alpha before the alpha pull request
 
 **Where the work is:** `next-alpha`, pushed. No pull request is open and nothing is merged into `alpha`.
 
