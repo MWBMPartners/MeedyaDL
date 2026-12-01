@@ -19,7 +19,7 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 **Since the section below:** the review of `dac0e599` came back clean (comment on #1520).
 
-**Checked:** audit checks with `--strict` and their tests, language-policy copies, licence checks, format check, type check, 1,201 frontend tests. Rust was not rebuilt (no code changed).
+**Checked:** audit checks with `--strict` and their tests, language-policy copies, licence checks, format check, type check, 1,201 frontend tests, build, `cargo test` (2,962, 8 and 6 passed), `cargo fmt --check` and `cargo deny check` (one test reads the troubleshooting page). Clippy and lint were not repeated.
 
 **Not verified:** no real download or repair; the app has not been launched; Codex has reviewed none of the work on this branch since the tags work.
 
