@@ -3413,8 +3413,8 @@ dependencies = [
 
 [[package]]
 name = "meedya-codecs"
-version = "0.2.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=dfb6fb6e95926fcb3c0457fc44622845c461aab6#dfb6fb6e95926fcb3c0457fc44622845c461aab6"
+version = "0.3.0"
+source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=0f7d21245890476db74be072ca91e0d329285795#0f7d21245890476db74be072ca91e0d329285795"
 dependencies = [
  "serde",
  "serde_json",
@@ -3428,16 +3428,16 @@ dependencies = [
 
 [[package]]
 name = "meedya-core"
-version = "0.2.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=dfb6fb6e95926fcb3c0457fc44622845c461aab6#dfb6fb6e95926fcb3c0457fc44622845c461aab6"
+version = "0.3.0"
+source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=0f7d21245890476db74be072ca91e0d329285795#0f7d21245890476db74be072ca91e0d329285795"
 dependencies = [
  "meedya-metadata",
 ]
 
 [[package]]
 name = "meedya-fingerprint"
-version = "0.2.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=dfb6fb6e95926fcb3c0457fc44622845c461aab6#dfb6fb6e95926fcb3c0457fc44622845c461aab6"
+version = "0.3.0"
+source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=0f7d21245890476db74be072ca91e0d329285795#0f7d21245890476db74be072ca91e0d329285795"
 dependencies = [
  "base64 0.22.1",
  "log",
@@ -3461,8 +3461,8 @@ dependencies = [
 
 [[package]]
 name = "meedya-lyrics"
-version = "0.2.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=dfb6fb6e95926fcb3c0457fc44622845c461aab6#dfb6fb6e95926fcb3c0457fc44622845c461aab6"
+version = "0.3.0"
+source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=0f7d21245890476db74be072ca91e0d329285795#0f7d21245890476db74be072ca91e0d329285795"
 dependencies = [
  "async-trait",
  "lofty",
@@ -3476,9 +3476,10 @@ dependencies = [
 
 [[package]]
 name = "meedya-metadata"
-version = "0.2.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=dfb6fb6e95926fcb3c0457fc44622845c461aab6#dfb6fb6e95926fcb3c0457fc44622845c461aab6"
+version = "0.3.0"
+source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=0f7d21245890476db74be072ca91e0d329285795#0f7d21245890476db74be072ca91e0d329285795"
 dependencies = [
+ "libc",
  "lofty",
  "log",
  "meedya-codecs",

@@ -568,6 +568,8 @@ pub fn temporary_files_notice(report: &MergeReport) -> Option<String> {
 ///
 /// Returns `true` iff a merge actually happened (matrix row 1).
 fn merge_manifests(source_folder: &Path, dest_folder: &Path, warnings: &mut Vec<String>) -> bool {
+    // The other writers of a manifest wait, so no record is lost (#1508).
+    let _manifest_write = crate::services::download_queue::lock_manifest_writes();
     let source_manifest = source_folder.join("manifest.meedyadl");
     let dest_manifest = dest_folder.join("manifest.meedyadl");
 
@@ -619,6 +621,7 @@ fn merge_manifests(source_folder: &Path, dest_folder: &Path, warnings: &mut Vec<
     for src in source.sources {
         dest.merge_source(src);
     }
+    dest.merge_checks(source.checks);
 
     match crate::utils::atomic_write::atomic_write_json(
         &dest_manifest,

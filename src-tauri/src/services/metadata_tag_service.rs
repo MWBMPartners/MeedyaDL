@@ -2384,6 +2384,19 @@ pub(crate) fn collect_m4a_files(output_path: &str) -> Vec<PathBuf> {
 // Internal: Channel Detection (via ffprobe)
 // ============================================================
 
+/// The managed `ffmpeg` program, the same one the loudness analysis uses.
+///
+/// # Errors
+///
+/// FFmpeg is not installed.
+pub fn get_ffmpeg_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let ffmpeg_bin = dependency_manager::get_tool_binary_path(app, "ffmpeg");
+    if !ffmpeg_bin.exists() {
+        return Err("FFmpeg not found".to_string());
+    }
+    Ok(ffmpeg_bin)
+}
+
 /// Resolve the ffprobe binary path (sibling to the managed `FFmpeg` binary).
 ///
 /// ffprobe ships alongside `FFmpeg` in the same download archive. Its path

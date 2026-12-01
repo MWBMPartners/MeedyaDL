@@ -5125,6 +5125,16 @@ pub fn process_queue(
                         // its own copy (`enrich_is_apple_music`, see #452 /
                         // Step 1 above) by move (#1021).
                         let completion_is_apple_music = is_apple_music;
+                        // What tells this run's files from the ones that
+                        // were there before, for the check (#1508).
+                        let completion_run_files = super::checking::RunFiles {
+                            folder: primary_download_folder.clone(),
+                            music_before: music_before_run.clone(),
+                            videos_before: videos_before_run.clone(),
+                            since: crate::utils::time_compat::parse_rfc3339(&download_started_at)
+                                .map(std::time::SystemTime::from),
+                            overwrite: download_options.overwrite == Some(true),
+                        };
                         let completion_advisory_scope = advisory_scope.clone();
                         let completion_pending_main = pending_main_lyrics.clone();
                         let completion_in_flight = in_flight_writes.clone();
@@ -5596,6 +5606,41 @@ pub fn process_queue(
                                             }
                                         }
                                     }
+                                }
+                            }
+
+                            // Check the files this run wrote (#1508), after
+                            // every extra format, the tagging and the renames.
+                            // Apple Music only: it is the one service whose
+                            // new files can be told reliably.
+                            if completion_is_apple_music {
+                                let settings = load_settings_for_queue(&completion_app);
+                                let checked = super::checking::check_download(
+                                    &completion_app,
+                                    &completion_queue,
+                                    &completion_attempt,
+                                    &completion_shutdown,
+                                    completion_run_files,
+                                    meedya_core::metadata::check::CheckDepths::STANDARD,
+                                    meedya_core::metadata::RetrySettings {
+                                        immediate: settings.save_retries_immediate.min(5),
+                                        later_runs: settings.save_retries_later_runs.min(10),
+                                    },
+                                )
+                                .await;
+                                if !checked.not_listed {
+                                    let judged = crate::services::download_check::judge_item(
+                                        &checked.reports,
+                                        &meedya_core::metadata::check::CheckDepths::STANDARD,
+                                    );
+                                    emit_download_log(
+                                        &completion_app,
+                                        &completion_dl_id,
+                                        &judged.log_line,
+                                    );
+                                }
+                                for line in &checked.record_warnings {
+                                    emit_download_log(&completion_app, &completion_dl_id, line);
                                 }
                             }
 

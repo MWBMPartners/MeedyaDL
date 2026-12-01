@@ -284,6 +284,8 @@ mod tests {
     #[test]
     fn the_queue_never_reads_the_saved_download_folder_itself() {
         let sources = [
+            ("checking.rs", include_str!("checking.rs")),
+            ("checking_tests.rs", include_str!("checking_tests.rs")),
             ("companion_lyrics.rs", include_str!("companion_lyrics.rs")),
             ("companions.rs", include_str!("companions.rs")),
             ("helpers.rs", include_str!("helpers.rs")),

@@ -636,6 +636,13 @@ pub mod smart_retry_planner;
 /// songs a download asks for.
 pub mod library_check;
 
+/// Warn-only checking of the files a download has just written (#1508),
+/// using the shared library's checks. The only place that builds a checker.
+pub mod download_check;
+
+/// Check results for files that have no download record beside them.
+pub mod check_records;
+
 /// Pre-queue duplicate detector (#510).
 ///
 /// When an Apple Music artist URL is queued with multiple

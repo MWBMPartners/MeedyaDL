@@ -195,6 +195,7 @@ impl ShutdownSignal {
 // `crate::utils::process` import re-exported above.
 // ============================================================
 
+pub(crate) mod checking;
 mod companion_lyrics;
 mod companions;
 mod helpers;

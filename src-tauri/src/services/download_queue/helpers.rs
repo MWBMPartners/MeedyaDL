@@ -9,6 +9,10 @@
 
 use super::*;
 
+use meedya_core::metadata::check::{CheckReport, Depth, Outcome, Part};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
 /// Normalises a URL for duplicate detection by lowercasing the domain,
 /// stripping trailing slashes, and removing query parameters except
 /// essential ones like `?i=` (Apple Music track IDs within album URLs).
@@ -1073,6 +1077,257 @@ use super::progress_stages::{set_label_only, set_stage, set_stage_with_label, Pr
 // Manifest writer
 // ============================================================
 
+/// Held by everything that reads, changes and writes a `manifest.meedyadl`
+/// or the app's own check records, so no writer drops another's change.
+static MANIFEST_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Waits for the turn to change a manifest.
+pub(crate) fn lock_manifest_writes() -> std::sync::MutexGuard<'static, ()> {
+    // A writer that stopped part-way left a whole file behind (the write is
+    // atomic), so the lock is still good to use.
+    MANIFEST_WRITE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The folders whose manifest may record a check of `file`: its own, its
+/// parent and its grandparent, never above `library_root`. Nearest first.
+fn manifest_folders<'a>(file: &'a Path, library_root: &Path) -> Vec<&'a Path> {
+    file.ancestors()
+        .skip(1)
+        .take(3)
+        .filter(|folder| folder.starts_with(library_root))
+        .collect()
+}
+
+/// `file` relative to `folder`, with `/` between the parts.
+fn relative_name(file: &Path, folder: &Path) -> Option<String> {
+    let relative = file.strip_prefix(folder).ok()?;
+    Some(
+        relative
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/"),
+    )
+}
+
+/// The record of a report that did not pass, or `None` for one that needs no
+/// record (passed, or cancelled).
+fn check_record(
+    report: &CheckReport,
+    file: String,
+) -> Option<crate::models::manifest::ManifestCheck> {
+    use crate::models::manifest::{ManifestCheck, CHECK_FAILED, CHECK_NOT_FULLY};
+    if !report.needs_record() {
+        return None;
+    }
+    let word = |part: Part| match part {
+        Part::Sound => "sound",
+        Part::Picture => "picture",
+        _ => "structure",
+    };
+    let depth = |depth: Depth| match depth {
+        Depth::Off => "off",
+        Depth::Quick => "quick",
+        _ => "full",
+    };
+    let (result, part, reason) = match &report.outcome {
+        Outcome::Failed { part, reason } => (CHECK_FAILED, word(*part), reason.clone()),
+        Outcome::CouldNotRun { part, why } => (CHECK_NOT_FULLY, word(*part), why.to_string()),
+        _ => (
+            CHECK_NOT_FULLY,
+            // The part that was checked least.
+            if report.ran.sound.is_some_and(|d| d < Depth::Full) {
+                "sound"
+            } else if report.ran.picture.is_some_and(|d| d < Depth::Quick) {
+                "picture"
+            } else {
+                "structure"
+            },
+            "checked below the recommended level".to_string(),
+        ),
+    };
+    let ran = [
+        ("sound", report.ran.sound),
+        ("picture", report.ran.picture),
+        ("structure", Some(report.ran.structure)),
+    ]
+    .into_iter()
+    .filter_map(|(name, ran)| ran.map(|ran| format!("{name}: {}", depth(ran))))
+    .collect::<Vec<_>>()
+    .join("; ");
+    Some(ManifestCheck {
+        file,
+        result: result.to_string(),
+        part: part.to_string(),
+        reason,
+        ran,
+        checked_at: crate::utils::time_compat::now_rfc3339(),
+        tool: report.tool.clone(),
+        size: std::fs::metadata(&report.path).map_or(0, |m| m.len()),
+    })
+}
+
+/// A manifest read for adding check records, or `None` when there is none or
+/// it cannot be read. One that cannot be read is never written over here.
+fn read_manifest_for_checks(path: &Path) -> Option<crate::models::manifest::ManifestFile> {
+    let text = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str(&text)
+        .map_err(|e| log::warn!("Not adding check results to {}: {e}", path.display()))
+        .ok()
+}
+
+/// Remembers every file that did not pass its check, and forgets the ones
+/// that now did. Returns the lines to show when a result could not be saved.
+///
+/// A record goes into the `manifest.meedyadl` in the file's folder, its
+/// parent or its grandparent (never above `library_root`); with none of
+/// those, into the app's own list in `data_dir`. A cancelled check changes
+/// nothing. Nothing here touches the media files.
+pub(crate) fn record_checks(
+    reports: &[CheckReport],
+    library_root: &Path,
+    data_dir: &Path,
+) -> Vec<String> {
+    use crate::models::manifest::{put_check, ManifestFile};
+    use crate::services::check_records::{self, AppCheckRecord};
+
+    let _manifest_write = lock_manifest_writes();
+    // Each manifest is read once and written once, if it changed.
+    let mut manifests: BTreeMap<PathBuf, Option<(ManifestFile, bool)>> = BTreeMap::new();
+    let app = check_records::load(data_dir);
+    let (mut app_records, app_error) = match app {
+        Ok(records) => (records, None),
+        Err(e) => (Vec::new(), Some(e)),
+    };
+    let mut app_changed = false;
+    // The files whose record is in a manifest not yet written.
+    let mut waiting: BTreeMap<PathBuf, Vec<(PathBuf, crate::models::manifest::ManifestCheck)>> =
+        BTreeMap::new();
+    let mut unsaved: Vec<PathBuf> = Vec::new();
+    let mut for_app: Vec<(PathBuf, crate::models::manifest::ManifestCheck)> = Vec::new();
+
+    for report in reports {
+        if report.outcome == Outcome::Cancelled {
+            continue;
+        }
+        let passed = !report.needs_record();
+        let mut placed = false;
+        for folder in manifest_folders(&report.path, library_root) {
+            let path = folder.join("manifest.meedyadl");
+            let Some((manifest, changed)) = manifests
+                .entry(path.clone())
+                .or_insert_with(|| read_manifest_for_checks(&path).map(|m| (m, false)))
+            else {
+                continue;
+            };
+            let Some(name) = relative_name(&report.path, folder) else {
+                continue;
+            };
+            if passed {
+                let before = manifest.checks.len();
+                manifest.checks.retain(|c| c.file != name);
+                *changed |= before != manifest.checks.len();
+            } else if !placed {
+                if let Some(check) = check_record(report, name.clone()) {
+                    // A failure remembered in the app's list moves here
+                    // first, so a weaker result cannot take its place.
+                    if let Some(old) = app_records.iter().find(|r| r.path == report.path) {
+                        let mut old = old.check.clone();
+                        old.file = name;
+                        put_check(&mut manifest.checks, old);
+                    }
+                    put_check(&mut manifest.checks, check.clone());
+                    *changed = true;
+                    placed = true;
+                    waiting
+                        .entry(path)
+                        .or_default()
+                        .push((report.path.clone(), check));
+                }
+            }
+        }
+        if passed || placed {
+            // The manifest (or the pass) takes the place of an older entry in
+            // the app's list. A failure there still counts against this one.
+            if passed {
+                let before = app_records.len();
+                app_records.retain(|r| r.path != report.path);
+                app_changed |= before != app_records.len();
+            }
+        } else {
+            let name = crate::services::download_check::file_label(&report.path);
+            if let Some(check) = check_record(report, name) {
+                for_app.push((report.path.clone(), check));
+            }
+        }
+    }
+
+    for (path, entry) in manifests {
+        let Some((mut manifest, true)) = entry else {
+            continue;
+        };
+        manifest.updated_at = crate::utils::time_compat::now_rfc3339();
+        match crate::utils::atomic_write::atomic_write_json(&path, &manifest, "manifest") {
+            Ok(()) => {
+                for (file, _) in waiting.remove(&path).unwrap_or_default() {
+                    let before = app_records.len();
+                    app_records.retain(|r| r.path != file);
+                    app_changed |= before != app_records.len();
+                }
+            }
+            // Kept in the app's list instead.
+            Err(e) => {
+                log::warn!("{e}");
+                for_app.extend(waiting.remove(&path).unwrap_or_default());
+            }
+        }
+    }
+
+    for (path, check) in for_app {
+        if app_error.is_some() {
+            unsaved.push(path);
+            continue;
+        }
+        match app_records.iter_mut().find(|r| r.path == path) {
+            Some(record) => {
+                let mut one = vec![record.check.clone()];
+                put_check(&mut one, check);
+                record.check = one.remove(0);
+            }
+            None => app_records.push(AppCheckRecord { path, check }),
+        }
+        app_changed = true;
+    }
+    if app_changed && app_error.is_none() {
+        if let Err(e) = check_records::save(data_dir, &app_records) {
+            log::warn!("{e}");
+            unsaved.extend(
+                reports
+                    .iter()
+                    .filter(|r| app_records.iter().any(|a| a.path == r.path))
+                    .map(|r| r.path.clone()),
+            );
+        }
+    }
+    if let Some(e) = &app_error {
+        log::warn!("{e}");
+    }
+    if unsaved.is_empty() {
+        return Vec::new();
+    }
+    let names: Vec<String> = unsaved
+        .iter()
+        .map(|p| crate::services::download_check::file_label(p))
+        .collect();
+    vec![format!(
+        "The check result of {} file(s) could not be saved, so it will not be remembered: {}.",
+        names.len(),
+        crate::services::download_check::name_list(&names)
+    )]
+}
+
 /// Write or update a `.meedyadl` manifest file in the album output directory.
 ///
 /// If a manifest already exists, the new source is merged (append or
@@ -1090,27 +1345,10 @@ use super::progress_stages::{set_label_only, set_stage, set_stage_with_label, Pr
 /// grows further consider a `WriteManifestRequest` struct.
 /// # This reads, changes and writes the file in three separate steps
 ///
-/// Nothing locks it in between, so two of these running at once for the
-/// same album folder would each read the same "before" copy and the
-/// second to finish would drop the first one's source — silently, since
-/// merging is exactly what this file exists to do.
-///
-/// **That cannot happen today**, and a review asked the question, so
-/// here is the answer rather than a guess. Three things hold:
-///
-/// * The queue runs one item at a time, so two albums cannot be here at
-///   once.
-/// * Within one item there is a single call on each service's path — one
-///   for Apple Music at the end of the pass that adds information, one on
-///   the Spotify path — and an album only ever takes one of them.
-/// * The extra copies in other formats all finish before that pass
-///   starts; they do not write here themselves.
-///
-/// **If you add a second caller on the same path, or make the queue run
-/// items in parallel, this needs a lock first.** The merging is what
-/// makes it dangerous: two writers do not collide loudly, they just
-/// quietly lose one of the two records, and the only symptom is a
-/// re-download fetching one format instead of two.
+/// Two of these running at once for the same folder would each read the same
+/// "before" copy, and the second to finish would drop the first one's change,
+/// silently. [`record_checks`] and the legacy folder merge write the same
+/// file, so every writer holds [`lock_manifest_writes`] while it works.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn write_manifest(
     album_dir: &str,
@@ -1123,6 +1361,9 @@ pub(crate) fn write_manifest(
     companion_tiers: Option<Vec<Vec<String>>>,
 ) {
     use crate::models::manifest::{ManifestFile, ManifestSource, ManifestTrack};
+
+    // Held over the whole read, change and write (see above).
+    let _manifest_write = lock_manifest_writes();
 
     let dir = std::path::Path::new(album_dir);
     if !dir.exists() {
