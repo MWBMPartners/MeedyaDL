@@ -139,8 +139,13 @@ pub(crate) enum Wanted {
 /// offline or stopped uses none.
 pub(crate) const MOST_AAC_DOWNLOADS: u32 = 4;
 
-/// How many packets at the start of two files must be identical.
-const FIRST_PACKETS: usize = 200;
+/// How many packets of real sound, from the start, two files must share
+/// before their kind counts as confirmed.
+const REAL_SOUND_PACKETS: usize = 200;
+
+/// A packet no larger than this carries no real sound. Silence encodes to a
+/// few bytes, the same in different AAC kinds.
+const SILENT_PACKET_BYTES: u64 = 16;
 
 const LOW_COMPLEXITY: [SongCodec; 4] = [
     SongCodec::Aac,
@@ -189,32 +194,68 @@ fn aac_search(recorded: &SongCodec, high_efficiency: Option<bool>) -> AacSearch 
     }
 }
 
-/// One line per encoded sound packet (its size and checksum), from FFmpeg's
-/// `framemd5` listing of the first sound track.
-pub(crate) fn parse_framemd5(listing: &str) -> Vec<String> {
+/// One encoded sound packet: its size and checksum.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct Packet {
+    pub size: u64,
+    pub checksum: String,
+}
+
+/// The sound packets in FFmpeg's `framemd5` listing of one sound track.
+pub(crate) fn parse_framemd5(listing: &str) -> Vec<Packet> {
     listing
         .lines()
         .filter(|line| !line.starts_with('#'))
         .filter_map(|line| {
             // stream, dts, pts, duration, size, checksum[, side data]
             let mut fields = line.split(',').map(str::trim).skip(4);
-            let (size, checksum) = (fields.next()?, fields.next()?);
-            Some(format!("{size} {checksum}"))
+            Some(Packet {
+                size: fields.next()?.parse().ok()?,
+                checksum: fields.next()?.to_string(),
+            })
         })
         .collect()
 }
 
-/// Whether two files' sound packets show the same encoding: the first
-/// [`FIRST_PACKETS`] (or all there are, in a shorter file) identical, and at
-/// least 95 in 100 of the packets both files have.
-pub(crate) fn same_encoding(damaged: &[String], copy: &[String]) -> bool {
-    let common = damaged.len().min(copy.len());
-    if common == 0 {
-        return false;
+/// Where the [`REAL_SOUND_PACKETS`]th packet of real sound is in the damaged
+/// file: one larger than [`SILENT_PACKET_BYTES`] that occurs only once in
+/// that file. `None` when the file has too few to confirm anything.
+pub(crate) fn last_packet_to_match(damaged: &[Packet]) -> Option<usize> {
+    let mut times: HashMap<&Packet, usize> = HashMap::new();
+    for packet in damaged {
+        *times.entry(packet).or_default() += 1;
     }
-    let first = common.min(FIRST_PACKETS);
+    damaged
+        .iter()
+        .enumerate()
+        .filter(|(_, packet)| packet.size > SILENT_PACKET_BYTES && times[packet] == 1)
+        .nth(REAL_SOUND_PACKETS - 1)
+        .map(|(at, _)| at)
+}
+
+/// What comparing two files' sound packets shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Encoding {
+    Same,
+    Different,
+    /// There is not enough real sound to compare.
+    TooLittle,
+}
+
+/// Whether two files' sound packets show the same encoding: every packet from
+/// the start up to the damaged file's [`last_packet_to_match`] identical, at
+/// the same place, and at least 95 in 100 of the packets both files have.
+pub(crate) fn same_encoding(damaged: &[Packet], copy: &[Packet]) -> Encoding {
+    let common = damaged.len().min(copy.len());
+    let Some(last) = last_packet_to_match(damaged).filter(|&last| last < common) else {
+        return Encoding::TooLittle;
+    };
     let matching = damaged.iter().zip(copy).filter(|(a, b)| a == b).count();
-    damaged[..first] == copy[..first] && matching * 100 >= common * 95
+    if damaged[..=last] == copy[..=last] && matching * 100 >= common * 95 {
+        Encoding::Same
+    } else {
+        Encoding::Different
+    }
 }
 
 /// What a file says about itself: what a replacement must also say.
@@ -661,7 +702,7 @@ pub(crate) trait RepairTools: Send + Sync {
     fn aac_high_efficiency(&self, path: &Path) -> Option<bool>;
     /// A fingerprint of each packet of the file's encoded sound, without
     /// decoding it ([`parse_framemd5`]). `None` when it cannot be done.
-    fn packets(&self, path: &Path, cancel: &AtomicBool) -> Option<Vec<String>>;
+    fn packets(&self, path: &Path, cancel: &AtomicBool) -> Option<Vec<Packet>>;
     /// Copies the damaged file's tags and artwork onto the private copy.
     fn copy_tags(&self, from: &Path, to: &Path) -> Result<(), String>;
     /// Puts the copy in the damaged file's place.
@@ -885,7 +926,7 @@ impl RepairEnv {
     }
 
     /// The fingerprint of a file's sound packets, off the async threads.
-    async fn packets_of(&self, path: &Path) -> Option<Vec<String>> {
+    async fn packets_of(&self, path: &Path) -> Option<Vec<Packet>> {
         let path = path.to_path_buf();
         self.blocking(move |env| env.tools.packets(&path, &env.cancel))
             .await
@@ -901,7 +942,7 @@ impl RepairEnv {
         if let Err(e) = std::fs::create_dir_all(&folder) {
             return Copy::Trouble(format!("no private folder could be made: {e}"));
         }
-        // An AAC file is compared packet by packet, so with no packets to
+        // An AAC file is compared packet by packet, so with too little to
         // compare there is no point downloading anything.
         let aac = target.aac.is_some();
         let damaged_packets = if aac {
@@ -910,7 +951,10 @@ impl RepairEnv {
                 return Copy::Stopped;
             }
             match packets {
-                Some(packets) => Some(packets),
+                Some(packets) if last_packet_to_match(&packets).is_some() => Some(packets),
+                Some(_) => {
+                    return Copy::Unconfirmed("it has too little sound to compare".to_string())
+                }
                 None => return Copy::Unconfirmed("its sound packets cannot be read".to_string()),
             }
         } else {
@@ -974,10 +1018,17 @@ impl RepairEnv {
                             "the new copy's sound packets cannot be read".to_string(),
                         )
                     }
-                    Some(copy) if !same_encoding(&damaged, &copy) => {
-                        return Copy::OtherKind("its sound packets differ".to_string())
-                    }
-                    Some(_) => {}
+                    Some(copy) => match same_encoding(&damaged, &copy) {
+                        Encoding::Same => {}
+                        Encoding::Different => {
+                            return Copy::OtherKind("its sound packets differ".to_string())
+                        }
+                        Encoding::TooLittle => {
+                            return Copy::Unconfirmed(
+                                "the new copy has too little sound to compare".to_string(),
+                            )
+                        }
+                    },
                 }
             }
             if let Err(e) = env.tools.copy_tags(&target.path, &new) {

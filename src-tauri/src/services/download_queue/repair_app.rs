@@ -19,7 +19,9 @@ use std::time::Duration;
 use meedya_core::metadata::PendingRetry;
 use tauri::{AppHandle, Manager};
 
-use super::repair::{self, FetchError, RepairEnv, RepairTarget, RepairTools, Signature, Wanted};
+use super::repair::{
+    self, FetchError, Packet, RepairEnv, RepairTarget, RepairTools, Signature, Wanted,
+};
 use super::run_folder::RunFolder;
 use crate::services::{download_check, gamdl_service};
 use crate::utils::tag_save::{self, FileFacts, NotReplaced};
@@ -59,7 +61,7 @@ pub(crate) fn packet_fingerprints(
     ffmpeg: &Path,
     file: &Path,
     cancel: &AtomicBool,
-) -> Option<Vec<String>> {
+) -> Option<Vec<Packet>> {
     use std::io::Read;
     let mut command = std::process::Command::new(ffmpeg);
     command
@@ -337,7 +339,7 @@ impl RepairTools for AppTools {
         }
     }
 
-    fn packets(&self, path: &Path, cancel: &AtomicBool) -> Option<Vec<String>> {
+    fn packets(&self, path: &Path, cancel: &AtomicBool) -> Option<Vec<Packet>> {
         let ffmpeg = crate::services::metadata_tag_service::get_ffmpeg_path(&self.app).ok()?;
         packet_fingerprints(&ffmpeg, path, cancel)
     }
@@ -479,67 +481,118 @@ mod tests {
         );
     }
 
+    /// Makes an AAC file of the noise `source`, or says why not.
+    fn make_aac(source: &str, to: &Path) -> bool {
+        std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", source])
+            .args(["-c:a", "aac", "-movflags", "+faststart"])
+            .arg(to)
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+
+    /// Eight and more seconds of noise; each `seed` is a different sound.
+    fn noise(seed: u32) -> String {
+        format!("anoisesrc=d=12:seed={seed}:a=0.3")
+    }
+
+    fn read(path: &Path) -> Option<Vec<Packet>> {
+        packet_fingerprints(Path::new("ffmpeg"), path, &AtomicBool::new(false))
+    }
+
     /// Real FFmpeg on tiny made-up files. Skipped where there is none.
     #[test]
     fn real_ffmpeg_tells_one_encoding_from_another() {
-        let ffmpeg = Path::new("ffmpeg");
-        let run = |args: &[&str], to: &Path| {
-            std::process::Command::new(ffmpeg)
-                .args(["-v", "error", "-nostdin", "-y"])
-                .args(args)
-                .arg(to)
-                .status()
-                .is_ok_and(|s| s.success())
-        };
+        use repair::Encoding;
         let dir = tempfile::tempdir().unwrap();
         let [one, retagged, other, cut] =
             ["one.m4a", "retagged.m4a", "other.m4a", "cut.m4a"].map(|n| dir.path().join(n));
-        let tone = |hz: u32| format!("sine=frequency={hz}:duration=8");
-        let (low, high) = (tone(440), tone(660));
-        if !run(
-            &[
-                "-f",
-                "lavfi",
-                "-i",
-                &low,
-                "-c:a",
-                "aac",
-                "-movflags",
-                "+faststart",
-            ],
-            &one,
-        ) {
+        if !make_aac(&noise(1), &one) {
             eprintln!("skipped: no FFmpeg that can make an AAC file");
             return;
         }
-        assert!(run(&["-f", "lavfi", "-i", &high, "-c:a", "aac"], &other));
-        let source = one.to_str().unwrap();
-        assert!(run(
-            &["-i", source, "-c", "copy", "-metadata", "title=Another"],
-            &retagged
-        ));
+        assert!(make_aac(&noise(2), &other));
+        assert!(std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-nostdin", "-y", "-i"])
+            .arg(&one)
+            .args(["-c", "copy", "-metadata", "title=Another"])
+            .arg(&retagged)
+            .status()
+            .unwrap()
+            .success());
         let bytes = std::fs::read(&one).unwrap();
         std::fs::write(&cut, &bytes[..bytes.len() * 3 / 4]).unwrap();
 
-        let never = AtomicBool::new(false);
-        let read = |path: &Path| packet_fingerprints(ffmpeg, path, &never);
         let original = read(&one).unwrap();
-        assert!(original.len() > 200, "{}", original.len());
+        assert!(original.len() > 400, "{}", original.len());
         // The same sound with other tags is the same encoding.
-        assert!(repair::same_encoding(&original, &read(&retagged).unwrap()));
+        assert_eq!(
+            repair::same_encoding(&original, &read(&retagged).unwrap()),
+            Encoding::Same
+        );
         // Other sound is not.
-        assert!(!repair::same_encoding(&original, &read(&other).unwrap()));
-        // A file cut short still matches for what it has.
+        assert_eq!(
+            repair::same_encoding(&original, &read(&other).unwrap()),
+            Encoding::Different
+        );
+        // A damaged (here cut short) file still matches for what it has.
         let short = read(&cut).unwrap();
         assert!(short.len() < original.len());
-        assert!(repair::same_encoding(&short, &original), "{}", short.len());
+        assert_eq!(
+            repair::same_encoding(&short, &original),
+            Encoding::Same,
+            "{}",
+            short.len()
+        );
         // Nothing to read, or cancelled: no answer at all.
         let junk = dir.path().join("junk.m4a");
         std::fs::write(&junk, b"junk").unwrap();
         assert_eq!(read(&junk), None);
         assert_eq!(
-            packet_fingerprints(ffmpeg, &one, &AtomicBool::new(true)),
+            packet_fingerprints(Path::new("ffmpeg"), &one, &AtomicBool::new(true)),
             None
+        );
+    }
+
+    /// Two different sounds that both start with three seconds of silence
+    /// share their first packets. Skipped where there is no FFmpeg.
+    #[test]
+    fn real_ffmpeg_a_silent_start_confirms_nothing_by_itself() {
+        use repair::Encoding;
+        let dir = tempfile::tempdir().unwrap();
+        let [one, again, other, cut] =
+            ["one.m4a", "again.m4a", "other.m4a", "cut.m4a"].map(|n| dir.path().join(n));
+        let silent_start = |seed| format!("{},adelay=3000:all=1", noise(seed));
+        if !make_aac(&silent_start(1), &one) {
+            eprintln!("skipped: no FFmpeg that can make an AAC file");
+            return;
+        }
+        assert!(make_aac(&silent_start(1), &again));
+        assert!(make_aac(&silent_start(2), &other));
+        let (original, same, different) = (
+            read(&one).unwrap(),
+            read(&again).unwrap(),
+            read(&other).unwrap(),
+        );
+        // Cut off inside the silence: 600 bytes into the sound data.
+        let bytes = std::fs::read(&one).unwrap();
+        let data = bytes.windows(4).position(|w| w == b"mdat").unwrap() + 4;
+        std::fs::write(&cut, &bytes[..data + 600]).unwrap();
+        let short = read(&cut).unwrap();
+
+        // The trap: what is left of the cut file is also how the other sound
+        // starts (all but the packet the cut went through).
+        let whole = short.len() - 1;
+        assert!(whole > 50, "{whole}");
+        assert_eq!(short[..whole], different[..whole]);
+        for copy in [&different, &original] {
+            assert_eq!(repair::same_encoding(&short, copy), Encoding::TooLittle);
+        }
+        // Whole files: the same encoding confirms, another does not.
+        assert_eq!(repair::same_encoding(&original, &same), Encoding::Same);
+        assert_eq!(
+            repair::same_encoding(&original, &different),
+            Encoding::Different
         );
     }
 
@@ -564,7 +617,7 @@ mod tests {
         let first = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
         println!(
             "packets: {} and {}; identical from the start: {first}; identical in all: \
-             {matching} of {common}; accepted for a repair: {}",
+             {matching} of {common}; verdict: {:?}",
             a.len(),
             b.len(),
             repair::same_encoding(&a, &b)

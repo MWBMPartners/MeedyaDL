@@ -31,7 +31,8 @@ struct Make {
     /// A tag of the person's own, which a repair must keep.
     note: Option<&'static str>,
     /// Stands for how the sound is encoded: files with the same word have
-    /// the same sound packets. `"unreadable"` has none that can be read.
+    /// the same sound packets. `"unreadable"` has none that can be read and
+    /// `"short"` too few to compare.
     sound: &'static str,
 }
 
@@ -173,13 +174,18 @@ impl RepairTools for Fake {
         Some(false)
     }
 
-    fn packets(&self, path: &Path, _cancel: &AtomicBool) -> Option<Vec<String>> {
+    fn packets(&self, path: &Path, _cancel: &AtomicBool) -> Option<Vec<Packet>> {
         let sound = Tag::read_from_path(path)
             .ok()?
             .strings_of(&FreeformIdent::new_static("com.example", "Sound"))
             .next()?
             .to_string();
-        (sound != "unreadable").then(|| (0..300).map(|i| format!("{sound} {i}")).collect())
+        let count = if sound == "short" { 199 } else { 300 };
+        (sound != "unreadable").then(|| {
+            (0..count)
+                .map(|i| packet(100, format!("{sound} {i}")))
+                .collect()
+        })
     }
 
     fn copy_tags(&self, from: &Path, to: &Path) -> Result<(), String> {
@@ -1264,34 +1270,90 @@ fn kinds(kinds: &[SongCodec]) -> Vec<Wanted> {
     kinds.iter().cloned().map(Wanted::Song).collect()
 }
 
+fn packet(size: u64, checksum: impl Into<String>) -> Packet {
+    Packet {
+        size,
+        checksum: checksum.into(),
+    }
+}
+
+/// `n` different packets of real sound.
+fn sound(n: usize) -> Vec<Packet> {
+    (0..n).map(|i| packet(100, format!("{i}"))).collect()
+}
+
+/// `sound(n)` with the packets in `at` replaced.
+fn changed(n: usize, at: std::ops::Range<usize>) -> Vec<Packet> {
+    let mut packets = sound(n);
+    for i in at {
+        packets[i] = packet(100, format!("changed {i}"));
+    }
+    packets
+}
+
 #[test]
 fn packets_decide_only_when_the_start_and_nearly_all_of_them_match() {
-    let file = |n: usize| (0..n).map(|i| format!("{i}")).collect::<Vec<_>>();
-    let changed = |n: usize, at: std::ops::Range<usize>| {
-        let mut packets = file(n);
-        for i in at {
-            packets[i] = "x".into();
-        }
+    use Encoding::{Different, Same, TooLittle};
+    let whole = sound(1000);
+    assert_eq!(same_encoding(&whole, &whole), Same);
+    // One difference up to the 200th packet refuses; the 201st may differ.
+    for at in [0, 199] {
+        assert_eq!(
+            same_encoding(&changed(1000, at..at + 1), &whole),
+            Different,
+            "{at}"
+        );
+    }
+    assert_eq!(same_encoding(&changed(1000, 200..201), &whole), Same);
+    // 95 in 100 of the packets both have: 50 of 1000 may differ, not 51.
+    assert_eq!(same_encoding(&changed(1000, 500..550), &whole), Same);
+    assert_eq!(same_encoding(&changed(1000, 500..551), &whole), Different);
+    // Only the packets both files have are counted.
+    assert_eq!(same_encoding(&sound(300), &whole), Same);
+    assert_eq!(same_encoding(&whole, &sound(300)), Same);
+    // A very short file, damaged or copy, confirms nothing, even if equal.
+    assert_eq!(same_encoding(&sound(199), &whole), TooLittle);
+    assert_eq!(same_encoding(&sound(199), &sound(199)), TooLittle);
+    assert_eq!(same_encoding(&whole, &sound(199)), TooLittle);
+    assert_eq!(same_encoding(&sound(200), &whole), Same);
+    assert_eq!(same_encoding(&[], &whole), TooLittle);
+    assert_eq!(same_encoding(&[], &[]), TooLittle);
+}
+
+#[test]
+fn silent_and_repeated_packets_are_not_real_sound() {
+    use Encoding::{Different, Same, TooLittle};
+    // Three seconds of silence, the same in every kind, then the sound.
+    let with_start = |tail: Vec<Packet>| {
+        let mut packets = vec![packet(4, "silence"); 129];
+        packets.extend(tail);
         packets
     };
-    let whole = file(1000);
-    assert!(same_encoding(&whole, &whole));
-    // One difference among the first 200 refuses; the 201st may differ.
-    for at in [0, 199] {
-        assert!(!same_encoding(&changed(1000, at..at + 1), &whole), "{at}");
+    let other = |n: usize| {
+        (0..n)
+            .map(|i| packet(100, format!("other {i}")))
+            .collect::<Vec<_>>()
+    };
+    // Cut off in the silence, or soon after it: it "matches" any kind.
+    for cut in [with_start(Vec::new()), with_start(sound(199))] {
+        assert_eq!(same_encoding(&cut, &with_start(other(500))), TooLittle);
+        assert_eq!(same_encoding(&cut, &with_start(sound(500))), TooLittle);
     }
-    assert!(same_encoding(&changed(1000, 200..201), &whole));
-    // 95 in 100 of the packets both have: 50 of 1000 may differ, not 51.
-    assert!(same_encoding(&changed(1000, 500..550), &whole));
-    assert!(!same_encoding(&changed(1000, 500..551), &whole));
-    // Only the packets both files have are counted.
-    assert!(same_encoding(&file(300), &whole));
-    assert!(same_encoding(&whole, &file(300)));
-    // A shorter file: all of the first ones there are.
-    assert!(same_encoding(&file(10), &whole));
-    assert!(!same_encoding(&changed(10, 9..10), &whole));
-    assert!(!same_encoding(&[], &whole));
-    assert!(!same_encoding(&[], &[]));
+    // With enough sound after it, the silence changes nothing, and all of it
+    // up to the 200th packet of sound must match.
+    let damaged = with_start(sound(500));
+    assert_eq!(last_packet_to_match(&damaged), Some(328));
+    assert_eq!(same_encoding(&damaged, &with_start(sound(500))), Same);
+    assert_eq!(same_encoding(&damaged, &with_start(other(500))), Different);
+    let mut one_off = damaged.clone();
+    one_off[328] = packet(100, "x");
+    assert_eq!(same_encoding(&damaged, &one_off), Different);
+    // 16 bytes is still silence; 17 is sound, but only if it occurs once.
+    let sized = |size| (0..200).map(|i| packet(size, format!("{i}"))).collect();
+    let (small, enough): (Vec<_>, Vec<_>) = (sized(16), sized(17));
+    assert_eq!(last_packet_to_match(&small), None);
+    assert_eq!(last_packet_to_match(&enough), Some(199));
+    assert_eq!(last_packet_to_match(&vec![packet(100, "again"); 900]), None);
 }
 
 #[test]
@@ -1299,7 +1361,10 @@ fn the_packet_listing_is_read_by_size_and_checksum() {
     let listing = "#format: frame checksums\n#stream#, dts, pts, duration, size, hash\n\
         0,      -1024,      -1024,     1024,      256, aaaa, S=1,       10, bbbb\n\
         0,          0,          0,     1024,      258, cccc\n\nnonsense\n";
-    assert_eq!(parse_framemd5(listing), ["256 aaaa", "258 cccc"]);
+    assert_eq!(
+        parse_framemd5(listing),
+        [packet(256, "aaaa"), packet(258, "cccc")]
+    );
 }
 
 #[test]
@@ -1447,6 +1512,34 @@ async fn sound_that_cannot_be_compared_confirms_nothing() {
     );
     assert_eq!(world.fetches(), 0);
     assert_eq!(tree(&world.library), before);
+
+    // Too little sound in the damaged file: the same.
+    let world = World::new(&[]);
+    let damaged = world.library.join("a/01 Song.m4a");
+    make(
+        &damaged,
+        Make {
+            sound: "short",
+            ..BAD_AAC
+        },
+    );
+    assert_eq!(
+        world.repair(vec![world.target(&damaged)]).await,
+        [Repaired::Unconfirmed]
+    );
+    assert_eq!(world.fetches(), 0);
+
+    // Too little in the new copy: not another kind, and nothing is replaced.
+    let world = World::new(&[Fetch::Give(Make {
+        sound: "short",
+        ..AAC
+    })]);
+    let damaged = damaged_aac(&world, "01 Song.m4a");
+    assert_eq!(
+        world.repair(vec![world.target(&damaged)]).await,
+        [Repaired::Unconfirmed]
+    );
+    assert_eq!((world.fetches(), world.swaps()), (1, 0));
 
     // The new copy's: it is not called damaged, and nothing is replaced.
     let world = World::new(&[Fetch::Give(Make {
