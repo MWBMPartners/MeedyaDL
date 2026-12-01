@@ -1635,8 +1635,8 @@ pub async fn retry_download(
 }
 
 /// Why a retry of a download with damaged files is declined.
-const DAMAGED_NOT_RETRIED: &str =
-    "MeedyaDL repairs damaged files by itself, so there is nothing to retry.";
+const DAMAGED_NOT_RETRIED: &str = "Its files failed their check. MeedyaDL repairs them by \
+     itself where it can, and Retry is not offered because it would download over them.";
 
 /// One download that "Retry all failed" left alone, and the plain-English
 /// reason why. Sent to the page as part of [`BulkRetryReport`].
@@ -3561,6 +3561,16 @@ pub fn scan_enrichment_gaps(
 
 #[cfg(test)]
 mod tests {
+    /// The refusal promises no repair that may never come.
+    #[test]
+    fn a_refused_retry_does_not_promise_a_repair() {
+        assert_eq!(
+            super::DAMAGED_NOT_RETRIED,
+            "Its files failed their check. MeedyaDL repairs them by itself where it can, and \
+             Retry is not offered because it would download over them."
+        );
+    }
+
     #[test]
     fn labels_meedyadl_adds_are_recognised_in_names() {
         assert!(super::name_carries_meedyadl_label("Album [Explicit]"));

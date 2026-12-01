@@ -20,13 +20,89 @@ use meedya_core::metadata::PendingRetry;
 use tauri::{AppHandle, Manager};
 
 use super::repair::{self, FetchError, RepairEnv, RepairTarget, RepairTools, Signature, Wanted};
+use super::run_folder::RunFolder;
 use crate::services::{download_check, gamdl_service};
 use crate::utils::tag_save::{self, FileFacts, NotReplaced};
 
-/// A repair download is stopped after this long without a line of output...
-const SILENCE_LIMIT: Duration = Duration::from_secs(10 * 60);
-/// ...or after this long altogether.
+/// A repair download is stopped after this long altogether, and after the
+/// same silence as any other download ([`silence_limit`]).
 const TOTAL_LIMIT: Duration = Duration::from_secs(60 * 60);
+
+/// Reading a file's sound packets is given up after this long.
+const FINGERPRINT_LIMIT: Duration = Duration::from_secs(5 * 60);
+
+/// How long a repair download may print nothing: the main download's limit
+/// for the installed GAMDL.
+fn silence_limit(configured_minutes: u32) -> Duration {
+    let minutes =
+        crate::services::gamdl_capabilities::idle_minutes_for_installed(configured_minutes);
+    Duration::from_secs(u64::from(minutes) * 60)
+}
+
+/// The private folder a repair runs in. The run is refused when that folder
+/// cannot be named to GAMDL: told nothing, GAMDL would choose a folder of
+/// its own, which can be the library.
+fn private_run(folder: &Path, run_id: &str) -> Result<RunFolder, String> {
+    let run = RunFolder::private(folder, run_id);
+    if run.folder_for_installed_gamdl().is_none() {
+        return Err(
+            "the private folder cannot be passed to GAMDL, so nothing was downloaded".to_string(),
+        );
+    }
+    Ok(run)
+}
+
+/// One line per packet of the first sound track of `file`, without decoding
+/// it: `ffmpeg -map 0:a:0 -c copy -f framemd5 -`. The file is only read.
+/// `None` when FFmpeg fails, takes too long or is cancelled.
+pub(crate) fn packet_fingerprints(
+    ffmpeg: &Path,
+    file: &Path,
+    cancel: &AtomicBool,
+) -> Option<Vec<String>> {
+    use std::io::Read;
+    let mut command = std::process::Command::new(ffmpeg);
+    command
+        .args(["-v", "error", "-nostdin", "-protocol_whitelist", "file"])
+        .arg("-i")
+        .arg(file)
+        .args(["-map", "0:a:0", "-c", "copy", "-f", "framemd5", "-"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    let mut child = command.spawn().ok()?;
+    let mut output = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut listing = String::new();
+        output.read_to_string(&mut listing).map(|_| listing)
+    });
+    let started = std::time::Instant::now();
+    let status = loop {
+        if cancel.load(Ordering::Relaxed) || started.elapsed() > FINGERPRINT_LIMIT {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(_) => {
+                let _ = child.kill();
+                return None;
+            }
+        }
+    };
+    let listing = reader.join().ok()?.ok()?;
+    if !status.success() {
+        return None;
+    }
+    Some(repair::parse_framemd5(&listing))
+}
 
 /// The options a repair download runs with: the download's own, narrowed to
 /// the one format of the damaged file. No other format is tried, no extra
@@ -36,7 +112,8 @@ pub(crate) fn repair_options(mut options: GamdlOptions, wanted: &Wanted) -> Gamd
     match wanted {
         Wanted::Song(codec) => {
             options.song_codec = Some(codec.clone());
-            options.song_codec_priority = Some(codec.to_cli_string().to_string());
+            // The name the installed GAMDL knows (the web kinds were renamed).
+            options.song_codec_priority = Some(codec.to_runtime_cli_string().to_string());
         }
         Wanted::Video(codec) => {
             options.music_video_codec_priority = Some(codec.to_cli_string().to_string());
@@ -77,20 +154,23 @@ struct AppTools {
 }
 
 impl AppTools {
-    /// Runs GAMDL for one link into `folder`.
+    /// Runs GAMDL for one link into `folder`. `not_offered` is set if GAMDL
+    /// says the format asked for is not available.
     async fn run_gamdl(
         &self,
         target: &RepairTarget,
         folder: &Path,
         cancel: Arc<AtomicBool>,
+        not_offered: Arc<AtomicBool>,
     ) -> Result<(), FetchError> {
         let settings = load_settings_for_queue(&self.app);
         let service = crate::models::media_service::MediaServiceId::from_url(&target.link);
         let options = repair_options(
             merge_options(target.overrides.as_ref(), &settings, service),
-            &target.identity.wanted,
+            &target.asking(),
         );
-        let run = super::run_folder::RunFolder::private(folder, &target.id);
+        let silence = silence_limit(settings.gamdl_idle_timeout_minutes);
+        let run = private_run(folder, &target.id).map_err(FetchError::Failed)?;
         let mut command = gamdl_service::build_gamdl_command_public(
             &self.app,
             std::slice::from_ref(&target.link),
@@ -113,7 +193,11 @@ impl AppTools {
         )));
         let reader = |stream: Box<dyn tokio::io::AsyncRead + Unpin + Send>| {
             let (app, id, heard) = (self.app.clone(), target.download.clone(), heard.clone());
+            let not_offered = not_offered.clone();
             crate::utils::subprocess_reader::spawn_line_reader(stream, move |line| {
+                if crate::utils::process::is_format_not_offered_line(&line) {
+                    not_offered.store(true, Ordering::Relaxed);
+                }
                 let line = crate::services::crash_report_service::redact_urls_in_text(&line);
                 emit_verbose_download_log(&app, &id, &format!("Repair: {line}"));
                 if let Ok(mut heard) = heard.lock() {
@@ -133,7 +217,7 @@ impl AppTools {
                 return Err(FetchError::Cancelled);
             }
             let silent = heard.lock().map_or(Duration::ZERO, |h| h.0.elapsed());
-            if silent > SILENCE_LIMIT || started.elapsed() > TOTAL_LIMIT {
+            if silent > silence || started.elapsed() > TOTAL_LIMIT {
                 let _ = child.kill().await;
                 return Err(FetchError::Failed("the download stopped moving".into()));
             }
@@ -175,14 +259,19 @@ impl RepairTools for AppTools {
         cancel: Arc<AtomicBool>,
     ) -> Pin<Box<dyn Future<Output = Result<PathBuf, FetchError>> + Send + 'a>> {
         Box::pin(async move {
-            let fetched = match self.run_gamdl(target, folder, cancel).await {
-                Ok(()) => {
-                    downloaded_file(folder, &target.identity.wanted).map_err(FetchError::Failed)
-                }
+            let not_offered = Arc::new(AtomicBool::new(false));
+            let ran = self
+                .run_gamdl(target, folder, cancel, not_offered.clone())
+                .await;
+            let fetched = match ran {
+                Ok(()) => downloaded_file(folder, &target.asking()).map_err(FetchError::Failed),
                 Err(e) => Err(e),
             };
             match fetched {
                 Err(FetchError::Failed(_)) if Self::offline().await => Err(FetchError::Offline),
+                Err(FetchError::Failed(_)) if not_offered.load(Ordering::Relaxed) => {
+                    Err(FetchError::NotOffered)
+                }
                 other => other,
             }
         })
@@ -214,6 +303,43 @@ impl RepairTools for AppTools {
             return None;
         }
         repair::parse_signature(&String::from_utf8_lossy(&output.stdout))
+    }
+
+    fn aac_high_efficiency(&self, path: &Path) -> Option<bool> {
+        let ffprobe = crate::services::metadata_tag_service::get_ffprobe_path(&self.app).ok()?;
+        let mut command = std::process::Command::new(ffprobe);
+        command
+            .args([
+                "-v",
+                "error",
+                "-protocol_whitelist",
+                "file",
+                "-select_streams",
+                "a:0",
+                "-show_entries",
+                "stream=profile",
+                "-of",
+                "default=nw=1:nk=1",
+                "--",
+            ])
+            .arg(path)
+            .stdin(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000);
+        }
+        let output = command.output().ok()?;
+        match String::from_utf8_lossy(&output.stdout).trim() {
+            "LC" => Some(false),
+            profile if profile.starts_with("HE-AAC") => Some(true),
+            _ => None,
+        }
+    }
+
+    fn packets(&self, path: &Path, cancel: &AtomicBool) -> Option<Vec<String>> {
+        let ffmpeg = crate::services::metadata_tag_service::get_ffmpeg_path(&self.app).ok()?;
+        packet_fingerprints(&ffmpeg, path, cancel)
     }
 
     fn copy_tags(&self, from: &Path, to: &Path) -> Result<(), String> {
@@ -319,5 +445,129 @@ pub async fn run_pending_repairs(app: AppHandle, queue: QueueHandle) {
     queue.lock().await.release_maintenance(slot);
     if !shutdown.is_triggered() {
         process_queue(app, queue).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_repair_waits_through_silence_as_long_as_any_download() {
+        use crate::services::gamdl_capabilities::idle_minutes_for_installed;
+        for configured in [0, 5, 45] {
+            assert_eq!(
+                silence_limit(configured),
+                Duration::from_secs(u64::from(idle_minutes_for_installed(configured)) * 60)
+            );
+        }
+        let source = include_str!("repair_app.rs");
+        assert!(source.contains("silence_limit(settings.gamdl_idle_timeout_minutes)"));
+    }
+
+    /// A folder that cannot be written as text cannot be named to GAMDL.
+    #[cfg(unix)]
+    #[test]
+    fn a_repair_is_refused_when_its_folder_cannot_be_named() {
+        use std::os::unix::ffi::OsStrExt;
+        let folder = Path::new(std::ffi::OsStr::from_bytes(b"/cache/\xff/repair"));
+        assert!(private_run(folder, "id").is_err());
+        let run = private_run(Path::new("/cache/repair"), "id").unwrap();
+        assert_eq!(
+            run.folder_for_installed_gamdl(),
+            Some(Path::new("/cache/repair"))
+        );
+    }
+
+    /// Real FFmpeg on tiny made-up files. Skipped where there is none.
+    #[test]
+    fn real_ffmpeg_tells_one_encoding_from_another() {
+        let ffmpeg = Path::new("ffmpeg");
+        let run = |args: &[&str], to: &Path| {
+            std::process::Command::new(ffmpeg)
+                .args(["-v", "error", "-nostdin", "-y"])
+                .args(args)
+                .arg(to)
+                .status()
+                .is_ok_and(|s| s.success())
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let [one, retagged, other, cut] =
+            ["one.m4a", "retagged.m4a", "other.m4a", "cut.m4a"].map(|n| dir.path().join(n));
+        let tone = |hz: u32| format!("sine=frequency={hz}:duration=8");
+        let (low, high) = (tone(440), tone(660));
+        if !run(
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                &low,
+                "-c:a",
+                "aac",
+                "-movflags",
+                "+faststart",
+            ],
+            &one,
+        ) {
+            eprintln!("skipped: no FFmpeg that can make an AAC file");
+            return;
+        }
+        assert!(run(&["-f", "lavfi", "-i", &high, "-c:a", "aac"], &other));
+        let source = one.to_str().unwrap();
+        assert!(run(
+            &["-i", source, "-c", "copy", "-metadata", "title=Another"],
+            &retagged
+        ));
+        let bytes = std::fs::read(&one).unwrap();
+        std::fs::write(&cut, &bytes[..bytes.len() * 3 / 4]).unwrap();
+
+        let never = AtomicBool::new(false);
+        let read = |path: &Path| packet_fingerprints(ffmpeg, path, &never);
+        let original = read(&one).unwrap();
+        assert!(original.len() > 200, "{}", original.len());
+        // The same sound with other tags is the same encoding.
+        assert!(repair::same_encoding(&original, &read(&retagged).unwrap()));
+        // Other sound is not.
+        assert!(!repair::same_encoding(&original, &read(&other).unwrap()));
+        // A file cut short still matches for what it has.
+        let short = read(&cut).unwrap();
+        assert!(short.len() < original.len());
+        assert!(repair::same_encoding(&short, &original), "{}", short.len());
+        // Nothing to read, or cancelled: no answer at all.
+        let junk = dir.path().join("junk.m4a");
+        std::fs::write(&junk, b"junk").unwrap();
+        assert_eq!(read(&junk), None);
+        assert_eq!(
+            packet_fingerprints(ffmpeg, &one, &AtomicBool::new(true)),
+            None
+        );
+    }
+
+    /// For a developer: do two real downloads of the same song in the same
+    /// AAC format hold the same sound packets? (Not yet measured, D-104.)
+    ///
+    /// `MEEDYADL_PACKETS_A=/path/one.m4a MEEDYADL_PACKETS_B=/path/two.m4a
+    /// cargo test --lib compare_two_files_sound_packets -- --ignored
+    /// --nocapture`
+    #[test]
+    #[ignore = "compares two files named in environment variables"]
+    fn compare_two_files_sound_packets() {
+        let never = AtomicBool::new(false);
+        let read = |name: &str| {
+            let path = std::env::var_os(name).unwrap_or_else(|| panic!("set {name}"));
+            packet_fingerprints(Path::new("ffmpeg"), Path::new(&path), &never)
+                .unwrap_or_else(|| panic!("FFmpeg could not read the file in {name}"))
+        };
+        let (a, b) = (read("MEEDYADL_PACKETS_A"), read("MEEDYADL_PACKETS_B"));
+        let common = a.len().min(b.len());
+        let matching = a.iter().zip(&b).filter(|(x, y)| x == y).count();
+        let first = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+        println!(
+            "packets: {} and {}; identical from the start: {first}; identical in all: \
+             {matching} of {common}; accepted for a repair: {}",
+            a.len(),
+            b.len(),
+            repair::same_encoding(&a, &b)
+        );
     }
 }

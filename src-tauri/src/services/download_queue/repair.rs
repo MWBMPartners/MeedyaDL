@@ -10,6 +10,12 @@
 // place (the safe file writing standard, "MeedyaDL automatic repair"). The
 // person is asked to do nothing.
 //
+// AAC songs need one more proof (D-104). The AAC kinds (plain, binaural,
+// downmix, web and their high-efficiency forms) look alike inside a file, so
+// the kind is confirmed by comparing the encoded sound itself, packet by
+// packet and without decoding it, between the damaged file and the new copy.
+// A kind that does not match is ruled out and the next one is asked for.
+//
 // What must hold before anything is replaced, and is tested:
 //
 //   * the damaged file is exactly as it was when it was checked (the library
@@ -125,6 +131,92 @@ pub(crate) enum Wanted {
     Video(VideoCodec),
 }
 
+// ============================================================
+// The AAC kinds
+// ============================================================
+
+/// The most downloads one damaged AAC file may take, over all runs. Being
+/// offline or stopped uses none.
+pub(crate) const MOST_AAC_DOWNLOADS: u32 = 4;
+
+/// How many packets at the start of two files must be identical.
+const FIRST_PACKETS: usize = 200;
+
+const LOW_COMPLEXITY: [SongCodec; 4] = [
+    SongCodec::Aac,
+    SongCodec::AacLegacy,
+    SongCodec::AacBinaural,
+    SongCodec::AacDownmix,
+];
+
+const HIGH_EFFICIENCY: [SongCodec; 4] = [
+    SongCodec::AacHe,
+    SongCodec::AacHeLegacy,
+    SongCodec::AacHeBinaural,
+    SongCodec::AacHeDownmix,
+];
+
+fn is_aac(wanted: &Wanted) -> bool {
+    matches!(wanted, Wanted::Song(codec)
+        if LOW_COMPLEXITY.contains(codec) || HIGH_EFFICIENCY.contains(codec))
+}
+
+/// The search for the kind of one damaged AAC file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct AacSearch {
+    /// Kinds not yet ruled out; the first is asked for next.
+    pub to_try: Vec<SongCodec>,
+    /// Downloads used so far.
+    pub downloads: u32,
+}
+
+/// The kinds to try: the recorded one first, then the others of the file's
+/// own profile (`high_efficiency` as read from the file; the recorded kind's
+/// when that cannot be read), at most [`MOST_AAC_DOWNLOADS`] in all.
+fn aac_search(recorded: &SongCodec, high_efficiency: Option<bool>) -> AacSearch {
+    let high = high_efficiency.unwrap_or_else(|| HIGH_EFFICIENCY.contains(recorded));
+    let others = if high {
+        HIGH_EFFICIENCY
+    } else {
+        LOW_COMPLEXITY
+    };
+    let mut to_try = vec![recorded.clone()];
+    to_try.extend(others.into_iter().filter(|kind| kind != recorded));
+    to_try.truncate(MOST_AAC_DOWNLOADS as usize);
+    AacSearch {
+        to_try,
+        downloads: 0,
+    }
+}
+
+/// One line per encoded sound packet (its size and checksum), from FFmpeg's
+/// `framemd5` listing of the first sound track.
+pub(crate) fn parse_framemd5(listing: &str) -> Vec<String> {
+    listing
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(|line| {
+            // stream, dts, pts, duration, size, checksum[, side data]
+            let mut fields = line.split(',').map(str::trim).skip(4);
+            let (size, checksum) = (fields.next()?, fields.next()?);
+            Some(format!("{size} {checksum}"))
+        })
+        .collect()
+}
+
+/// Whether two files' sound packets show the same encoding: the first
+/// [`FIRST_PACKETS`] (or all there are, in a shorter file) identical, and at
+/// least 95 in 100 of the packets both files have.
+pub(crate) fn same_encoding(damaged: &[String], copy: &[String]) -> bool {
+    let common = damaged.len().min(copy.len());
+    if common == 0 {
+        return false;
+    }
+    let first = common.min(FIRST_PACKETS);
+    let matching = damaged.iter().zip(copy).filter(|(a, b)| a == b).count();
+    damaged[..first] == copy[..first] && matching * 100 >= common * 95
+}
+
 /// What a file says about itself: what a replacement must also say.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Identity {
@@ -136,39 +228,57 @@ pub(crate) struct Identity {
     pub signature: Signature,
 }
 
+/// Why a failed file cannot be identified well enough to repair it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unidentified {
+    /// Its tags cannot be read.
+    Tags,
+    /// It carries no Apple Music number.
+    Number,
+    /// Its exact format cannot be confirmed.
+    Format,
+    /// No link that asks for just this item can be made.
+    Link,
+}
+
 /// The song number, rating and format a file states. `song_id` supplies the
 /// number only when the file has none of its own.
 ///
-/// A format is told only where the file itself shows it: Lossless, Dolby
-/// Atmos, Dolby Digital, or a video's picture codec. The AAC kinds (plain,
-/// binaural, downmix) look alike inside the file, so they cannot be
-/// confirmed and are never repaired.
+/// For Lossless, Dolby Atmos, Dolby Digital and videos the file itself shows
+/// the format. For AAC it shows only that it is AAC: the kind returned is
+/// the one MeedyaDL recorded (the label in its name, else its binaural or
+/// downmix tag, else plain AAC), which may be wrong and is only a first
+/// guess ([`AacSearch`]).
 ///
 /// # Errors
 ///
-/// What cannot be told, for the log.
+/// What cannot be told, and the detail for the log.
 pub(crate) fn read_identity(
     path: &Path,
     signature: Option<Signature>,
     song_id: impl FnOnce() -> Option<String>,
-) -> Result<Identity, String> {
+) -> Result<Identity, (Unidentified, String)> {
     use crate::services::library_check::judge::Format;
-    let tag =
-        mp4ameta::Tag::read_from_path(path).map_err(|e| format!("its tags cannot be read: {e}"))?;
+    use crate::services::library_check::read::UNLABELLED_LOSSY;
+    let no_format = |why: &str| (Unidentified::Format, why.to_string());
+    let tag = mp4ameta::Tag::read_from_path(path)
+        .map_err(|e| (Unidentified::Tags, format!("its tags cannot be read: {e}")))?;
     let song_id = crate::services::metadata_tag_service::song_id_of(&tag)
         .or_else(song_id)
-        .ok_or_else(|| "it carries no song or video number".to_string())?;
+        .ok_or_else(|| {
+            (
+                Unidentified::Number,
+                "it carries no song or video number".to_string(),
+            )
+        })?;
     let rating = tag.advisory_rating().map(|r| r.code());
-    let signature = signature.ok_or_else(|| "its format cannot be read".to_string())?;
-    let video = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("mp4") || e.eq_ignore_ascii_case("m4v"));
+    let signature = signature.ok_or_else(|| no_format("its format cannot be read"))?;
+    let video = is_video_name(path);
     let wanted = if video {
         match signature.video.as_slice() {
             [(codec, _, _)] if codec == "h264" => Wanted::Video(VideoCodec::H264),
             [(codec, _, _)] if codec == "hevc" => Wanted::Video(VideoCodec::H265),
-            _ => return Err("its picture format cannot be told".to_string()),
+            _ => return Err(no_format("its picture format cannot be told")),
         }
     } else {
         let found = crate::services::library_check::read::read_found_file(path);
@@ -178,14 +288,15 @@ pub(crate) fn read_identity(
             Format::Lossy(ref kind) if kind == SongCodec::Ac3.to_cli_string() => {
                 (SongCodec::Ac3, "ac3")
             }
-            _ => {
-                return Err("which kind of AAC (or other format) it is cannot be told \
-                            from the file"
-                    .to_string())
-            }
+            Format::Lossy(ref kind) if kind == UNLABELLED_LOSSY => (tagged_aac_kind(&tag), "aac"),
+            Format::Lossy(ref kind) => match SongCodec::from_cli_string(kind) {
+                Some(codec) => (codec, "aac"),
+                None => return Err(no_format("its format is not one that is known")),
+            },
+            Format::Unknown => return Err(no_format("its format cannot be told")),
         };
         if !matches!(signature.audio.as_slice(), [(c, ..)] if c == name) {
-            return Err("its sound does not match its stated format".to_string());
+            return Err(no_format("its sound does not match its stated format"));
         }
         Wanted::Song(codec)
     };
@@ -197,15 +308,52 @@ pub(crate) fn read_identity(
     })
 }
 
-/// How a new copy differs from what the damaged file was, or `None` when it
-/// is the same item in the same format.
-fn difference(damaged: &Identity, copy: &Identity) -> Option<&'static str> {
+/// The AAC kind an unlabelled file's own tags name, else plain AAC.
+fn tagged_aac_kind(tag: &mp4ameta::Tag) -> SongCodec {
+    let marked = |name: &'static str| {
+        let ident = mp4ameta::FreeformIdent::new_static("com.apple.iTunes", name);
+        let found = tag
+            .strings_of(&ident)
+            .any(|value| value.eq_ignore_ascii_case("Y"));
+        found
+    };
+    if marked("isBinaural") {
+        SongCodec::AacBinaural
+    } else if marked("isDownmix") {
+        SongCodec::AacDownmix
+    } else {
+        SongCodec::Aac
+    }
+}
+
+/// Whether a media file's name says it is a video.
+fn is_video_name(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("mp4") || e.eq_ignore_ascii_case("m4v"))
+}
+
+/// How a new copy differs from what the damaged file was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Difference {
+    /// Not the same song or video, or not the same version of it.
+    Item(&'static str),
+    Format,
+}
+
+/// `None` when the copy is the same item in the same format, as far as the
+/// two files show. The AAC kinds do not show: between two AAC files only the
+/// make-up is compared here, and the kind by [`same_encoding`].
+fn difference(damaged: &Identity, copy: &Identity) -> Option<Difference> {
+    let kind_shows = !(is_aac(&damaged.wanted) && is_aac(&copy.wanted));
     if copy.song_id != damaged.song_id {
-        Some("it is a different song or video")
+        Some(Difference::Item("it is a different song or video"))
     } else if copy.rating != damaged.rating {
-        Some("it is a different Clean or Explicit version")
-    } else if copy.wanted != damaged.wanted || copy.signature != damaged.signature {
-        Some("it is in a different format")
+        Some(Difference::Item(
+            "it is a different Clean or Explicit version",
+        ))
+    } else if (kind_shows && copy.wanted != damaged.wanted) || copy.signature != damaged.signature {
+        Some(Difference::Format)
     } else {
         None
     }
@@ -239,6 +387,9 @@ pub(crate) struct RepairTarget {
     /// The link that asks for just this song or video.
     pub link: String,
     pub identity: Identity,
+    /// For an AAC file only: which kinds are still to be tried.
+    #[serde(default)]
+    pub aac: Option<AacSearch>,
     /// The damaged file's facts when it was checked. Never taken again.
     pub facts: FileFacts,
     /// Later runs of MeedyaDL still allowed.
@@ -248,6 +399,19 @@ pub(crate) struct RepairTarget {
     pub pending: Option<PendingRetry>,
     #[serde(default)]
     pub copy: Option<VerifiedCopy>,
+}
+
+impl RepairTarget {
+    /// The format to ask for now.
+    pub(crate) fn asking(&self) -> Wanted {
+        self.aac
+            .as_ref()
+            .and_then(|aac| aac.to_try.first())
+            .map_or_else(
+                || self.identity.wanted.clone(),
+                |kind| Wanted::Song(kind.clone()),
+            )
+    }
 }
 
 /// A file that could not be checked yet.
@@ -329,8 +493,10 @@ fn note_repair(data_dir: &Path, path: &Path, target: Option<&RepairTarget>) {
 /// Why a failed file is not being repaired.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum NotRepairable {
-    /// Its song or format cannot be told. The reason is for the log.
-    Unidentified(String),
+    /// It cannot be identified well enough. The detail is for the log.
+    Unidentified(Unidentified, String),
+    /// Planning stopped before it was done.
+    Stopped,
     /// It is no longer as it was checked.
     Changed,
     /// Its drive cannot show whether it changed.
@@ -434,10 +600,19 @@ pub(crate) fn plan_repair(
     let identity = read_identity(path, tools.signature(path), || {
         manifest_song_id(path, source.root)
     })
-    .map_err(NotRepairable::Unidentified)?;
+    .map_err(|(why, detail)| NotRepairable::Unidentified(why, detail))?;
     let link = item_link(path, &identity, source.urls).ok_or_else(|| {
-        NotRepairable::Unidentified("no link for just this item can be made".to_string())
+        NotRepairable::Unidentified(
+            Unidentified::Link,
+            "no link for just this item can be made".to_string(),
+        )
     })?;
+    let aac = match &identity.wanted {
+        Wanted::Song(codec) if is_aac(&identity.wanted) => {
+            Some(aac_search(codec, tools.aac_high_efficiency(path)))
+        }
+        _ => None,
+    };
     Ok(RepairTarget {
         id: uuid::Uuid::new_v4().to_string(),
         download: source.download.to_string(),
@@ -446,6 +621,7 @@ pub(crate) fn plan_repair(
         overrides: source.overrides.cloned(),
         link,
         identity,
+        aac,
         facts: *checked,
         runs_left: source.runs,
         pending: None,
@@ -462,6 +638,8 @@ pub(crate) fn plan_repair(
 pub(crate) enum FetchError {
     /// There is no internet connection.
     Offline,
+    /// Apple Music does not offer the item in the format asked for.
+    NotOffered,
     Failed(String),
     Cancelled,
 }
@@ -478,6 +656,12 @@ pub(crate) trait RepairTools: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<PathBuf, FetchError>> + Send + 'a>>;
     /// The file's make-up.
     fn signature(&self, path: &Path) -> Option<Signature>;
+    /// Whether the file's AAC sound is the high-efficiency kind. `None` when
+    /// that cannot be read.
+    fn aac_high_efficiency(&self, path: &Path) -> Option<bool>;
+    /// A fingerprint of each packet of the file's encoded sound, without
+    /// decoding it ([`parse_framemd5`]). `None` when it cannot be done.
+    fn packets(&self, path: &Path, cancel: &AtomicBool) -> Option<Vec<String>>;
     /// Copies the damaged file's tags and artwork onto the private copy.
     fn copy_tags(&self, from: &Path, to: &Path) -> Result<(), String>;
     /// Puts the copy in the damaged file's place.
@@ -549,8 +733,19 @@ pub(crate) enum Repaired {
     CannotShow,
     /// The library would not replace it, for good.
     CouldNotReplace,
+    /// No new copy could be confirmed to be the same AAC format; the file
+    /// was kept.
+    Unconfirmed,
     /// Stopped by the person or by quitting.
     Stopped,
+}
+
+/// How one try at the swap ended.
+enum Swap {
+    Stopped,
+    /// The private copy is no longer the file that passed its check.
+    CopyTouched,
+    Tried(Result<(), NotReplaced>),
 }
 
 /// "Try again in a later run", without using up a try.
@@ -627,6 +822,10 @@ enum Copy {
     Bad(String),
     /// Something that may pass.
     Trouble(String),
+    /// An AAC copy of another kind, or a kind Apple Music does not offer.
+    OtherKind(String),
+    /// The sound cannot be compared, so nothing can be confirmed.
+    Unconfirmed(String),
     Offline,
     Stopped,
 }
@@ -685,22 +884,56 @@ impl RepairEnv {
         }
     }
 
-    /// Downloads a new copy and proves it.
-    async fn new_copy(&self, target: &RepairTarget) -> Copy {
+    /// The fingerprint of a file's sound packets, off the async threads.
+    async fn packets_of(&self, path: &Path) -> Option<Vec<String>> {
+        let path = path.to_path_buf();
+        self.blocking(move |env| env.tools.packets(&path, &env.cancel))
+            .await
+            .flatten()
+            .filter(|packets| !packets.is_empty())
+    }
+
+    /// Downloads a new copy and proves it. A download of an AAC file is
+    /// counted in `target`.
+    async fn new_copy(&self, target: &mut RepairTarget) -> Copy {
         remove_private(&self.cache_dir, &target.id);
         let folder = private_folder(&self.cache_dir, &target.id);
         if let Err(e) = std::fs::create_dir_all(&folder) {
             return Copy::Trouble(format!("no private folder could be made: {e}"));
         }
-        let new = match self.tools.fetch(target, &folder, self.cancel.clone()).await {
-            Ok(new) => new,
-            Err(FetchError::Offline) => return Copy::Offline,
-            Err(FetchError::Cancelled) => return Copy::Stopped,
-            Err(FetchError::Failed(why)) => return Copy::Trouble(why),
+        // An AAC file is compared packet by packet, so with no packets to
+        // compare there is no point downloading anything.
+        let aac = target.aac.is_some();
+        let damaged_packets = if aac {
+            let packets = self.packets_of(&target.path).await;
+            if self.stopped() {
+                return Copy::Stopped;
+            }
+            match packets {
+                Some(packets) => Some(packets),
+                None => return Copy::Unconfirmed("its sound packets cannot be read".to_string()),
+            }
+        } else {
+            None
         };
-        if self.stopped() {
+        let fetched = self.tools.fetch(target, &folder, self.cancel.clone()).await;
+        if matches!(fetched, Err(FetchError::Offline)) {
+            return Copy::Offline;
+        }
+        if matches!(fetched, Err(FetchError::Cancelled)) || self.stopped() {
             return Copy::Stopped;
         }
+        if let Some(search) = target.aac.as_mut() {
+            search.downloads += 1;
+        }
+        let new = match fetched {
+            Ok(new) => new,
+            Err(FetchError::NotOffered) if aac => {
+                return Copy::OtherKind("this kind is not offered".to_string())
+            }
+            Err(FetchError::Failed(why)) => return Copy::Trouble(why),
+            Err(_) => return Copy::Trouble("the format asked for is not offered".to_string()),
+        };
         if !new.starts_with(&folder) {
             return Copy::Trouble("the new copy is not in its private folder".to_string());
         }
@@ -710,10 +943,42 @@ impl RepairEnv {
             // tags are copied onto it: afterwards it would only repeat them.
             let identity = match read_identity(&new, env.tools.signature(&new), || None) {
                 Ok(identity) => identity,
-                Err(why) => return Copy::Bad(format!("the new copy: {why}")),
+                Err((_, why)) => return Copy::Bad(format!("the new copy: {why}")),
             };
-            if let Some(why) = difference(&target.identity, &identity) {
-                return Copy::Bad(format!("the new copy cannot be used: {why}"));
+            match difference(&target.identity, &identity) {
+                Some(Difference::Item(why)) => {
+                    return Copy::Bad(format!("the new copy cannot be used: {why}"))
+                }
+                Some(Difference::Format) => {
+                    let why = "the new copy is in a different format".to_string();
+                    return if aac {
+                        Copy::OtherKind(why)
+                    } else {
+                        Copy::Bad(why)
+                    };
+                }
+                None => {}
+            }
+            // As well as everything above, never instead of it.
+            if let Some(damaged) = damaged_packets {
+                let new_packets = env
+                    .tools
+                    .packets(&new, &env.cancel)
+                    .filter(|packets| !packets.is_empty());
+                if env.stopped() {
+                    return Copy::Stopped;
+                }
+                match new_packets {
+                    None => {
+                        return Copy::Unconfirmed(
+                            "the new copy's sound packets cannot be read".to_string(),
+                        )
+                    }
+                    Some(copy) if !same_encoding(&damaged, &copy) => {
+                        return Copy::OtherKind("its sound packets differ".to_string())
+                    }
+                    Some(_) => {}
+                }
             }
             if let Err(e) = env.tools.copy_tags(&target.path, &new) {
                 return Copy::Trouble(format!("its tags could not be copied: {e}"));
@@ -755,22 +1020,28 @@ impl RepairEnv {
         })
     }
 
-    /// One swap, holding the file's own write lock.
-    async fn swap(
-        &self,
-        target: &RepairTarget,
-        copy: &VerifiedCopy,
-    ) -> Option<Result<(), NotReplaced>> {
+    /// One swap, holding the file's own write lock. The last looks (stopped?
+    /// is the private copy still the file that passed?) are made with the
+    /// lock held, immediately before the replace: waiting for the lock can
+    /// take a long time.
+    async fn swap(&self, target: &RepairTarget, copy: &VerifiedCopy) -> Option<Swap> {
         let held = crate::utils::file_locks::global().lock(&target.path).await;
         let (target, copy) = (target.clone(), copy.clone());
         self.blocking(move |env| {
             let _held = held;
-            env.tools.replace(
+            if env.stopped() {
+                return Swap::Stopped;
+            }
+            // Nothing may have touched the copy since it passed.
+            if file_facts(&copy.path).ok() != Some(copy.facts) {
+                return Swap::CopyTouched;
+            }
+            Swap::Tried(env.tools.replace(
                 &target.path,
                 &copy.path,
                 &target.facts,
                 target.pending.as_ref(),
-            )
+            ))
         })
         .await
     }
@@ -806,10 +1077,39 @@ impl RepairEnv {
                 Some(copy) => copy,
                 None => {
                     target.copy = None;
-                    match self.new_copy(target).await {
+                    if let Some(search) = &target.aac {
+                        if search.to_try.is_empty() {
+                            return Repaired::Unconfirmed;
+                        }
+                        if search.downloads >= MOST_AAC_DOWNLOADS {
+                            return Repaired::GaveUp { bad_copies: bad };
+                        }
+                    }
+                    let result = self.new_copy(target).await;
+                    if target.aac.is_some() {
+                        // The downloads used are remembered at once.
+                        note_repair(&self.data_dir, &target.path, Some(target));
+                    }
+                    match result {
                         Copy::Good(copy) => copy,
                         Copy::Offline => return WAIT,
                         Copy::Stopped => return Repaired::Stopped,
+                        Copy::Unconfirmed(why) => {
+                            log::warn!("Repair of {}: {why}", target.path.display());
+                            return Repaired::Unconfirmed;
+                        }
+                        // Another format, not a damaged copy: on to the next
+                        // kind. It uses none of the tries at once.
+                        Copy::OtherKind(why) => {
+                            log::info!("Repair of {}: {why}", target.path.display());
+                            if let Some(search) = target.aac.as_mut() {
+                                if !search.to_try.is_empty() {
+                                    search.to_try.remove(0);
+                                }
+                            }
+                            note_repair(&self.data_dir, &target.path, Some(target));
+                            continue;
+                        }
                         Copy::Bad(why) | Copy::Trouble(why) if tries < self.immediate => {
                             log::warn!("Repair of {}: {why}", target.path.display());
                             tries += 1;
@@ -830,26 +1130,31 @@ impl RepairEnv {
             // Remembered before the swap, so a crash here is picked up.
             target.copy = Some(copy.clone());
             note_repair(&self.data_dir, &target.path, Some(target));
-            if self.stopped() {
-                return Repaired::Stopped;
-            }
-            // Nothing may have touched the copy since it passed.
-            if file_facts(&copy.path).ok() != Some(copy.facts) {
-                target.copy = None;
-                if tries < self.immediate {
-                    tries += 1;
-                    continue;
-                }
-                break;
-            }
             return match self.swap(target, &copy).await {
-                Some(Ok(())) => Repaired::Done,
-                Some(Err(NotReplaced::CloudOnly | NotReplaced::NotReady)) | None => WAIT,
-                Some(Err(NotReplaced::Failed(failure))) => self.after_failure(target, failure),
+                Some(Swap::Stopped) => Repaired::Stopped,
+                Some(Swap::CopyTouched) => {
+                    target.copy = None;
+                    if tries < self.immediate {
+                        tries += 1;
+                        continue;
+                    }
+                    break;
+                }
+                Some(Swap::Tried(Ok(()))) => Repaired::Done,
+                Some(Swap::Tried(Err(NotReplaced::CloudOnly | NotReplaced::NotReady))) | None => {
+                    WAIT
+                }
+                Some(Swap::Tried(Err(NotReplaced::Failed(failure)))) => {
+                    self.after_failure(target, failure)
+                }
             };
         }
         // No good copy this time.
-        if !bad && target.runs_left > 0 {
+        let spent = target
+            .aac
+            .as_ref()
+            .is_some_and(|search| search.downloads >= MOST_AAC_DOWNLOADS);
+        if !bad && !spent && target.runs_left > 0 {
             Repaired::Later { used_a_try: true }
         } else {
             Repaired::GaveUp { bad_copies: bad }
@@ -970,6 +1275,7 @@ pub(crate) fn message(name: &str, end: &Repaired) -> String {
         Repaired::CouldNotReplace => format!(
             "\"{name}\" is damaged, and MeedyaDL could not replace it. It was kept as it is."
         ),
+        Repaired::Unconfirmed => unidentified_message(name, Unidentified::Format),
     }
 }
 
@@ -981,12 +1287,46 @@ pub(crate) fn off_message(name: &str) -> String {
     )
 }
 
-/// The line when the song or format cannot be told.
-pub(crate) fn unidentified_message(name: &str) -> String {
-    format!(
-        "\"{name}\" is damaged, and MeedyaDL cannot tell exactly which song it is, so it was \
-         kept as it is."
-    )
+/// The line when a damaged file cannot be identified well enough to repair.
+pub(crate) fn unidentified_message(name: &str, why: Unidentified) -> String {
+    let video = is_video_name(Path::new(name));
+    let thing = if video { "video" } else { "song" };
+    match why {
+        Unidentified::Format => {
+            let format = if video {
+                "video format"
+            } else {
+                "sound format"
+            };
+            format!(
+                "\"{name}\" is damaged, and MeedyaDL cannot confirm its exact {format}, so it \
+                 cannot be sure a new copy would match. It was kept as it is."
+            )
+        }
+        Unidentified::Tags => format!(
+            "\"{name}\" is too badly damaged for MeedyaDL to read its details, so it was \
+             kept as it is."
+        ),
+        Unidentified::Number => format!(
+            "\"{name}\" is damaged, and MeedyaDL cannot tell which {thing} it is, so it was \
+             kept as it is."
+        ),
+        Unidentified::Link => format!(
+            "\"{name}\" is damaged, and MeedyaDL cannot ask Apple Music for just this \
+             {thing}, so it was kept as it is."
+        ),
+    }
+}
+
+/// The line for a failed file that no repair could be planned for.
+fn not_repairable_message(name: &str, why: &NotRepairable) -> String {
+    match why {
+        NotRepairable::Unidentified(why, _) => unidentified_message(name, *why),
+        NotRepairable::Changed => message(name, &Repaired::Changed),
+        NotRepairable::CannotShow => message(name, &Repaired::CannotShow),
+        NotRepairable::CloudOnly => message(name, &WAIT),
+        NotRepairable::Stopped => message(name, &Repaired::CouldNotReplace),
+    }
 }
 
 /// The line for a failed file MeedyaDL cannot show it wrote in this
@@ -1133,7 +1473,7 @@ impl RepairEnv {
             plan_repair(env.tools.as_ref(), &source, &file, &facts)
         })
         .await
-        .unwrap_or_else(|| Err(NotRepairable::Unidentified("planning stopped".into())))
+        .unwrap_or(Err(NotRepairable::Stopped))
     }
 
     /// Acts on a download's checks: repairs what failed a full check, and
@@ -1183,19 +1523,14 @@ impl RepairEnv {
             };
             match self.plan(source, &path, facts).await {
                 Ok(target) => targets.push(target),
-                Err(NotRepairable::Unidentified(why)) => {
-                    log::info!("Not repairing {}: {why}", path.display());
-                    warnings.push(unidentified_message(&name));
-                }
-                Err(NotRepairable::Changed) => {
-                    warnings.push(message(&name, &Repaired::Changed));
-                }
-                Err(NotRepairable::CannotShow) => {
-                    warnings.push(message(&name, &Repaired::CannotShow));
-                }
-                Err(NotRepairable::CloudOnly) => {
-                    waiting.push((path, facts));
-                    warnings.push(message(&name, &WAIT));
+                Err(why) => {
+                    if let NotRepairable::Unidentified(_, detail) = &why {
+                        log::info!("Not repairing {}: {detail}", path.display());
+                    }
+                    warnings.push(not_repairable_message(&name, &why));
+                    if why == NotRepairable::CloudOnly {
+                        waiting.push((path, facts));
+                    }
                 }
             }
         }
@@ -1304,11 +1639,7 @@ impl RepairEnv {
                         Err(NotRepairable::CloudOnly) => {}
                         Err(why) => {
                             note_repair(&self.data_dir, &check.path, None);
-                            lines.push(match why {
-                                NotRepairable::Changed => message(&name, &Repaired::Changed),
-                                NotRepairable::CannotShow => message(&name, &Repaired::CannotShow),
-                                _ => unidentified_message(&name),
-                            });
+                            lines.push(not_repairable_message(&name, &why));
                         }
                     }
                 }

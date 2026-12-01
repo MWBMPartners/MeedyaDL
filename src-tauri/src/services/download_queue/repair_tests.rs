@@ -30,6 +30,9 @@ struct Make {
     damaged: bool,
     /// A tag of the person's own, which a repair must keep.
     note: Option<&'static str>,
+    /// Stands for how the sound is encoded: files with the same word have
+    /// the same sound packets. `"unreadable"` has none that can be read.
+    sound: &'static str,
 }
 
 const GOOD: Make = Make {
@@ -38,6 +41,7 @@ const GOOD: Make = Make {
     rating: Some(4),
     damaged: false,
     note: None,
+    sound: "same",
 };
 const BAD: Make = Make {
     damaged: true,
@@ -56,6 +60,10 @@ fn make(path: &Path, spec: Make) {
     if let Some(rating) = spec.rating {
         tag.set_data(Fourcc(*b"rtng"), Data::Reserved(vec![rating]));
     }
+    tag.set_data(
+        FreeformIdent::new_static("com.example", "Sound"),
+        Data::Utf8(spec.sound.to_string()),
+    );
     if let Some(note) = spec.note {
         tag.set_data(
             FreeformIdent::new_static("com.example", "Note"),
@@ -80,6 +88,7 @@ enum Fetch {
     Give(Make),
     Offline,
     Fail,
+    NotOffered,
     /// The person cancels while it runs.
     Cancel,
 }
@@ -88,6 +97,8 @@ enum Fetch {
 struct Seen {
     /// The folders downloads were written into.
     fetched: Vec<PathBuf>,
+    /// The format each download asked for.
+    asked: Vec<Wanted>,
     /// What each swap was asked with.
     swaps: Vec<(FileFacts, Option<PendingRetry>)>,
     /// The depths files were checked at.
@@ -111,12 +122,16 @@ struct Fake {
 impl RepairTools for Fake {
     fn fetch<'a>(
         &'a self,
-        _target: &'a RepairTarget,
+        target: &'a RepairTarget,
         folder: &'a Path,
         cancel: Arc<AtomicBool>,
     ) -> Pin<Box<dyn Future<Output = Result<PathBuf, FetchError>> + Send + 'a>> {
         Box::pin(async move {
-            self.seen.lock().unwrap().fetched.push(folder.to_path_buf());
+            {
+                let mut seen = self.seen.lock().unwrap();
+                seen.fetched.push(folder.to_path_buf());
+                seen.asked.push(target.asking());
+            }
             let next = self
                 .script
                 .lock()
@@ -131,6 +146,7 @@ impl RepairTools for Fake {
                 }
                 Fetch::Offline => Err(FetchError::Offline),
                 Fetch::Fail => Err(FetchError::Failed("no".into())),
+                Fetch::NotOffered => Err(FetchError::NotOffered),
                 Fetch::Cancel => {
                     std::fs::write(folder.join("half"), b"half").unwrap();
                     cancel.store(true, Ordering::Relaxed);
@@ -151,6 +167,19 @@ impl RepairTools for Fake {
             video: Vec::new(),
             audio: vec![(codec.to_string(), 2, 44100, 16)],
         })
+    }
+
+    fn aac_high_efficiency(&self, _path: &Path) -> Option<bool> {
+        Some(false)
+    }
+
+    fn packets(&self, path: &Path, _cancel: &AtomicBool) -> Option<Vec<String>> {
+        let sound = Tag::read_from_path(path)
+            .ok()?
+            .strings_of(&FreeformIdent::new_static("com.example", "Sound"))
+            .next()?
+            .to_string();
+        (sound != "unreadable").then(|| (0..300).map(|i| format!("{sound} {i}")).collect())
     }
 
     fn copy_tags(&self, from: &Path, to: &Path) -> Result<(), String> {
@@ -939,11 +968,25 @@ fn the_song_comes_from_the_tags_or_from_one_clear_manifest_match() {
         of(b"ac-3", "ac3").unwrap().wanted,
         Wanted::Song(SongCodec::Ac3)
     );
-    // The AAC kinds cannot be told apart from the file.
-    assert!(of(b"mp4a", "aac").unwrap_err().contains("AAC"));
+    // The AAC kinds cannot be told apart from the file: an unlabelled one is
+    // taken to be plain AAC, and the sound packets decide.
+    assert_eq!(
+        of(b"mp4a", "aac").unwrap().wanted,
+        Wanted::Song(SongCodec::Aac)
+    );
+    // Sound that does not match what the file says.
+    assert_eq!(of(b"mp4a", "alac").unwrap_err().0, Unidentified::Format);
     // A file's own number comes first; with neither, it is not repaired.
     minimal_m4a_with_codec(&path, b"alac");
-    assert!(read_identity(&path, signature("alac"), || None).is_err());
+    let why = |result: Result<Identity, (Unidentified, String)>| result.unwrap_err().0;
+    assert_eq!(
+        why(read_identity(&path, signature("alac"), || None)),
+        Unidentified::Number
+    );
+    assert_eq!(
+        why(read_identity(&path, None, || Some("41".into()))),
+        Unidentified::Format
+    );
     make(&path, GOOD);
     assert_eq!(
         read_identity(&path, signature("alac"), || Some("41".into()))
@@ -952,7 +995,12 @@ fn the_song_comes_from_the_tags_or_from_one_clear_manifest_match() {
         "7"
     );
     std::fs::write(&path, b"not an mp4").unwrap();
-    assert!(read_identity(&path, signature("alac"), || Some("41".into())).is_err());
+    assert_eq!(
+        why(read_identity(&path, signature("alac"), || Some(
+            "41".into()
+        ))),
+        Unidentified::Tags
+    );
 }
 
 #[test]
@@ -992,6 +1040,12 @@ fn a_repair_download_asks_for_one_format_and_nothing_extra() {
         assert_eq!(options.save_playlist, Some(false));
         assert_eq!(options.synced_lyrics_only, None);
     }
+    // A web kind goes out under the name the installed GAMDL knows.
+    let web = repair_options(GamdlOptions::default(), &Wanted::Song(SongCodec::AacLegacy));
+    assert_eq!(
+        web.song_codec_priority.as_deref(),
+        Some(SongCodec::AacLegacy.to_runtime_cli_string())
+    );
     let video = repair_options(
         GamdlOptions {
             music_video_codec_priority: Some("h265,h264".into()),
@@ -1018,7 +1072,8 @@ fn a_repair_download_asks_for_one_format_and_nothing_extra() {
 #[test]
 fn a_repair_download_is_never_run_into_the_library() {
     let source = include_str!("repair_app.rs");
-    assert!(source.contains("RunFolder::private(folder, &target.id)"));
+    assert!(source.contains("private_run(folder, &target.id)"));
+    assert!(source.contains("RunFolder::private(folder, run_id)"));
     for forbidden in ["RunFolder::resolve", "RunFolder::choose", "output_path"] {
         assert!(!source.contains(forbidden), "{forbidden}");
     }
@@ -1038,7 +1093,10 @@ fn repair_warnings_are_only_logged() {
 fn nothing_asks_the_person_to_do_a_repair_themselves() {
     let mut lines = vec![
         off_message("x"),
-        unidentified_message("x"),
+        unidentified_message("x.m4a", Unidentified::Format),
+        unidentified_message("x.m4a", Unidentified::Tags),
+        unidentified_message("x.m4v", Unidentified::Number),
+        unidentified_message("x.m4v", Unidentified::Link),
         not_ours_message("x"),
         will_check_message(1),
         crate::utils::process::error_guidance("damaged").to_string(),
@@ -1050,6 +1108,7 @@ fn nothing_asks_the_person_to_do_a_repair_themselves() {
         Repaired::Changed,
         Repaired::CannotShow,
         Repaired::CouldNotReplace,
+        Repaired::Unconfirmed,
         Repaired::Stopped,
     ] {
         lines.push(message("x", &end));
@@ -1103,4 +1162,384 @@ fn repairs_never_run_while_a_download_does() {
     assert!(queue.next_pending().is_none(), "the slot is taken");
     queue.release_maintenance(slot);
     assert!(queue.next_pending().is_some());
+}
+
+// ------------------------------------------------------------
+// Messages
+// ------------------------------------------------------------
+
+#[test]
+fn each_reason_a_file_cannot_be_repaired_is_said_truthfully() {
+    for (why, line) in [
+        (
+            Unidentified::Format,
+            "\"06 Song.m4a\" is damaged, and MeedyaDL cannot confirm its exact sound format, \
+             so it cannot be sure a new copy would match. It was kept as it is.",
+        ),
+        (
+            Unidentified::Tags,
+            "\"06 Song.m4a\" is too badly damaged for MeedyaDL to read its details, so it was \
+             kept as it is.",
+        ),
+        (
+            Unidentified::Number,
+            "\"06 Song.m4a\" is damaged, and MeedyaDL cannot tell which song it is, so it was \
+             kept as it is.",
+        ),
+        (
+            Unidentified::Link,
+            "\"06 Song.m4a\" is damaged, and MeedyaDL cannot ask Apple Music for just this \
+             song, so it was kept as it is.",
+        ),
+    ] {
+        assert_eq!(unidentified_message("06 Song.m4a", why), line);
+        let video = unidentified_message("Clip.m4v", why);
+        assert!(
+            !video.contains("song") && !video.contains("sound"),
+            "{video}"
+        );
+    }
+    assert!(unidentified_message("Clip.mp4", Unidentified::Number).contains("which video it is"));
+    assert_eq!(
+        message("06 Song.m4a", &Repaired::Unconfirmed),
+        unidentified_message("06 Song.m4a", Unidentified::Format)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_reason_a_failed_file_is_not_repaired_reaches_the_download() {
+    let world = World::new(&[]);
+    let no_number = world.library.join("a/01 Song.m4a");
+    make(&no_number, BAD);
+    let mut tag = Tag::read_from_path(&no_number).unwrap();
+    tag.remove_data_of(&Fourcc(*b"cnID"));
+    tag.write_to_path(&no_number).unwrap();
+    let mut bytes = std::fs::read(&no_number).unwrap();
+    bytes.extend_from_slice(DAMAGE);
+    std::fs::write(&no_number, bytes).unwrap();
+    let unreadable = world.library.join("a/02 Song.m4a");
+    std::fs::write(&unreadable, [b"junk".as_slice(), DAMAGE].concat()).unwrap();
+
+    let handled = world.handle(&[no_number, unreadable], true, &[]).await;
+    assert_eq!(
+        handled.warnings,
+        [
+            unidentified_message("01 Song.m4a", Unidentified::Number),
+            unidentified_message("02 Song.m4a", Unidentified::Tags),
+        ]
+    );
+    assert_eq!(world.fetches(), 0);
+}
+
+// ------------------------------------------------------------
+// The AAC kinds (D-104)
+// ------------------------------------------------------------
+
+/// A damaged plain AAC file, and copies of it.
+const AAC: Make = Make {
+    codec: b"mp4a",
+    ..GOOD
+};
+const BAD_AAC: Make = Make {
+    codec: b"mp4a",
+    ..BAD
+};
+/// A sound copy of another AAC kind.
+const OTHER_AAC: Make = Make {
+    sound: "other",
+    ..AAC
+};
+
+fn damaged_aac(world: &World, name: &str) -> PathBuf {
+    let path = world.library.join("Artist/Album").join(name);
+    make(&path, BAD_AAC);
+    path
+}
+
+fn asked(world: &World) -> Vec<Wanted> {
+    world.fake.seen.lock().unwrap().asked.clone()
+}
+
+fn kinds(kinds: &[SongCodec]) -> Vec<Wanted> {
+    kinds.iter().cloned().map(Wanted::Song).collect()
+}
+
+#[test]
+fn packets_decide_only_when_the_start_and_nearly_all_of_them_match() {
+    let file = |n: usize| (0..n).map(|i| format!("{i}")).collect::<Vec<_>>();
+    let changed = |n: usize, at: std::ops::Range<usize>| {
+        let mut packets = file(n);
+        for i in at {
+            packets[i] = "x".into();
+        }
+        packets
+    };
+    let whole = file(1000);
+    assert!(same_encoding(&whole, &whole));
+    // One difference among the first 200 refuses; the 201st may differ.
+    for at in [0, 199] {
+        assert!(!same_encoding(&changed(1000, at..at + 1), &whole), "{at}");
+    }
+    assert!(same_encoding(&changed(1000, 200..201), &whole));
+    // 95 in 100 of the packets both have: 50 of 1000 may differ, not 51.
+    assert!(same_encoding(&changed(1000, 500..550), &whole));
+    assert!(!same_encoding(&changed(1000, 500..551), &whole));
+    // Only the packets both files have are counted.
+    assert!(same_encoding(&file(300), &whole));
+    assert!(same_encoding(&whole, &file(300)));
+    // A shorter file: all of the first ones there are.
+    assert!(same_encoding(&file(10), &whole));
+    assert!(!same_encoding(&changed(10, 9..10), &whole));
+    assert!(!same_encoding(&[], &whole));
+    assert!(!same_encoding(&[], &[]));
+}
+
+#[test]
+fn the_packet_listing_is_read_by_size_and_checksum() {
+    let listing = "#format: frame checksums\n#stream#, dts, pts, duration, size, hash\n\
+        0,      -1024,      -1024,     1024,      256, aaaa, S=1,       10, bbbb\n\
+        0,          0,          0,     1024,      258, cccc\n\nnonsense\n";
+    assert_eq!(parse_framemd5(listing), ["256 aaaa", "258 cccc"]);
+}
+
+#[test]
+fn aac_kinds_are_the_recorded_one_then_the_others_of_the_files_profile() {
+    use SongCodec::*;
+    assert_eq!(
+        aac_search(&AacBinaural, Some(false)).to_try,
+        [AacBinaural, Aac, AacLegacy, AacDownmix]
+    );
+    assert_eq!(
+        aac_search(&AacHeLegacy, None).to_try,
+        [AacHeLegacy, AacHe, AacHeBinaural, AacHeDownmix]
+    );
+    // A wrongly recorded kind still counts as one of the four.
+    assert_eq!(
+        aac_search(&Aac, Some(true)).to_try,
+        [Aac, AacHe, AacHeLegacy, AacHeBinaural]
+    );
+    // The recorded kind comes from the label, else the tags, else plain.
+    let world = World::new(&[]);
+    for (name, kind) in [
+        ("01 Song.m4a", Aac),
+        ("01 Song [Binaural].m4a", AacBinaural),
+        ("01 Song [AAC Legacy].m4a", AacLegacy),
+    ] {
+        let path = damaged_aac(&world, name);
+        let target = world.target(&path);
+        assert_eq!(target.asking(), Wanted::Song(kind), "{name}");
+        assert_eq!(target.aac.unwrap().downloads, 0);
+    }
+    // Only AAC is searched.
+    let lossless = world.damaged("02 Song.m4a");
+    assert_eq!(world.target(&lossless).aac, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_aac_file_is_replaced_by_the_kind_whose_sound_packets_match() {
+    // The recorded kind is right.
+    let world = World::new(&[Fetch::Give(AAC)]);
+    let damaged = damaged_aac(&world, "01 Song.m4a");
+    assert_eq!(
+        world.repair(vec![world.target(&damaged)]).await,
+        [Repaired::Done]
+    );
+    assert_eq!(asked(&world), kinds(&[SongCodec::Aac]));
+    assert_eq!(note_of(&damaged).as_deref(), Some("mine"));
+    assert!(!is_damaged(&damaged));
+
+    // It is wrong: another kind matches, after one that is not offered. These
+    // use none of the tries at once.
+    let world = World::new(&[
+        Fetch::Give(OTHER_AAC),
+        Fetch::NotOffered,
+        Fetch::Give(OTHER_AAC),
+        Fetch::Give(AAC),
+    ]);
+    let damaged = damaged_aac(&world, "01 Song [Binaural].m4a");
+    assert_eq!(
+        world.repair(vec![world.target(&damaged)]).await,
+        [Repaired::Done]
+    );
+    assert_eq!(
+        asked(&world),
+        kinds(&[
+            SongCodec::AacBinaural,
+            SongCodec::Aac,
+            SongCodec::AacLegacy,
+            SongCodec::AacDownmix
+        ])
+    );
+    assert_eq!(world.swaps(), 1);
+    assert!(world.pending().repairs.is_empty());
+    assert_eq!(world.private_folders(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn with_no_matching_kind_the_file_is_kept_and_no_download_is_called_bad() {
+    let world = World::new(&[Fetch::Give(OTHER_AAC); 12]);
+    let files = ["01 A.m4a", "02 B.m4a", "03 C.m4a"].map(|n| damaged_aac(&world, n));
+    let before = tree(&world.library);
+    let targets = files.iter().map(|f| world.target(f)).collect();
+    // The third is tried too: mismatches never trip the "two bad files" stop.
+    assert_eq!(
+        world.repair(targets).await,
+        [(); 3].map(|()| Repaired::Unconfirmed)
+    );
+    assert_eq!(world.fetches(), 12, "four each");
+    assert_eq!(world.swaps(), 0);
+    assert_eq!(tree(&world.library), before);
+    assert!(world.pending().repairs.is_empty());
+    assert_eq!(world.private_folders(), 0);
+}
+
+/// The packets only add to the other checks.
+#[tokio::test(flavor = "multi_thread")]
+async fn matching_packets_never_replace_the_other_checks() {
+    for wrong in [
+        Make { song: 8, ..AAC },
+        Make {
+            rating: Some(2),
+            ..AAC
+        },
+        Make {
+            damaged: true,
+            ..AAC
+        },
+    ] {
+        let world = World::new(&[Fetch::Give(wrong); 3]);
+        let damaged = damaged_aac(&world, "01 Song.m4a");
+        let before = tree(&world.library);
+        assert_eq!(
+            world.repair(vec![world.target(&damaged)]).await,
+            [Repaired::GaveUp { bad_copies: true }],
+            "{wrong:?}"
+        );
+        assert_eq!(world.swaps(), 0);
+        assert_eq!(tree(&world.library), before);
+    }
+    // Another format (here: not AAC at all) is not a damaged copy.
+    let world = World::new(&[Fetch::Give(GOOD); 4]);
+    let damaged = damaged_aac(&world, "01 Song.m4a");
+    assert_eq!(
+        world.repair(vec![world.target(&damaged)]).await,
+        [Repaired::Unconfirmed]
+    );
+    assert_eq!(world.swaps(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sound_that_cannot_be_compared_confirms_nothing() {
+    // The damaged file's: nothing is even downloaded.
+    let world = World::new(&[]);
+    let damaged = world.library.join("a/01 Song.m4a");
+    make(
+        &damaged,
+        Make {
+            sound: "unreadable",
+            ..BAD_AAC
+        },
+    );
+    let before = tree(&world.library);
+    assert_eq!(
+        world.repair(vec![world.target(&damaged)]).await,
+        [Repaired::Unconfirmed]
+    );
+    assert_eq!(world.fetches(), 0);
+    assert_eq!(tree(&world.library), before);
+
+    // The new copy's: it is not called damaged, and nothing is replaced.
+    let world = World::new(&[Fetch::Give(Make {
+        sound: "unreadable",
+        ..AAC
+    })]);
+    let damaged = damaged_aac(&world, "01 Song.m4a");
+    let before = tree(&world.library);
+    assert_eq!(
+        world.repair(vec![world.target(&damaged)]).await,
+        [Repaired::Unconfirmed]
+    );
+    assert_eq!((world.fetches(), world.swaps()), (1, 0));
+    assert_eq!(tree(&world.library), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_aac_search_is_remembered_over_offline_cancelled_and_later_runs() {
+    let world = World::new(&[Fetch::Give(OTHER_AAC), Fetch::Offline]);
+    let damaged = damaged_aac(&world, "01 Song.m4a");
+    assert_eq!(
+        world.repair(vec![world.target(&damaged)]).await,
+        [Repaired::Later { used_a_try: false }]
+    );
+    // Offline used neither a download nor a later run.
+    let kept = world.pending().repairs.remove(0);
+    assert_eq!(kept.runs_left, 3);
+    assert_eq!(kept.aac.as_ref().unwrap().downloads, 1);
+    assert_eq!(kept.asking(), Wanted::Song(SongCodec::AacLegacy));
+
+    // Cancelled: the same.
+    world.fake.script.lock().unwrap().push_back(Fetch::Cancel);
+    world.env.run_pending(true).await;
+    assert_eq!(world.pending().repairs[0].aac, kept.aac);
+    world.env.cancel.store(false, Ordering::Relaxed);
+
+    // Failures use downloads; four in all, whatever the later runs allow.
+    world.fake.script.lock().unwrap().extend([Fetch::Fail; 3]);
+    let lines = world.env.run_pending(true).await;
+    assert!(lines[0].contains("after several tries"), "{lines:?}");
+    assert_eq!(
+        world.fetches(),
+        6,
+        "one offline, one cancelled, four counted"
+    );
+    assert!(world.pending().repairs.is_empty());
+    assert!(is_damaged(&damaged));
+}
+
+// ------------------------------------------------------------
+// The last looks before the swap
+// ------------------------------------------------------------
+
+/// Waiting for the file's write lock can take a long time: the private copy
+/// and "stopped?" are looked at after it, just before the replace.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_last_looks_are_made_while_holding_the_files_lock() {
+    for stop in [false, true] {
+        let world = World::new(&[]);
+        let damaged = world.damaged("01 Song.m4a");
+        let target = verified(&world, &damaged);
+        let copy = target.copy.clone().unwrap();
+        let before = tree(&world.library);
+        let held = crate::utils::file_locks::global().lock(&damaged).await;
+        let env = world.env.clone();
+        let swap = {
+            let (target, copy) = (target.clone(), copy.clone());
+            tokio::spawn(async move { env.swap(&target, &copy).await })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(!swap.is_finished(), "waiting for the lock");
+        if stop {
+            world.env.cancel.store(true, Ordering::Relaxed);
+        } else {
+            make(
+                &copy.path,
+                Make {
+                    note: Some("touched"),
+                    ..GOOD
+                },
+            );
+        }
+        drop(held);
+        let ended = swap.await.unwrap().unwrap();
+        assert!(
+            match ended {
+                Swap::Stopped => stop,
+                Swap::CopyTouched => !stop,
+                Swap::Tried(_) => false,
+            },
+            "stop: {stop}"
+        );
+        assert_eq!(world.swaps(), 0);
+        assert_eq!(tree(&world.library), before);
+    }
 }
