@@ -13,9 +13,9 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ## ★★★★★★★★★★★★★★★★★ LATEST — 2026-12-01: warn-only checking of downloads built on work/checking — START HERE
 
-**Landed on `work/checking` (pushed, not reviewed):** `a3be4cf9` library pinned to core `0f7d212` (branch `feat/125-new-file-checks`), new files checked and problems recorded; `2c25f605` warnings, item status, settings (schema v17), the old sample check removed; `d3138a13` Retry for failed or unchecked files. Documents and D-101 in the commit after these.
+**Landed on `work/checking` (pushed, not reviewed):** `a3be4cf9` library pinned to core `0f7d212` (branch `feat/125-new-file-checks`), new files checked and problems recorded; `2c25f605` warnings, item status, settings (schema v17), the old sample check removed; `d3138a13` Retry for failed or unchecked files. `653505dd` documents and D-101; `9e15e8af` one refusal message.
 
-**Checked:** see the final commit and #1508. The app has not been launched; no real download, no Windows or Linux run of the app, no real animated cover or music video.
+**Checked:** on one Mac, fmt, clippy (warnings refused), `cargo test` (2,928 and 14 more passed), `cargo deny check`, type check, lint (3 older warnings), format check, 1,200 frontend tests, build, licence checks, language-policy copies, every audit check with `--strict` and their tests; a throwaway run of the real FFmpeg 9.0.2 on made-up files (good files passed, a cut file failed, a missing file was "not fully checked"). CI run 46552873581 on `9e15e8af` passed every job (Linux, Windows, macOS). Follow-ups: #1518. The app has not been launched; no real download, no Windows or Linux run of the app, no real animated cover or music video.
 
 **Known limits (also in D-101):** finished items lose their Retry at a restart (the manifest record stays); animated covers and files with no song number cannot be asked for one at a time; files of a download that ended failed for another reason are not checked; a run with no known download folder is not checked (#1512); the Apple Music length is not passed to the checker.
 
