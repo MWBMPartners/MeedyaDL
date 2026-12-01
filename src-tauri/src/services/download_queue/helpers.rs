@@ -235,18 +235,32 @@ pub(crate) fn add_save_warnings(
     true
 }
 
-/// Marks the attempt's item complete, or failed when every probed file came
-/// back suspect. Only a REAL change is counted and returned for announcing
+/// Puts what the file checks found into the item's warnings. Returns
+/// whether there was anything.
+pub(crate) fn add_check_warnings(
+    q: &mut DownloadQueue,
+    attempt: &Attempt,
+    lines: &[String],
+) -> bool {
+    if lines.is_empty() {
+        return false;
+    }
+    q.add_warnings(attempt, lines);
+    true
+}
+
+/// Marks the attempt's item complete, or failed when every checked file
+/// failed its check. Only a REAL change is counted and returned for announcing
 /// (#1431); `None` when nothing changed. Call with the slot still held, so
 /// the queue summary cannot miss the count.
 pub(crate) fn finish_item(
     q: &mut DownloadQueue,
     attempt: &Attempt,
-    integrity_failure: Option<&str>,
+    check_failure: Option<&str>,
     finished_with_warnings: bool,
 ) -> Option<crate::services::notification_service::NotifyKind> {
     use crate::services::notification_service::NotifyKind;
-    let kind = if let Some(message) = integrity_failure {
+    let kind = if let Some(message) = check_failure {
         q.set_error(attempt, message)
             .then_some(NotifyKind::DownloadFailed)
     } else {
@@ -263,12 +277,12 @@ pub(crate) fn finish_item(
 
 /// Did an attempt's tidying-up genuinely finish (#1432 review)? Only when
 /// nothing in it was cut short (a time limit, or the attempt being
-/// replaced) and the files passed the integrity check. Anything less must
+/// replaced) and not every file failed its check. Anything less must
 /// not count as a stalled run "finishing after all", or an album that hangs
 /// in the same place every time would be queued again and again.
 #[must_use]
-pub(crate) const fn tidying_up_finished(cut_short: bool, integrity_failed: bool) -> bool {
-    !cut_short && !integrity_failed
+pub(crate) const fn tidying_up_finished(cut_short: bool, check_failed: bool) -> bool {
+    !cut_short && !check_failed
 }
 
 /// How often a long wait checks whether its attempt should still run
@@ -912,43 +926,6 @@ pub(crate) fn count_audio_files_in_directory(dir: &std::path::Path) -> usize {
         }
     })
     .len()
-}
-
-/// Decides whether a post-download output integrity report (#1021) should
-/// fail the item outright, given the number of files probed and how many
-/// of those came back suspect.
-///
-/// Pure and side-effect-free so it's directly unit-testable.
-///
-/// Returns `Some(message)` — an actionable error naming the upstream
-/// truncated-write bug (gamdl#328) — only when EVERY probed file is
-/// suspect (`checked > 0 && suspect_files.len() == checked`). A partial
-/// hit (some files fine, some suspect) is not a hard failure here — the
-/// caller surfaces those as a prominent warning instead, since most of the
-/// album downloaded correctly. `checked == 0` (nothing was probed — e.g.
-/// ffprobe unavailable, no M4A files found) is never a failure.
-///
-/// This message starts with [`process::GAMDL_BUG_MARKER`] because it
-/// names a defect in GAMDL itself, already tracked upstream as
-/// gamdl#328 — not something MeedyaDL got wrong, and not a content
-/// problem the user caused. That prefix is what lets the History/Queue
-/// error display offer "Report this bug to GAMDL" for exactly this
-/// message (issue #1231); see the marker's own doc comment for the
-/// full reasoning and the frontend file it must stay byte-identical
-/// with.
-pub(crate) fn integrity_failure_message(
-    checked: usize,
-    suspect_files: &[String],
-) -> Option<String> {
-    if checked > 0 && suspect_files.len() == checked {
-        Some(format!(
-            "{}all {checked} probed file(s) appear corrupted or truncated ({}) — a known upstream truncated-write defect (gamdl#328). Try re-downloading.",
-            process::GAMDL_BUG_MARKER,
-            suspect_files.join(", "),
-        ))
-    } else {
-        None
-    }
 }
 
 /// Unified completion-task timeout (#776).

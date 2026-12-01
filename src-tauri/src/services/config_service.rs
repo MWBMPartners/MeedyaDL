@@ -384,6 +384,12 @@ fn migrate_settings(settings: &mut AppSettings) {
         settings.settings_version = 16;
     }
 
+    // v16 -> v17: adds `download_check_depths` (#1508). An older file has no
+    // entry and serde fills in the recommended depths.
+    if settings.settings_version == 16 {
+        settings.settings_version = 17;
+    }
+
     if old_version != settings.settings_version {
         log::info!(
             "Migrated settings from v{old_version} to v{}",
@@ -3186,6 +3192,45 @@ mod tests {
         assert_eq!(s.save_retries_later_runs, 3);
         assert!(!s.save_replace_standard_tags);
         assert!(!s.save_keep_modified_date);
+    }
+
+    #[test]
+    fn migrate_v16_to_v17_gives_the_recommended_check_depths() {
+        use meedya_core::metadata::check::{CheckDepths, Depth};
+        let mut old = serde_json::to_value(default_settings()).unwrap();
+        assert!(old
+            .as_object_mut()
+            .unwrap()
+            .remove("download_check_depths")
+            .is_some());
+        old["settings_version"] = 16.into();
+        let mut s: AppSettings = serde_json::from_value(old).unwrap();
+        migrate_settings(&mut s);
+        assert_eq!(s.settings_version, CURRENT_SETTINGS_VERSION);
+        assert_eq!(s.download_check_depths, CheckDepths::STANDARD);
+
+        // The default, what the page sends, and an unreadable value.
+        assert_eq!(
+            default_settings().download_check_depths,
+            CheckDepths::STANDARD
+        );
+        let mut value = serde_json::to_value(default_settings()).unwrap();
+        assert_eq!(
+            value["download_check_depths"],
+            serde_json::json!({"audio":"full","video":"quick","sound_in_video":"full"})
+        );
+        value["download_check_depths"] = serde_json::json!({"audio":"quick"});
+        let read: AppSettings = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(
+            read.download_check_depths,
+            CheckDepths {
+                audio: Depth::Quick,
+                ..CheckDepths::STANDARD
+            }
+        );
+        value["download_check_depths"] = serde_json::json!({"audio":"deeper"});
+        let read: AppSettings = serde_json::from_value(value).unwrap();
+        assert_eq!(read.download_check_depths, CheckDepths::STANDARD);
     }
 
     #[test]

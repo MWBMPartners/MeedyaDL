@@ -617,6 +617,8 @@ export interface AppSettings {
   notify_clipboard_link: boolean;
   /** The library check before a download (#1448, #1437). */
   library_check_mode: LibraryCheckMode;
+  /** How deeply new songs and music videos are checked after a download. */
+  download_check_depths: CheckDepths;
   /** Folders, besides the download folder, searched for a file's other names
    * (hard links) before changing it. */
   save_link_folders: string[];
@@ -1951,6 +1953,19 @@ export type ToastType = 'success' | 'error' | 'warning' | 'info';
  * - `always`: every time.
  */
 export type NativeNotificationWhen = 'background_or_other_screen' | 'other_screen_only' | 'always';
+
+/** How deeply one part of a downloaded file is checked. */
+export type CheckDepth = 'off' | 'quick' | 'full';
+
+/** The depth for each kind of content (Rust `CheckDepths`). */
+export interface CheckDepths {
+  /** The sound of an audio file. */
+  audio: CheckDepth;
+  /** The pictures of a video. */
+  video: CheckDepth;
+  /** The sound inside a video. */
+  sound_in_video: CheckDepth;
+}
 
 /**
  * What MeedyaDL does with its look through the library before a download

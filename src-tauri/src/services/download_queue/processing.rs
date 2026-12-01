@@ -9,6 +9,8 @@
 
 use super::*;
 
+use super::checking::log_not_checked;
+
 // ============================================================
 
 /// What the queue does when it looks at itself after work has stopped.
@@ -5120,10 +5122,10 @@ pub fn process_queue(
                         // abort / runtime shutdown). This makes the queue
                         // *actually* serial as documented in #455.
                         let active_guard = slot_guard.take();
-                        // Copy (bool is `Copy`) so the integrity guard below
-                        // can use it after the enrichment closure captured
-                        // its own copy (`enrich_is_apple_music`, see #452 /
-                        // Step 1 above) by move (#1021).
+                        // Copy (bool is `Copy`) so the file check below can
+                        // use it after the enrichment closure captured its own
+                        // copy (`enrich_is_apple_music`, see #452 / Step 1
+                        // above) by move.
                         let completion_is_apple_music = is_apple_music;
                         // What tells this run's files from the ones that
                         // were there before, for the check (#1508).
@@ -5612,100 +5614,68 @@ pub fn process_queue(
                             // Check the files this run wrote (#1508), after
                             // every extra format, the tagging and the renames.
                             // Apple Music only: it is the one service whose
-                            // new files can be told reliably.
+                            // new files can be told reliably. A file is never
+                            // changed or deleted because of a check.
+                            //
+                            // `check_failure`: every checked file failed, so
+                            // the item fails. Otherwise anything that did not
+                            // pass makes it finish "with warnings" (#1431).
+                            let mut check_failure: Option<String> = None;
+                            let mut check_lines: Vec<String> = Vec::new();
                             if completion_is_apple_music {
                                 let settings = load_settings_for_queue(&completion_app);
+                                let depths = settings.download_check_depths;
                                 let checked = super::checking::check_download(
                                     &completion_app,
                                     &completion_queue,
                                     &completion_attempt,
                                     &completion_shutdown,
                                     completion_run_files,
-                                    meedya_core::metadata::check::CheckDepths::STANDARD,
+                                    depths,
                                     meedya_core::metadata::RetrySettings {
                                         immediate: settings.save_retries_immediate.min(5),
                                         later_runs: settings.save_retries_later_runs.min(10),
                                     },
                                 )
                                 .await;
-                                if !checked.not_listed {
+                                if checked.not_listed {
+                                    check_lines.push(
+                                        crate::services::download_check::NOT_LISTED_LINE
+                                            .to_string(),
+                                    );
+                                } else {
                                     let judged = crate::services::download_check::judge_item(
                                         &checked.reports,
-                                        &meedya_core::metadata::check::CheckDepths::STANDARD,
+                                        &depths,
                                     );
                                     emit_download_log(
                                         &completion_app,
                                         &completion_dl_id,
                                         &judged.log_line,
                                     );
-                                }
-                                for line in &checked.record_warnings {
-                                    emit_download_log(&completion_app, &completion_dl_id, line);
-                                }
-                            }
-
-                            // Post-download output integrity guard (#1021).
-                            // Probes a bounded sample of the item's output
-                            // files for suspiciously short/empty audio
-                            // streams -- the signature of a truncated write
-                            // that still exits GAMDL with status 0
-                            // (gamdl#328). Apple-Music-only: it's the only
-                            // source whose output-path shape
-                            // `verify_output_integrity` understands.
-                            const INTEGRITY_PROBE_CAP: usize = 12;
-                            let integrity_report = if completion_is_apple_music {
-                                let output_path_for_integrity = {
-                                    let q = completion_queue.lock().await;
-                                    q.items
-                                        .iter()
-                                        .find(|i| i.status.id == completion_dl_id)
-                                        .and_then(QueueItem::work_path)
-                                };
-                                match output_path_for_integrity {
-                                    Some(path) => {
-                                        super::metadata_tag_service::verify_output_integrity(
-                                            &completion_app,
-                                            &path,
-                                            INTEGRITY_PROBE_CAP,
-                                        )
-                                        .await
+                                    if judged.all_failed {
+                                        check_failure = Some(format!(
+                                            "{}{}",
+                                            crate::services::download_check::ALL_FAILED_PREFIX,
+                                            judged.warnings.join(" ")
+                                        ));
+                                    } else {
+                                        check_lines = judged.warnings;
                                     }
-                                    None => None,
+                                }
+                                check_lines.extend(checked.record_warnings);
+                                for line in &check_lines {
+                                    emit_download_warn(&completion_app, &completion_dl_id, line);
                                 }
                             } else {
-                                None
-                            };
-
-                            let integrity_failure = integrity_report.as_ref().and_then(|r| {
-                                integrity_failure_message(r.checked, &r.suspect_files)
-                            });
-
-                            // Partial-failure case: SOME (but not every)
-                            // probed file is suspect. The item still
-                            // completes -- most of the album is fine -- but
-                            // a prominent warning + notification surfaces
-                            // the gap instead of a silent "Complete".
-                            // Set when the warnings notification has been
-                            // found, so the item is announced as "finished
-                            // with warnings" rather than plain "finished"
-                            // (#1431).
-                            let mut finished_with_warnings = false;
-                            if integrity_failure.is_none() {
-                                if let Some(report) = &integrity_report {
-                                    if !report.suspect_files.is_empty() {
-                                        emit_download_warn(
-                                            &completion_app,
-                                            &completion_dl_id,
-                                            &format!(
-                                                "⚠ {} file(s) may be corrupted or truncated: {} — re-download with overwrite OFF to retry just those tracks (see gamdl#328).",
-                                                report.suspect_files.len(),
-                                                report.suspect_files.join(", "),
-                                            ),
-                                        );
-                                        finished_with_warnings = true;
-                                    }
-                                }
+                                log_not_checked(
+                                    &completion_app,
+                                    &completion_queue,
+                                    &completion_attempt,
+                                )
+                                .await;
                             }
+                            let mut finished_with_warnings = false;
 
                             // Changes that could not be saved into this
                             // download's files: the item finishes with
@@ -5751,8 +5721,8 @@ pub fn process_queue(
                                         guard.disarm();
                                     }
                                     // "Finished after all" only when the
-                                    // tidying-up reached its normal end and the
-                                    // files passed the integrity check (#1432
+                                    // tidying-up reached its normal end and not
+                                    // every file failed its check (#1432
                                     // review); see `tidying_up_finished`.
                                     finish_ended_outside(
                                         &completion_app,
@@ -5761,7 +5731,7 @@ pub fn process_queue(
                                         ended,
                                         tidying_up_finished(
                                             tidy_up_cut_short,
-                                            integrity_failure.is_some(),
+                                            check_failure.is_some(),
                                         ),
                                     )
                                     .await;
@@ -5770,10 +5740,13 @@ pub fn process_queue(
                                 if add_save_warnings(&mut q, &completion_attempt, &save_problems) {
                                     finished_with_warnings = true;
                                 }
+                                if add_check_warnings(&mut q, &completion_attempt, &check_lines) {
+                                    finished_with_warnings = true;
+                                }
                                 result_to_announce = finish_item(
                                     &mut q,
                                     &completion_attempt,
-                                    integrity_failure.as_deref(),
+                                    check_failure.as_deref(),
                                     finished_with_warnings,
                                 );
                                 // Only this attempt's slot (#1432).
@@ -5785,7 +5758,7 @@ pub fn process_queue(
                             }
                             save_queue_to_disk(&completion_app, &completion_queue).await;
 
-                            if let Some(msg) = integrity_failure {
+                            if let Some(msg) = check_failure {
                                 emit_download_warn(&completion_app, &completion_dl_id, &msg);
                                 let guidance = process::error_guidance("io");
                                 let _ = completion_app.emit(
@@ -7036,6 +7009,11 @@ pub(crate) async fn run_spotify_dispatch_arm(
                     guard.disarm();
                     if matches!(outcome, SpotifyLateFinish::Completed { .. }) {
                         emit_download_log(&app_clone, &dl_id, SPOTIFY_LATE_FINISH_LINE);
+                        emit_download_log(
+                            &app_clone,
+                            &dl_id,
+                            &crate::services::download_check::not_checked_service_line("Spotify"),
+                        );
                         record_spotify_daily_cap(&app_clone, &dl_id, &settings, new_files);
                         write_spotify_manifest_best_effort(
                             &app_clone,
@@ -7106,6 +7084,7 @@ pub(crate) async fn run_spotify_dispatch_arm(
                     // Increment the daily-cap counter by the actual
                     // landed-file count.
                     record_spotify_daily_cap(&app_clone, &dl_id, &settings, new_files);
+                    log_not_checked(&app_clone, &queue_clone, &attempt).await;
 
                     // Best-effort manifest write so Library Scan sees
                     // the album. We can only resolve the album_dir

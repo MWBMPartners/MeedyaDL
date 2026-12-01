@@ -252,3 +252,44 @@ fn only_this_runs_music_and_videos_are_listed() {
         assert_eq!(new_files(&run, &|| false), None);
     }
 }
+
+#[test]
+fn check_warnings_make_a_download_finish_with_warnings_and_all_failed_fails_it() {
+    use crate::services::notification_service::NotifyKind;
+    let settings = crate::models::settings::AppSettings::default();
+    for (failure, lines, kind, state) in [
+        (
+            None,
+            vec!["1 file(s) are not fully checked".to_string()],
+            NotifyKind::DownloadWarnings,
+            crate::models::download::DownloadState::Complete,
+        ),
+        (
+            Some("All files failed their check: 1 file(s)"),
+            Vec::new(),
+            NotifyKind::DownloadFailed,
+            crate::models::download::DownloadState::Error,
+        ),
+    ] {
+        let mut queue = DownloadQueue::new();
+        queue.enqueue(
+            crate::models::download::DownloadRequest {
+                urls: vec!["https://music.apple.com/gb/album/x/1".to_string()],
+                options: None,
+                mv_companion_override: None,
+            },
+            &settings,
+        );
+        let attempt = queue.next_pending().unwrap().attempt;
+        let warned = add_check_warnings(&mut queue, &attempt, &lines);
+        assert_eq!(warned, !lines.is_empty());
+        assert_eq!(
+            finish_item(&mut queue, &attempt, failure, warned),
+            Some(kind)
+        );
+        let status = queue.get_status().remove(0);
+        assert_eq!(status.state, state);
+        assert_eq!(status.warnings, lines);
+        assert_eq!(status.error.as_deref(), failure);
+    }
+}

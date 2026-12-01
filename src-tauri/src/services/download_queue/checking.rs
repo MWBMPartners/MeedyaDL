@@ -177,6 +177,26 @@ pub(crate) async fn check_download(
     }
 }
 
+/// Says in the activity log that this item's service is not checked yet.
+pub(crate) async fn log_not_checked(app: &AppHandle, queue: &QueueHandle, attempt: &Attempt) {
+    let url = {
+        let q = queue.lock().await;
+        q.get_status()
+            .into_iter()
+            .find(|s| s.id == attempt.id)
+            .and_then(|s| s.urls.into_iter().next())
+    };
+    let service = url
+        .as_deref()
+        .and_then(crate::models::media_service::MediaServiceId::from_url)
+        .map_or("these", |s| s.display_name());
+    emit_download_log(
+        app,
+        &attempt.id,
+        &download_check::not_checked_service_line(service),
+    );
+}
+
 /// [`record_checks`] off the async threads.
 pub(crate) async fn remember(
     app: &AppHandle,

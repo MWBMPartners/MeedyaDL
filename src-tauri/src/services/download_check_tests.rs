@@ -358,3 +358,15 @@ fn only_this_file_builds_a_checker() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].ends_with("download_check.rs"), "{found:?}");
 }
+
+#[test]
+fn the_old_sample_check_is_gone() {
+    for source in [
+        include_str!("metadata_tag_service.rs"),
+        include_str!("download_queue/processing.rs"),
+        include_str!("download_queue/helpers.rs"),
+    ] {
+        assert!(!source.contains("verify_output_integrity"));
+        assert!(!source.contains("INTEGRITY_PROBE_CAP"));
+    }
+}

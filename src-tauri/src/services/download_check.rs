@@ -37,6 +37,20 @@ pub(crate) const CHECKS_AT_ONCE: usize = 2;
 /// The most file names one message lists before "and N more".
 const MOST_NAMES: usize = 5;
 
+/// The start of the message of a download that failed because every file
+/// failed its check.
+pub(crate) const ALL_FAILED_PREFIX: &str = "All files failed their check: ";
+
+/// The warning for a download whose new files could not be listed.
+pub(crate) const NOT_LISTED_LINE: &str =
+    "MeedyaDL could not list the files this download wrote, so they are not checked. They \
+     were kept as they are.";
+
+/// The line for a download from a service whose files are not checked yet.
+pub(crate) fn not_checked_service_line(service: &str) -> String {
+    format!("Files from {service} downloads are not checked yet. They were kept as they are.")
+}
+
 /// The animated pictures MeedyaDL saves as video files. They have no sound.
 /// `PortraitCover` and `ArtistCover` are the names older versions used.
 const SILENT_VIDEO_NAMES: [&str; 5] = [

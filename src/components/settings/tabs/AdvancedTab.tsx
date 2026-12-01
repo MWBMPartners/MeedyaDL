@@ -145,6 +145,8 @@ import type {
   WrapperV2LoginResult,
   ApiAuditResult,
   LogLevel,
+  CheckDepth,
+  CheckDepths,
 } from '@/types';
 
 // Platform detection hook for Wrapper feature gating.
@@ -372,7 +374,7 @@ function WrapperDecryptField({
  * AdvancedTab -- Renders the Advanced settings tab.
  *
  * Contains sections: Processing, Wrapper, File Options, Saving Changes to
- * Files, Error Reporting, Diagnostics, API Credentials (with API Field Audit), and Setup.
+ * Files, Checking Downloaded Files, Error Reporting, Diagnostics, API Credentials (with API Field Audit), and Setup.
  */
 export function AdvancedTab() {
   /** Fix 9 (a11y audit): ties the "MusicKit Private Key (.p8)" <label> to its <textarea>. */
@@ -849,6 +851,9 @@ export function AdvancedTab() {
         />
         <SaveLinkFoldersField folders={saveLinkFolders.value} onChange={saveLinkFolders.set} />
       </SettingsSection>
+
+      {/* ── Checking downloaded files ── */}
+      <CheckingFilesSection />
 
       {/* ── Error Reporting ── */}
       <SettingsSection
@@ -1721,6 +1726,64 @@ function NotificationDiagnosticsRow() {
         Notifications to try it.
       </p>
     </div>
+  );
+}
+
+const AUDIO_CHECK_OPTIONS = [
+  { value: 'full', label: 'Full check: play the sound all the way through (recommended)' },
+  { value: 'quick', label: 'Quick check: structure and length only' },
+  { value: 'off', label: 'Off' },
+];
+
+const VIDEO_CHECK_OPTIONS = [
+  { value: 'quick', label: 'Quick check: structure, tracks and length (recommended)' },
+  { value: 'full', label: 'Full check: decode the whole picture (slow)' },
+  { value: 'off', label: 'Off' },
+];
+
+const VIDEO_SOUND_CHECK_OPTIONS = [
+  { value: 'full', label: 'Full check: play the sound all the way through (recommended)' },
+  { value: 'quick', label: 'Quick check' },
+  { value: 'off', label: 'Off' },
+];
+
+/** How deeply new files are checked after a download (#1508). */
+function CheckingFilesSection() {
+  const depths = useSettingsField('download_check_depths');
+  const { audio, video, sound_in_video: soundInVideo } = depths.value;
+  const lowered = audio !== 'full' || video === 'off' || soundInVideo !== 'full';
+  const set = (part: keyof CheckDepths) => (e: { target: { value: string } }) =>
+    depths.set({ ...depths.value, [part]: e.target.value as CheckDepth });
+
+  return (
+    <SettingsSection
+      title="Checking Downloaded Files"
+      description="After a download, MeedyaDL checks each new song and music video. A file that fails is kept as it is, listed in a warning, and recorded in the album's manifest.meedyadl file. Anything below the recommended level counts as not fully checked."
+    >
+      <Select
+        label="Songs and Other Audio"
+        options={AUDIO_CHECK_OPTIONS}
+        value={audio}
+        onChange={set('audio')}
+      />
+      <Select
+        label="Music Video Pictures"
+        options={VIDEO_CHECK_OPTIONS}
+        value={video}
+        onChange={set('video')}
+      />
+      <Select
+        label="Sound in Music Videos"
+        options={VIDEO_SOUND_CHECK_OPTIONS}
+        value={soundInVideo}
+        onChange={set('sound_in_video')}
+      />
+      {lowered && (
+        <p className="text-xs text-status-warning-text" role="status">
+          Below the recommended level: new files will be marked not fully checked.
+        </p>
+      )}
+    </SettingsSection>
   );
 }
 

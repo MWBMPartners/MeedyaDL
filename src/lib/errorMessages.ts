@@ -174,6 +174,10 @@ const LONG_MESSAGE = 500;
  *  GAMDL itself (utils/process.rs GAMDL_BUG_MARKER). */
 const GAMDL_BUG_MARKER = 'GAMDL bug — ';
 
+/** The backend's own file-check messages (download_check.rs, #1508). They
+ *  list file names, so they can be long; they are shown whole. */
+const CHECK_MESSAGE = /^(?:All files failed their check: |"[^\n]*" was not downloaded again: )/;
+
 /**
  * Plain summaries, checked in order; the first that matches wins. Disk
  * problems come before network ones on purpose: macOS reports a
@@ -249,7 +253,9 @@ export function summariseDownloadError(raw: string): DownloadErrorSummary {
   // are written for people. It only decides which summary a technical one
   // falls back to.
   const isGamdlBug = text.startsWith(GAMDL_BUG_MARKER);
-  const technical = text.length > LONG_MESSAGE || TECHNICAL.some((re) => re.test(text));
+  const technical =
+    !CHECK_MESSAGE.test(text) &&
+    (text.length > LONG_MESSAGE || TECHNICAL.some((re) => re.test(text)));
   if (!technical) return { summary: text, details: null };
   // A Python traceback names the code it passed through before the error
   // that actually happened, and that code can mention other problems (a

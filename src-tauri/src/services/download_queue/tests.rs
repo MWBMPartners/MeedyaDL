@@ -3109,56 +3109,6 @@ fn set_error_does_not_overwrite_complete_item() {
 }
 
 // ==========================================================
-// 11a-2. integrity_failure_message() tests (#1021)
-// ==========================================================
-
-/// Nothing was probed (e.g. ffprobe unavailable, no M4A files) — never
-/// a failure, regardless of the (empty) suspect list.
-#[test]
-fn integrity_failure_message_none_when_nothing_checked() {
-    assert_eq!(integrity_failure_message(0, &[]), None);
-}
-
-/// Partial hit: some files fine, some suspect. Not a hard failure —
-/// the caller surfaces this as a warning instead, since most of the
-/// album downloaded correctly.
-#[test]
-fn integrity_failure_message_none_when_partial() {
-    assert_eq!(
-        integrity_failure_message(3, &["01 Track.m4a".to_string()]),
-        None
-    );
-}
-
-/// Every probed file is suspect — a hard failure.
-///
-/// Also pins that this message starts with the shared
-/// `GAMDL_BUG_MARKER` (#1231) — it names a known GAMDL defect
-/// (gamdl#328), so the History/Queue error display's "Report this
-/// bug to GAMDL" option must be able to recognise it.
-#[test]
-fn integrity_failure_message_some_when_all_suspect() {
-    let suspects = vec![
-        "01 Track.m4a".to_string(),
-        "02 Track.m4a".to_string(),
-        "03 Track.m4a".to_string(),
-    ];
-    let msg = integrity_failure_message(3, &suspects);
-    assert!(msg.is_some());
-    let msg = msg.unwrap();
-    assert!(msg.starts_with(process::GAMDL_BUG_MARKER));
-    assert!(msg.contains("gamdl#328"));
-    assert!(msg.contains("01 Track.m4a"));
-}
-
-/// Single-file download where the one probed file is suspect.
-#[test]
-fn integrity_failure_message_some_for_single_suspect_file() {
-    let suspects = vec!["01 Track.m4a".to_string()];
-    assert!(integrity_failure_message(1, &suspects).is_some());
-}
-
-// ==========================================================
 // 11b. delete() tests (#685)
 // ==========================================================
 

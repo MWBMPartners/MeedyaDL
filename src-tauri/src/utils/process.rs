@@ -1860,23 +1860,20 @@ fn is_credentials_prompt_refused(message: &str) -> bool {
 /// GAMDL's own GitHub page only makes sense for a handful of failures
 /// MeedyaDL can already name as GAMDL's fault (not a content problem,
 /// not something MeedyaDL got wrong) — the music-video cover-art bug
-/// just below, and the truncated-write bug in
-/// `download_queue::helpers::integrity_failure_message`. Before this
-/// constant existed the two sides of that connection had drifted:
-/// the frontend looked for a prefix ("GAMDL bug") that no backend
-/// message actually started with (issue #1231), so the option could
-/// never appear at all.
+/// just below. Before this constant existed the two sides of that
+/// connection had drifted: the frontend looked for a prefix ("GAMDL bug")
+/// that no backend message actually started with (issue #1231), so the
+/// option could never appear at all.
 ///
 /// **The frontend's `isGamdlBug()` in
 /// `src/components/common/ErrorMessageDisplay.tsx` must match this
 /// exact string.** Rust and TypeScript cannot share a constant across
 /// the IPC boundary, so it is duplicated by value on both sides — each
-/// copy carries a comment pointing at the other file. Both real
-/// backend messages that use this marker have a test pinning their
-/// exact wording against it: `gamdl_mv_cover_template_bug_message_starts_with_the_marker`
-/// below, and `integrity_failure_message_some_when_all_suspect` in
-/// `download_queue::tests`. A future edit here is caught by those,
-/// rather than silently un-linking the feature a second time.
+/// copy carries a comment pointing at the other file. The real backend
+/// message that uses this marker has a test pinning its exact wording
+/// against it: `gamdl_mv_cover_template_bug_message_starts_with_the_marker`
+/// below. A future edit here is caught by it, rather than silently
+/// un-linking the feature a second time.
 pub const GAMDL_BUG_MARKER: &str = "GAMDL bug — ";
 
 /// Detect GAMDL's music-video cover-art URL templating bug.

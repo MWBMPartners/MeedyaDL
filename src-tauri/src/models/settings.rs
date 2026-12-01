@@ -1134,6 +1134,14 @@ pub struct AppSettings {
     #[serde(default, deserialize_with = "lenient_enum")]
     pub library_check_mode: LibraryCheckMode,
 
+    // --- Checking downloaded files (settings v17) ---
+    /// How deeply each new song and music video is checked after a download
+    /// (#1508). Default: the recommended depths (sound played through, video
+    /// pictures read). Anything lower marks files "not fully checked". A
+    /// value this version cannot read gives the recommended depths.
+    #[serde(default, deserialize_with = "lenient_enum")]
+    pub download_check_depths: meedya_core::metadata::check::CheckDepths,
+
     // --- Saving changes to files (settings v16) ---
     /// Folders, besides the download folder, to search for a file's other
     /// names (hard links) before changing it, so every name keeps showing
@@ -2355,7 +2363,7 @@ const fn default_save_retries_later_runs() -> u32 {
 
 /// Current settings schema version.
 /// Increment this when making backwards-incompatible changes to AppSettings.
-pub const CURRENT_SETTINGS_VERSION: u32 = 16;
+pub const CURRENT_SETTINGS_VERSION: u32 = 17;
 
 impl Default for AppSettings {
     /// Creates default settings that match the project brief requirements.
@@ -2443,6 +2451,7 @@ impl Default for AppSettings {
             library_check_mode: LibraryCheckMode::Shadow,
             // Saving changes to files: keep what other programs set, and
             // let a changed file show today's date.
+            download_check_depths: meedya_core::metadata::check::CheckDepths::STANDARD,
             save_link_folders: Vec::new(),
             save_retries_immediate: default_save_retries_immediate(),
             save_retries_later_runs: default_save_retries_later_runs(),

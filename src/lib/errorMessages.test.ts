@@ -128,3 +128,14 @@ describe('summariseDownloadError', () => {
     }
   });
 });
+
+describe('file check messages (#1508)', () => {
+  it('shows them whole, however long their list of names is', () => {
+    const names = Array.from({ length: 5 }, (_, i) => `${i} ${'A long song name '.repeat(8)}.m4a`);
+    const message =
+      'All files failed their check: 5 file(s) failed their check and may be damaged: ' +
+      `${names.join(', ')}. They were kept as they are. Choose Retry to download them again.`;
+    expect(message.length).toBeGreaterThan(500);
+    expect(summariseDownloadError(message)).toEqual({ summary: message, details: null });
+  });
+});
