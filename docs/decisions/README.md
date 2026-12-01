@@ -108,4 +108,5 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-100](D-100-tag-adoption-applied-from-principles.md) | 2026-11-30 | The points settled from principles while adopting the shared tag list and safe saving | Carried out on a work branch (not merged) |
 | [D-101](D-101-download-checking-applied-from-principles.md) | 2026-12-01 | The points settled from principles while building warn-only checking of downloads | Partly superseded by D-102, D-103; the rest carried out on a work branch (not merged) |
 | [D-102](D-102-check-again-only-for-damaged-files.md) | 2026-12-01 | What Retry does for a damaged file in the first release | Superseded by D-103 |
-| [D-103](D-103-automatic-repair-of-damaged-downloads.md) | 2026-12-01 | MeedyaDL repairs a damaged download by itself, and the first `alpha` release waits for it | Carried out on a work branch (not merged) |
+| [D-103](D-103-automatic-repair-of-damaged-downloads.md) | 2026-12-01 | MeedyaDL repairs a damaged download by itself, and the first `alpha` release waits for it | Partly superseded by D-104; the rest carried out on a work branch (not merged) |
+| [D-104](D-104-aac-repair-by-comparing-the-sound.md) | 2026-12-01 | A damaged AAC song is repaired when the new copy's sound matches | Carried out on a work branch (not merged) |

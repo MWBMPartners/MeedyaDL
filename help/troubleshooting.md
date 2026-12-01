@@ -191,7 +191,7 @@ Never delete a `.lock` file that holds a save number unless you have checked eve
 
 ### A Download Says a File Failed Its Check
 
-After a download from Apple Music, MeedyaDL checks each new song and music video. If one fails, MeedyaDL repairs it by itself: it downloads that one song or video again, checks the new copy, and puts the good copy in the damaged file's place. You do not need to do anything. This happens even when **Overwrite Existing Files** is off, because the damaged file is MeedyaDL's own unfinished download. The damaged file is not kept.
+After a download from Apple Music, MeedyaDL checks each new song and music video. If one fails, MeedyaDL repairs it by itself where it can: it downloads that one song or video again, checks the new copy, and puts the good copy in the damaged file's place. You do not need to do anything. This happens even when **Overwrite Existing Files** is off, because the damaged file is MeedyaDL's own unfinished download. The damaged file is not kept.
 
 | Message | What it means |
 |---|---|
@@ -200,7 +200,10 @@ After a download from Apple Music, MeedyaDL checks each new song and music video
 | "… could not get a good copy after several tries." | The file was kept as it is. |
 | "… could not confirm the file is unchanged, so it was left as it is." | MeedyaDL only replaces a file that is exactly as it saved it. |
 | "… its drive cannot show whether it has changed …" | Some drives do not keep enough information about files, so MeedyaDL leaves the file alone. |
-| "… cannot tell exactly which song it is …" | MeedyaDL only replaces a file when the new copy is certainly the same song, the same Clean or Explicit version and the same format. Where that cannot be told (this includes the AAC formats), the file is kept. |
+| "… cannot confirm its exact sound format …" (for a video, "video format") | MeedyaDL only replaces a file when it can be sure the new copy matches. It could not be sure, so the file was kept. |
+| "… is too badly damaged for MeedyaDL to read its details …" | MeedyaDL cannot tell what the file should be, so it was kept. |
+| "… cannot tell which song it is …" (or video) | The file does not say which Apple Music song or video it is, so it was kept. |
+| "… cannot ask Apple Music for just this song …" (or video) | MeedyaDL could not request that one item on its own, so the file was kept. |
 | "… could not replace it." | For example, the file or its folder cannot be written to. The file was kept as it is. |
 | "… MeedyaDL did not save it in this download …" | The file was there before, so it was left alone. |
 | "… (automatic repair is off)." | Repair is switched off under **Settings > Advanced > Checking Downloaded Files**. The file was kept. |
@@ -209,6 +212,14 @@ After a download from Apple Music, MeedyaDL checks each new song and music video
 | "Checking is set below the recommended level …" | A check is lowered or switched off under **Settings > Advanced > Checking Downloaded Files**. |
 | "… could not list the files this download wrote …" | These files were not checked. They were kept. |
 | "The check result … could not be saved …" | The warning is shown, but MeedyaDL will not remember it. |
+
+<details><summary>More detail</summary>
+
+A new copy replaces a damaged file only when it is the same song or video, the same Clean or Explicit version and the same format, and passes its own check.
+
+There are several kinds of AAC, and a file does not say which kind it is. MeedyaDL therefore also compares the sound in the new copy with the sound in the damaged file. If they do not match, it tries the other likely kinds, using at most four downloads for one file. If none matches, or the sound cannot be compared (for example when the very start of the file is damaged), the damaged file is kept as it is.
+
+</details>
 
 Files that failed or could not be checked are listed in the album's `manifest.meedyadl` file, or in MeedyaDL's own settings folder when there is none. An entry is removed once the file passes or has been repaired.
 
