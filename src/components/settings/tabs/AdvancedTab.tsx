@@ -1750,6 +1750,7 @@ const VIDEO_SOUND_CHECK_OPTIONS = [
 /** How deeply new files are checked after a download (#1508). */
 function CheckingFilesSection() {
   const depths = useSettingsField('download_check_depths');
+  const repair = useSettingsField('repair_damaged_downloads');
   const { audio, video, sound_in_video: soundInVideo } = depths.value;
   const lowered = audio !== 'full' || video === 'off' || soundInVideo !== 'full';
   const set = (part: keyof CheckDepths) => (e: { target: { value: string } }) =>
@@ -1758,8 +1759,14 @@ function CheckingFilesSection() {
   return (
     <SettingsSection
       title="Checking Downloaded Files"
-      description="After a download, MeedyaDL checks each new song and music video. A file that fails is kept as it is, listed in a warning, and recorded in the album's manifest.meedyadl file. Anything below the recommended level counts as not fully checked."
+      description="After a download, MeedyaDL checks each new song and music video, and repairs a damaged one by itself. Anything below the recommended level counts as not fully checked."
     >
+      <Toggle
+        label="Repair Damaged Downloads Automatically"
+        description="On: a song or music video that fails its check is downloaded again, checked, and put in the damaged file's place, even when Overwrite Existing Files is off. Off: it is kept as it is and listed in a warning."
+        checked={repair.value}
+        onChange={repair.set}
+      />
       <Select
         label="Songs and Other Audio"
         options={AUDIO_CHECK_OPTIONS}

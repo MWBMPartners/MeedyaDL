@@ -359,11 +359,6 @@ pub struct QueueItemStatus {
     #[serde(default)]
     pub audio_traits: Vec<String>,
 
-    /// Some of this download's files failed their check or could not be
-    /// checked, so a finished item still offers Retry (#1508).
-    #[serde(default)]
-    pub check_retry: bool,
-
     /// Number of music-video companions discovered for this item, once
     /// the enrichment task has run its MV-relation lookup (#776). `None`
     /// before the lookup runs (or when MV companions are disabled);
@@ -554,7 +549,6 @@ mod tests {
             warnings: Vec::new(),
             audio_traits: Vec::new(),
             mv_companion_count: None,
-            check_retry: false,
             created_at: "2025-01-15T10:30:00.000Z".to_string(),
         };
 
@@ -608,7 +602,6 @@ mod tests {
             warnings: Vec::new(),
             audio_traits: Vec::new(),
             mv_companion_count: None,
-            check_retry: false,
             created_at: "2025-02-01T08:00:00.000Z".to_string(),
         };
 
@@ -655,7 +648,6 @@ mod tests {
             warnings: Vec::new(),
             audio_traits: Vec::new(),
             mv_companion_count: None,
-            check_retry: false,
             created_at: "2025-03-10T14:22:00.000Z".to_string(),
         };
 

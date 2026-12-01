@@ -46,14 +46,6 @@ pub(crate) const NOT_LISTED_LINE: &str =
     "MeedyaDL could not list the files this download wrote, so they are not checked. They \
      were kept as they are.";
 
-/// How to replace a damaged file by hand, said once for an item that still
-/// has one (D-102).
-pub(crate) const REPLACE_ADVICE: &str = "MeedyaDL keeps damaged files as they are and does not \
-     download them again by itself yet. To replace one: delete it, then download that song \
-     again. If the album's folder or file names carry a label such as [Explicit] or [Dolby \
-     Atmos], the new copy may be saved in a separate folder or under the plain name; move or \
-     rename it yourself. Then choose Check Again.";
-
 /// The line when a check was stopped before it looked at anything.
 pub(crate) const STOPPED_LINE: &str = "Checking was stopped; nothing was recorded.";
 
@@ -253,80 +245,21 @@ pub(crate) fn name_list(names: &[String]) -> String {
     text
 }
 
-/// What the person is told about the files that did not pass: one line for
-/// each kind of result, never one for each file. Passed and cancelled files
-/// are not mentioned.
-pub(crate) fn describe(reports: &[CheckReport], _depths: &CheckDepths) -> Vec<String> {
-    let mut failed = Vec::new();
-    let mut no_tool = Vec::new();
-    let mut unsupported = Vec::new();
-    let mut unsupported_what: Vec<String> = Vec::new();
-    let mut could_not = Vec::new();
-    let mut below = Vec::new();
-    for report in reports {
-        let name = file_label(&report.path);
-        match &report.outcome {
-            Outcome::Passed | Outcome::Cancelled => {}
-            Outcome::Failed { .. } => failed.push(name),
-            Outcome::BelowStandard => below.push(name),
-            Outcome::CouldNotRun { why, .. } => match why {
-                CannotRun::ToolMissing { .. } => no_tool.push(name),
-                CannotRun::Unsupported { what } => {
-                    if !unsupported_what.contains(what) {
-                        unsupported_what.push(what.clone());
-                    }
-                    unsupported.push(name);
-                }
-                _ => could_not.push(name),
-            },
-            // A result this version does not know is "not checked", never
-            // "damaged".
-            _ => could_not.push(name),
-        }
+/// The line about files checked below the recommended level. Files that
+/// failed, or could not be checked, get their own lines from the repair
+/// (`download_queue::repair`), which acts on them.
+pub(crate) fn describe(reports: &[CheckReport]) -> Vec<String> {
+    let below = reports
+        .iter()
+        .filter(|r| r.outcome == Outcome::BelowStandard)
+        .count();
+    if below == 0 {
+        return Vec::new();
     }
-    let mut lines = Vec::new();
-    if !failed.is_empty() {
-        lines.push(format!(
-            "{} file(s) failed their check and may be damaged: {}. They were kept as they \
-             are. Choose Check Again to check them again.",
-            failed.len(),
-            name_list(&failed)
-        ));
-    }
-    if !no_tool.is_empty() {
-        lines.push(format!(
-            "{} file(s) are not fully checked because FFmpeg could not be found: {}. They \
-             were kept. Install FFmpeg in Settings > Tools, then choose Check Again.",
-            no_tool.len(),
-            name_list(&no_tool)
-        ));
-    }
-    if !unsupported.is_empty() {
-        lines.push(format!(
-            "{} file(s) are not fully checked because this copy of FFmpeg cannot read {}: \
-             {}. They were kept. Choose Check Again after changing FFmpeg in Settings > \
-             Tools.",
-            unsupported.len(),
-            unsupported_what.join(", "),
-            name_list(&unsupported)
-        ));
-    }
-    if !could_not.is_empty() {
-        lines.push(format!(
-            "{} file(s) are not fully checked because the check took too long or the file \
-             could not be read: {}. They were kept. Choose Check Again.",
-            could_not.len(),
-            name_list(&could_not)
-        ));
-    }
-    if !below.is_empty() {
-        lines.push(format!(
-            "Checking is set below the recommended level (Settings > Advanced > Checking \
-             Downloaded Files), so {} file(s) are marked not fully checked.",
-            below.len()
-        ));
-    }
-    lines
+    vec![format!(
+        "Checking is set below the recommended level (Settings > Advanced > Checking \
+         Downloaded Files), so {below} file(s) are marked not fully checked."
+    )]
 }
 
 /// What a download's checks mean for the download as a whole.
@@ -342,14 +275,14 @@ pub(crate) struct ItemCheckResult {
 
 /// Judges a download's reports. Only files whose check ran and failed can
 /// make a download fail: "could not check" never does.
-pub(crate) fn judge_item(reports: &[CheckReport], depths: &CheckDepths) -> ItemCheckResult {
+pub(crate) fn judge_item(reports: &[CheckReport]) -> ItemCheckResult {
     let all_failed = !reports.is_empty()
         && reports
             .iter()
             .all(|r| matches!(r.outcome, Outcome::Failed { .. }));
     ItemCheckResult {
         all_failed,
-        warnings: describe(reports, depths),
+        warnings: describe(reports),
         log_line: log_line(reports),
     }
 }

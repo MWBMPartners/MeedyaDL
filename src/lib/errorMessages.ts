@@ -176,8 +176,8 @@ const GAMDL_BUG_MARKER = 'GAMDL bug — ';
 
 /** The start of the backend's message for a download whose every file failed
  *  its check (download_check.rs ALL_FAILED_PREFIX, #1508). It lists file
- *  names, so it can be long; it is shown whole. Such a download is only
- *  checked again, never downloaded again. */
+ *  names, so it can be long; it is shown whole. MeedyaDL repairs such a
+ *  download's files itself, so no retry is offered. */
 export const ALL_FAILED_PREFIX = 'All files failed their check: ';
 
 /**

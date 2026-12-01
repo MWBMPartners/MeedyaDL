@@ -12,12 +12,13 @@ use super::*;
 
 use meedya_core::metadata::check::{CheckDepths, CheckReport};
 use meedya_core::metadata::RetrySettings;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 use crate::services::download_check;
+use crate::utils::tag_save::{file_facts, FileFacts};
 
 /// What tells this run's files from the ones that were there before: the
 /// same facts the rest of the run uses.
@@ -61,11 +62,37 @@ pub(crate) fn new_files(run: &RunFiles, stop: &dyn Fn() -> bool) -> Option<Vec<P
     (!stop()).then_some(files)
 }
 
+/// Each file's facts, taken just before its check.
+pub(crate) type Facts = HashMap<PathBuf, FileFacts>;
+
+/// The files of `files` that look like older files under a new folder name:
+/// one of the same name was there before the run and is gone now. MeedyaDL
+/// cannot show it saved them in this download, so they are never repaired.
+pub(crate) fn looks_moved(files: &[PathBuf], run: &RunFiles) -> HashSet<PathBuf> {
+    let gone: HashSet<&std::ffi::OsStr> = run
+        .music_before
+        .iter()
+        .flat_map(|before| before.iter())
+        .chain(run.videos_before.iter().flatten())
+        .filter(|p| !p.exists())
+        .filter_map(|p| p.file_name())
+        .collect();
+    files
+        .iter()
+        .filter(|p| p.file_name().is_some_and(|n| gone.contains(n)))
+        .cloned()
+        .collect()
+}
+
 /// What checking a download found.
 #[derive(Debug, Default)]
 pub(crate) struct Checked {
     /// One report for each file checked.
     pub reports: Vec<CheckReport>,
+    /// Each file's facts, taken just before its check.
+    pub facts: Facts,
+    /// Files MeedyaDL cannot show it saved in this download.
+    pub not_ours: HashSet<PathBuf>,
     /// The download's files could not be listed, so none were checked.
     pub not_listed: bool,
     /// Lines about results that could not be saved.
@@ -76,9 +103,39 @@ pub(crate) struct Checked {
 /// check has its own time limits, so this cannot hide one that never ends.
 const STILL_CHECKING_EVERY: Duration = Duration::from_secs(60);
 
-/// Checks `files` for `attempt`, showing "Checking files (3 of 12)", and
-/// stopping when the item is cancelled, retried or removed, or MeedyaDL is
-/// quitting.
+/// A flag that is set once `attempt` should stop (cancelled, retried,
+/// removed, or MeedyaDL quitting). While it runs it writes a line now and
+/// then, so long work is not taken for stuck: each step has its own time
+/// limit. Stop the returned task when the work is done.
+pub(crate) fn watch_attempt(
+    app: &AppHandle,
+    queue: &QueueHandle,
+    attempt: &Attempt,
+    shutdown: &ShutdownSignal,
+) -> (Arc<AtomicBool>, tokio::task::JoinHandle<()>) {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (app, queue, attempt) = (app.clone(), queue.clone(), attempt.clone());
+    let (shutdown, flag) = (shutdown.clone(), cancel.clone());
+    let watcher = tokio::spawn(async move {
+        let mut said = tokio::time::Instant::now();
+        loop {
+            if shutdown.is_triggered() || !queue.lock().await.should_keep_running(&attempt) {
+                flag.store(true, Ordering::Relaxed);
+                return;
+            }
+            if said.elapsed() >= STILL_CHECKING_EVERY {
+                said = tokio::time::Instant::now();
+                emit_verbose_download_log(&app, &attempt.id, "Still checking files…");
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    });
+    (cancel, watcher)
+}
+
+/// Checks `files` for `attempt`, showing "Checking files (3 of 12)". FFmpeg
+/// is installed first if it is missing. Also returns each file's facts,
+/// taken just before its check.
 pub(crate) async fn check_for_attempt(
     app: &AppHandle,
     queue: &QueueHandle,
@@ -87,33 +144,27 @@ pub(crate) async fn check_for_attempt(
     files: Vec<PathBuf>,
     depths: CheckDepths,
     retries: RetrySettings,
-) -> Vec<CheckReport> {
+) -> (Vec<CheckReport>, Facts) {
     let files: Vec<_> = files
         .into_iter()
         .filter_map(|path| download_check::expect_for(&path, None).map(|e| (path, e)))
         .collect();
     if files.is_empty() {
-        return Vec::new();
+        return Default::default();
     }
-    let cancel = Arc::new(AtomicBool::new(false));
-    let watcher = {
-        let (app, queue, attempt) = (app.clone(), queue.clone(), attempt.clone());
-        let (shutdown, cancel) = (shutdown.clone(), cancel.clone());
-        tokio::spawn(async move {
-            let mut said = tokio::time::Instant::now();
-            loop {
-                if shutdown.is_triggered() || !queue.lock().await.should_keep_running(&attempt) {
-                    cancel.store(true, Ordering::Relaxed);
-                    return;
-                }
-                if said.elapsed() >= STILL_CHECKING_EVERY {
-                    said = tokio::time::Instant::now();
-                    emit_verbose_download_log(&app, &attempt.id, "Still checking files…");
-                }
-                tokio::time::sleep(Duration::from_millis(250)).await;
-            }
+    super::repair_app::ensure_ffmpeg(app, Some(&attempt.id)).await;
+    let facts = {
+        let paths: Vec<PathBuf> = files.iter().map(|f| f.0.clone()).collect();
+        tokio::task::spawn_blocking(move || {
+            paths
+                .into_iter()
+                .filter_map(|p| file_facts(&p).ok().map(|facts| (p, facts)))
+                .collect::<Facts>()
         })
+        .await
+        .unwrap_or_default()
     };
+    let (cancel, watcher) = watch_attempt(app, queue, attempt, shutdown);
     let label = |done: usize, total: usize| {
         super::progress_stages::set_label_only_for(
             app,
@@ -123,10 +174,9 @@ pub(crate) async fn check_for_attempt(
         );
     };
     label(0, files.len());
-    let reports =
-        download_check::check_files(app, files, depths, retries, cancel.clone(), label).await;
+    let reports = download_check::check_files(app, files, depths, retries, cancel, label).await;
     watcher.abort();
-    reports
+    (reports, facts)
 }
 
 /// Lists this run's files, checks them and remembers the ones that did not
@@ -167,16 +217,142 @@ pub(crate) async fn check_download(
             ..Checked::default()
         });
     };
-    let reports = check_for_attempt(app, queue, attempt, shutdown, files, depths, retries).await;
+    let not_ours = looks_moved(&files, &run);
+    let (reports, facts) =
+        check_for_attempt(app, queue, attempt, shutdown, files, depths, retries).await;
     let record_warnings = match run.folder {
         Some(folder) => remember(app, reports.clone(), PathBuf::from(folder)).await,
         None => Vec::new(),
     };
     Some(Checked {
         reports,
+        facts,
+        not_ours,
         not_listed: false,
         record_warnings,
     })
+}
+
+/// What checking, and repairing, a download means for its queue item.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct ItemOutcome {
+    /// Every checked file is still damaged: the item fails with this.
+    pub failure: Option<String>,
+    /// Lines the item keeps as warnings (none when it fails).
+    pub warnings: Vec<String>,
+}
+
+/// Judges a download once its repairs are done.
+pub(crate) fn outcome_of(
+    handled: &super::repair::Handled,
+    record_warnings: Vec<String>,
+) -> ItemOutcome {
+    let judged = download_check::judge_item(&handled.reports);
+    let mut lines = handled.warnings.clone();
+    lines.extend(judged.warnings);
+    if judged.all_failed {
+        ItemOutcome {
+            failure: Some(format!(
+                "{}{}",
+                download_check::ALL_FAILED_PREFIX,
+                lines.join(" ")
+            )),
+            warnings: record_warnings,
+        }
+    } else {
+        lines.extend(record_warnings);
+        ItemOutcome {
+            failure: None,
+            warnings: lines,
+        }
+    }
+}
+
+/// Checks the files this run wrote, repairs any that fail, and says what that
+/// means for the item.
+pub(crate) async fn check_and_repair(
+    app: &AppHandle,
+    queue: &QueueHandle,
+    attempt: &Attempt,
+    shutdown: &ShutdownSignal,
+    run: RunFiles,
+) -> ItemOutcome {
+    let settings = load_settings_for_queue(app);
+    let root = run.folder.clone().map(PathBuf::from);
+    let checked = check_download(
+        app,
+        queue,
+        attempt,
+        shutdown,
+        run,
+        settings.download_check_depths,
+        RetrySettings {
+            immediate: settings.save_retries_immediate.min(5),
+            later_runs: settings.save_retries_later_runs.min(10),
+        },
+    )
+    .await;
+    // `None`: the item ended, or MeedyaDL is quitting.
+    let Some(checked) = checked else {
+        return ItemOutcome::default();
+    };
+    let Some(root) = root.filter(|_| !checked.not_listed) else {
+        return ItemOutcome {
+            failure: None,
+            warnings: vec![download_check::NOT_LISTED_LINE.to_string()],
+        };
+    };
+    emit_download_log(
+        app,
+        &attempt.id,
+        &download_check::judge_item(&checked.reports).log_line,
+    );
+    let (urls, overrides) = queue.lock().await.request_of(&attempt.id);
+    let (cancel, watcher) = watch_attempt(app, queue, attempt, shutdown);
+    let handled = match super::repair_app::app_env(app, cancel) {
+        Some(env) => {
+            let download = super::repair::CheckedDownload {
+                source: super::repair::Source {
+                    download: &attempt.id,
+                    urls: &urls,
+                    overrides: overrides.as_ref(),
+                    root: &root,
+                    runs: settings.save_retries_later_runs.min(10),
+                },
+                facts: &checked.facts,
+                not_ours: &checked.not_ours,
+                repair: settings.repair_damaged_downloads,
+            };
+            env.handle_check(&download, checked.reports, |left| {
+                super::progress_stages::set_label_only_for(
+                    app,
+                    queue,
+                    attempt,
+                    &format!("Repairing {left} damaged file(s)…"),
+                );
+            })
+            .await
+        }
+        // No FFmpeg at all: nothing was checked, and MeedyaDL will check it
+        // by itself later.
+        None => super::repair::remember_unchecked(
+            &crate::utils::platform::get_app_data_dir(app),
+            &super::repair::Source {
+                download: &attempt.id,
+                urls: &urls,
+                overrides: overrides.as_ref(),
+                root: &root,
+                runs: settings.save_retries_later_runs.min(10),
+            },
+            &checked.facts,
+            checked.reports,
+        ),
+    };
+    watcher.abort();
+    for line in &handled.log {
+        emit_download_log(app, &attempt.id, line);
+    }
+    outcome_of(&handled, checked.record_warnings)
 }
 
 /// Says in the activity log that this item's service is not checked yet.

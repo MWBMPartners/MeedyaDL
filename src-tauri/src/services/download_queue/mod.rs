@@ -195,7 +195,6 @@ impl ShutdownSignal {
 // `crate::utils::process` import re-exported above.
 // ============================================================
 
-mod check_retry;
 pub(crate) mod checking;
 mod companion_lyrics;
 mod companions;
@@ -206,6 +205,8 @@ mod notifications;
 mod options;
 mod persistence;
 mod processing;
+pub(crate) mod repair;
+mod repair_app;
 pub(crate) mod run_folder;
 use crate::models::settings::LibraryCheckMode;
 use crate::services::library_check::plan::Links;
@@ -254,12 +255,11 @@ pub(crate) use progress_stages::{
 // them as `pub` — the `pub(crate) use *` globs above would otherwise only
 // expose them crate-locally, changing the public API and (for the
 // currently-callerless `clear_queue_file`) tripping dead_code.
-pub use check_retry::CheckTarget;
-pub(crate) use check_retry::{recheck_before_retry, Recheck};
 pub use notifications::test_desktop_notification;
 pub use persistence::{clear_queue_file, load_queue_from_disk, save_queue_to_disk};
 pub(crate) use processing::finish_queue_if_drained;
 pub use processing::process_queue;
+pub use repair_app::run_pending_repairs;
 
 // ============================================================
 // Queue item (internal representation with extra tracking fields)
@@ -327,12 +327,6 @@ pub(crate) struct QueueItem {
     /// [`QueueItem::work_path`]. In memory only. `status.output_path` stays
     /// the one "Open Folder" and History use.
     pub run_output: Option<String>,
-    /// Files that failed their check, or could not be checked, which Retry
-    /// ("Check Again") looks at again (#1508). Saved with the queue only for
-    /// items the queue keeps over a restart: finished items are not.
-    pub check_targets: Vec<CheckTarget>,
-    /// The warning lines the checks added, so a later look can replace them.
-    pub check_lines: Vec<String>,
     /// The number of the attempt that is allowed to change this item now
     /// (#1432). A new number is given whenever the item starts, is put back
     /// in the queue, or is cancelled, so a run that belongs to an earlier
@@ -454,6 +448,16 @@ fn remember_removed_finished(
     }
 }
 
+/// Whether the item failed because every file failed its check (#1508).
+fn failed_by_check(item: &QueueItem) -> bool {
+    item.status.state == DownloadState::Error
+        && item
+            .status
+            .error
+            .as_deref()
+            .is_some_and(|e| e.starts_with(crate::services::download_check::ALL_FAILED_PREFIX))
+}
+
 /// Gives out the next attempt number and moves the counter on (#1432).
 /// A free function so it can be used while one queue item is borrowed.
 fn take_attempt_number(next: &mut u64) -> u64 {
@@ -534,11 +538,6 @@ fn reset_for_fresh_run(
     // Forget the music-video count (#776) so the next run's enrichment
     // finds it again rather than sizing its deadline from a stale one.
     item.status.mv_companion_count = None;
-    // The earlier check warnings go; the files to look at stay (#1508).
-    let old_check_lines = std::mem::take(&mut item.check_lines);
-    item.status
-        .warnings
-        .retain(|w| !old_check_lines.contains(w));
     // Reset status fields for a fresh start.
     item.status.state = DownloadState::Queued;
     item.status.error = None;
@@ -609,39 +608,6 @@ pub struct PersistedQueueItem {
     /// architecture; older persisted items will have `None` (backwards compat).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service: Option<String>,
-    /// Files still to be dealt with after their check (#1508). Finished
-    /// items are not saved at all, so theirs go with them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub check_targets: Vec<CheckTarget>,
-}
-
-/// What a download's files looked like when a Retry started looking at them
-/// again (#1508).
-#[derive(Debug, Clone)]
-pub(crate) struct RecheckSnapshot {
-    /// The item's attempt number then; a change means it has moved on.
-    pub attempt: u64,
-    /// The files to look at.
-    pub targets: Vec<CheckTarget>,
-}
-
-/// Whether the item failed because every file failed its check (#1508). Told
-/// by its message alone, so it is never downloaded again even if its list of
-/// files were lost.
-fn failed_by_check(item: &QueueItem) -> bool {
-    item.status.state == DownloadState::Error
-        && item
-            .status
-            .error
-            .as_deref()
-            .is_some_and(|e| e.starts_with(crate::services::download_check::ALL_FAILED_PREFIX))
-}
-
-/// Records what is still to be dealt with, and whether Retry is offered.
-fn set_targets(item: &mut QueueItem, targets: Vec<CheckTarget>, lines: Vec<String>) {
-    item.status.check_retry = !targets.is_empty();
-    item.check_targets = targets;
-    item.check_lines = lines;
 }
 
 /// Top-level schema for a `.meedyadl` export file (JSON content inside).
@@ -755,6 +721,9 @@ pub struct DownloadQueue {
     /// `release_slot()` removes exactly that number, so no run can ever free
     /// another run's slot. Never longer than `max_concurrent`.
     active: Vec<u64>,
+    /// The number holding a slot for start-up repairs (#1508), which belongs
+    /// to no item.
+    maintenance: Option<u64>,
     /// The next attempt number to give out (#1432). Starts at 1 and only
     /// goes up, so a number is never reused while the app runs. Not saved:
     /// no running attempt survives a restart.
@@ -776,8 +745,6 @@ pub struct DownloadQueue {
     /// number and links. Removing a finished item must not stop those
     /// downloads; Abort, and adding the same link again, do.
     removed_finished: Vec<(u64, Vec<String>)>,
-    /// Items whose files a Retry is looking at again right now (#1508).
-    rechecking: std::collections::BTreeSet<String>,
     /// The attempts whose extra lyrics downloads are going now. Only these
     /// are noted in `removed_finished`, so that list cannot grow with items
     /// that have nothing left to do.
@@ -1018,12 +985,12 @@ impl DownloadQueue {
             items: VecDeque::new(),
             max_concurrent: 1,
             active: Vec::new(),
+            maintenance: None,
             next_attempt: 1,
             max_network_retries: 3,
             gamdl_version: None,
             last_preflight_at: None,
             removed_finished: Vec::new(),
-            rechecking: std::collections::BTreeSet::new(),
             extra_lyrics_running: std::collections::BTreeSet::new(),
             recently_aborted: false,
             ran_since_drain: false,
@@ -1133,7 +1100,6 @@ impl DownloadQueue {
                     warnings: Vec::new(),
                     audio_traits: Vec::new(),
                     mv_companion_count: None,
-                    check_retry: false,
                     created_at: crate::utils::time_compat::now_rfc3339(),
                 }
             },
@@ -1146,8 +1112,6 @@ impl DownloadQueue {
             added_template_suffixes: Vec::new(),
             reported_paths: Vec::new(),
             already_there: Vec::new(),
-            check_targets: Vec::new(),
-            check_lines: Vec::new(),
             run_output: None,
             // A fresh attempt number for a new item (#1432).
             attempt: take_attempt_number(&mut self.next_attempt),
@@ -1876,115 +1840,13 @@ impl DownloadQueue {
         }
     }
 
-    /// The files this attempt still has to deal with (#1508).
-    pub(crate) fn check_targets_of(&mut self, attempt: &Attempt) -> Vec<CheckTarget> {
-        find_owned(&mut self.items, attempt)
-            .map(|item| item.check_targets.clone())
-            .unwrap_or_default()
-    }
-
-    /// Records what this attempt's checks found (#1508).
-    pub(crate) fn set_check_result(
-        &mut self,
-        attempt: &Attempt,
-        targets: Vec<CheckTarget>,
-        lines: Vec<String>,
-    ) {
-        if let Some(item) = find_owned(&mut self.items, attempt) {
-            set_targets(item, targets, lines);
-        }
-    }
-
-    /// The item's current attempt number.
-    pub(crate) fn attempt_number(&self, download_id: &str) -> Option<u64> {
+    /// The links and option overrides the item was asked for with.
+    pub(crate) fn request_of(&self, download_id: &str) -> (Vec<String>, Option<GamdlOptions>) {
         self.items
             .iter()
             .find(|i| i.status.id == download_id)
-            .map(|i| i.attempt)
-    }
-
-    /// Whether the item failed because every file failed its check (#1508).
-    pub(crate) fn failed_by_check(&self, download_id: &str) -> bool {
-        self.items
-            .iter()
-            .any(|i| i.status.id == download_id && failed_by_check(i))
-    }
-
-    /// Starts looking at a stopped item's files again, or `None` when it has
-    /// none to look at.
-    ///
-    /// # Errors
-    ///
-    /// They are already being looked at.
-    pub(crate) fn begin_recheck(
-        &mut self,
-        download_id: &str,
-    ) -> Result<Option<RecheckSnapshot>, String> {
-        let Some(item) = self.items.iter().find(|i| i.status.id == download_id) else {
-            return Ok(None);
-        };
-        let stopped = matches!(
-            item.status.state,
-            DownloadState::Complete | DownloadState::Error | DownloadState::Cancelled
-        );
-        if !stopped || item.check_targets.is_empty() {
-            return Ok(None);
-        }
-        let snapshot = RecheckSnapshot {
-            attempt: item.attempt,
-            targets: item.check_targets.clone(),
-        };
-        if !self.rechecking.insert(download_id.to_string()) {
-            return Err("MeedyaDL is already checking this download's files.".to_string());
-        }
-        Ok(Some(snapshot))
-    }
-
-    /// Ends what [`Self::begin_recheck`] started.
-    pub(crate) fn end_recheck(&mut self, download_id: &str) {
-        self.rechecking.remove(download_id);
-    }
-
-    /// Brings an item up to date with a fresh look at its files, and says
-    /// whether an ordinary retry should follow (#1508): never for a finished
-    /// download or one that failed only because of its check.
-    ///
-    /// Nothing changes if the item has moved on since the look started. A
-    /// download that failed only because of its check becomes finished once
-    /// every file that had failed has passed.
-    pub(crate) fn apply_recheck(
-        &mut self,
-        download_id: &str,
-        snapshot: &RecheckSnapshot,
-        targets: Vec<CheckTarget>,
-        lines: Vec<String>,
-    ) -> Recheck {
-        let Some(item) = self
-            .items
-            .iter_mut()
-            .find(|i| i.status.id == download_id && i.attempt == snapshot.attempt)
-        else {
-            return Recheck::NothingToDownload;
-        };
-        let by_check = failed_by_check(item);
-        let old = std::mem::take(&mut item.check_lines);
-        item.status.warnings.retain(|w| !old.contains(w));
-        item.status.warnings.extend(lines.iter().cloned());
-        let still_failed = targets.iter().any(|t| t.failed);
-        set_targets(item, targets, lines);
-        match item.status.state {
-            DownloadState::Complete => Recheck::NothingToDownload,
-            DownloadState::Error if by_check => {
-                if !still_failed {
-                    item.status.state = DownloadState::Complete;
-                    item.status.error = None;
-                    item.status.progress = 100.0;
-                }
-                Recheck::NothingToDownload
-            }
-            // Failed or cancelled for another reason: an ordinary retry.
-            _ => Recheck::Continue,
-        }
+            .map(|i| (i.request.urls.clone(), i.request.options.clone()))
+            .unwrap_or_default()
     }
 
     /// The files this attempt's runs said were already there.
@@ -2743,6 +2605,27 @@ impl DownloadQueue {
         })
     }
 
+    /// Takes the queue's slot for start-up repairs (#1508), so that no
+    /// download runs alongside them. `None` while a download holds it or the
+    /// person has paused the queue.
+    pub(crate) fn reserve_maintenance(&mut self) -> Option<u64> {
+        if self.paused || !self.active.is_empty() || self.maintenance.is_some() {
+            return None;
+        }
+        let number = take_attempt_number(&mut self.next_attempt);
+        self.active.push(number);
+        self.maintenance = Some(number);
+        Some(number)
+    }
+
+    /// Gives that slot back.
+    pub(crate) fn release_maintenance(&mut self, number: u64) {
+        if self.maintenance == Some(number) {
+            self.maintenance = None;
+            self.release_slot_number(number);
+        }
+    }
+
     /// Gives back the slot held by `attempt`, and only that slot (#1432).
     ///
     /// Returns whether a slot was actually freed. Calling it again for the
@@ -2779,14 +2662,14 @@ impl DownloadQueue {
         self.active
             .iter()
             .copied()
-            .filter(|n| !self.items.iter().any(|i| i.attempt == *n))
+            .filter(|n| self.maintenance != Some(*n) && !self.items.iter().any(|i| i.attempt == *n))
             .collect()
     }
 
     /// Frees a slot found by [`Self::orphaned_slots`], but only if it is
     /// still orphaned at this moment. Returns whether it freed one.
     pub(crate) fn release_orphaned_slot(&mut self, number: u64) -> bool {
-        if self.items.iter().any(|i| i.attempt == number) {
+        if self.maintenance == Some(number) || self.items.iter().any(|i| i.attempt == number) {
             return false;
         }
         self.release_slot_number(number)
@@ -3260,6 +3143,13 @@ impl DownloadQueue {
     ///
     /// # Returns
     /// `true` if the item was found and reset, `false` otherwise.
+    /// Whether the item failed because every file failed its check (#1508).
+    pub(crate) fn failed_by_check(&self, download_id: &str) -> bool {
+        self.items
+            .iter()
+            .any(|i| i.status.id == download_id && failed_by_check(i))
+    }
+
     /// Peek at what a smart-retry plan *would* produce for `download_id`
     /// without mutating queue state (#667). Returns `None` when the item
     /// doesn't exist or has no output path — those cases just fall
@@ -3288,12 +3178,10 @@ impl DownloadQueue {
 
     pub fn retry(&mut self, download_id: &str, settings: &AppSettings) -> bool {
         if let Some(item) = self.items.iter_mut().find(|i| i.status.id == download_id) {
-            // #1508: a finished item, or one that failed because every file
-            // failed its check, is never downloaded again from here: a new
-            // copy cannot yet be put in the right place safely, and could
-            // overwrite a healthy file (D-102). Retry only checks its files
-            // again (`recheck_before_retry`).
-            if item.status.state == DownloadState::Complete || failed_by_check(item) {
+            // A download that failed because its files are damaged is never
+            // downloaded again over them from here: MeedyaDL repairs them by
+            // itself (#1508).
+            if failed_by_check(item) {
                 return false;
             }
             if item.status.state == DownloadState::Error
@@ -3398,7 +3286,6 @@ impl DownloadQueue {
             if (item.status.state == DownloadState::Error
                 || item.status.state == DownloadState::Cancelled)
                 && item.status.used_wrapper
-                // Damaged files are not downloaded again either way (#1508).
                 && !failed_by_check(item)
             {
                 // Re-merge options from the original request with current settings
@@ -3553,7 +3440,6 @@ impl DownloadQueue {
                 created_at: item.status.created_at.clone(),
                 error: item.status.error.clone(),
                 service: item.status.service.clone(),
-                check_targets: item.check_targets.clone(),
             })
             .collect()
     }
@@ -3645,7 +3531,6 @@ impl DownloadQueue {
                     audio_traits: Vec::new(),
                     // Same — re-discovered when enrichment runs again.
                     mv_companion_count: None,
-                    check_retry: !p.check_targets.is_empty(),
                     created_at: p.created_at,
                 },
                 request: p.request,
@@ -3657,8 +3542,6 @@ impl DownloadQueue {
                 added_template_suffixes: Vec::new(),
                 reported_paths: Vec::new(),
                 already_there: Vec::new(),
-                check_targets: p.check_targets,
-                check_lines: Vec::new(),
                 run_output: None,
                 // A fresh attempt number for a restored item (#1432).
                 attempt: take_attempt_number(&mut self.next_attempt),

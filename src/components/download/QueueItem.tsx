@@ -409,16 +409,10 @@ function QueueItemComponent({
    */
   const hasWarnings = item.state === 'complete' && item.warnings && item.warnings.length > 0;
 
-  /** Failed only because every file failed its check (#1508). */
+  /** Failed only because its files are damaged (#1508). MeedyaDL repairs
+   *  those by itself, so Retry is not offered. */
   const failedByCheck =
     item.state === 'error' && item.error?.startsWith(ALL_FAILED_PREFIX) === true;
-
-  /** Retry only checks the files again here; nothing is downloaded. */
-  const checkAgain = failedByCheck || (item.state === 'complete' && item.check_retry === true);
-
-  /** Warnings are shown for a finished item, and for one that failed its
-   *  check, so the result of "Check Again" can be read. */
-  const showWarnings = (item.state === 'complete' || failedByCheck) && item.warnings?.length > 0;
 
   /**
    * Whether this item is currently in an "active" state (downloading or
@@ -552,28 +546,17 @@ function QueueItemComponent({
           },
         ]
       : []),
-    // A finished download with files that did not pass their check (#1508).
-    ...(item.state === 'complete' && item.check_retry
-      ? [
-          {
-            label: 'Check Again',
-            icon: <RotateCcw size={14} />,
-            onClick: () => onRetry(item.id),
-            separator: !item.output_path,
-          },
-        ]
-      : []),
     // Available for failed or cancelled downloads
-    ...(item.state === 'error' || item.state === 'cancelled'
+    ...((item.state === 'error' && !failedByCheck) || item.state === 'cancelled'
       ? [
           {
-            label: failedByCheck ? 'Check Again' : 'Retry Download',
+            label: 'Retry Download',
             icon: <RotateCcw size={14} />,
             onClick: () => onRetry(item.id),
             separator: !item.used_wrapper && !item.output_path,
           },
           // "Retry without Wrapper" -- only for downloads that used wrapper auth
-          ...(item.used_wrapper && !failedByCheck
+          ...(item.used_wrapper
             ? [
                 {
                   label: 'Retry without Wrapper',
@@ -756,12 +739,10 @@ function QueueItemComponent({
               onClick={() => onCancel(item.id)}
             />
           )}
-          {(item.state === 'error' ||
-            item.state === 'cancelled' ||
-            (item.state === 'complete' && item.check_retry)) && (
+          {((item.state === 'error' && !failedByCheck) || item.state === 'cancelled') && (
             <IconButton
               icon={<RotateCcw size={14} />}
-              label={checkAgain ? 'Check Again' : 'Retry download'}
+              label="Retry download"
               onClick={() => onRetry(item.id)}
             />
           )}
@@ -926,7 +907,7 @@ function QueueItemComponent({
        * lines but still exited successfully). Displayed in amber below
        * the progress section or error message.
        */}
-      {showWarnings && (
+      {hasWarnings && (
         <div className="mt-1.5 pl-[60px] space-y-0.5">
           {item.warnings.map((warning, i) => (
             <p key={i} className="text-xs text-status-warning-text">
@@ -1048,8 +1029,7 @@ function arePropsEqual(prev: QueueItemProps, next: QueueItemProps): boolean {
     // for our purposes; if the array is rebuilt, the content has
     // genuinely changed.
     a.urls === b.urls &&
-    a.warnings === b.warnings &&
-    a.check_retry === b.check_retry
+    a.warnings === b.warnings
   );
 }
 

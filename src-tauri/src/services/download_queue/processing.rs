@@ -5612,89 +5612,30 @@ pub fn process_queue(
                             }
 
                             // Check the files this run wrote (#1508), after
-                            // every extra format, the tagging and the renames.
-                            // Apple Music only: it is the one service whose
-                            // new files can be told reliably. A file is never
-                            // changed or deleted because of a check.
+                            // every extra format, the tagging and the renames,
+                            // and repair any that fail. Apple Music only: it
+                            // is the one service whose new files can be told
+                            // reliably.
                             //
-                            // `check_failure`: every checked file failed, so
-                            // the item fails. Otherwise anything that did not
-                            // pass makes it finish "with warnings" (#1431).
+                            // `check_failure`: every checked file is still
+                            // damaged, so the item fails. Otherwise anything
+                            // left over makes it finish "with warnings"
+                            // (#1431).
                             let mut check_failure: Option<String> = None;
                             let mut check_lines: Vec<String> = Vec::new();
-                            // What Retry looks at again, when it changed.
-                            let mut check_targets = None;
                             if completion_is_apple_music {
-                                let check_root = completion_run_files.folder.clone();
-                                let settings = load_settings_for_queue(&completion_app);
-                                let depths = settings.download_check_depths;
-                                let checked = super::checking::check_download(
+                                let outcome = super::checking::check_and_repair(
                                     &completion_app,
                                     &completion_queue,
                                     &completion_attempt,
                                     &completion_shutdown,
                                     completion_run_files,
-                                    depths,
-                                    meedya_core::metadata::RetrySettings {
-                                        immediate: settings.save_retries_immediate.min(5),
-                                        later_runs: settings.save_retries_later_runs.min(10),
-                                    },
                                 )
                                 .await;
-                                // `None`: the item ended, or MeedyaDL is
-                                // quitting, so nothing was looked at.
-                                if let Some(checked) = checked {
-                                    if checked.not_listed {
-                                        check_lines.push(
-                                            crate::services::download_check::NOT_LISTED_LINE
-                                                .to_string(),
-                                        );
-                                    } else {
-                                        if let Some(root) = check_root {
-                                            check_targets = Some(
-                                                super::check_retry::after_run(
-                                                    &completion_queue,
-                                                    &completion_attempt,
-                                                    &checked.reports,
-                                                    std::path::PathBuf::from(root),
-                                                )
-                                                .await,
-                                            );
-                                        }
-                                        let judged = crate::services::download_check::judge_item(
-                                            &checked.reports,
-                                            &depths,
-                                        );
-                                        emit_download_log(
-                                            &completion_app,
-                                            &completion_dl_id,
-                                            &judged.log_line,
-                                        );
-                                        if judged.all_failed {
-                                            check_failure = Some(format!(
-                                                "{}{}",
-                                                crate::services::download_check::ALL_FAILED_PREFIX,
-                                                judged.warnings.join(" ")
-                                            ));
-                                        } else {
-                                            check_lines.extend(judged.warnings);
-                                        }
-                                    }
-                                    check_lines.extend(checked.record_warnings);
-                                    // How to replace a damaged file, once.
-                                    if let Some(targets) = &check_targets {
-                                        super::check_retry::add_replace_advice(
-                                            &mut check_lines,
-                                            targets,
-                                        );
-                                    }
-                                    for line in &check_lines {
-                                        emit_download_warn(
-                                            &completion_app,
-                                            &completion_dl_id,
-                                            line,
-                                        );
-                                    }
+                                check_failure = outcome.failure;
+                                check_lines = outcome.warnings;
+                                for line in &check_lines {
+                                    emit_download_warn(&completion_app, &completion_dl_id, line);
                                 }
                             } else {
                                 log_not_checked(
@@ -5725,7 +5666,7 @@ pub fn process_queue(
                             let result_to_announce;
 
                             // Mark as complete (or errored, when every
-                            // checked file failed) and release
+                            // probed file came back suspect) and release
                             // the queue slot in the same lock acquisition
                             // (#706). Releasing the slot here — *not* at the
                             // early line 6246 — is what makes the queue
@@ -5771,9 +5712,6 @@ pub fn process_queue(
                                 }
                                 if add_check_warnings(&mut q, &completion_attempt, &check_lines) {
                                     finished_with_warnings = true;
-                                }
-                                if let Some(targets) = check_targets {
-                                    q.set_check_result(&completion_attempt, targets, check_lines);
                                 }
                                 result_to_announce = finish_item(
                                     &mut q,

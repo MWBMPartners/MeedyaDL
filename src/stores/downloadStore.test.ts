@@ -525,7 +525,7 @@ describe('downloadStore', () => {
   describe('retryDownload', () => {
     it('retries and refreshes the queue', async () => {
       const refreshedItems = [createMockQueueItem({ id: 'dl-1', state: 'queued' })];
-      vi.mocked(commands.retryDownload).mockResolvedValueOnce(true);
+      vi.mocked(commands.retryDownload).mockResolvedValueOnce(undefined);
       vi.mocked(commands.getQueueStatus).mockResolvedValueOnce({
         total: 1,
         active: 0,

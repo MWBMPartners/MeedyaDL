@@ -619,6 +619,8 @@ export interface AppSettings {
   library_check_mode: LibraryCheckMode;
   /** How deeply new songs and music videos are checked after a download. */
   download_check_depths: CheckDepths;
+  /** Repair a download that fails its check by itself. */
+  repair_damaged_downloads: boolean;
   /** Folders, besides the download folder, searched for a file's other names
    * (hard links) before changing it. */
   save_link_folders: string[];
@@ -1132,9 +1134,6 @@ export interface QueueItemStatus {
   engine?: string | null;
   /** Current state in the download lifecycle */
   state: DownloadState;
-  /** Files failed their check or could not be checked, so a finished item
-   *  still offers Retry. */
-  check_retry?: boolean;
   /** Download progress as a percentage (0-100) */
   progress: number;
   /** Name of the track currently being downloaded, or null if not started */

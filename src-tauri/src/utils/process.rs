@@ -1603,7 +1603,7 @@ pub fn error_guidance(category: &str) -> &'static str {
         "auth" => "Try refreshing your cookies (Settings > Authentication) or check your wrapper connection.",
         "network" => "Check your internet connection. The download will auto-retry when connectivity is restored.",
         "io" => "Check that your output directory is accessible and has sufficient disk space.",
-        "damaged" => "Every file in this download failed its check, so they may be damaged. They were kept as they are. See Help > Troubleshooting > \"A download says a file failed its check\".",
+        "damaged" => "Every file in this download failed its check, so they may be damaged. MeedyaDL keeps them and repairs them by itself where it can.",
         "io_transient" => "A file was briefly locked (permission denied) while GAMDL wrote to its temp folder — usually antivirus or a file indexer scanning the new file. MeedyaDL retries automatically. If it keeps happening, add MeedyaDL's Temp folder (Settings > Tools > Temp path) to your antivirus exclusions.",
         "codec" => "This format may not be available for this content. Try a different quality setting.",
         "not_found" => "This content may have been removed from Apple Music or the URL may be incorrect.",

@@ -130,19 +130,18 @@ describe('summariseDownloadError', () => {
 });
 
 describe('file check messages (#1508)', () => {
-  it('shows them whole, however long their list of names is', () => {
+  const later = (name: string) =>
+    `"${name}" is damaged. MeedyaDL will download it again and replace it by itself next time it starts.`;
+
+  it('shows them whole, however many files they name', () => {
     const names = Array.from({ length: 5 }, (_, i) => `${i} ${'A long song name '.repeat(8)}.m4a`);
-    const message =
-      'All files failed their check: 5 file(s) failed their check and may be damaged: ' +
-      `${names.join(', ')}. They were kept as they are. Choose Check Again to check them again.`;
+    const message = `All files failed their check: ${names.map(later).join(' ')}`;
     expect(message.length).toBeGreaterThan(500);
     expect(summariseDownloadError(message)).toEqual({ summary: message, details: null });
   });
 
   it('never turns it into advice about the disk', () => {
-    const message =
-      'All files failed their check: 1 file(s) failed their check and may be damaged: ' +
-      'Permission denied.m4a. They were kept as they are. Choose Check Again to check them again.';
+    const message = `All files failed their check: ${later('Permission denied.m4a')}`;
     const { summary, details } = summariseDownloadError(message);
     expect(summary).toBe(message);
     expect(details).toBeNull();

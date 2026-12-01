@@ -390,6 +390,12 @@ fn migrate_settings(settings: &mut AppSettings) {
         settings.settings_version = 17;
     }
 
+    // v17 -> v18: adds `repair_damaged_downloads` (#1508). An older file has
+    // no entry and serde fills in the default (on).
+    if settings.settings_version == 17 {
+        settings.settings_version = 18;
+    }
+
     if old_version != settings.settings_version {
         log::info!(
             "Migrated settings from v{old_version} to v{}",
@@ -3231,6 +3237,25 @@ mod tests {
         value["download_check_depths"] = serde_json::json!({"audio":"deeper"});
         let read: AppSettings = serde_json::from_value(value).unwrap();
         assert_eq!(read.download_check_depths, CheckDepths::STANDARD);
+    }
+
+    #[test]
+    fn migrate_v17_to_v18_switches_automatic_repair_on() {
+        let mut old = serde_json::to_value(default_settings()).unwrap();
+        assert!(old
+            .as_object_mut()
+            .unwrap()
+            .remove("repair_damaged_downloads")
+            .is_some());
+        old["settings_version"] = 17.into();
+        let mut s: AppSettings = serde_json::from_value(old).unwrap();
+        migrate_settings(&mut s);
+        assert_eq!(s.settings_version, CURRENT_SETTINGS_VERSION);
+        assert!(s.repair_damaged_downloads);
+        assert!(default_settings().repair_damaged_downloads);
+        s.repair_damaged_downloads = false;
+        let back: AppSettings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert!(!back.repair_damaged_downloads);
     }
 
     #[test]

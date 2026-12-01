@@ -219,7 +219,7 @@ interface DownloadState {
    * After retrying, the queue is refreshed to reflect the new state.
    * @param downloadId -- The unique ID of the download to retry
    */
-  retryDownload: (downloadId: string) => Promise<boolean>;
+  retryDownload: (downloadId: string) => Promise<void>;
 
   /**
    * Retry a failed download with wrapper authentication disabled.
@@ -531,11 +531,10 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
    */
   retryDownload: async (downloadId) => {
     try {
-      const queued = await commands.retryDownload(downloadId);
+      await commands.retryDownload(downloadId);
       // Fetch the updated queue snapshot to reflect the retried item's new state.
       const status = await commands.getQueueStatus();
       set({ queueItems: status.items });
-      return queued;
     } catch (e) {
       // Recorded AND passed on (polish pass M8). This used to swallow the
       // failure, so the caller's "requeued" / "cancelled" message was

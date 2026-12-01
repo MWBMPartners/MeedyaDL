@@ -1905,6 +1905,20 @@ pub fn run() {
             // Restore any persisted queue items and schedule delayed processing
             setup_queue_recovery(app);
 
+            // Finish checks and repairs of damaged downloads that an earlier
+            // run left to do (#1508). After saving has started above, and
+            // using the queue's own slot.
+            {
+                use tauri::Manager;
+                let queue: tauri::State<'_, services::download_queue::QueueHandle> =
+                    app.state();
+                let repairs = services::download_queue::run_pending_repairs(
+                    app.handle().clone(),
+                    queue.inner().clone(),
+                );
+                tauri::async_runtime::spawn(repairs);
+            }
+
             // Spawn the external queue watchdog (#818). Runs on its own
             // top-level tokio task so it can't be killed by a hang in
             // the queue processor's task tree — the failure mode that

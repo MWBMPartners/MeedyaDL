@@ -651,6 +651,102 @@ pub fn write_common(
 }
 
 // ============================================================
+// Replacing a damaged file (#1508)
+// ============================================================
+
+/// The facts the library compares to tell whether a file has changed.
+pub use mm::{file_facts, FileFacts};
+
+/// Why a damaged file was not replaced.
+#[derive(Debug)]
+pub enum NotReplaced {
+    /// The damaged file is only in the cloud, so it is not opened.
+    CloudOnly,
+    /// Saving has not started, or MeedyaDL is closing.
+    NotReady,
+    /// The library did not replace it.
+    Failed(mm::SaveFailure),
+}
+
+/// Copies every tag and picture of `from` onto `to`, in place of the ones
+/// `to` has. `to` is a new copy in MeedyaDL's own private folder, not yet
+/// anywhere the person keeps music. What could not be kept is only logged.
+pub fn copy_all_tags_with(
+    config: &SaveConfig,
+    store: &Store,
+    cancel: Option<&AtomicBool>,
+    from: &Path,
+    to: &Path,
+) -> Result<(), String> {
+    let source = mp4ameta::Tag::read_from_path(from)
+        .map_err(|e| format!("the damaged file's tags cannot be read: {e}"))?;
+    let warned = |warning: &mm::SaveWarning| log::warn!("Repair: {warning}");
+    let settings = config.library_settings(cancel, &store.journal, Some(&warned));
+    mm::edit_tags_with(to, &settings, None, |tag: &mut mp4ameta::Tag| {
+        tag.clear_meta_items();
+        for (ident, data) in source.data() {
+            tag.add_data(ident.clone(), data.clone());
+        }
+    })
+    .map(|_| ())
+    .map_err(|failure| match failure.error() {
+        Some(error) => error.to_string(),
+        None => "stopped".to_string(),
+    })
+}
+
+/// Puts the checked `new_copy` in the place of the damaged file at `path`,
+/// only if that file still matches `expected` (the facts taken when it was
+/// checked). A pending retry from an earlier run is handed back as
+/// `previous`, with the same facts. The damaged content is not kept.
+///
+/// What could not be carried over to the new file is only logged: the person
+/// is not shown it.
+pub fn replace_damaged_with(
+    config: &SaveConfig,
+    store: &Store,
+    cancel: Option<&AtomicBool>,
+    path: &Path,
+    new_copy: &Path,
+    expected: &FileFacts,
+    previous: Option<&mm::PendingRetry>,
+) -> Result<(), NotReplaced> {
+    if crate::services::library_check::read::is_cloud_only(path) {
+        return Err(NotReplaced::CloudOnly);
+    }
+    let warned = |warning: &mm::SaveWarning| log::warn!("Repair: {warning}");
+    let settings = config.library_settings(cancel, &store.journal, Some(&warned));
+    mm::replace_with_checked(path, new_copy, expected, &settings, previous)
+        .map_err(NotReplaced::Failed)
+}
+
+/// [`copy_all_tags_with`] in the running app.
+pub fn copy_all_tags(from: &Path, to: &Path) -> Result<(), String> {
+    let ready = ready(to, SaveWhat::Details).map_err(|e| e.to_string())?;
+    copy_all_tags_with(&ready.config, ready.store, ready.cancel, from, to)
+}
+
+/// [`replace_damaged_with`] in the running app. Waits for earlier saves to be
+/// finished first.
+pub fn replace_damaged(
+    path: &Path,
+    new_copy: &Path,
+    expected: &FileFacts,
+    previous: Option<&mm::PendingRetry>,
+) -> Result<(), NotReplaced> {
+    let ready = ready(path, SaveWhat::Details).map_err(|_| NotReplaced::NotReady)?;
+    replace_damaged_with(
+        &ready.config,
+        ready.store,
+        ready.cancel,
+        path,
+        new_copy,
+        expected,
+        previous,
+    )
+}
+
+// ============================================================
 // The start-up gate
 // ============================================================
 
@@ -1274,6 +1370,7 @@ mod tests {
                 "write_tags_with",
                 "edit_tags(",
                 "write_registry_tags",
+                "replace_with_checked",
             ] {
                 assert!(
                     !code.contains(forbidden),

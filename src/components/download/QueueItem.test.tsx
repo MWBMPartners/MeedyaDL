@@ -225,48 +225,14 @@ describe('QueueItem — speed and time left (polish pass, L5)', () => {
   });
 });
 
-describe('QueueItem — "Check Again" for files that did not pass (#1508)', () => {
-  const row = (item: QueueItemStatus, onRetry = vi.fn()) => (
-    <QueueItem
-      item={item}
-      isSelected={false}
-      canMoveUp
-      canMoveDown
-      {...noopHandlers}
-      onRetry={onRetry}
-    />
-  );
-
-  it('offers it on a finished item only when it has such files', () => {
-    const onRetry = vi.fn();
-    const { rerender } = render(row(makeQueueItem({ state: 'complete' }), onRetry));
-    expect(screen.queryByRole('button', { name: 'Check Again' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Retry download' })).toBeNull();
-    rerender(row(makeQueueItem({ state: 'complete', check_retry: true }), onRetry));
-    fireEvent.click(screen.getByRole('button', { name: 'Check Again' }));
-    expect(onRetry).toHaveBeenCalledOnce();
-  });
-
-  it('offers it, with the warnings and no wrapper retry, when every file failed', () => {
-    render(
-      row(
-        errorItem({
-          error: 'All files failed their check: 1 file(s) failed their check.',
-          used_wrapper: true,
-          check_retry: true,
-          warnings: ['Delete it, then download that song again.'],
-        })
-      )
-    );
-    expect(screen.getByRole('button', { name: 'Check Again' })).toBeTruthy();
+describe('QueueItem — a download whose files are damaged (#1508)', () => {
+  it('offers no retry: MeedyaDL repairs the files itself', () => {
+    const item = errorItem({
+      error: 'All files failed their check: "a.m4a" is damaged.',
+      used_wrapper: true,
+    });
+    render(<QueueItem item={item} isSelected={false} canMoveUp canMoveDown {...noopHandlers} />);
     expect(screen.queryByRole('button', { name: 'Retry download' })).toBeNull();
     expect(screen.queryByTestId('retry-without-wrapper-pill')).toBeNull();
-    expect(screen.getByText('Delete it, then download that song again.')).toBeTruthy();
-  });
-
-  it('keeps the ordinary retry for other failures', () => {
-    render(row(errorItem({ check_retry: true })));
-    expect(screen.getByRole('button', { name: 'Retry download' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Check Again' })).toBeNull();
   });
 });

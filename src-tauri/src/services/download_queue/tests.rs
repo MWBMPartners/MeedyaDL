@@ -5456,7 +5456,6 @@ fn filter_out_active_duplicate_urls_keeps_only_new_urls() {
 fn dedupe_persisted_queue_items_keeps_newest_matching_url() {
     fn persisted(id: &str, url: &str) -> PersistedQueueItem {
         PersistedQueueItem {
-            check_targets: Vec::new(),
             id: id.to_string(),
             request: DownloadRequest {
                 urls: vec![url.to_string()],

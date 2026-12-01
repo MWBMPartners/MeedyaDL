@@ -1142,6 +1142,12 @@ pub struct AppSettings {
     #[serde(default, deserialize_with = "lenient_enum")]
     pub download_check_depths: meedya_core::metadata::check::CheckDepths,
 
+    /// Repair a download that fails its check by itself (#1508): download
+    /// that one song or video again, check it, and put it in the damaged
+    /// file's place. Default: on.
+    #[serde(default = "default_true")]
+    pub repair_damaged_downloads: bool,
+
     // --- Saving changes to files (settings v16) ---
     /// Folders, besides the download folder, to search for a file's other
     /// names (hard links) before changing it, so every name keeps showing
@@ -2363,7 +2369,7 @@ const fn default_save_retries_later_runs() -> u32 {
 
 /// Current settings schema version.
 /// Increment this when making backwards-incompatible changes to AppSettings.
-pub const CURRENT_SETTINGS_VERSION: u32 = 17;
+pub const CURRENT_SETTINGS_VERSION: u32 = 18;
 
 impl Default for AppSettings {
     /// Creates default settings that match the project brief requirements.
@@ -2452,6 +2458,7 @@ impl Default for AppSettings {
             // Saving changes to files: keep what other programs set, and
             // let a changed file show today's date.
             download_check_depths: meedya_core::metadata::check::CheckDepths::STANDARD,
+            repair_damaged_downloads: true,
             save_link_folders: Vec::new(),
             save_retries_immediate: default_save_retries_immediate(),
             save_retries_later_runs: default_save_retries_later_runs(),

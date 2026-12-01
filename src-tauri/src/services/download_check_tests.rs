@@ -86,7 +86,7 @@ fn each_kind_of_file_is_expected_to_be_what_its_name_says() {
 
 #[test]
 fn a_pass_gives_no_warning() {
-    let judged = judge_item(&[report("a.m4a", Outcome::Passed)], &STANDARD);
+    let judged = judge_item(&[report("a.m4a", Outcome::Passed)]);
     assert!(!judged.all_failed);
     assert!(judged.warnings.is_empty());
     assert_eq!(
@@ -96,74 +96,38 @@ fn a_pass_gives_no_warning() {
 }
 
 #[test]
-fn every_result_has_its_own_message() {
-    let lowered = CheckDepths {
-        audio: Depth::Quick,
-        ..STANDARD
-    };
+fn only_a_lowered_check_gets_a_line_here_the_rest_are_the_repairs() {
     let reports = [
         failed("f.m4a"),
-        could_not(
-            "t.m4a",
-            CannotRun::ToolMissing {
-                tool: "FFmpeg".into(),
-            },
-        ),
-        could_not(
-            "u.m4a",
-            CannotRun::Unsupported {
-                what: "the ac4 sound".into(),
-            },
-        ),
-        could_not("s.m4a", CannotRun::TimedOut { after_secs: 600 }),
-        could_not("r.m4a", CannotRun::Unreadable { detail: "d".into() }),
+        could_not("t.m4a", CannotRun::TimedOut { after_secs: 600 }),
         report("b1.m4a", Outcome::BelowStandard),
         report("b2.m4a", Outcome::BelowStandard),
         report("ok.m4a", Outcome::Passed),
         report("c.m4a", Outcome::Cancelled),
     ];
     assert_eq!(
-        describe(&reports, &lowered),
+        describe(&reports),
         vec![
-            "1 file(s) failed their check and may be damaged: f.m4a. They were kept as they \
-             are. Choose Check Again to check them again.",
-            "1 file(s) are not fully checked because FFmpeg could not be found: t.m4a. They \
-             were kept. Install FFmpeg in Settings > Tools, then choose Check Again.",
-            "1 file(s) are not fully checked because this copy of FFmpeg cannot read the ac4 \
-             sound: u.m4a. They were kept. Choose Check Again after changing FFmpeg in \
-             Settings > Tools.",
-            "2 file(s) are not fully checked because the check took too long or the file \
-             could not be read: s.m4a, r.m4a. They were kept. Choose Check Again.",
             "Checking is set below the recommended level (Settings > Advanced > Checking \
-             Downloaded Files), so 2 file(s) are marked not fully checked.",
+             Downloaded Files), so 2 file(s) are marked not fully checked."
         ]
     );
 }
 
 #[test]
 fn at_most_five_names_are_listed() {
-    let reports: Vec<_> = (1..=8).map(|n| failed(&format!("{n}.m4a"))).collect();
-    let lines = describe(&reports, &STANDARD);
-    assert_eq!(lines.len(), 1);
-    assert!(
-        lines[0].starts_with("8 file(s)")
-            && lines[0].contains(": 1.m4a, 2.m4a, 3.m4a, 4.m4a, 5.m4a and 3 more."),
-        "{}",
-        lines[0]
+    let names: Vec<String> = (1..=8).map(|n| format!("{n}.m4a")).collect();
+    assert_eq!(
+        name_list(&names),
+        "1.m4a, 2.m4a, 3.m4a, 4.m4a, 5.m4a and 3 more"
     );
 }
 
 #[test]
 fn only_a_download_whose_every_file_failed_is_failed() {
-    assert!(judge_item(&[failed("a.m4a"), failed("b.m4a")], &STANDARD).all_failed);
-    assert!(
-        !judge_item(
-            &[failed("a.m4a"), report("b.m4a", Outcome::Passed)],
-            &STANDARD
-        )
-        .all_failed
-    );
-    assert!(!judge_item(&[], &STANDARD).all_failed);
+    assert!(judge_item(&[failed("a.m4a"), failed("b.m4a")]).all_failed);
+    assert!(!judge_item(&[failed("a.m4a"), report("b.m4a", Outcome::Passed)]).all_failed);
+    assert!(!judge_item(&[]).all_failed);
     for why in [
         CannotRun::ToolMissing { tool: "t".into() },
         CannotRun::ToolFailed { detail: "d".into() },
@@ -171,35 +135,22 @@ fn only_a_download_whose_every_file_failed_is_failed() {
         CannotRun::TimedOut { after_secs: 1 },
         CannotRun::Unreadable { detail: "d".into() },
     ] {
-        let judged = judge_item(&[could_not("a.m4a", why.clone())], &STANDARD);
+        let judged = judge_item(&[could_not("a.m4a", why.clone())]);
         assert!(!judged.all_failed, "{why:?}");
-        assert!(!judged.warnings[0].contains("damaged"), "{why:?}");
-        assert!(!judge_item(&[failed("b.m4a"), could_not("a.m4a", why)], &STANDARD).all_failed);
+        assert!(judged.warnings.is_empty(), "{why:?}");
+        assert!(!judge_item(&[failed("b.m4a"), could_not("a.m4a", why)]).all_failed);
     }
-    assert!(
-        !judge_item(
-            &[report("a.m4a", Outcome::BelowStandard)],
-            &CheckDepths {
-                audio: Depth::Off,
-                ..STANDARD
-            }
-        )
-        .all_failed
-    );
+    assert!(!judge_item(&[report("a.m4a", Outcome::BelowStandard)]).all_failed);
 }
 
 #[test]
 fn the_log_line_never_counts_what_did_not_run() {
     let missing = could_not("a.m4a", CannotRun::ToolMissing { tool: "t".into() });
     assert_eq!(
-        judge_item(std::slice::from_ref(&missing), &STANDARD).log_line,
+        judge_item(std::slice::from_ref(&missing)).log_line,
         "None of 1 file(s) could be checked: 1 not fully checked."
     );
-    let mixed = judge_item(
-        &[report("b.m4a", Outcome::Passed), failed("c.m4a"), missing],
-        &STANDARD,
-    )
-    .log_line;
+    let mixed = judge_item(&[report("b.m4a", Outcome::Passed), failed("c.m4a"), missing]).log_line;
     assert_eq!(
         mixed,
         "Check of 3 file(s): sound played through for 1; 1 failed; 1 not fully checked."
@@ -208,7 +159,7 @@ fn the_log_line_never_counts_what_did_not_run() {
     video.kind = Some(MediaKind::Video);
     video.ran.picture = Some(Depth::Quick);
     assert_eq!(
-        judge_item(&[video], &STANDARD).log_line,
+        judge_item(&[video]).log_line,
         "Checked 1 file(s): sound played through for 1; structure checked for 1 video(s)."
     );
 }

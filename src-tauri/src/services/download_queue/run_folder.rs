@@ -32,9 +32,12 @@ pub(crate) enum Route {
     /// GAMDL writes straight into the library.
     InPlace,
     /// GAMDL writes into a folder of its own, moved in afterwards. Nothing
-    /// uses this yet.
-    #[allow(dead_code)]
-    Staged { run_id: String },
+    /// uses this yet; a repair download uses a folder of its own, from which
+    /// only the checked file is swapped in.
+    Staged {
+        #[allow(dead_code)]
+        run_id: String,
+    },
 }
 
 /// Where the folder came from.
@@ -87,6 +90,19 @@ impl RunFolder {
         Self::choose(own, saved.as_deref(), || {
             config_service::get_default_output_path().ok()
         })
+    }
+
+    /// A private folder of MeedyaDL's own, for repairing one damaged file
+    /// (#1508). Nothing written there reaches the library.
+    pub(crate) fn private(folder: &Path, run_id: &str) -> Self {
+        Self {
+            dir: folder.to_path_buf(),
+            library: LibraryRoot(folder.to_path_buf()),
+            route: Route::Staged {
+                run_id: run_id.to_string(),
+            },
+            source: Source::Stated,
+        }
     }
 
     /// [`Self::resolve`] with the facts passed in.
@@ -284,9 +300,11 @@ mod tests {
     #[test]
     fn the_queue_never_reads_the_saved_download_folder_itself() {
         let sources = [
-            ("check_retry.rs", include_str!("check_retry.rs")),
             ("checking.rs", include_str!("checking.rs")),
             ("checking_tests.rs", include_str!("checking_tests.rs")),
+            ("repair.rs", include_str!("repair.rs")),
+            ("repair_app.rs", include_str!("repair_app.rs")),
+            ("repair_tests.rs", include_str!("repair_tests.rs")),
             ("companion_lyrics.rs", include_str!("companion_lyrics.rs")),
             ("companions.rs", include_str!("companions.rs")),
             ("helpers.rs", include_str!("helpers.rs")),
