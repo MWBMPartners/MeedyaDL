@@ -23,7 +23,9 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 **Not verified:** no real download or repair; the app has not been launched; Codex has reviewed none of the work on this branch since the tags work.
 
-**Open:** the 30 November "stop rules" have no record in `docs/decisions/` (nothing in this repository or its issues gives their wording); D-102 to D-105 replace earlier records that carry no back-note (the index shows it).
+**Follow-ups, same day:** the stop rules are recorded as D-106; the instructions now say Step 1 tags the whole album-folder snapshot (as the code does); the help no longer says downloading again saves a file.
+
+**Open:** #1523 (missing decision back-links, no check script); #1524 (a failed save cannot be redone; one log message gives advice that cannot work).
 
 **Next:** merge core and re-pin the three shared crates to its merge commits; the real-download gate and the AAC packet measurement; then open the pull request into `alpha` when the maintainer says so.
 

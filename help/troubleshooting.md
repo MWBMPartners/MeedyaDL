@@ -163,7 +163,7 @@ After a download, MeedyaDL adds details to your files (track information, lyrics
 | Message | What to do |
 |---|---|
 | "Not enough free disk space to save …" | Free up space. Each change needs room for a full copy of the file. MeedyaDL tries again the next time it saves that file. |
-| "… other names (hard links) MeedyaDL could not find …" | The file also appears under other names in folders MeedyaDL does not search. Add those folders under **Settings > Advanced > Saving Changes to Files**, then download again. |
+| "… other names (hard links) MeedyaDL could not find …" | The file also appears under other names in folders MeedyaDL does not search. Add those folders under **Settings > Advanced > Saving Changes to Files**, so they are searched the next time MeedyaDL saves the file. MeedyaDL cannot yet go back and save the file by itself. |
 | "… an earlier save is unfinished …" | Restart MeedyaDL, or the other MeedyaSuite app that began that save, so it can finish it. |
 | "… stopped part-way …" | Every name of the file still opens a whole file. MeedyaDL finishes the change when it next starts. |
 | "… busy or the drive did not answer …" | Close programs that may be using the file and check the drive is connected. MeedyaDL tries again the next time it saves that file. |

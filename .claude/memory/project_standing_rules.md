@@ -346,6 +346,7 @@ from the maintainer. When it is:
 - How questions are asked, and how edge cases are settled without asking, is recorded in
   `docs/decisions/D-095` and `D-098`. MeedyaDL itself asks no manual step of the person:
   `docs/decisions/D-103`. Read the records; they are not restated here.
+- When work stops, and what a clean review round means (section 5): `docs/decisions/D-106`.
 
 ---
 
