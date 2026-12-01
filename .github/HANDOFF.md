@@ -11,7 +11,21 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ---
 
-## ★★★★★★★★★★★★★★★★★★ LATEST — 2026-12-01: Retry for damaged files is now "Check Again" only — START HERE
+## ★★★★★★★★★★★★★★★★★★★ LATEST — 2026-12-01: automatic repair of damaged downloads built on work/checking — START HERE
+
+**Why:** the maintainer decided MeedyaDL repairs damaged downloads by itself, asks nothing of the person, and the first `alpha` waits for it (D-103).
+
+**Landed on `work/checking` (pushed, not reviewed):** `78bf607a` core pinned to `1b7eded`; `678e367e` automatic repair, start-up checks and repairs, setting v18, "Check Again" removed.
+
+**Measured:** on this Mac, size, times and file number of three new audio and video files in the Music folder (indexed by Spotlight) were unchanged 14 minutes later. These were made with FFmpeg, not downloaded.
+
+**Known limits:** AAC downloads are never repaired; no real download, real repair run, Windows or Linux run; the shared standard still mentions steps by hand.
+
+**Next:** independent review; merge core and re-pin; the real-download gate.
+
+---
+
+## ★★★★★★★★★★★★★★★★★★ Previous — 2026-12-01: Retry for damaged files is now "Check Again" only
 
 **Why:** an Opus review of `dbe461cd` found that Retry could overwrite a healthy file and report falsely, and that a finished item could turn Failed. The maintainer chose "Check again only" (D-102; comments on #1448, #1437, #1508).
 

@@ -191,32 +191,26 @@ Never delete a `.lock` file that holds a save number unless you have checked eve
 
 ### A Download Says a File Failed Its Check
 
-After a download from Apple Music, MeedyaDL checks each new song and music video. Your files are always kept: a check never changes or deletes one.
+After a download from Apple Music, MeedyaDL checks each new song and music video. If one fails, MeedyaDL repairs it by itself: it downloads that one song or video again, checks the new copy, and puts the good copy in the damaged file's place. You do not need to do anything. This happens even when **Overwrite Existing Files** is off, because the damaged file is MeedyaDL's own unfinished download. The damaged file is not kept.
 
-| Message | What it means and what to do |
+| Message | What it means |
 |---|---|
-| "… failed their check and may be damaged …" | The file did not play or read properly. See "To replace a damaged file" below. |
-| "All files failed their check: …" | Every checked file failed, so the download is marked failed. See "To replace a damaged file" below. |
-| "… because FFmpeg could not be found …" | Nothing is known to be wrong. Install FFmpeg in **Settings > Tools**, then choose **Check Again**. |
-| "… this copy of FFmpeg cannot read …" | Nothing is known to be wrong. Change FFmpeg in **Settings > Tools**, then choose **Check Again**. |
-| "… took too long or the file could not be read …" | Nothing is known to be wrong. Check that the drive is connected, then choose **Check Again**. |
-| "Checking is set below the recommended level …" | You lowered or switched off a check under **Settings > Advanced > Checking Downloaded Files**. |
-| "Checking was stopped; nothing was recorded." | Choose **Check Again** when you are ready. |
-| "… could not list the files this download wrote …" | The files were not checked. Setting an **Output Directory** under **Settings > General** helps MeedyaDL find them. |
-| "The check result … could not be saved …" | The warning is shown, but MeedyaDL could not update its saved record. |
+| "… was damaged, so MeedyaDL downloaded it again and put the good copy in its place." | Repaired. Nothing is left to do. |
+| "… is damaged. MeedyaDL will download it again and replace it by itself next time it starts." | A good copy could not be put in place yet, for example because you were offline or the drive was busy. MeedyaDL tries again by itself. |
+| "… could not get a good copy after several tries." | The file was kept as it is. |
+| "… could not confirm the file is unchanged, so it was left as it is." | MeedyaDL only replaces a file that is exactly as it saved it. |
+| "… its drive cannot show whether it has changed …" | Some drives do not keep enough information about files, so MeedyaDL leaves the file alone. |
+| "… cannot tell exactly which song it is …" | MeedyaDL only replaces a file when the new copy is certainly the same song, the same Clean or Explicit version and the same format. Where that cannot be told (this includes the AAC formats), the file is kept. |
+| "… could not replace it." | For example, the file or its folder cannot be written to. The file was kept as it is. |
+| "… MeedyaDL did not save it in this download …" | The file was there before, so it was left alone. |
+| "… (automatic repair is off)." | Repair is switched off under **Settings > Advanced > Checking Downloaded Files**. The file was kept. |
+| "MeedyaDL could not check … file(s) yet …" | Nothing is known to be wrong. MeedyaDL checks them again by itself, and installs FFmpeg if it is missing. |
+| "All files failed their check: …" | No file passed, so the download is marked failed. What happens to each file is said after those words. |
+| "Checking is set below the recommended level …" | A check is lowered or switched off under **Settings > Advanced > Checking Downloaded Files**. |
+| "… could not list the files this download wrote …" | These files were not checked. They were kept. |
+| "The check result … could not be saved …" | The warning is shown, but MeedyaDL will not remember it. |
 
-**What Check Again does.** On a finished download with such files, and on one that failed because every file failed its check, the button is called **Check Again**. It checks those files again and downloads nothing. A file that now passes is no longer marked. A file you have deleted is no longer marked either. A file that still cannot be checked stays marked.
-
-**To replace a damaged file.** MeedyaDL keeps damaged files as they are and does not download them again by itself yet.
-
-1. Delete the damaged file.
-2. Download that song again: add its link on the Download page.
-3. If the album's folder or file names carry a label such as **[Explicit]** or **[Dolby Atmos]**, the new copy may be saved in a separate folder or under the plain name. Move or rename it yourself, so it takes the old file's place.
-4. Choose **Check Again** on the old download.
-
-**Where it is recorded.** The album's `manifest.meedyadl` file lists each file that failed or was not fully checked, and why. If there is no such file, MeedyaDL remembers it in its own settings folder. The entry is removed once **Check Again** finds that the file passes or has been deleted.
-
-A finished download leaves the Queue when MeedyaDL restarts, and its **Check Again** button goes with it. The record in `manifest.meedyadl` stays.
+Files that failed or could not be checked are listed in the album's `manifest.meedyadl` file, or in MeedyaDL's own settings folder when there is none. An entry is removed once the file passes or has been repaired.
 
 ---
 

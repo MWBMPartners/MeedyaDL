@@ -101,7 +101,7 @@ What you can do with the queue:
 
 - **Cancel** stops one item straight away. Any extra format copies it was making are stopped too.
 - **Retry** tries a failed item again. If part of an album is already saved, MeedyaDL downloads only the tracks that are missing. If every track is already there, it tells you instead of downloading again.
-- **Check Again** takes its place on a finished item with a file that did not pass its check, and on an item that failed because every file did. It checks the files again and downloads nothing. See [A download says a file failed its check](troubleshooting.md).
+- A file that fails its check is repaired by MeedyaDL itself, so an item that failed only because of its checks has no Retry button. See [A download says a file failed its check](troubleshooting.md).
 - **Retry without Wrapper** (only on items that used the wrapper) tries again using your cookies instead. See [Wrapper Authentication](wrapper.md).
 - **Retry all failed** (in the **More** menu) retries every failed item. It asks you to confirm first and shows how many.
 - **Right-click an item** for a menu: Copy Source Link, Open Folder (once files exist), Retry, and Retry without Wrapper where it applies.

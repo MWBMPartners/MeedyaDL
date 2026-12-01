@@ -1781,19 +1781,20 @@ The only exceptions that need code changes:
 
 ---
 
-## Checking Downloaded Files (#1508)
+## Checking and Repairing Downloaded Files (#1508)
 
-Warn-only checking of the music and video files an Apple Music download wrote. The checking is the shared library's (`meedya_core::metadata::check`, feature `check-ffmpeg`), which runs the installed FFmpeg and only reads.
+The music and video files an Apple Music download wrote are checked, and a file that fails a full check is repaired. The checking and the swap are the shared library's (`meedya_core::metadata::check`, `replace_with_checked`); the standard is "MeedyaDL automatic repair" in the shared safe file writing standard.
 
 | File | Role |
 |------|------|
-| `src-tauri/src/services/download_check.rs` | The only builder of a checker; runs two checks at once, words the results |
-| `src-tauri/src/services/download_queue/checking.rs` | Lists a run's new files and runs the check at the end of an item |
-| `src-tauri/src/services/download_queue/check_retry.rs` | The files an item still has to deal with, and "Check Again" |
-| `src-tauri/src/services/download_queue/helpers.rs` | `record_checks` and the lock every manifest writer holds |
-| `src-tauri/src/services/check_records.rs` | `check-records.json`, for files with no manifest nearby |
+| `src-tauri/src/services/download_check.rs` | The only builder of a checker; runs two checks at once |
+| `src-tauri/src/services/download_queue/checking.rs` | Lists a run's new files, notes their facts, checks them, hands them to repair |
+| `src-tauri/src/services/download_queue/repair.rs` | The repair rules, the record `pending-repairs.json`, and every message |
+| `src-tauri/src/services/download_queue/repair_app.rs` | The real downloader (private folder), FFmpeg, and the start-up run |
+| `src-tauri/src/utils/tag_save.rs` | The only caller of the library's swap and tag copy |
+| `src-tauri/src/services/download_queue/helpers.rs` | `record_checks`, `forget_checks` and the lock every manifest writer holds |
 
-Rules: Retry never downloads a damaged file again (D-102); nothing is changed or deleted because of a check; a part that did not run is never described as checked; "could not check" never fails an item. A new writer of `manifest.meedyadl` must hold `lock_manifest_writes()` and keep `checks`. An older MeedyaDL that saves a manifest again drops `checks`. The tests use a stand-in checker; the shared library's own tests run the real FFmpeg.
+Rules, each held by a test: a file is replaced only if it is as it was when checked ("changed" is final; new facts are never taken in answer); the new copy is confirmed from itself, before any tags are copied onto it, as the same song or video, the same Clean/Explicit mark and the same format; the private copy is not touched between its check and the swap; cloud-only files are refused; AAC kinds cannot be confirmed from a file and are never repaired. Take a file's facts only after MeedyaDL's own last change to it: on macOS a rename moves the change time. A new writer of `manifest.meedyadl` must hold `lock_manifest_writes()` and keep `checks`.
 
 ---
 
