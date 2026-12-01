@@ -112,3 +112,4 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-104](D-104-aac-repair-by-comparing-the-sound.md) | 2026-12-01 | A damaged AAC song is repaired when the new copy's sound matches | Partly superseded by D-105; the rest carried out on a work branch (not merged) |
 | [D-105](D-105-aac-confirmed-only-by-real-sound.md) | 2026-12-01 | An AAC kind is confirmed only by matching real sound | Carried out on a work branch (not merged) |
 | [D-106](D-106-stop-rules.md) | 2026-11-30 | When work stops: a review is clean when no serious problem remains; no endless rounds | In force |
+| [D-107](D-107-build-the-three-testing-helpers.md) | 2026-12-01 | Build the three helpers for the real-machine checks | Carried out on a work branch (not merged) |

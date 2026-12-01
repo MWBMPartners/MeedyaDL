@@ -151,7 +151,7 @@ help/                   # Markdown help documentation (21 files: 20 pages the in
 scripts/                # Build utilities (copyright year updater, version bump, icon generator, APNG generator)
 assets/brand/           # Brand assets: SVGs, animated PNGs, icons (ICO/ICNS/PNG), brandkit.html. PROPRIETARY LICENSE.
 .github/ISSUE_TEMPLATE/ # Issue templates (crash-report.yml)
-.github/workflows/      # 30 workflow files (CI, Release, Release Please, Changelog, CodeQL, per-channel release workflows, security/lint checks, and more)
+.github/workflows/      # 31 workflow files (CI, Release, Release Please, Changelog, CodeQL, per-channel release workflows, security/lint checks, unsigned test builds from `test-build/**` branches, and more)
 ```
 
 ## Implementation Phases (All Complete)

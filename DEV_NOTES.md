@@ -1814,6 +1814,24 @@ Rules, each held by a test: a file is replaced only if it is as it was when chec
 
 ---
 
+## Helpers for the Real-Machine Checks (#1521)
+
+For the checks in #1522. None of them is part of MeedyaDL.
+
+| Helper | Where | What it does |
+|--------|-------|--------------|
+| Damage helper | `tools/real-machine/damage_watch.py` (tests: `test_damage_watch.py` beside it) | Damages newly downloaded `.m4a`, `.mp4` and `.m4v` files on purpose. Python 3.8 or newer, standard library only |
+| File-details recorder | ignored test `record_file_facts` in `src-tauri/src/services/download_queue/facts_record/tests.rs` | Records what repair compares (size, last-changed time, file number, change time) with the same `file_facts` function, then lists what differs. Never writes to the files; never opens a cloud-only one |
+| Test builds | `.github/workflows/test-build.yml` | Unsigned installers from any branch: `git push origin <branch>:test-build/<name>` |
+
+**Damage helper rules, each held by a test:** it works only in a folder named on the command line that is empty at the start; it refuses the home folder and anything containing it, the top of a drive, and MeedyaDL's default or chosen download folder when that holds files; it skips names starting with a dot, shortcuts and files with a second hard link; it saves and verifies an untouched copy outside the folder before changing anything, and never deletes one; it damages one file per song name. **When it acts:** by default only once some song exists as two files in one folder, which is when the extra formats have started, so the main download and its tagging are over and the check has not begun (`--wait none` drops that rule). It cannot see whether a check has already started: if it damages a file after MeedyaDL noted the file's details, MeedyaDL reports it as changed or not at all, and the check must be repeated with more extra formats.
+
+**Recorder:** `MEEDYADL_FACTS_DIR=<folder> MEEDYADL_FACTS_FILE=<record.json> cargo test --lib record_file_facts -- --ignored --nocapture`. The first run writes the record; later runs compare with it and never rewrite it. The record must be outside the folder. Compiling needs the built interface (`npm ci && npm run build`).
+
+**Test builds:** four installers (macOS Apple Silicon, Windows x64 and ARM64, Linux x64), kept 14 days on the run page; a GitHub sign-in is needed to download them. No secrets are passed, so the features switched on at build time are off. Updater files are off. The Mac app is signed ad hoc (`APPLE_SIGNING_IDENTITY=-`): macOS blocks it on first open until allowed in System Settings, and may ask again for access to saved keys because its signature differs from a released build. `workflow_dispatch` only appears once the file is on the default branch; delete old `test-build/**` branches when finished with them.
+
+---
+
 ## Metadata Tag Registry
 
 The tag registry defines which Apple Music API JSON fields are extracted and embedded as MP4 freeform atoms in downloaded files.
