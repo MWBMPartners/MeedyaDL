@@ -59,7 +59,7 @@
 //     as missing.
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::models::codec_registry::CODEC_REGISTRY;
 use crate::models::manifest::{ManifestFile, ManifestSource, ManifestTrack};
@@ -180,19 +180,7 @@ pub fn plan_retry(output_path: &Path, item_url: &str) -> PlanOutcome {
         return PlanOutcome::NotApplicable;
     }
 
-    // A file recorded as having failed its check (#1508) does not count as
-    // there.
-    let failed: BTreeSet<PathBuf> = manifest
-        .checks
-        .iter()
-        .filter(|c| c.result == crate::models::manifest::CHECK_FAILED)
-        .map(|c| {
-            c.file
-                .split('/')
-                .fold(output_path.to_path_buf(), |p, part| p.join(part))
-        })
-        .collect();
-    let present = scan_present_track_numbers(output_path, &failed);
+    let present = scan_present_track_numbers(output_path);
     let missing = collect_missing_tracks(&source.tracks, &present);
 
     if !missing.is_empty() {
@@ -224,7 +212,7 @@ pub fn plan_retry(output_path: &Path, item_url: &str) -> PlanOutcome {
     // written before this field existed have `companion_tiers: None`
     // and fall through to today's `AllPresent` behaviour.
     if let Some(tiers) = source.companion_tiers.as_ref() {
-        let missing_codecs = find_missing_tier_codecs(output_path, tiers, &failed);
+        let missing_codecs = find_missing_tier_codecs(output_path, tiers);
         if !missing_codecs.is_empty() {
             return PlanOutcome::PartialCodecs(PartialCodecsPlan {
                 source_url: source.url.clone(),
@@ -256,12 +244,8 @@ pub fn plan_retry(output_path: &Path, item_url: &str) -> PlanOutcome {
 /// future MeedyaDL version that introduced a codec ID our local
 /// `codecs.toml` doesn't know about yet) are skipped silently —
 /// reporting them as missing would force a redundant re-download.
-fn find_missing_tier_codecs(
-    album_dir: &Path,
-    tiers: &[Vec<String>],
-    failed: &BTreeSet<PathBuf>,
-) -> Vec<String> {
-    let suffix_inventory = scan_suffix_inventory(album_dir, failed);
+fn find_missing_tier_codecs(album_dir: &Path, tiers: &[Vec<String>]) -> Vec<String> {
+    let suffix_inventory = scan_suffix_inventory(album_dir);
     let mut missing = Vec::new();
     for tier in tiers {
         if tier.is_empty() {
@@ -310,7 +294,7 @@ fn find_missing_tier_codecs(
 /// Used by `find_missing_tier_codecs` to decide whether each planned
 /// tier is satisfied. We pre-compute the set once per `plan_retry`
 /// call instead of re-walking the directory for every tier.
-fn scan_suffix_inventory(album_dir: &Path, failed: &BTreeSet<PathBuf>) -> BTreeSet<String> {
+fn scan_suffix_inventory(album_dir: &Path) -> BTreeSet<String> {
     let mut inventory = BTreeSet::new();
     let entries = match std::fs::read_dir(album_dir) {
         Ok(e) => e,
@@ -324,17 +308,13 @@ fn scan_suffix_inventory(album_dir: &Path, failed: &BTreeSet<PathBuf>) -> BTreeS
             if parse_disc_dir_name(&path).is_some() {
                 if let Ok(sub) = std::fs::read_dir(&path) {
                     for inner in sub.flatten() {
-                        if !failed.contains(&inner.path()) {
-                            accumulate_suffix(&inner.path(), &mut inventory);
-                        }
+                        accumulate_suffix(&inner.path(), &mut inventory);
                     }
                 }
             }
             continue;
         }
-        if !failed.contains(&path) {
-            accumulate_suffix(&path, &mut inventory);
-        }
+        accumulate_suffix(&path, &mut inventory);
     }
     inventory
 }
@@ -417,10 +397,7 @@ fn normalise_url(url: &str) -> String {
 /// `Disc D/T` style. We accept anything where the filename starts
 /// with one or two digits followed by a separator. When disc info is
 /// absent we default to disc 1 (matches the manifest's default).
-fn scan_present_track_numbers(
-    album_dir: &Path,
-    failed: &BTreeSet<PathBuf>,
-) -> BTreeSet<(u32, u32)> {
+fn scan_present_track_numbers(album_dir: &Path) -> BTreeSet<(u32, u32)> {
     let mut present = BTreeSet::new();
     let entries = match std::fs::read_dir(album_dir) {
         Ok(e) => e,
@@ -434,7 +411,7 @@ fn scan_present_track_numbers(
             // etc. as subdirectories. Recurse one level so we pick
             // up tracks regardless of layout choice.
             if let Some(disc) = parse_disc_dir_name(&path) {
-                for (_disc_from_file, track) in scan_audio_files(&path, failed) {
+                for (_disc_from_file, track) in scan_audio_files(&path) {
                     // Use the disc derived from the directory name as
                     // canonical — files inside `Disc 02/` may or may
                     // not have a `02-01` filename prefix depending on
@@ -444,7 +421,7 @@ fn scan_present_track_numbers(
             }
             continue;
         }
-        if !is_audio_file(&path) || failed.contains(&path) {
+        if !is_audio_file(&path) {
             continue;
         }
         if let Some((disc, track)) = parse_track_number_from_filename(&path) {
@@ -457,7 +434,7 @@ fn scan_present_track_numbers(
 
 /// Scan a single directory for audio files and return their parsed
 /// (disc, track) numbers. Used by the multi-disc subdirectory walker.
-fn scan_audio_files(dir: &Path, failed: &BTreeSet<PathBuf>) -> Vec<(u32, u32)> {
+fn scan_audio_files(dir: &Path) -> Vec<(u32, u32)> {
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
         Err(_) => return Vec::new(),
@@ -466,7 +443,7 @@ fn scan_audio_files(dir: &Path, failed: &BTreeSet<PathBuf>) -> Vec<(u32, u32)> {
         .flatten()
         .filter(|e| {
             let p = e.path();
-            p.is_file() && is_audio_file(&p) && !failed.contains(&p)
+            p.is_file() && is_audio_file(&p)
         })
         .filter_map(|e| parse_track_number_from_filename(&e.path()))
         .collect()
@@ -581,49 +558,6 @@ mod tests {
 
     fn touch(dir: &Path, name: &str) {
         fs::File::create(dir.join(name)).unwrap();
-    }
-
-    /// A file recorded as having failed its check counts as missing (#1508);
-    /// one that was only "not fully checked" does not.
-    #[test]
-    fn a_failed_check_record_counts_as_missing() {
-        let dir = TempDir::new().unwrap();
-        let url = "https://music.apple.com/gb/album/foo/123";
-        let source: ManifestSource = serde_json::from_value(serde_json::json!({
-            "platform": "apple-music",
-            "url": url,
-            "downloaded_at": "2026-12-01T00:00:00Z",
-            "tracks": [track(1, 1, "1001", url), track(2, 1, "1002", url)],
-        }))
-        .unwrap();
-        let mut manifest = ManifestFile::new(source);
-        for (file, result) in [
-            ("01 Track 1.m4a", crate::models::manifest::CHECK_NOT_FULLY),
-            ("02 Track 2.m4a", crate::models::manifest::CHECK_FAILED),
-        ] {
-            touch(dir.path(), file);
-            manifest
-                .checks
-                .push(crate::models::manifest::ManifestCheck {
-                    file: file.to_string(),
-                    result: result.to_string(),
-                    part: "sound".to_string(),
-                    reason: "r".to_string(),
-                    ran: "structure: quick".to_string(),
-                    checked_at: "2026-12-01T00:00:00Z".to_string(),
-                    tool: None,
-                    size: 0,
-                });
-        }
-        fs::write(
-            dir.path().join("manifest.meedyadl"),
-            serde_json::to_string(&manifest).unwrap(),
-        )
-        .unwrap();
-        let PlanOutcome::Plan(plan) = plan_retry(dir.path(), url) else {
-            panic!("the failed file should be asked for");
-        };
-        assert_eq!(plan.urls_to_fetch, [format!("{url}?i=1002")]);
     }
 
     #[test]

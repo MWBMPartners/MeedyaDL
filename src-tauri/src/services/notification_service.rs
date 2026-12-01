@@ -680,6 +680,7 @@ pub fn short_failure_reason(category: &str) -> &'static str {
         "codec" | "license_declined" => "The chosen format is not available for it.",
         "tool" => "A helper program needs attention in Settings > Tools.",
         "stalled" => "It stopped making progress. You can retry it from History.",
+        "damaged" => "Its files failed their check. They were kept.",
         "wrapper_version_mismatch" => "GAMDL and the wrapper versions do not match.",
         "wrapper_session_failed" => "The wrapper did not answer as expected.",
         "wrapper_sign_in_needed" => "The wrapper needs you to sign in to Apple Music again.",

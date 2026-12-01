@@ -328,7 +328,8 @@ pub(crate) struct QueueItem {
     /// the one "Open Folder" and History use.
     pub run_output: Option<String>,
     /// Files that failed their check, or could not be checked, which Retry
-    /// looks at again (#1508). Saved with the queue.
+    /// ("Check Again") looks at again (#1508). Saved with the queue only for
+    /// items the queue keeps over a restart: finished items are not.
     pub check_targets: Vec<CheckTarget>,
     /// The warning lines the checks added, so a later look can replace them.
     pub check_lines: Vec<String>,
@@ -608,7 +609,8 @@ pub struct PersistedQueueItem {
     /// architecture; older persisted items will have `None` (backwards compat).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service: Option<String>,
-    /// Files still to be dealt with after their check (#1508).
+    /// Files still to be dealt with after their check (#1508). Finished
+    /// items are not saved at all, so theirs go with them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub check_targets: Vec<CheckTarget>,
 }
@@ -623,10 +625,11 @@ pub(crate) struct RecheckSnapshot {
     pub targets: Vec<CheckTarget>,
 }
 
-/// Whether the item failed because every file failed its check (#1508).
+/// Whether the item failed because every file failed its check (#1508). Told
+/// by its message alone, so it is never downloaded again even if its list of
+/// files were lost.
 fn failed_by_check(item: &QueueItem) -> bool {
     item.status.state == DownloadState::Error
-        && !item.check_targets.is_empty()
         && item
             .status
             .error
@@ -1943,7 +1946,8 @@ impl DownloadQueue {
     }
 
     /// Brings an item up to date with a fresh look at its files, and says
-    /// whether the retry has anything left to do (#1508).
+    /// whether an ordinary retry should follow (#1508): never for a finished
+    /// download or one that failed only because of its check.
     ///
     /// Nothing changes if the item has moved on since the look started. A
     /// download that failed only because of its check becomes finished once
@@ -1966,11 +1970,9 @@ impl DownloadQueue {
         let old = std::mem::take(&mut item.check_lines);
         item.status.warnings.retain(|w| !old.contains(w));
         item.status.warnings.extend(lines.iter().cloned());
-        let download = targets.iter().any(|t| t.ask);
         let still_failed = targets.iter().any(|t| t.failed);
         set_targets(item, targets, lines);
         match item.status.state {
-            _ if download => Recheck::Continue,
             DownloadState::Complete => Recheck::NothingToDownload,
             DownloadState::Error if by_check => {
                 if !still_failed {
@@ -3287,38 +3289,12 @@ impl DownloadQueue {
     pub fn retry(&mut self, download_id: &str, settings: &AppSettings) -> bool {
         if let Some(item) = self.items.iter_mut().find(|i| i.status.id == download_id) {
             // #1508: a finished item, or one that failed because every file
-            // failed its check, is retried for the files to download again.
-            let by_check = failed_by_check(item);
-            let finished = item.status.state == DownloadState::Complete;
-            if finished || by_check {
-                let asked: Vec<&CheckTarget> =
-                    item.check_targets.iter().filter(|t| t.ask).collect();
-                let mut links: Vec<String> = asked.iter().filter_map(|t| t.link.clone()).collect();
-                links.sort();
-                links.dedup();
-                let every_one = asked.iter().all(|t| t.link.is_some());
-                // A finished download is only ever asked for file by file;
-                // one that failed outright may be asked for whole.
-                if finished && (asked.is_empty() || links.is_empty()) {
-                    return false;
-                }
-                let narrowed = (!asked.is_empty() && !links.is_empty() && (finished || every_one))
-                    .then_some(links);
-                if let Some(links) = narrowed {
-                    item.request.urls.clone_from(&links);
-                    item.status.urls = links;
-                }
-                reset_for_fresh_run(
-                    item,
-                    settings,
-                    self.max_network_retries,
-                    &mut self.next_attempt,
-                    &mut self.live_stalled_runs,
-                );
-                item.auto_retried_after_stall = false;
-                item.stall_failure_to_withdraw = false;
-                log::info!("Download {download_id} reset to download failed files again");
-                return true;
+            // failed its check, is never downloaded again from here: a new
+            // copy cannot yet be put in the right place safely, and could
+            // overwrite a healthy file (D-102). Retry only checks its files
+            // again (`recheck_before_retry`).
+            if item.status.state == DownloadState::Complete || failed_by_check(item) {
+                return false;
             }
             if item.status.state == DownloadState::Error
                 || item.status.state == DownloadState::Cancelled
@@ -3422,6 +3398,8 @@ impl DownloadQueue {
             if (item.status.state == DownloadState::Error
                 || item.status.state == DownloadState::Cancelled)
                 && item.status.used_wrapper
+                // Damaged files are not downloaded again either way (#1508).
+                && !failed_by_check(item)
             {
                 // Re-merge options from the original request with current settings
                 // Work the service out from the link again rather than reading

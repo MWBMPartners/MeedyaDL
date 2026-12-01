@@ -126,16 +126,14 @@ fn every_result_has_its_own_message() {
         describe(&reports, &lowered),
         vec![
             "1 file(s) failed their check and may be damaged: f.m4a. They were kept as they \
-             are. Choose Retry to download them again.",
+             are. Choose Check Again to check them again.",
             "1 file(s) are not fully checked because FFmpeg could not be found: t.m4a. They \
-             were kept. Install FFmpeg in Settings > Tools, then choose Retry to check them \
-             again.",
+             were kept. Install FFmpeg in Settings > Tools, then choose Check Again.",
             "1 file(s) are not fully checked because this copy of FFmpeg cannot read the ac4 \
-             sound: u.m4a. They were kept. Choose Retry to check them again after changing \
-             FFmpeg in Settings > Tools.",
+             sound: u.m4a. They were kept. Choose Check Again after changing FFmpeg in \
+             Settings > Tools.",
             "2 file(s) are not fully checked because the check took too long or the file \
-             could not be read: s.m4a, r.m4a. They were kept. Choose Retry to check them \
-             again.",
+             could not be read: s.m4a, r.m4a. They were kept. Choose Check Again.",
             "Checking is set below the recommended level (Settings > Advanced > Checking \
              Downloaded Files), so 2 file(s) are marked not fully checked.",
         ]
@@ -369,4 +367,12 @@ fn the_old_sample_check_is_gone() {
         assert!(!source.contains("verify_output_integrity"));
         assert!(!source.contains("INTEGRITY_PROBE_CAP"));
     }
+}
+
+#[test]
+fn memory_addresses_are_taken_out_of_reasons() {
+    assert_eq!(
+        tidy_reason("[mov,mp4 @ 0x7712808140] partial file / [aac @ 000001f3a2b4c0] x @ 5"),
+        "[mov,mp4] partial file / [aac] x @ 5"
+    );
 }

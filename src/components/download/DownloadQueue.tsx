@@ -537,7 +537,7 @@ export function DownloadQueue() {
         const queued = await retryDownload(id);
         addToast(
           queued === false
-            ? 'Files checked again. Nothing was downloaded; see the warnings on the item.'
+            ? "Files checked again. Nothing was downloaded; see the item's warnings."
             : 'Download requeued',
           'info'
         );
@@ -966,16 +966,30 @@ export function DownloadQueue() {
     // the rest), but they are counted: the message used to say "Retried N
     // items" whatever happened.
     const failures: unknown[] = [];
+    // Items whose files were only checked again (#1508): not retried.
+    let checked = 0;
     for (const t of targets) {
       try {
-        await retryDownload(t.id);
+        if ((await retryDownload(t.id)) === false) checked += 1;
       } catch (e) {
         failures.push(e);
       }
     }
-    reportBulkResult('Retried', targets.length, failures, 'could not be retried');
+    if (checked === 0) {
+      reportBulkResult('Retried', targets.length, failures, 'could not be retried');
+    } else {
+      const retried = targets.length - checked - failures.length;
+      const summary = `Retried ${retried}; checked ${checked} again (nothing downloaded for those; see their warnings)`;
+      if (failures.length === 0) {
+        addToast(summary, 'info');
+      } else {
+        showError(`${summary}; ${failures.length} could not be retried.`, failures[0], {
+          type: 'warning',
+        });
+      }
+    }
     clearSelection();
-  }, [retryDownload, reportBulkResult, selectedVisibleIds, clearSelection]);
+  }, [retryDownload, reportBulkResult, addToast, selectedVisibleIds, clearSelection]);
 
   // Removes every ticked row that is not actively downloading, then reports how many worked.
   const handleBulkDelete = useCallback(async () => {

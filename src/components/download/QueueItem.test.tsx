@@ -225,31 +225,48 @@ describe('QueueItem — speed and time left (polish pass, L5)', () => {
   });
 });
 
-describe('QueueItem — Retry for files that did not pass their check (#1508)', () => {
-  it('offers Retry on a finished item only when it has such files', () => {
+describe('QueueItem — "Check Again" for files that did not pass (#1508)', () => {
+  const row = (item: QueueItemStatus, onRetry = vi.fn()) => (
+    <QueueItem
+      item={item}
+      isSelected={false}
+      canMoveUp
+      canMoveDown
+      {...noopHandlers}
+      onRetry={onRetry}
+    />
+  );
+
+  it('offers it on a finished item only when it has such files', () => {
     const onRetry = vi.fn();
-    const { rerender } = render(
-      <QueueItem
-        item={makeQueueItem({ state: 'complete' })}
-        isSelected={false}
-        canMoveUp
-        canMoveDown
-        {...noopHandlers}
-        onRetry={onRetry}
-      />
-    );
+    const { rerender } = render(row(makeQueueItem({ state: 'complete' }), onRetry));
+    expect(screen.queryByRole('button', { name: 'Check Again' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Retry download' })).toBeNull();
-    rerender(
-      <QueueItem
-        item={makeQueueItem({ state: 'complete', check_retry: true })}
-        isSelected={false}
-        canMoveUp
-        canMoveDown
-        {...noopHandlers}
-        onRetry={onRetry}
-      />
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Retry download' }));
+    rerender(row(makeQueueItem({ state: 'complete', check_retry: true }), onRetry));
+    fireEvent.click(screen.getByRole('button', { name: 'Check Again' }));
     expect(onRetry).toHaveBeenCalledOnce();
+  });
+
+  it('offers it, with the warnings and no wrapper retry, when every file failed', () => {
+    render(
+      row(
+        errorItem({
+          error: 'All files failed their check: 1 file(s) failed their check.',
+          used_wrapper: true,
+          check_retry: true,
+          warnings: ['Delete it, then download that song again.'],
+        })
+      )
+    );
+    expect(screen.getByRole('button', { name: 'Check Again' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Retry download' })).toBeNull();
+    expect(screen.queryByTestId('retry-without-wrapper-pill')).toBeNull();
+    expect(screen.getByText('Delete it, then download that song again.')).toBeTruthy();
+  });
+
+  it('keeps the ordinary retry for other failures', () => {
+    render(row(errorItem({ check_retry: true })));
+    expect(screen.getByRole('button', { name: 'Retry download' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Check Again' })).toBeNull();
   });
 });

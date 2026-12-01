@@ -47,6 +47,7 @@
  * @see StatusPill in @/components/common -- owns the state-→-pill mapping.
  * @see PlatformIcon in @/lib/PlatformIcon -- service-platform icon renderer.
  */
+import { ALL_FAILED_PREFIX } from '@/lib/errorMessages';
 import { memo, useEffect, useId, useState } from 'react';
 import {
   Copy,
@@ -408,6 +409,17 @@ function QueueItemComponent({
    */
   const hasWarnings = item.state === 'complete' && item.warnings && item.warnings.length > 0;
 
+  /** Failed only because every file failed its check (#1508). */
+  const failedByCheck =
+    item.state === 'error' && item.error?.startsWith(ALL_FAILED_PREFIX) === true;
+
+  /** Retry only checks the files again here; nothing is downloaded. */
+  const checkAgain = failedByCheck || (item.state === 'complete' && item.check_retry === true);
+
+  /** Warnings are shown for a finished item, and for one that failed its
+   *  check, so the result of "Check Again" can be read. */
+  const showWarnings = (item.state === 'complete' || failedByCheck) && item.warnings?.length > 0;
+
   /**
    * Whether this item is currently in an "active" state (downloading or
    * processing). Used to conditionally render the progress bar and to
@@ -544,7 +556,7 @@ function QueueItemComponent({
     ...(item.state === 'complete' && item.check_retry
       ? [
           {
-            label: 'Retry Download',
+            label: 'Check Again',
             icon: <RotateCcw size={14} />,
             onClick: () => onRetry(item.id),
             separator: !item.output_path,
@@ -555,13 +567,13 @@ function QueueItemComponent({
     ...(item.state === 'error' || item.state === 'cancelled'
       ? [
           {
-            label: 'Retry Download',
+            label: failedByCheck ? 'Check Again' : 'Retry Download',
             icon: <RotateCcw size={14} />,
             onClick: () => onRetry(item.id),
             separator: !item.used_wrapper && !item.output_path,
           },
           // "Retry without Wrapper" -- only for downloads that used wrapper auth
-          ...(item.used_wrapper
+          ...(item.used_wrapper && !failedByCheck
             ? [
                 {
                   label: 'Retry without Wrapper',
@@ -749,7 +761,7 @@ function QueueItemComponent({
             (item.state === 'complete' && item.check_retry)) && (
             <IconButton
               icon={<RotateCcw size={14} />}
-              label="Retry download"
+              label={checkAgain ? 'Check Again' : 'Retry download'}
               onClick={() => onRetry(item.id)}
             />
           )}
@@ -889,7 +901,7 @@ function QueueItemComponent({
        * border) because users were missing the original passive-pill
        * styling. Context-menu entry is the secondary path.
        */}
-      {item.state === 'error' && item.used_wrapper && (
+      {item.state === 'error' && item.used_wrapper && !failedByCheck && (
         <div className="mt-2 pl-[60px]" data-testid="retry-without-wrapper-pill">
           {/* The shared Button, secondary style (polish pass M17); it
               still stands out from the row's icon-only actions (#890). */}
@@ -914,7 +926,7 @@ function QueueItemComponent({
        * lines but still exited successfully). Displayed in amber below
        * the progress section or error message.
        */}
-      {hasWarnings && (
+      {showWarnings && (
         <div className="mt-1.5 pl-[60px] space-y-0.5">
           {item.warnings.map((warning, i) => (
             <p key={i} className="text-xs text-status-warning-text">

@@ -295,259 +295,394 @@ fn check_warnings_make_a_download_finish_with_warnings_and_all_failed_fails_it()
 }
 
 // ============================================================
-// Retry
+// Retry on such a download: "Check Again" only (D-102)
 // ============================================================
 
 use super::super::check_retry::{
-    file_link, not_downloaded_lines, skipped_failed_message, targets_after_recheck,
-    targets_after_run,
+    look_again, targets_after_recheck, targets_after_run, LookedAgain,
 };
 use crate::models::download::{DownloadRequest, DownloadState};
+use crate::models::gamdl_options::GamdlOptions;
 use crate::models::settings::AppSettings;
+use crate::services::download_check::{ALL_FAILED_PREFIX, REPLACE_ADVICE, STOPPED_LINE};
+use meedya_core::metadata::check::{CheckDepths, CheckRequest, MediaChecker};
+use meedya_core::metadata::RetrySettings;
+use std::collections::HashSet;
+use std::sync::atomic::AtomicBool;
 
 const ALBUM: &str = "https://music.apple.com/gb/album/x/100";
 
-fn target(path: &Path, failed: bool) -> CheckTarget {
-    CheckTarget {
-        path: path.to_path_buf(),
-        root: path.parent().unwrap().to_path_buf(),
-        failed,
-        ask: failed,
-        link: failed.then(|| {
-            format!(
-                "https://music.apple.com/gb/album/_/100?i=1{}",
-                path.display()
-            )
-        }),
+/// Fails every file whose bytes start with "bad"; passes the rest, or says
+/// they were checked below the standard.
+struct ByContent {
+    below: bool,
+}
+
+impl MediaChecker for ByContent {
+    fn check(&self, request: &CheckRequest<'_>) -> CheckReport {
+        let bytes = std::fs::read(request.path).unwrap_or_default();
+        if self.below {
+            report(request.path, Outcome::BelowStandard)
+        } else if bytes.starts_with(b"bad") {
+            failed(request.path)
+        } else {
+            report(request.path, Outcome::Passed)
+        }
     }
 }
 
-/// A queue holding one finished item with `targets`.
-fn finished(targets: Vec<CheckTarget>) -> (DownloadQueue, String) {
-    let settings = AppSettings::default();
+async fn look(targets: Vec<CheckTarget>, below: bool, data: &Path) -> LookedAgain {
+    look_again(
+        Some(Arc::new(ByContent { below })),
+        targets,
+        CheckDepths::STANDARD,
+        RetrySettings::default(),
+        Arc::new(AtomicBool::new(false)),
+        data.to_path_buf(),
+    )
+    .await
+    .expect("not stopped")
+}
+
+fn target(path: &Path, root: &Path, failed: bool) -> CheckTarget {
+    CheckTarget {
+        path: path.to_path_buf(),
+        root: root.to_path_buf(),
+        failed,
+    }
+}
+
+/// A queue holding one item that has been run with `targets`: finished, or
+/// failed with `error`.
+fn ran(
+    targets: Vec<CheckTarget>,
+    error: Option<&str>,
+    overwrite: Option<bool>,
+) -> (DownloadQueue, String) {
     let mut queue = DownloadQueue::new();
     let id = queue.enqueue(
         DownloadRequest {
             urls: vec![ALBUM.to_string()],
-            options: None,
+            options: overwrite.map(|overwrite| GamdlOptions {
+                overwrite: Some(overwrite),
+                ..GamdlOptions::default()
+            }),
             mv_companion_override: None,
         },
-        &settings,
+        &AppSettings::default(),
     );
     let attempt = queue.next_pending().unwrap().attempt;
     let lines = vec!["a check warning".to_string()];
     add_check_warnings(&mut queue, &attempt, &lines);
     queue.set_check_result(&attempt, targets, lines);
-    queue.set_complete(&attempt);
+    match error {
+        Some(error) => queue.set_error(&attempt, error),
+        None => queue.set_complete(&attempt),
+    };
     queue.release_slot(&attempt);
     (queue, id)
 }
 
-#[test]
-fn a_finished_item_is_retried_only_for_files_to_download_again() {
-    let settings = AppSettings::default();
-    let (mut queue, id) = finished(Vec::new());
-    assert!(!queue.retry(&id, &settings));
-    let (mut queue, id) = finished(vec![target(Path::new("/m/a.m4a"), false)]);
-    assert!(queue.get_status()[0].check_retry);
-    assert!(!queue.retry(&id, &settings));
+/// Presses "Check Again" the way the app does, without the app.
+async fn check_again(queue: &mut DownloadQueue, id: &str, data: &Path) -> Recheck {
+    let snapshot = queue.begin_recheck(id).unwrap().expect("files to check");
+    let looked = look(snapshot.targets.clone(), false, data).await;
+    let outcome = queue.apply_recheck(id, &snapshot, looked.targets, looked.lines);
+    queue.end_recheck(id);
+    outcome
+}
 
-    let failed = target(Path::new("/m/b.m4a"), true);
-    let link = failed.link.clone().unwrap();
-    let (mut queue, id) = finished(vec![target(Path::new("/m/a.m4a"), false), failed]);
-    assert!(queue.retry(&id, &settings));
-    let status = queue.get_status().remove(0);
-    assert_eq!(status.state, DownloadState::Queued);
-    assert_eq!(status.urls, [link]);
-    assert!(status.warnings.is_empty(), "{:?}", status.warnings);
-    // Saved with the queue, and offered again after a restart.
-    let saved = queue.get_persistable_items();
-    assert_eq!(saved[0].check_targets.len(), 2);
-    let json = serde_json::to_string(&saved).unwrap();
-    let mut restored = DownloadQueue::new();
-    restored.restore_items(serde_json::from_str(&json).unwrap(), &settings);
-    assert!(restored.get_status()[0].check_retry);
-
-    // Without a link, a finished item is not asked for whole.
-    let mut no_link = target(Path::new("/m/c.m4v"), true);
-    no_link.link = None;
-    let (mut queue, id) = finished(vec![no_link]);
-    assert!(!queue.retry(&id, &settings));
+/// Everything under `dir` but the download records: name, bytes and time.
+fn tree(dir: &Path) -> Vec<(PathBuf, Vec<u8>, Option<SystemTime>)> {
+    let mut all = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            all.extend(tree(&path));
+        } else if path.file_name().is_some_and(|n| n == "manifest.meedyadl") {
+            all.push((path, Vec::new(), None));
+        } else {
+            let modified = entry.metadata().unwrap().modified().unwrap();
+            all.push((path.clone(), std::fs::read(&path).unwrap(), Some(modified)));
+        }
+    }
+    all.sort();
+    all
 }
 
 #[test]
-fn a_file_that_passes_a_second_look_is_cleared_and_not_asked_for() {
+fn retry_never_starts_a_download_for_checked_files() {
+    let settings = AppSettings::default();
     let root = Path::new("/m");
-    let (a, b, c, d) = (
-        root.join("a.m4a"),
-        root.join("b.m4a"),
-        root.join("c.m4a"),
-        root.join("d.m4a"),
-    );
-    let old = vec![
-        target(&a, true),
-        target(&b, true),
-        target(&c, true),
-        target(&d, false),
-    ];
-    let reports = [
-        report(&a, Outcome::Passed),
-        could_not(&b),
-        failed(&c),
-        could_not(&d),
-    ];
-    let next = targets_after_recheck(&old, &reports, |_| true);
-    let facts: Vec<_> = next.iter().map(|t| (&t.path, t.failed, t.ask)).collect();
+    let damaged = vec![target(Path::new("/m/a.m4a"), root, true)];
+    let all_failed = format!("{ALL_FAILED_PREFIX}1 file(s)");
+    for error in [None, Some(all_failed.as_str())] {
+        let (mut queue, id) = ran(damaged.clone(), error, None);
+        let before = queue.get_status().remove(0);
+        let attempt = queue.attempt_number(&id);
+        assert!(!queue.retry(&id, &settings));
+        assert!(!queue.retry_without_wrapper(&id, &settings));
+        let after = queue.get_status().remove(0);
+        assert_eq!(after.state, before.state);
+        assert_eq!(after.urls, before.urls);
+        assert_eq!(after.warnings, before.warnings);
+        assert_eq!(queue.attempt_number(&id), attempt);
+    }
+    // Even with nothing left to check, an item that failed by its check is
+    // not downloaded again.
+    let (mut queue, id) = ran(Vec::new(), Some(&all_failed), None);
+    assert!(!queue.retry(&id, &settings));
+}
+
+/// The cases a re-download got wrong: MeedyaDL's own renames mean a new
+/// copy could land on a healthy file, or beside the damaged one.
+#[tokio::test(flavor = "multi_thread")]
+async fn check_again_changes_no_media_file_and_adds_none() {
+    for overwrite in [true, false] {
+        for (folder, damaged, healthy) in [
+            (
+                "Album [Explicit]",
+                "01 Song [Explicit].m4a",
+                "../Album/01 Song.m4a",
+            ),
+            ("Album", "01 Song [Dolby Atmos].m4a", "01 Song.m4a"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let library = dir.path().join("lib");
+            let album = library.join("Artist").join(folder);
+            manifest_at(&album);
+            let damaged = album.join(damaged);
+            write(&damaged, b"bad copy");
+            let healthy = match healthy.strip_prefix("../") {
+                Some(sibling) => library.join("Artist").join(sibling),
+                None => album.join(healthy),
+            };
+            write(&healthy, b"good copy");
+            let data = dir.path().join("data");
+            record_checks(&[failed(&damaged)], &library, &data);
+            let before = tree(&library);
+
+            let (mut queue, id) = ran(
+                vec![target(&damaged, &library, true)],
+                None,
+                Some(overwrite),
+            );
+            for _ in 0..2 {
+                assert_eq!(
+                    check_again(&mut queue, &id, &data).await,
+                    Recheck::NothingToDownload
+                );
+                assert!(!queue.retry(&id, &AppSettings::default()));
+                let status = queue.get_status().remove(0);
+                assert_eq!(status.state, DownloadState::Complete);
+                assert!(status.check_retry);
+                assert_eq!(
+                    status
+                        .warnings
+                        .iter()
+                        .filter(|w| *w == REPLACE_ADVICE)
+                        .count(),
+                    1,
+                    "{:?}",
+                    status.warnings
+                );
+                assert_eq!(status.warnings.last().unwrap(), REPLACE_ADVICE);
+                assert!(!status.warnings.contains(&"a check warning".to_string()));
+                assert!(queue.next_pending().is_none(), "nothing is queued");
+            }
+            assert_eq!(tree(&library), before);
+            assert_eq!(read(&album).checks.len(), 1);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_download_that_failed_by_its_check_finishes_only_once_everything_passes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+    let data = root.join("data");
+    let song = root.join("Album/1.m4a");
+    write(&song, b"bad");
+    manifest_at(song.parent().unwrap());
+    record_checks(&[failed(&song)], &root, &data);
+    let error = format!("{ALL_FAILED_PREFIX}1 file(s)");
+    let (mut queue, id) = ran(vec![target(&song, &root, true)], Some(&error), None);
+
     assert_eq!(
-        facts,
-        [(&b, true, false), (&c, true, true), (&d, false, false)]
+        check_again(&mut queue, &id, &data).await,
+        Recheck::NothingToDownload
     );
-    // A failed file that was deleted is asked for; an unchecked one that is
-    // gone is forgotten; with its whole folder missing nothing is asked.
-    let next = targets_after_recheck(&old[2..], &[], |_| true);
-    assert_eq!(next.len(), 1);
-    assert!(next[0].ask);
-    let next = targets_after_recheck(&old[2..], &[], |_| false);
-    assert_eq!(next.len(), 2);
-    assert!(next.iter().all(|t| !t.ask));
+    let status = queue.get_status().remove(0);
+    assert_eq!(status.state, DownloadState::Error);
+    assert_eq!(status.error.as_deref(), Some(error.as_str()));
+    assert!(status.warnings.contains(&REPLACE_ADVICE.to_string()));
+
+    // The person replaced the file.
+    write(&song, b"good");
+    assert_eq!(
+        check_again(&mut queue, &id, &data).await,
+        Recheck::NothingToDownload
+    );
+    let status = queue.get_status().remove(0);
+    assert_eq!(status.state, DownloadState::Complete);
+    assert_eq!(status.error, None);
+    assert!(!status.check_retry);
+    assert_eq!(
+        status.warnings,
+        ["\"1.m4a\" passed its check this time and is no longer marked."]
+    );
+    assert!(read(song.parent().unwrap()).checks.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_look_clears_deleted_files_and_keeps_what_it_cannot_judge() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+    let data = root.join("data");
+    let album = root.join("Album");
+    manifest_at(&album);
+    let deleted = album.join("deleted.m4a");
+    let away = root.join("Away/away.m4a");
+    write(&deleted, b"bad");
+    write(&away, b"bad");
+    record_checks(&[failed(&deleted), failed(&away)], &root, &data);
+    std::fs::remove_file(&deleted).unwrap();
+    std::fs::remove_dir_all(away.parent().unwrap()).unwrap();
+    // `away` had no manifest, so its record is in the app's list.
+    let targets = vec![target(&deleted, &root, true), target(&away, &root, true)];
+
+    let looked = look(targets, false, &data).await;
+    assert_eq!(looked.targets, [target(&away, &root, true)]);
+    assert!(looked
+        .lines
+        .contains(&"\"deleted.m4a\" is no longer there, so it is no longer marked.".to_string()));
+    assert!(read(&album).checks.is_empty());
+    let kept = check_records::load(&data).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].check.result, CHECK_FAILED);
+
     // A lowered check never clears a failure.
-    let next = targets_after_recheck(&old[..1], &[report(&a, Outcome::BelowStandard)], |_| true);
-    assert!(next[0].failed && !next[0].ask);
+    let song = album.join("low.m4a");
+    write(&song, b"bad");
+    record_checks(&[failed(&song)], &root, &data);
+    let looked = look(vec![target(&song, &root, true)], true, &data).await;
+    assert_eq!(looked.targets, [target(&song, &root, true)]);
+    assert!(looked.lines.contains(
+        &"\"low.m4a\" was checked below the recommended level, so it is still marked as \
+          failed. Set checking back to the recommended level (Settings > Advanced > \
+          Checking Downloaded Files) and choose Check Again."
+            .to_string()
+    ));
+    assert_eq!(read(&album).checks[0].result, CHECK_FAILED);
+
+    // A record that cannot be removed stays marked, and nothing says
+    // otherwise.
+    write(&song, b"good");
+    write(&album.join("manifest.meedyadl"), b"not json");
+    let looked = look(vec![target(&song, &root, true)], false, &data).await;
+    assert_eq!(looked.targets, [target(&song, &root, true)]);
+    assert!(!looked.lines.iter().any(|l| l.contains("no longer marked")));
+    assert!(
+        looked.lines[0].contains("could not be saved"),
+        "{:?}",
+        looked.lines
+    );
+}
+
+#[tokio::test]
+async fn a_stopped_look_records_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let song = dir.path().join("1.m4a");
+    write(&song, b"good");
+    let data = dir.path().join("data");
+    record_checks(&[failed(&song)], dir.path(), &data);
+    let before = check_records::load(&data).unwrap();
+    let looked = look_again(
+        Some(Arc::new(ByContent { below: false })),
+        vec![target(&song, dir.path(), true)],
+        CheckDepths::STANDARD,
+        RetrySettings::default(),
+        Arc::new(AtomicBool::new(true)),
+        data.clone(),
+    )
+    .await;
+    assert!(looked.is_none());
+    assert_eq!(check_records::load(&data).unwrap(), before);
+    let judged = crate::services::download_check::judge_item(
+        &[report(&song, Outcome::Cancelled)],
+        &CheckDepths::STANDARD,
+    );
+    assert_eq!(judged.log_line, STOPPED_LINE);
+    assert!(judged.warnings.is_empty());
+    // Applying nothing changes nothing.
+    let (next, lines) = targets_after_recheck(
+        &[target(&song, dir.path(), true)],
+        &[],
+        &HashSet::new(),
+        |_| true,
+    );
+    assert_eq!(next.len(), 1);
+    assert!(lines.is_empty());
 }
 
 #[test]
-fn a_second_look_updates_the_item() {
-    let settings = AppSettings::default();
-    let path = Path::new("/m/a.m4a");
-    // Everything passes: a finished item has nothing left.
-    let (mut queue, id) = finished(vec![target(path, false)]);
-    let snapshot = queue.begin_recheck(&id).unwrap().unwrap();
-    assert!(queue.begin_recheck(&id).is_err());
-    assert_eq!(
-        queue.apply_recheck(&id, &snapshot, Vec::new(), Vec::new()),
-        Recheck::NothingToDownload
-    );
-    queue.end_recheck(&id);
-    let status = queue.get_status().remove(0);
-    assert!(!status.check_retry && status.warnings.is_empty());
-    assert!(queue.begin_recheck(&id).unwrap().is_none());
-
-    // A download that failed only by its check: "could not check" keeps it
-    // failed and downloads nothing; a pass finishes it.
-    let all_failed = || {
-        let mut queue = DownloadQueue::new();
-        let id = queue.enqueue(
-            DownloadRequest {
-                urls: vec![ALBUM.to_string()],
-                options: None,
-                mv_companion_override: None,
-            },
-            &settings,
-        );
-        let attempt = queue.next_pending().unwrap().attempt;
-        queue.set_check_result(&attempt, vec![target(path, true)], Vec::new());
-        queue.set_error(
-            &attempt,
-            &format!(
-                "{}1 file(s)",
-                crate::services::download_check::ALL_FAILED_PREFIX
-            ),
-        );
-        queue.release_slot(&attempt);
-        (queue, id)
-    };
-    let (mut queue, id) = all_failed();
-    assert!(queue.failed_by_check(&id));
-    let snapshot = queue.begin_recheck(&id).unwrap().unwrap();
-    let mut unchecked = target(path, true);
-    unchecked.ask = false;
-    assert_eq!(
-        queue.apply_recheck(&id, &snapshot, vec![unchecked], Vec::new()),
-        Recheck::NothingToDownload
-    );
-    assert_eq!(queue.get_status()[0].state, DownloadState::Error);
-    assert_eq!(
-        queue.apply_recheck(&id, &snapshot, Vec::new(), Vec::new()),
-        Recheck::NothingToDownload
-    );
-    assert_eq!(queue.get_status()[0].state, DownloadState::Complete);
-    // Still failing: the retry goes on, for that file only.
-    let (mut queue, id) = all_failed();
+fn an_ordinary_retry_still_works_and_leaves_the_damaged_file_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let song = dir.path().join("01 Song.m4a");
+    write(&song, b"bad");
+    let targets = vec![target(&song, dir.path(), true)];
+    let (mut queue, id) = ran(targets.clone(), Some("network error"), None);
     let snapshot = queue.begin_recheck(&id).unwrap().unwrap();
     assert_eq!(
-        queue.apply_recheck(&id, &snapshot, vec![target(path, true)], Vec::new()),
+        queue.apply_recheck(&id, &snapshot, targets.clone(), Vec::new()),
         Recheck::Continue
     );
-    assert!(queue.retry(&id, &settings));
-    assert_eq!(
-        queue.get_status()[0].urls,
-        [target(path, true).link.unwrap()]
+    queue.end_recheck(&id);
+    assert!(queue.retry(&id, &AppSettings::default()));
+    let status = queue.get_status().remove(0);
+    assert_eq!(status.state, DownloadState::Queued);
+    assert_eq!(status.urls, [ALBUM]);
+    // Saved with the queue, and offered again after a restart.
+    let saved = queue.get_persistable_items();
+    assert_eq!(saved[0].check_targets, targets);
+    let json = serde_json::to_string(&saved).unwrap();
+    let mut restored = DownloadQueue::new();
+    restored.restore_items(
+        serde_json::from_str(&json).unwrap(),
+        &AppSettings::default(),
     );
-}
-
-#[test]
-fn a_failed_file_gamdl_kept_gets_the_message_saying_how_to_replace_it() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("01 Song.m4a");
-    write(&path, b"x");
-    let targets = vec![target(&path, true)];
-    let skipped = vec![path.clone()];
-    let message = skipped_failed_message(&targets, &skipped, false).unwrap();
+    assert!(restored.get_status()[0].check_retry);
+    // The run did not check the damaged file again: it stays marked.
     assert_eq!(
-        message,
-        "\"01 Song.m4a\" was not downloaded again: the copy that failed its check is still \
-         there and Overwrite Existing Files is off. Delete that file, or turn on Overwrite \
-         Existing Files, then choose Retry."
+        targets_after_run(&targets, &[], dir.path(), |p| p.is_file()),
+        targets
     );
-    assert_eq!(skipped_failed_message(&targets, &skipped, true), None);
-    assert_eq!(skipped_failed_message(&targets, &[], false), None);
-    // The skip line GAMDL prints names the file.
-    assert!(super::super::companions::is_already_there_skip_line(
-        &format!("↷ Song: skipped → {}", path.display())
-    ));
-
-    // After the run: carried over, and said again.
-    let (next, carried) = targets_after_run(&targets, &[], dir.path(), |_| None, |p| p.is_file());
-    assert_eq!(next, targets);
-    assert_eq!(carried, skipped);
-    assert_eq!(
-        not_downloaded_lines(&carried, &skipped, false, |p| p.is_file()),
-        [message]
-    );
-    // Not named by GAMDL, or Overwrite on: turning Overwrite on is not offered.
-    for (skipped, overwrite) in [(Vec::new(), false), (skipped.clone(), true)] {
-        let lines = not_downloaded_lines(&carried, &skipped, overwrite, |p| p.is_file());
-        assert!(
-            lines[0].ends_with("Delete that file, then choose Retry."),
-            "{lines:?}"
-        );
-    }
-    // A file this run wrote again is judged afresh.
-    let (next, carried) = targets_after_run(
+    // A file the run did check is judged afresh.
+    assert!(targets_after_run(
         &targets,
-        &[report(&path, Outcome::Passed)],
+        &[report(&song, Outcome::Passed)],
         dir.path(),
-        |_| None,
         |p| p.is_file(),
-    );
-    assert!(next.is_empty() && carried.is_empty());
+    )
+    .is_empty());
 }
 
 #[test]
-fn a_song_link_comes_from_the_files_own_numbers_or_a_single_item_link() {
-    let urls = |u: &str| vec![u.to_string()];
-    let missing = Path::new("/none/01 Song.m4a");
-    assert_eq!(file_link(missing, &urls(ALBUM)), None);
-    let single = "https://music.apple.com/gb/album/x/100?i=7";
-    assert_eq!(file_link(missing, &urls(single)).as_deref(), Some(single));
-    let video = "https://music.apple.com/gb/music-video/x/9";
-    assert_eq!(
-        file_link(Path::new("/none/v.m4v"), &urls(video)).as_deref(),
-        Some(video)
-    );
-    // An animated cover cannot be asked for.
-    assert_eq!(
-        file_link(Path::new("/none/FrontCover.mp4"), &urls(single)),
-        None
-    );
+fn nothing_promises_a_new_download_or_suggests_overwriting() {
+    for source in [
+        include_str!("../download_check.rs"),
+        include_str!("check_retry.rs"),
+        include_str!("../../../../help/troubleshooting.md"),
+    ] {
+        // Bold marks in the help must not hide a phrase.
+        let source = source.replace('*', "");
+        let words = source.split_whitespace().collect::<Vec<_>>().join(" ");
+        let words = words.to_lowercase();
+        assert!(!words.contains("was not downloaded again"));
+        assert!(!words.contains("turn on overwrite"));
+    }
+    let advice = crate::utils::process::error_guidance("damaged");
+    assert!(advice.starts_with("Every file in this download failed its check"));
+    assert!(!advice.contains("disk"));
+    assert!(!advice.contains("output directory"));
 }

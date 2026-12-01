@@ -1155,6 +1155,68 @@ fn read_manifest_for_checks(path: &Path) -> Option<crate::models::manifest::Mani
         .ok()
 }
 
+/// Removes the saved check results of `files` (they passed, or are gone),
+/// from the manifests near them and from the app's list. Returns the files
+/// whose result could not be removed. Touches no media file.
+pub(crate) fn forget_checks(
+    files: &[PathBuf],
+    library_root: &Path,
+    data_dir: &Path,
+) -> Vec<PathBuf> {
+    use crate::services::check_records;
+
+    if files.is_empty() {
+        return Vec::new();
+    }
+    let _manifest_write = lock_manifest_writes();
+    let mut failed: std::collections::BTreeSet<PathBuf> = std::collections::BTreeSet::new();
+    for file in files {
+        for folder in manifest_folders(file, library_root) {
+            let path = folder.join("manifest.meedyadl");
+            if !path.exists() {
+                continue;
+            }
+            // One that cannot be read may still hold the record.
+            let Some(mut manifest) = read_manifest_for_checks(&path) else {
+                failed.insert(file.clone());
+                continue;
+            };
+            let Some(name) = relative_name(file, folder) else {
+                continue;
+            };
+            let before = manifest.checks.len();
+            manifest.checks.retain(|c| c.file != name);
+            if before == manifest.checks.len() {
+                continue;
+            }
+            manifest.updated_at = crate::utils::time_compat::now_rfc3339();
+            if let Err(e) =
+                crate::utils::atomic_write::atomic_write_json(&path, &manifest, "manifest")
+            {
+                log::warn!("{e}");
+                failed.insert(file.clone());
+            }
+        }
+    }
+    match check_records::load(data_dir) {
+        Ok(mut records) => {
+            let before = records.len();
+            records.retain(|r| !files.contains(&r.path));
+            if before != records.len() {
+                if let Err(e) = check_records::save(data_dir, &records) {
+                    log::warn!("{e}");
+                    failed.extend(files.iter().cloned());
+                }
+            }
+        }
+        Err(e) => {
+            log::warn!("{e}");
+            failed.extend(files.iter().cloned());
+        }
+    }
+    failed.into_iter().collect()
+}
+
 /// Remembers every file that did not pass its check, and forgets the ones
 /// that now did. Returns the lines to show when a result could not be saved.
 ///

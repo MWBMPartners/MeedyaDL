@@ -11,7 +11,17 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ---
 
-## ★★★★★★★★★★★★★★★★★ LATEST — 2026-12-01: warn-only checking of downloads built on work/checking — START HERE
+## ★★★★★★★★★★★★★★★★★★ LATEST — 2026-12-01: Retry for damaged files is now "Check Again" only — START HERE
+
+**Why:** an Opus review of `dbe461cd` found that Retry could overwrite a healthy file and report falsely, and that a finished item could turn Failed. The maintainer chose "Check again only" (D-102; comments on #1448, #1437, #1508).
+
+**Landed on `work/checking` (pushed; this fix not yet reviewed):** the commit after `dbe461cd`. Retry on a finished download, or one that failed by its check, only checks again; the per-song re-download and the planner change are gone. This replaces what the section below says about Retry.
+
+**Next:** independent review of the fix; follow-ups on #1518; then as below.
+
+---
+
+## ★★★★★★★★★★★★★★★★★ Previous — 2026-12-01: warn-only checking of downloads built on work/checking
 
 **Landed on `work/checking` (pushed, not reviewed):** `a3be4cf9` library pinned to core `0f7d212` (branch `feat/125-new-file-checks`), new files checked and problems recorded; `2c25f605` warnings, item status, settings (schema v17), the old sample check removed; `d3138a13` Retry for failed or unchecked files. `653505dd` documents and D-101; `9e15e8af` one refusal message.
 

@@ -62,9 +62,11 @@ vi.mock('@/components/download/QueueListVirtualized', () => ({
   QueueListVirtualized: ({
     queueItems,
     onToggleSelect,
+    onRetry,
   }: {
     queueItems: QueueItemStatus[];
     onToggleSelect?: (id: string) => void;
+    onRetry?: (id: string) => void;
   }) => {
     if (queueItems.length === 0) {
       return (
@@ -84,6 +86,9 @@ vi.mock('@/components/download/QueueListVirtualized', () => ({
               aria-label={`Select ${item.id}`}
               onChange={() => onToggleSelect?.(item.id)}
             />
+            <button type="button" onClick={() => onRetry?.(item.id)}>
+              Row retry {item.id}
+            </button>
             {item.current_track ?? item.urls[0]}
           </div>
         ))}
@@ -462,6 +467,50 @@ describe('DownloadQueue', () => {
     expect(report?.details).toBe('already finished');
     expect(toasts.some((t) => t.message === 'Cancelled 2 items')).toBe(false);
     act(() => useDownloadStore.setState({ cancelDownload: realCancel }));
+  });
+
+  it('says nothing was downloaded when a retry only checked the files again (#1508)', async () => {
+    const real = useDownloadStore.getState().retryDownload;
+    act(() => {
+      useDownloadStore.setState({
+        queueItems: [makeItem({ id: 'a', state: 'complete', check_retry: true })],
+        retryDownload: vi.fn(() => Promise.resolve(false)),
+      });
+    });
+    render(<DownloadQueue />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Row retry a' }));
+    });
+    const messages = useUiStore.getState().toasts.map((t) => t.message);
+    expect(messages).toContain(
+      "Files checked again. Nothing was downloaded; see the item's warnings."
+    );
+    expect(messages).not.toContain('Download requeued');
+    act(() => useDownloadStore.setState({ retryDownload: real }));
+  });
+
+  it('a bulk retry counts only queued items as retried (#1508)', async () => {
+    const real = useDownloadStore.getState().retryDownload;
+    act(() => {
+      useDownloadStore.setState({
+        queueItems: [
+          makeItem({ id: 'a', state: 'error' }),
+          makeItem({ id: 'b', state: 'complete', check_retry: true }),
+        ],
+        retryDownload: vi.fn((id: string) => Promise.resolve(id === 'a')),
+      });
+    });
+    render(<DownloadQueue />);
+    fireEvent.click(screen.getByLabelText('Select a'));
+    fireEvent.click(screen.getByLabelText('Select b'));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /retry selected/i }));
+    });
+    const messages = useUiStore.getState().toasts.map((t) => t.message);
+    expect(messages).toContain(
+      'Retried 1; checked 1 again (nothing downloaded for those; see their warnings)'
+    );
+    act(() => useDownloadStore.setState({ retryDownload: real }));
   });
 
   it('Remove selected asks first, removes nothing on Cancel, and keeps failed rows selected (#1232)', async () => {

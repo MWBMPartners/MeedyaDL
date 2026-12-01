@@ -1205,21 +1205,7 @@ pub fn process_queue(
             // it runs beside it and looks only at files that were there
             // before (`music_before_run`), so nothing new or half written is
             // counted. Using the check has to know before GAMDL starts.
-            //
-            // A retry for files that failed their check (#1508) asks GAMDL
-            // for exactly those: the library check would leave them out as
-            // already there, and nothing would say so.
-            let retrying_failed = queue_clone
-                .lock()
-                .await
-                .check_targets_of(&attempt)
-                .iter()
-                .any(|t| t.ask);
-            let check_mode = if retrying_failed {
-                LibraryCheckMode::Off
-            } else {
-                load_settings_for_queue(&app_clone).library_check_mode
-            };
+            let check_mode = load_settings_for_queue(&app_clone).library_check_mode;
             let check_root = run_folder
                 .as_ref()
                 .ok()
@@ -1753,17 +1739,7 @@ pub fn process_queue(
                                 // output files were produced: [WARNING] Skipping ...".
                                 let only_codec_skips = !warnings.is_empty()
                                     && warnings.iter().all(|w| process::is_codec_skip_message(w));
-                                // A retry for files that failed their check,
-                                // where GAMDL kept the copy already there
-                                // (#1508): say that, and how to get a fresh one.
-                                let kept_failed = super::check_retry::skipped_failed_message(
-                                    &q.check_targets_of(&attempt),
-                                    &q.already_there_of(&attempt),
-                                    download_options.overwrite == Some(true),
-                                );
-                                let error_msg = if let Some(message) = kept_failed {
-                                    message
-                                } else if has_io_error {
+                                let error_msg = if has_io_error {
                                     format!(
                                         "Output path may be unreachable or too slow. \
                                      Check your storage connection and try a local \
@@ -5650,7 +5626,6 @@ pub fn process_queue(
                             let mut check_targets = None;
                             if completion_is_apple_music {
                                 let check_root = completion_run_files.folder.clone();
-                                let overwrite = completion_run_files.overwrite;
                                 let settings = load_settings_for_queue(&completion_app);
                                 let depths = settings.download_check_depths;
                                 let checked = super::checking::check_download(
@@ -5676,16 +5651,15 @@ pub fn process_queue(
                                         );
                                     } else {
                                         if let Some(root) = check_root {
-                                            let (targets, kept) = super::check_retry::after_run(
-                                                &completion_queue,
-                                                &completion_attempt,
-                                                &checked.reports,
-                                                std::path::PathBuf::from(root),
-                                                overwrite,
-                                            )
-                                            .await;
-                                            check_targets = Some(targets);
-                                            check_lines.extend(kept);
+                                            check_targets = Some(
+                                                super::check_retry::after_run(
+                                                    &completion_queue,
+                                                    &completion_attempt,
+                                                    &checked.reports,
+                                                    std::path::PathBuf::from(root),
+                                                )
+                                                .await,
+                                            );
                                         }
                                         let judged = crate::services::download_check::judge_item(
                                             &checked.reports,
@@ -5707,6 +5681,13 @@ pub fn process_queue(
                                         }
                                     }
                                     check_lines.extend(checked.record_warnings);
+                                    // How to replace a damaged file, once.
+                                    if let Some(targets) = &check_targets {
+                                        super::check_retry::add_replace_advice(
+                                            &mut check_lines,
+                                            targets,
+                                        );
+                                    }
                                     for line in &check_lines {
                                         emit_download_warn(
                                             &completion_app,
@@ -5811,13 +5792,13 @@ pub fn process_queue(
 
                             if let Some(msg) = check_failure {
                                 emit_download_warn(&completion_app, &completion_dl_id, &msg);
-                                let guidance = process::error_guidance("io");
+                                let guidance = process::error_guidance("damaged");
                                 let _ = completion_app.emit(
                                     "download-error",
                                     serde_json::json!({
                                         "download_id": completion_dl_id,
                                         "error": msg,
-                                        "category": "io",
+                                        "category": "damaged",
                                         "guidance": guidance,
                                     }),
                                 );
@@ -5826,7 +5807,7 @@ pub fn process_queue(
                                         &completion_app,
                                         &completion_queue,
                                         &completion_dl_id,
-                                        "io",
+                                        "damaged",
                                     )
                                     .await;
                                 }

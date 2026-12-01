@@ -174,9 +174,11 @@ const LONG_MESSAGE = 500;
  *  GAMDL itself (utils/process.rs GAMDL_BUG_MARKER). */
 const GAMDL_BUG_MARKER = 'GAMDL bug — ';
 
-/** The backend's own file-check messages (download_check.rs, #1508). They
- *  list file names, so they can be long; they are shown whole. */
-const CHECK_MESSAGE = /^(?:All files failed their check: |"[^\n]*" was not downloaded again: )/;
+/** The start of the backend's message for a download whose every file failed
+ *  its check (download_check.rs ALL_FAILED_PREFIX, #1508). It lists file
+ *  names, so it can be long; it is shown whole. Such a download is only
+ *  checked again, never downloaded again. */
+export const ALL_FAILED_PREFIX = 'All files failed their check: ';
 
 /**
  * Plain summaries, checked in order; the first that matches wins. Disk
@@ -254,7 +256,7 @@ export function summariseDownloadError(raw: string): DownloadErrorSummary {
   // falls back to.
   const isGamdlBug = text.startsWith(GAMDL_BUG_MARKER);
   const technical =
-    !CHECK_MESSAGE.test(text) &&
+    !text.startsWith(ALL_FAILED_PREFIX) &&
     (text.length > LONG_MESSAGE || TECHNICAL.some((re) => re.test(text)));
   if (!technical) return { summary: text, details: null };
   // A Python traceback names the code it passed through before the error

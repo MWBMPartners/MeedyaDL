@@ -46,6 +46,26 @@ pub(crate) const NOT_LISTED_LINE: &str =
     "MeedyaDL could not list the files this download wrote, so they are not checked. They \
      were kept as they are.";
 
+/// How to replace a damaged file by hand, said once for an item that still
+/// has one (D-102).
+pub(crate) const REPLACE_ADVICE: &str = "MeedyaDL keeps damaged files as they are and does not \
+     download them again by itself yet. To replace one: delete it, then download that song \
+     again. If the album's folder or file names carry a label such as [Explicit] or [Dolby \
+     Atmos], the new copy may be saved in a separate folder or under the plain name; move or \
+     rename it yourself. Then choose Check Again.";
+
+/// The line when a check was stopped before it looked at anything.
+pub(crate) const STOPPED_LINE: &str = "Checking was stopped; nothing was recorded.";
+
+/// A reason from the checker without FFmpeg's memory addresses
+/// (`[mov @ 0x7712808140]` becomes `[mov]`), which mean nothing to anyone.
+pub(crate) fn tidy_reason(reason: &str) -> String {
+    static ADDRESS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r" @ (?:0x)?[0-9a-fA-F]{6,}").expect("a fixed pattern")
+    });
+    ADDRESS.replace_all(reason, "").into_owned()
+}
+
 /// The line for a download from a service whose files are not checked yet.
 pub(crate) fn not_checked_service_line(service: &str) -> String {
     format!("Files from {service} downloads are not checked yet. They were kept as they are.")
@@ -90,7 +110,7 @@ pub(crate) fn expect_for(path: &Path, apple_length_ms: Option<u64>) -> Option<Ex
 
 /// A checker that runs MeedyaDL's own FFmpeg, or `None` when `ffmpeg` or
 /// `ffprobe` is not there.
-fn ffmpeg_checker(app: &AppHandle) -> Option<Arc<dyn MediaChecker>> {
+pub(crate) fn ffmpeg_checker(app: &AppHandle) -> Option<Arc<dyn MediaChecker>> {
     let ffmpeg = metadata_tag_service::get_ffmpeg_path(app).ok()?;
     let ffprobe = metadata_tag_service::get_ffprobe_path(app).ok()?;
     Some(Arc::new(FfmpegChecker::new(ffmpeg, ffprobe)))
@@ -200,6 +220,10 @@ pub(crate) async fn check_files_with(
                 (index, report)
             }
         };
+        let mut report = report;
+        if let Outcome::Failed { reason, .. } = &mut report.outcome {
+            *reason = tidy_reason(reason);
+        }
         reports[index] = Some(report);
         finished += 1;
         progress(finished, total);
@@ -264,7 +288,7 @@ pub(crate) fn describe(reports: &[CheckReport], _depths: &CheckDepths) -> Vec<St
     if !failed.is_empty() {
         lines.push(format!(
             "{} file(s) failed their check and may be damaged: {}. They were kept as they \
-             are. Choose Retry to download them again.",
+             are. Choose Check Again to check them again.",
             failed.len(),
             name_list(&failed)
         ));
@@ -272,8 +296,7 @@ pub(crate) fn describe(reports: &[CheckReport], _depths: &CheckDepths) -> Vec<St
     if !no_tool.is_empty() {
         lines.push(format!(
             "{} file(s) are not fully checked because FFmpeg could not be found: {}. They \
-             were kept. Install FFmpeg in Settings > Tools, then choose Retry to check them \
-             again.",
+             were kept. Install FFmpeg in Settings > Tools, then choose Check Again.",
             no_tool.len(),
             name_list(&no_tool)
         ));
@@ -281,8 +304,8 @@ pub(crate) fn describe(reports: &[CheckReport], _depths: &CheckDepths) -> Vec<St
     if !unsupported.is_empty() {
         lines.push(format!(
             "{} file(s) are not fully checked because this copy of FFmpeg cannot read {}: \
-             {}. They were kept. Choose Retry to check them again after changing FFmpeg in \
-             Settings > Tools.",
+             {}. They were kept. Choose Check Again after changing FFmpeg in Settings > \
+             Tools.",
             unsupported.len(),
             unsupported_what.join(", "),
             name_list(&unsupported)
@@ -291,7 +314,7 @@ pub(crate) fn describe(reports: &[CheckReport], _depths: &CheckDepths) -> Vec<St
     if !could_not.is_empty() {
         lines.push(format!(
             "{} file(s) are not fully checked because the check took too long or the file \
-             could not be read: {}. They were kept. Choose Retry to check them again.",
+             could not be read: {}. They were kept. Choose Check Again.",
             could_not.len(),
             name_list(&could_not)
         ));
@@ -351,6 +374,9 @@ fn log_line(reports: &[CheckReport]) -> String {
     }
     let count = |test: &dyn Fn(&CheckReport) -> bool| reports.iter().filter(|r| test(r)).count();
     let total = reports.len();
+    if reports.iter().all(|r| r.outcome == Outcome::Cancelled) {
+        return STOPPED_LINE.to_string();
+    }
     let looked_at = count(&|r| r.ran.structure != Depth::Off);
     let failed = count(&|r| matches!(r.outcome, Outcome::Failed { .. }));
     let passed = count(&|r| r.outcome == Outcome::Passed);
