@@ -1,7 +1,7 @@
 # MeedyaDL — Session Handoff
 
-**Last updated:** 2026-11-30 (late evening) — see the LATEST section below
-**Working branch:** `work/tags` (from `next-alpha` at `a47467bf`; pushed; no pull request). `next-alpha` itself has not moved. **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
+**Last updated:** 2026-12-01 — see the LATEST section below
+**Working branch:** `work/checking` (from `next-alpha` at `64019440`; pushed; no pull request). `next-alpha` itself has not moved. **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
 
 **Channel versions:** `main` **1.10.14** · `alpha` **1.13.0-alpha.93** · `beta` **1.9.4-beta.26** · `release-candidate` **1.0.0-rc.53** — read from each branch's `package.json` on 30 Nov.
 
@@ -11,7 +11,19 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ---
 
-## ★★★★★★★★★★★★★★★★ LATEST — 2026-11-30 (night): shared tag list and safe saving built on work/tags — START HERE
+## ★★★★★★★★★★★★★★★★★ LATEST — 2026-12-01: warn-only checking of downloads built on work/checking — START HERE
+
+**Landed on `work/checking` (pushed, not reviewed):** `a3be4cf9` library pinned to core `0f7d212` (branch `feat/125-new-file-checks`), new files checked and problems recorded; `2c25f605` warnings, item status, settings (schema v17), the old sample check removed; `d3138a13` Retry for failed or unchecked files. Documents and D-101 in the commit after these.
+
+**Checked:** see the final commit and #1508. The app has not been launched; no real download, no Windows or Linux run of the app, no real animated cover or music video.
+
+**Known limits (also in D-101):** finished items lose their Retry at a restart (the manifest record stays); animated covers and files with no song number cannot be asked for one at a time; files of a download that ended failed for another reason are not checked; a run with no known download folder is not checked (#1512); the Apple Music length is not passed to the checker.
+
+**Next:** independent review (Opus, and Codex when available) of `64019440..work/checking`; wait for core #123 and #125 to merge, then re-pin the three crates; merge into `next-alpha`; then the release-one real-download gate (no false "damaged" verdicts).
+
+---
+
+## ★★★★★★★★★★★★★★★★ Previous — 2026-11-30 (night): shared tag list and safe saving built on work/tags
 
 **Landed on `work/tags` (pushed, not reviewed):** `08363e3b` library pinned to core #123's head `dfb6fb6`; `05105cf0` five saving settings (schema v16); `97fb97d9` the one save module `src-tauri/src/utils/tag_save.rs`; `e340e5fe` every tag write goes through it, shared names, direct `lofty` removed (#1513); `32d7432e` failed saves finish a download with warnings; `8b7846df` old `tags.toml` removed, help, guard tests, D-100; `fc15998e` only the shared library's metadata module switched on, so `chrono` stays out.
 

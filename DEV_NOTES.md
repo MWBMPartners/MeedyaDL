@@ -1781,6 +1781,22 @@ The only exceptions that need code changes:
 
 ---
 
+## Checking Downloaded Files (#1508)
+
+Warn-only checking of the music and video files an Apple Music download wrote. The checking is the shared library's (`meedya_core::metadata::check`, feature `check-ffmpeg`), which runs the installed FFmpeg and only reads.
+
+| File | Role |
+|------|------|
+| `src-tauri/src/services/download_check.rs` | The only builder of a checker; runs two checks at once, words the results |
+| `src-tauri/src/services/download_queue/checking.rs` | Lists a run's new files and runs the check at the end of an item |
+| `src-tauri/src/services/download_queue/check_retry.rs` | The files an item still has to deal with, and what Retry does with them |
+| `src-tauri/src/services/download_queue/helpers.rs` | `record_checks` and the lock every manifest writer holds |
+| `src-tauri/src/services/check_records.rs` | `check-records.json`, for files with no manifest nearby |
+
+Rules: nothing is changed or deleted because of a check; a part that did not run is never described as checked; "could not check" never fails an item. A new writer of `manifest.meedyadl` must hold `lock_manifest_writes()` and keep `checks`. An older MeedyaDL that saves a manifest again drops `checks`. The tests use a stand-in checker; the shared library's own tests run the real FFmpeg.
+
+---
+
 ## Metadata Tag Registry
 
 The tag registry defines which Apple Music API JSON fields are extracted and embedded as MP4 freeform atoms in downloaded files.

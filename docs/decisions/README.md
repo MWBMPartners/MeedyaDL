@@ -70,9 +70,9 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-062](D-062-save-results-one-by-one.md) | 2026-11-30 | Fingerprint, loudness and link results are saved one by one | Partly superseded by D-063; the rest carried out on a work branch (not merged) |
 | [D-063](D-063-no-file-edited-in-place.md) | 2026-11-30 | No file is edited in place and no backup copy is made | Carried out on a work branch for changes to existing files (not merged) |
 | [D-064](D-064-writing-new-files.md) | 2026-11-30 | How new files are written and published | Partly superseded by D-088 |
-| [D-065](D-065-checking-downloaded-files.md) | 2026-11-30 | How deeply files are checked, and what happens when a check cannot run | Chosen, not yet carried out |
+| [D-065](D-065-checking-downloaded-files.md) | 2026-11-30 | How deeply files are checked, and what happens when a check cannot run | Partly carried out on a work branch (not merged) |
 | [D-066](D-066-holding-folder-steps-in-this-release.md) | 2026-11-30 | The file-moving steps of #1448 come into this `alpha` release | Superseded by D-067 (see D-099) |
-| [D-067](D-067-two-alpha-releases.md) | 2026-11-30 | Two `alpha` releases: warn-only checking first, the holding folder second | Chosen, not yet carried out |
+| [D-067](D-067-two-alpha-releases.md) | 2026-11-30 | Two `alpha` releases: warn-only checking first, the holding folder second | Partly carried out on a work branch (not merged) |
 | [D-068](D-068-replaced-files-held-30-days.md) | 2026-11-30 | A file replaced by Overwrite is held 30 days, then sent to the Trash | Partly superseded by D-077, D-078, D-079 |
 | [D-069](D-069-fixed-writing-rules-and-settings.md) | 2026-11-30 | Which writing rules are fixed, what they cover, and what people can change | Partly superseded by D-089; carried out on a work branch for changes to existing files (not merged) |
 | [D-070](D-070-drives-with-limits.md) | 2026-11-30 | Drives and saves with limits: carry on with a warning where it is safe | Partly superseded by D-076, D-080; carried out on a work branch (not merged) |
@@ -97,7 +97,7 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-089](D-089-requested-deletions.md) | 2026-11-30 | Deletions the person asks for are allowed | Chosen, not yet carried out |
 | [D-090](D-090-unchecked-gets-real-name.md) | 2026-11-30 | A new file whose check could not run gets its real name | Chosen, not yet carried out |
 | [D-091](D-091-numbered-file-replaces-on-passing.md) | 2026-11-30 | A numbered file that later passes its check replaces the original | Chosen, not yet carried out |
-| [D-092](D-092-lowered-checks.md) | 2026-11-30 | Checking may be lowered or switched off, but then counts as not fully checked | Chosen, not yet carried out |
+| [D-092](D-092-lowered-checks.md) | 2026-11-30 | Checking may be lowered or switched off, but then counts as not fully checked | Partly carried out on a work branch (not merged) |
 | [D-093](D-093-byte-comparison-for-tag-edits.md) | 2026-11-30 | Tag changes are checked by comparing the audio and video data byte for byte | Chosen, not yet carried out |
 | [D-094](D-094-gap-wording-accepted.md) | 2026-11-30 | The standard's remaining unconfirmed wording is accepted | Chosen, not yet carried out |
 | [D-095](D-095-edge-cases-from-principles.md) | 2026-11-30 | Edge cases are settled from the maintainer's stated principles | In force |
@@ -106,3 +106,4 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-098](D-098-ask-well-and-design-for-real-users.md) | 2026-11-30 | Ask well, and design for real users, on every AI tool | In force |
 | [D-099](D-099-status-notes-of-d047-d060-d062-d066.md) | 2026-11-30 | How the status notes of D-047, D-060, D-062 and D-066 are to be read | In force |
 | [D-100](D-100-tag-adoption-applied-from-principles.md) | 2026-11-30 | The points settled from principles while adopting the shared tag list and safe saving | Carried out on a work branch (not merged) |
+| [D-101](D-101-download-checking-applied-from-principles.md) | 2026-12-01 | The points settled from principles while building warn-only checking of downloads | Carried out on a work branch (not merged) |
