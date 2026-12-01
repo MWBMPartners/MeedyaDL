@@ -172,7 +172,7 @@ After a download, MeedyaDL adds details to your files (track information, lyrics
 
 You may also see a note about the drive itself, for example that it cannot lock files. The change was saved; the note explains what the drive could not promise.
 
-MeedyaDL does not repeat a failed change on its own. It happens again when MeedyaDL next saves that file, for example when you retry the download. How many times it keeps trying is set under **Settings > Advanced > Saving Changes to Files**.
+MeedyaDL does not repeat a failed change on its own. It happens again only when MeedyaDL next saves that file. How many times it keeps trying is set under **Settings > Advanced > Saving Changes to Files**.
 
 A message called **Unfinished file changes** when MeedyaDL starts means a change from an earlier run needs your attention. The Activity page names the files.
 
@@ -217,7 +217,7 @@ After a download from Apple Music, MeedyaDL checks each new song and music video
 
 A new copy replaces a damaged file only when it is the same song or video, the same Clean or Explicit version and the same format, and passes its own check.
 
-There are several kinds of AAC, and a file does not say which kind it is. MeedyaDL therefore also compares the sound in the new copy with the sound in the damaged file. If they do not match, it tries the other likely kinds, using at most four downloads for one file. If none matches, or the sound cannot be compared (for example when the very start of the file is damaged), the damaged file is kept as it is.
+There are several kinds of AAC, and a file does not say which kind it is. MeedyaDL therefore also compares the sound in the new copy with the sound in the damaged file. If they do not match, it tries the other likely kinds, using at most four downloads for one file. If none matches, or the sound cannot be compared (for example when the very start of the file is damaged, or the song is very short or mostly quiet), the damaged file is kept as it is.
 
 </details>
 

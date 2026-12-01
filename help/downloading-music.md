@@ -266,7 +266,7 @@ There are three ways in the app:
 2. **Drag and drop.** Drop a `.meedyadl` file onto the MeedyaDL window. MeedyaDL checks the file first. If it is not one it understands, or has no links, you are told and nothing changes. Otherwise the links go into the link box, as with the Import button.
 3. **Import a queue file** in the **More** menu on the Queue page. It also accepts these files. Items go straight into the queue.
 
-You can also open a `.meedyadl` file from your file manager. On Windows and Linux, quit MeedyaDL first: opening a file while it is running starts a second copy of it.
+You can also open a `.meedyadl` file from your file manager. If MeedyaDL is already open, the file opens in that window.
 
 On the Download page, one file or folder adds at most 500 links (this covers **Import**, **Link List**, **Scan**, a dropped file and a file you open). If there are more, a message says only the first 500 were added. If a file cannot be used, MeedyaDL says why.
 
