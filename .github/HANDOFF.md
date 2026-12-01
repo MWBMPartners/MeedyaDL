@@ -15,7 +15,7 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 **Where the work is:** `next-alpha`, pushed. No pull request is open and nothing is merged into `alpha`.
 
-**Landed (documents only, not reviewed):** `3b600c5b` help and terms; `5b221b08` README, plan, developer notes, acknowledgements; `354664ff` project instructions, shared memory, `.OpenAI` mirror, `AGENTS.md`; then this handoff.
+**Landed (documents only; reviewed clean up to `938fe6a3`, #1524 judged not to hold the first alpha):** `3b600c5b` help and terms; `5b221b08` README, plan, developer notes, acknowledgements; `354664ff` project instructions, shared memory, `.OpenAI` mirror, `AGENTS.md`; then this handoff.
 
 **Since the section below:** the review of `dac0e599` came back clean (comment on #1520).
 
