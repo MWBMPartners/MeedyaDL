@@ -11,7 +11,21 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ---
 
-## ★★★★★★★★★★★★★★★★★★★★ LATEST — 2026-12-01: review follow-ups to automatic repair, including AAC — START HERE
+## ★★★★★★★★★★★★★★★★★★★★★ LATEST — 2026-12-01: AAC repair confirms only on real sound — START HERE
+
+**Why:** the review of `2ce7c733` found one must-fix: a damaged AAC file cut off inside a silent start could "match" the wrong AAC kind, because encodings share their silent packets.
+
+**Landed on `work/checking` (pushed, not reviewed):** `6a204ca2` every packet through the damaged file's 200th packet of real sound (over 16 bytes, unique in that file) must match; fewer than 200 confirms nothing (D-105); `f20bd330` documents. The review's other smaller points are in a comment on #1520.
+
+**Checked:** on one Mac, fmt, clippy (warnings refused), `cargo test` (2,962 and 14 more passed), 1,201 frontend tests, type check, lint, format check, build, licence checks, audit checks with `--strict` and their tests; real FFmpeg 9.0.2 on made-up files, including the reviewer's silent-start probe. CI run 46592520422 on `f20bd330` passed every job.
+
+**Not measured:** real Apple Music files (whether packets repeat between two downloads; how often a damaged file has under 200 packets of real sound). No real download or repair run.
+
+**Next:** independent check of `2ce7c733..work/checking`; the packet measurement with two real downloads; merge core and re-pin; the real-download gate.
+
+---
+
+## ★★★★★★★★★★★★★★★★★★★★ Previous — 2026-12-01: review follow-ups to automatic repair, including AAC
 
 **Why:** an independent review of automatic repair found one must-fix (untrue messages), recommended repairing AAC by comparing the sound, and named safety gaps.
 
