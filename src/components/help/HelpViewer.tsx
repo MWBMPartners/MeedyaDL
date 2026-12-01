@@ -685,7 +685,7 @@ export function HelpViewer() {
                 //     normal web browser, not inside the app.
                 //
                 // Everything else (a handful of pages link to source
-                // files in the repo, e.g. `../src-tauri/tags.toml`, for
+                // files in the repo, e.g. `../src-tauri/tool-versions.toml`, for
                 // someone reading on GitHub) falls through to a final
                 // catch-all that blocks the default navigation. That
                 // catch-all is deliberately unconditional: it is the

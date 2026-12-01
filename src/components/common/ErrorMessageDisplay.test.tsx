@@ -71,10 +71,8 @@ const REAL_GAMDL_BUG_MESSAGE =
   'https://github.com/glomatico/gamdl/issues.';
 
 /**
- * The OTHER real marker-prefixed backend message — the truncated-write
- * defect (gamdl#328) described in
- * `download_queue::helpers::integrity_failure_message` in
- * `src-tauri/src/services/download_queue/helpers.rs`. Kept as a
+ * A second marker-prefixed message, as older versions wrote it for the
+ * truncated-write defect (gamdl#328); History can still hold it. Kept as a
  * separate literal (rather than reusing `REAL_GAMDL_BUG_MESSAGE`
  * everywhere) because it does NOT mention "MeedyaDL", which some tests
  * below specifically need.

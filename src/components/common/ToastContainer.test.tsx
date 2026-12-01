@@ -15,6 +15,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastContainer } from './ToastContainer';
+import { Modal } from './Modal';
 import { useUiStore } from '@/stores/uiStore';
 import { KEEP_CLEAR_ATTRIBUTE, toastStackTop } from '@/lib/toastPlacement';
 
@@ -233,5 +234,22 @@ describe('ToastContainer', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('messages while a dialog is open (#1220)', () => {
+  it('makes the visible messages inert and leaves both announcers live', () => {
+    useUiStore.setState({ toasts: [] });
+    render(
+      <div>
+        <ToastContainer />
+        <Modal open={true} onClose={() => {}} title="Question">
+          <button type="button">OK</button>
+        </Modal>
+      </div>
+    );
+    expect(screen.getByTestId('toast-stack').closest('[inert]')).not.toBeNull();
+    expect(screen.getByTestId('toast-announcer-alert').closest('[inert]')).toBeNull();
+    expect(screen.getByTestId('toast-announcer-status').closest('[inert]')).toBeNull();
   });
 });

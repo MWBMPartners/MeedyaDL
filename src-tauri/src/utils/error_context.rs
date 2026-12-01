@@ -53,9 +53,9 @@
 ///
 /// ```ignore
 /// // Simple static message
-/// let entry = context_err!(
-///     keyring::Entry::new(SERVICE_NAME, &key),
-///     "Failed to create keyring entry"
+/// let text = context_err!(
+///     std::fs::read_to_string(&path),
+///     "Failed to read the file"
 /// )?;
 ///
 /// // With format args from the surrounding scope

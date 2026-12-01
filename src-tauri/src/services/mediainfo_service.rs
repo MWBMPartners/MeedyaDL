@@ -30,6 +30,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use crate::models::gamdl_options::SongCodec;
+use crate::utils::language::{main_audio_stream, AudioStreamFacts};
 
 // ============================================================
 // JSON deserialization structs for `mediainfo --Output=JSON`
@@ -63,6 +64,12 @@ struct MediaInfoTrack {
     sampling_rate: Option<String>,
     #[serde(rename = "BitDepth")]
     bit_depth: Option<String>,
+    #[serde(rename = "Language")]
+    language: Option<String>,
+    #[serde(rename = "Default")]
+    default: Option<String>,
+    #[serde(rename = "ServiceKind")]
+    service_kind: Option<String>,
 }
 
 /// Result of MediaInfo codec detection for a single audio file.
@@ -110,14 +117,13 @@ pub async fn detect_codec(mediainfo_path: &Path, file_path: &Path) -> Option<Med
 
 /// Parse MediaInfo JSON output and extract the codec information.
 ///
-/// Looks for the first "Audio" track in the output and classifies the codec
-/// based on the Format and Format_AdditionalFeatures fields.
+/// Picks the main "Audio" track ([`main_audio_track`]) and classifies the
+/// codec based on its Format and Format_AdditionalFeatures fields.
 fn parse_mediainfo_json(json: &str) -> Option<MediaInfoResult> {
     let parsed: MediaInfoOutput = serde_json::from_str(json).ok()?;
     let media = parsed.media?;
 
-    // Find the first audio track
-    let audio_track = media.track.iter().find(|t| t.track_type == "Audio")?;
+    let audio_track = main_audio_track(&media.track)?;
 
     let format = audio_track.format.as_deref().unwrap_or("");
     let additional = audio_track
@@ -167,6 +173,36 @@ fn parse_mediainfo_json(json: &str) -> Option<MediaInfoResult> {
         },
         channels,
     })
+}
+
+/// The main audio track among a file's tracks. With several audio tracks,
+/// MediaInfo's default flag, service kind and language decide
+/// (`utils::language::main_audio_stream`), not their position (#1254).
+/// MediaInfo reports no "original language" flag.
+fn main_audio_track(tracks: &[MediaInfoTrack]) -> Option<&MediaInfoTrack> {
+    let audio: Vec<&MediaInfoTrack> = tracks.iter().filter(|t| t.track_type == "Audio").collect();
+    let facts: Vec<AudioStreamFacts> = audio
+        .iter()
+        .map(|t| {
+            // Service kinds, as AC-3 and E-AC-3 name them: "VI" visually
+            // impaired, "C" commentary, "ME" music and effects, "K"
+            // karaoke. Several may be listed, separated by " / ".
+            let has = |code: &str| {
+                t.service_kind
+                    .as_deref()
+                    .is_some_and(|kinds| kinds.split('/').any(|k| k.trim() == code))
+            };
+            AudioStreamFacts {
+                raw_language: t.language.clone(),
+                default: t.default.as_deref() == Some("Yes"),
+                original: false,
+                comment: has("C"),
+                audio_description: has("VI"),
+                other: has("ME") || has("K"),
+            }
+        })
+        .collect();
+    audio.get(main_audio_stream(&facts)?).copied()
 }
 
 /// Get the path to the MediaInfo binary if it's installed.
@@ -242,6 +278,31 @@ pub fn get_mediainfo_path(app: &tauri::AppHandle) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With several audio tracks the main programme is used, wherever it
+    /// sits (#1254).
+    #[test]
+    fn the_main_audio_track_is_chosen_not_the_first() {
+        let json = r#"{"media":{"track":[{"@type":"General"},
+            {"@type":"Audio","Format":"AC-3","ServiceKind":"C","Default":"Yes"},
+            {"@type":"Audio","Format":"AAC","Channels":"2","ServiceKind":"VI"},
+            {"@type":"Audio","Format":"ALAC","Channels":"2"}]}}"#;
+        let result = parse_mediainfo_json(json).unwrap();
+        assert!(
+            matches!(result.codec, SongCodec::Alac),
+            "{:?}",
+            result.codec
+        );
+        let json = r#"{"media":{"track":[
+            {"@type":"Audio","Format":"AC-3","Language":"de"},
+            {"@type":"Audio","Format":"ALAC","Language":"en","Default":"Yes"}]}}"#;
+        let result = parse_mediainfo_json(json).unwrap();
+        assert!(
+            matches!(result.codec, SongCodec::Alac),
+            "{:?}",
+            result.codec
+        );
+    }
 
     #[test]
     fn parse_alac() {

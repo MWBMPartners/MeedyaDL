@@ -174,6 +174,12 @@ const LONG_MESSAGE = 500;
  *  GAMDL itself (utils/process.rs GAMDL_BUG_MARKER). */
 const GAMDL_BUG_MARKER = 'GAMDL bug — ';
 
+/** The start of the backend's message for a download whose every file failed
+ *  its check (download_check.rs ALL_FAILED_PREFIX, #1508). It lists file
+ *  names, so it can be long; it is shown whole. MeedyaDL repairs such a
+ *  download's files itself, so no retry is offered. */
+export const ALL_FAILED_PREFIX = 'All files failed their check: ';
+
 /**
  * Plain summaries, checked in order; the first that matches wins. Disk
  * problems come before network ones on purpose: macOS reports a
@@ -249,7 +255,9 @@ export function summariseDownloadError(raw: string): DownloadErrorSummary {
   // are written for people. It only decides which summary a technical one
   // falls back to.
   const isGamdlBug = text.startsWith(GAMDL_BUG_MARKER);
-  const technical = text.length > LONG_MESSAGE || TECHNICAL.some((re) => re.test(text));
+  const technical =
+    !text.startsWith(ALL_FAILED_PREFIX) &&
+    (text.length > LONG_MESSAGE || TECHNICAL.some((re) => re.test(text)));
   if (!technical) return { summary: text, details: null };
   // A Python traceback names the code it passed through before the error
   // that actually happened, and that code can mention other problems (a
@@ -308,9 +316,17 @@ export const MOVE_FAILED =
 /** A download could not be retried, and the backend gave no plain reason. */
 export const RETRY_FAILED = 'MeedyaDL could not retry that download. Try again in a moment.';
 
-/** A dropped file is not a MeedyaDL download record. */
+/** A file given to MeedyaDL is not a MeedyaDL download record. */
 export const NOT_A_RECORD =
-  'That file is not a MeedyaDL download record it can read. Drop a .meedyadl file that MeedyaDL saved.';
+  'That file is not a MeedyaDL download record it can read. Choose a .meedyadl file that MeedyaDL saved.';
+
+/** A download record is well formed and lists nothing. */
+export const RECORD_HAS_NO_LINKS =
+  'That download record has no links in it, so there is nothing to download. Choose a different one.';
+
+/** A file could not be opened or read at all. */
+export const FILE_NOT_READ =
+  'MeedyaDL could not read that file. Check that it still exists and you can open it, then try again.';
 
 /** The downloads could not be stopped (Abort). */
 export const ABORT_FAILED =

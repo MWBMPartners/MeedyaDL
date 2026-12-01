@@ -224,3 +224,15 @@ describe('QueueItem — speed and time left (polish pass, L5)', () => {
     expect(classes.some((c) => c.includes('lg:hidden'))).toBe(true);
   });
 });
+
+describe('QueueItem — a download whose files are damaged (#1508)', () => {
+  it('offers no retry: MeedyaDL repairs the files itself', () => {
+    const item = errorItem({
+      error: 'All files failed their check: "a.m4a" is damaged.',
+      used_wrapper: true,
+    });
+    render(<QueueItem item={item} isSelected={false} canMoveUp canMoveDown {...noopHandlers} />);
+    expect(screen.queryByRole('button', { name: 'Retry download' })).toBeNull();
+    expect(screen.queryByTestId('retry-without-wrapper-pill')).toBeNull();
+  });
+});

@@ -47,6 +47,7 @@
  * @see StatusPill in @/components/common -- owns the state-→-pill mapping.
  * @see PlatformIcon in @/lib/PlatformIcon -- service-platform icon renderer.
  */
+import { ALL_FAILED_PREFIX } from '@/lib/errorMessages';
 import { memo, useEffect, useId, useState } from 'react';
 import {
   Copy,
@@ -408,6 +409,11 @@ function QueueItemComponent({
    */
   const hasWarnings = item.state === 'complete' && item.warnings && item.warnings.length > 0;
 
+  /** Failed only because its files are damaged (#1508). MeedyaDL repairs
+   *  those by itself, so Retry is not offered. */
+  const failedByCheck =
+    item.state === 'error' && item.error?.startsWith(ALL_FAILED_PREFIX) === true;
+
   /**
    * Whether this item is currently in an "active" state (downloading or
    * processing). Used to conditionally render the progress bar and to
@@ -541,7 +547,7 @@ function QueueItemComponent({
         ]
       : []),
     // Available for failed or cancelled downloads
-    ...(item.state === 'error' || item.state === 'cancelled'
+    ...((item.state === 'error' && !failedByCheck) || item.state === 'cancelled'
       ? [
           {
             label: 'Retry Download',
@@ -733,7 +739,7 @@ function QueueItemComponent({
               onClick={() => onCancel(item.id)}
             />
           )}
-          {(item.state === 'error' || item.state === 'cancelled') && (
+          {((item.state === 'error' && !failedByCheck) || item.state === 'cancelled') && (
             <IconButton
               icon={<RotateCcw size={14} />}
               label="Retry download"
@@ -876,7 +882,7 @@ function QueueItemComponent({
        * border) because users were missing the original passive-pill
        * styling. Context-menu entry is the secondary path.
        */}
-      {item.state === 'error' && item.used_wrapper && (
+      {item.state === 'error' && item.used_wrapper && !failedByCheck && (
         <div className="mt-2 pl-[60px]" data-testid="retry-without-wrapper-pill">
           {/* The shared Button, secondary style (polish pass M17); it
               still stands out from the row's icon-only actions (#890). */}

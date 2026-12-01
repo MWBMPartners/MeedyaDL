@@ -229,12 +229,17 @@ pub async fn run_engine(
 /// soft-error counting, idle watchdog, post-processing flag, gap-fill
 /// cascade — none of which apply to votify today).
 ///
+/// On a clean exit it returns the last real error line the engine printed,
+/// if any: votify exits cleanly even when every track failed (#1239).
+///
 /// # Errors
 ///
 /// * `"Download cancelled by user"` — sentinel string the queue's
 ///   error handler matches verbatim to skip the error-report write
 ///   and preserve the already-set `Cancelled` state.
-/// * `"{engine} process exited with code {n}"` — non-zero exit code.
+/// * Non-zero exit code: the engine's own error line followed by the exit
+///   code, or `"{engine} process exited with code {n}"` when it printed no
+///   recognisable error (#1239; see [`engine_exit_result`]).
 /// * `"Failed to start / wait for / capture …"` — OS-level subprocess
 ///   failures.
 pub(crate) async fn run_engine_with_queue(
@@ -243,7 +248,7 @@ pub(crate) async fn run_engine_with_queue(
     engine_id: &str,
     mut cmd: Command,
     queue: super::download_queue::QueueHandle,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     // The run belongs to one attempt of the item (#1432).
     let download_id = attempt.id.as_str();
     log::info!("Starting {engine_id} download {download_id} (queue-aware)");
@@ -324,16 +329,98 @@ pub(crate) async fn run_engine_with_queue(
         }
     };
 
-    let _ = stdout_task.await;
-    let _ = stderr_task.await;
+    let stdout_lines = stdout_task.await.unwrap_or_default();
+    let stderr_lines = stderr_task.await.unwrap_or_default();
 
     if status.success() {
         log::info!("{engine_id} download {download_id} completed successfully");
-        Ok(())
-    } else {
-        let code = status.code().unwrap_or(-1);
-        Err(format!("{engine_id} process exited with code {code}"))
     }
+    // votify writes its log to standard error; standard output is looked
+    // at only when that holds no error.
+    let cause = engine_failure_cause(&stderr_lines).or_else(|| engine_failure_cause(&stdout_lines));
+    engine_exit_result(
+        engine_id,
+        status.success(),
+        status.code().unwrap_or(-1),
+        cause,
+    )
+}
+
+/// The most output lines kept per stream for finding an engine's error.
+const ENGINE_KEPT_LINES: usize = 400;
+
+/// The longest error line passed on to the person.
+const ENGINE_CAUSE_MAX_CHARS: usize = 300;
+
+/// What a finished engine run amounts to: on success the error line seen, if
+/// any; on failure a message that starts with the real cause when one was
+/// found, so it is not replaced by the bare exit code (#1239).
+pub(crate) fn engine_exit_result(
+    engine_id: &str,
+    success: bool,
+    code: i32,
+    cause: Option<String>,
+) -> Result<Option<String>, String> {
+    if success {
+        return Ok(cause);
+    }
+    Err(cause.map_or_else(
+        || format!("{engine_id} process exited with code {code}"),
+        |cause| format!("{cause} ({engine_id} exited with code {code})"),
+    ))
+}
+
+/// Finds the line that says why an engine failed in its output (colour codes
+/// already removed). In order of preference:
+///
+/// 1. the exception that ends the last Python traceback, unless a later
+///    `[ERROR …]` or `[CRITICAL …]` log line follows the traceback's start;
+/// 2. the message of the last `[ERROR …]` or `[CRITICAL …]` log line;
+/// 3. the last `Error: …` line, which is how a rejected command line is
+///    reported.
+///
+/// The line shapes follow votify 1.9.9's log format. Web addresses have
+/// their query strings removed, and the line is shortened if very long.
+pub(crate) fn engine_failure_cause(lines: &[String]) -> Option<String> {
+    let log_message = |line: &String| -> Option<String> {
+        let line = line.trim();
+        if !crate::services::download_queue::is_structlog_line_start(line) {
+            return None;
+        }
+        let (level, message) = line[1..].split_once(']')?;
+        (level.starts_with("ERROR") || level.starts_with("CRITICAL"))
+            .then(|| message.trim().to_string())
+    };
+    let traceback_at = lines
+        .iter()
+        .rposition(|l| l.trim().starts_with("Traceback "));
+    let log_at = lines.iter().rposition(|l| log_message(l).is_some());
+    let exception = traceback_at
+        .filter(|t| log_at.is_none_or(|l| *t > l))
+        .and_then(|t| {
+            // The exception's own line, even when its message runs on to
+            // further lines; a traceback ends at the next log line.
+            lines[t + 1..]
+                .iter()
+                .take_while(|l| !crate::services::download_queue::is_structlog_line_start(l.trim()))
+                .filter(|l| !l.starts_with(char::is_whitespace))
+                .filter(|l| process::is_python_exception_summary(l))
+                .last()
+                .map(|l| l.trim().to_string())
+                .or_else(|| crate::services::download_queue::extract_python_exception(lines))
+        });
+    let cause = exception
+        .or_else(|| log_at.and_then(|l| log_message(&lines[l])))
+        .or_else(|| {
+            lines
+                .iter()
+                .rev()
+                .map(|l| l.trim())
+                .find(|l| l.starts_with("Error: "))
+                .map(str::to_string)
+        })?;
+    let cause = crate::services::crash_report_service::redact_urls_in_text(&cause);
+    Some(cause.chars().take(ENGINE_CAUSE_MAX_CHARS).collect())
 }
 
 /// Spawn a queue-aware stdout/stderr reader.
@@ -345,7 +432,8 @@ pub(crate) async fn run_engine_with_queue(
 ///    existing React listeners.
 ///
 /// Tokio task — returns a JoinHandle the caller awaits to drain
-/// buffered output after the child exits.
+/// buffered output after the child exits; it yields the last
+/// [`ENGINE_KEPT_LINES`] lines read.
 /// The reader's output only changes the item while `attempt` owns it
 /// (#1432).
 fn spawn_queue_aware_reader(
@@ -355,12 +443,13 @@ fn spawn_queue_aware_reader(
     stream_label: &'static str,
     stream: impl tokio::io::AsyncRead + Unpin + Send + 'static,
     queue: super::download_queue::QueueHandle,
-) -> tokio::task::JoinHandle<()> {
+) -> tokio::task::JoinHandle<Vec<String>> {
     tokio::spawn(async move {
         use tokio::io::AsyncBufReadExt;
         let download_id = attempt.id.clone();
         let reader = tokio::io::BufReader::new(stream);
         let mut lines = reader.lines();
+        let mut kept = std::collections::VecDeque::new();
         while let Ok(Some(raw_line)) = lines.next_line().await {
             // Same reason as the other reader above: colour codes are
             // removed before the line is read for meaning, or an error
@@ -368,6 +457,10 @@ fn spawn_queue_aware_reader(
             let raw_line = process::strip_ansi_codes(&raw_line);
             let event = process::parse_gamdl_output(&raw_line);
             log::debug!("[{engine_id} {stream_label}] {raw_line}");
+            if kept.len() == ENGINE_KEPT_LINES {
+                kept.pop_front();
+            }
+            kept.push_back(raw_line.to_string());
 
             // Queue progress tick — locks held very briefly per line.
             {
@@ -387,6 +480,7 @@ fn spawn_queue_aware_reader(
             };
             let _ = app.emit("gamdl-output", &legacy);
         }
+        kept.into_iter().collect()
     })
 }
 
@@ -423,7 +517,9 @@ impl EngineCommandBuilder for GamdlCommandBuilder {
         // for now; this adapter enables future callers to use the trait.
         use crate::models::gamdl_options::GamdlOptions;
         let options = GamdlOptions::default();
-        super::gamdl_service::build_gamdl_command_public(app, urls, &options)
+        let folder =
+            crate::services::download_queue::run_folder::RunFolder::resolve(app, &options)?;
+        super::gamdl_service::build_gamdl_command_public(app, urls, &options, &folder)
     }
 }
 
@@ -547,6 +643,76 @@ pub fn get_command_builder(engine_id: &str) -> Option<Box<dyn EngineCommandBuild
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Lines shaped as votify 1.9.9 writes them (its log format and the
+    /// traceback Python adds), not a recording of a real run.
+    fn lines(text: &str) -> Vec<String> {
+        text.lines().map(str::to_string).collect()
+    }
+
+    #[test]
+    fn a_votify_traceback_gives_the_real_cause_not_the_exit_code() {
+        let output = lines(
+            r#"[INFO     12:00:00] Starting Votify 1.9.9
+[INFO     12:00:01] [URL 1/1] Processing "https://open.spotify.com/track/abc"
+[ERROR    12:00:02] [Track 1] Error downloading "Song"
+Traceback (most recent call last):
+  File "/x/votify/cli/cli.py", line 240, in main
+    await downloader.download(item)
+httpx.HTTPStatusError: Client error '401 Unauthorized' for url 'https://api.spotify.com/v1/x?token=SECRET'
+For more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/401
+[INFO     12:00:03] Finished with 1 error(s)"#,
+        );
+        let cause = engine_failure_cause(&output).unwrap();
+        assert!(
+            cause.starts_with("httpx.HTTPStatusError: Client error '401 Unauthorized'"),
+            "{cause}"
+        );
+        assert!(!cause.contains("SECRET"), "{cause}");
+        let error = engine_exit_result("votify", false, 1, Some(cause.clone())).unwrap_err();
+        assert!(error.starts_with(&cause), "{error}");
+        assert!(error.ends_with("(votify exited with code 1)"), "{error}");
+        // A clean exit hands the cause on, for the "no new files" case.
+        assert_eq!(
+            engine_exit_result("votify", true, 0, Some(cause.clone())),
+            Ok(Some(cause))
+        );
+    }
+
+    #[test]
+    fn a_votify_log_line_or_usage_error_is_used_when_there_is_no_traceback() {
+        let sign_in = lines(
+            "[INFO     12:00:00] Starting Votify 1.9.9\n\
+             [CRITICAL 12:00:01] Could not authenticate with the provided cookies, please check your cookies file and try again",
+        );
+        assert!(engine_failure_cause(&sign_in)
+            .unwrap()
+            .starts_with("Could not authenticate"));
+        let usage = lines("Usage: votify [OPTIONS] URLS...\n\nError: No such option: --nope");
+        assert_eq!(
+            engine_failure_cause(&usage).as_deref(),
+            Some("Error: No such option: --nope")
+        );
+        // An error logged after an earlier track's traceback wins.
+        let later = lines(
+            "Traceback (most recent call last):\nKeyError: 'x'\n\
+             [ERROR    12:00:05] [Track 2] Error fetching media: not available",
+        );
+        assert_eq!(
+            engine_failure_cause(&later).as_deref(),
+            Some("[Track 2] Error fetching media: not available")
+        );
+    }
+
+    #[test]
+    fn output_with_no_error_keeps_the_exit_code_message() {
+        let quiet = lines("[INFO     12:00:00] Starting Votify 1.9.9");
+        assert_eq!(engine_failure_cause(&quiet), None);
+        assert_eq!(
+            engine_exit_result("votify", false, 2, None),
+            Err("votify process exited with code 2".to_string())
+        );
+    }
 
     #[test]
     fn test_get_command_builder_known_engines() {

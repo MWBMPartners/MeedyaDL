@@ -1,9 +1,9 @@
 # MeedyaDL — Session Handoff
 
-**Last updated:** 2026-11-30 — see ★★★★★★★★★★★ LATEST below
-**Working branch:** the open work is pull request #1495 (branch `consolidate/alpha-2026-11-30`, into `alpha`); after it merges, start the next piece from `alpha`. `work-in-progress` is retired once #1481 is closed (D-017). **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
+**Last updated:** 2026-12-01 — see the LATEST section below
+**Working branch:** `next-alpha` (pushed; pull request #1526 into `alpha` open, not merged). `work/checking` was at the same commit (`dac0e599`) before the documentation sweep. **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
 
-**Channel versions:** `main` **1.10.14** (released and published 2 Nov from #1402, `4a3901dd`) · `alpha` **1.13.0-alpha.91** · `beta` **1.9.4-beta.26** · `release-candidate` **1.0.0-rc.53** — read from each branch's `package.json` on 30 Nov.
+**Channel versions:** `main` **1.10.14** · `alpha` **1.13.0-alpha.93** · `beta` **1.9.4-beta.26** · `release-candidate` **1.0.0-rc.53** — read from each branch's `package.json` on 1 Dec.
 
 (This line goes stale faster than it looks, and nothing checks it. A push to `alpha` cuts the next version by itself, so the commit that updates this line will often tag the next version moments later — leaving it wrong the instant it was written. It has been wrong twice already: once saying alpha.65 when the writing commit had just produced .66, and once carrying a beta number a release behind. **Re-read each number from that branch's own `package.json` rather than trusting what is written here.**)
 
@@ -11,7 +11,217 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ---
 
-## ★★★★★★★★★★★ LATEST — 2026-11-30 (midday): #1495 now also carries documents, two package updates and the Linux key fix — START HERE
+## ★★★★★★★★★★★★★★★★★★★★★★★★★ LATEST — 2026-12-01: shared library pinned to core `main`; pull request #1526 into `alpha` open — START HERE
+
+**Where the work is:** `next-alpha`, pull request #1526 into `alpha`, open, **not to be merged without the maintainer's say** (approval covered opening it). `alpha` had not moved when it was opened.
+
+**Landed (not yet reviewed):** the commit holding this section moves `meedya-core`, `meedya-fingerprint` and `meedya-lyrics` from core `351097f7` to `eb0c45da`, the merge commit of MeedyaSuite-core pull request #135 on core `main` (its CI passed on Linux and Windows). Between the two, core gained a Windows check job and two small library fixes (the Windows can-it-be-written check now happens under the file lock; a folder given as the new copy is refused as "not a file"). No dependency list changed; only those crates' source lines moved in `Cargo.lock`. `meedya-lang` did not move (#1255). This replaces every older "re-pin to core `main`" note below.
+
+**Checked:** on one Mac, `cargo fmt --check`, clippy (warnings refused), `cargo test` (2,965, 8 and 6 passed; 5 ignored), `cargo deny check`, 1,201 frontend tests, type check, lint, format check, build, licence checks, language-policy copies, every audit check with `--strict` and their tests. All exit 0.
+
+**Test installers:** the ones #1522 links to were built from `7d0847d2`, before this re-pin.
+
+**Decided (D-108):** the checks in #1522 run on the **published** alpha build, not before it; this replaces "before the first alpha" wherever #1522 or an older section says it. It is not approval to merge.
+
+**Next:** the maintainer decides whether to merge #1526 (by squash, so the description's release-note lines are the ones published). After the alpha build is published, the maintainer works through #1522 on it. Every check passed on #1526 at `2beff903`; see the pull request for later commits.
+
+---
+
+## ★★★★★★★★★★★★★★★★★★★★★★★ Previous — 2026-12-01: shared library re-pinned for the FFmpeg 7 and 8 fixes
+
+**Where the work is:** `next-alpha`, pushed. No pull request.
+
+**Landed (not yet reviewed):** the commit holding this section moves `meedya-core`, `meedya-fingerprint` and `meedya-lyrics` from core `1b7eded` to `351097f7` (head of MeedyaSuite-core pull request #135, not merged). The old pin calls healthy files damaged with FFmpeg 7 and 8, and MeedyaDL then repairs them. `meedya-lang` is pinned separately and did not move. No MeedyaDL code changed. This replaces the older "core pinned to `1b7eded`" notes below.
+
+**The new core change:** only private code in the checker, plus tests and documents. It can now answer "could not check" with "the picture's own end could not be measured exactly" (kind `ToolFailed`). MeedyaDL treats it like any other such answer: tried again at once (setting, default 2), then in later runs (default 3), then no longer tried; the record in the manifest stays. Behaviour was not changed.
+
+**Test installers:** a new Test Build was requested from this commit (`test-build/next-alpha`); #1522 links to it.
+
+**Checked:** on one Mac, `cargo fmt --check`, clippy (warnings refused), `cargo test` (2,965, 8 and 6 passed; 5 ignored), `cargo deny check`, every audit check with `--strict` and their tests, format check. All exit 0.
+
+**Not verified:** no installer opened, no real download or repair, FFmpeg 7 and 8 not run on this Mac against MeedyaDL (core's own tests cover them, per its notes).
+
+**Next:** independent review; merge core #135, then re-pin the three crates to the merge commit on core `main`; the maintainer works through #1522.
+
+---
+
+## ★★★★★★★★★★★★★★★★★★★★★★★ Previous — 2026-12-01: testing helpers for the real-machine checks built
+
+**Where the work is:** `next-alpha`, pushed. No pull request. #1521 is built (D-107) and stays open until merged. The checklist #1522 now uses it.
+
+**Landed (not yet reviewed):** `b6a18c34`, `2878fb3d` damage helper (`tools/real-machine/`); `5d40deb5` file-details recorder (ignored test `record_file_facts`); `9ef39285` Test Build workflow; `bd6a286e` developer notes and D-107.
+
+**Test installers:** run 46603633350 (Mac, Windows x64 and ARM64, Linux), built from `9ef39285`, deleted by GitHub on 15 Dec. For new ones: `git push origin next-alpha:test-build/next-alpha`.
+
+**Checked:** helper tests on Mac, Windows and Linux in that run; the helper on files made with FFmpeg; on one Mac `cargo test` (2,965, 8 and 6 passed), clippy, fmt, audit checks with `--strict` and their tests, actionlint on the new workflow. CI run 46603652682 on `9ef39285` passed every job. The Mac installer's ad-hoc signature verifies.
+
+**Not verified:** no installer has been installed or opened; the macOS "Open Anyway", Windows and Linux install steps in #1522 are untried; neither helper has run against a real download, a cloud folder, a stick or a network drive; the recorder was run by hand on a Mac only.
+
+**Next:** independent review of `9c18757b..next-alpha`; the maintainer works through #1522; then the items in the section below.
+
+---
+
+## ★★★★★★★★★★★★★★★★★★★★★★ Previous — 2026-12-01: documentation sweep on next-alpha before the alpha pull request
+
+**Where the work is:** `next-alpha`, pushed. No pull request is open and nothing is merged into `alpha`.
+
+**Landed (documents only; reviewed clean up to `938fe6a3`, #1524 judged not to hold the first alpha):** `3b600c5b` help and terms; `5b221b08` README, plan, developer notes, acknowledgements; `354664ff` project instructions, shared memory, `.OpenAI` mirror, `AGENTS.md`; then this handoff.
+
+**Since the section below:** the review of `dac0e599` came back clean (comment on #1520).
+
+**Checked:** audit checks with `--strict` and their tests, language-policy copies, licence checks, format check, type check, 1,201 frontend tests, build, `cargo test` (2,962, 8 and 6 passed), `cargo fmt --check` and `cargo deny check` (one test reads the troubleshooting page). Clippy and lint were not repeated.
+
+**Not verified:** no real download or repair; the app has not been launched; Codex has reviewed none of the work on this branch since the tags work.
+
+**Follow-ups, same day:** the stop rules are recorded as D-106; the instructions now say Step 1 tags the whole album-folder snapshot (as the code does); the help no longer says downloading again saves a file.
+
+**Open:** #1523 (missing decision back-links, no check script); #1524 (a failed save cannot be redone; one log message gives advice that cannot work).
+
+**Next:** merge core and re-pin the three shared crates to its merge commits; the real-download gate and the AAC packet measurement; then open the pull request into `alpha` when the maintainer says so.
+
+---
+
+## ★★★★★★★★★★★★★★★★★★★★★ Previous — 2026-12-01: AAC repair confirms only on real sound
+
+**Why:** the review of `2ce7c733` found one must-fix: a damaged AAC file cut off inside a silent start could "match" the wrong AAC kind, because encodings share their silent packets.
+
+**Landed on `work/checking` (pushed, not reviewed):** `6a204ca2` every packet through the damaged file's 200th packet of real sound (over 16 bytes, unique in that file) must match; fewer than 200 confirms nothing (D-105); `f20bd330` documents. The review's other smaller points are in a comment on #1520.
+
+**Checked:** on one Mac, fmt, clippy (warnings refused), `cargo test` (2,962 and 14 more passed), 1,201 frontend tests, type check, lint, format check, build, licence checks, audit checks with `--strict` and their tests; real FFmpeg 9.0.2 on made-up files, including the reviewer's silent-start probe. CI run 46592520422 on `f20bd330` passed every job.
+
+**Not measured:** real Apple Music files (whether packets repeat between two downloads; how often a damaged file has under 200 packets of real sound). No real download or repair run.
+
+**Next:** independent check of `2ce7c733..work/checking`; the packet measurement with two real downloads; merge core and re-pin; the real-download gate.
+
+---
+
+## ★★★★★★★★★★★★★★★★★★★★ Previous — 2026-12-01: review follow-ups to automatic repair, including AAC
+
+**Why:** an independent review of automatic repair found one must-fix (untrue messages), recommended repairing AAC by comparing the sound, and named safety gaps.
+
+**Landed on `work/checking` (pushed, not reviewed):** `7822b443` true messages, AAC repair confirmed by matching sound packets (D-104), repair refused without a nameable private folder, the main download's silence limit, last looks made under the file lock; `c1793aba` documents. Follow-ups: #1520.
+
+**Checked:** on one Mac, fmt, clippy (warnings refused), `cargo test` (2,960 and 14 more passed), 1,201 frontend tests, type check, lint (3 older warnings), format check, build, licence checks, audit checks with `--strict` and their tests; real FFmpeg 9.0.2 on made-up files. CI run 46589806725 on `c1793aba` passed every job (Linux, Windows, macOS).
+
+**Not measured:** whether Apple Music sends identical sound packets for the same song and AAC kind twice. If not, AAC repair never replaces anything. To check, see `compare_two_files_sound_packets` in `DEV_NOTES.md`. No real download or repair run; the app was not launched.
+
+**Next:** independent review of `57dd4521..work/checking`; the packet measurement with two real downloads; merge core and re-pin; the real-download gate.
+
+---
+
+## ★★★★★★★★★★★★★★★★★★★ Previous — 2026-12-01: automatic repair of damaged downloads built on work/checking
+
+**Why:** the maintainer decided MeedyaDL repairs damaged downloads by itself, asks nothing of the person, and the first `alpha` waits for it (D-103).
+
+**Landed on `work/checking` (pushed, not reviewed):** `78bf607a` core pinned to `1b7eded`; `678e367e` automatic repair, start-up checks and repairs, setting v18, "Check Again" removed.
+
+**Checked:** on one Mac, fmt, clippy (warnings refused), `cargo test` (2,945 and 14 more passed), `cargo deny check`, type check, lint, format check, 1,201 frontend tests, build, licence checks, language-policy copies, audit checks with `--strict` and their tests. CI run 46584050757 on `59e32f5b` passed every job.
+
+**Measured:** on this Mac, size, times and file number of three new audio and video files in the Music folder (indexed by Spotlight) were unchanged 14 minutes later. These were made with FFmpeg, not downloaded.
+
+**Known limits:** AAC downloads are never repaired; no real download, real repair run, Windows or Linux run; the shared standard still mentions steps by hand.
+
+**Next:** independent review; merge core and re-pin; the real-download gate.
+
+---
+
+## ★★★★★★★★★★★★★★★★★★ Previous — 2026-12-01: Retry for damaged files is now "Check Again" only
+
+**Why:** an Opus review of `dbe461cd` found that Retry could overwrite a healthy file and report falsely, and that a finished item could turn Failed. The maintainer chose "Check again only" (D-102; comments on #1448, #1437, #1508).
+
+**Landed on `work/checking` (pushed; this fix not yet reviewed):** `70708521`. Retry on a finished download, or one that failed by its check, only checks again; the per-song re-download and the planner change are gone. This replaces what the section below says about Retry.
+
+**Checked:** on one Mac, fmt, clippy (warnings refused), `cargo test` (2,930 and 14 more passed), `cargo deny check`, type check, lint, format check, 1,205 frontend tests, build, licence checks, language-policy copies, audit checks with `--strict` and their tests. CI run 46558060328 on `70708521` passed every job. The app has not been launched; "Check Again" has not been pressed in a running app.
+
+**Next:** independent review of the fix; follow-ups on #1518; then as below.
+
+---
+
+## ★★★★★★★★★★★★★★★★★ Previous — 2026-12-01: warn-only checking of downloads built on work/checking
+
+**Landed on `work/checking` (pushed, not reviewed):** `a3be4cf9` library pinned to core `0f7d212` (branch `feat/125-new-file-checks`), new files checked and problems recorded; `2c25f605` warnings, item status, settings (schema v17), the old sample check removed; `d3138a13` Retry for failed or unchecked files. `653505dd` documents and D-101; `9e15e8af` one refusal message.
+
+**Checked:** on one Mac, fmt, clippy (warnings refused), `cargo test` (2,928 and 14 more passed), `cargo deny check`, type check, lint (3 older warnings), format check, 1,200 frontend tests, build, licence checks, language-policy copies, every audit check with `--strict` and their tests; a throwaway run of the real FFmpeg 9.0.2 on made-up files (good files passed, a cut file failed, a missing file was "not fully checked"). CI run 46552873581 on `9e15e8af` passed every job (Linux, Windows, macOS). Follow-ups: #1518. The app has not been launched; no real download, no Windows or Linux run of the app, no real animated cover or music video.
+
+**Known limits (also in D-101):** finished items lose their Retry at a restart (the manifest record stays); animated covers and files with no song number cannot be asked for one at a time; files of a download that ended failed for another reason are not checked; a run with no known download folder is not checked (#1512); the Apple Music length is not passed to the checker.
+
+**Next:** independent review (Opus, and Codex when available) of `64019440..work/checking`; wait for core #123 and #125 to merge, then re-pin the three crates; merge into `next-alpha`; then the release-one real-download gate (no false "damaged" verdicts).
+
+---
+
+## ★★★★★★★★★★★★★★★★ Previous — 2026-11-30 (night): shared tag list and safe saving built on work/tags
+
+**Landed on `work/tags` (pushed, not reviewed):** `08363e3b` library pinned to core #123's head `dfb6fb6`; `05105cf0` five saving settings (schema v16); `97fb97d9` the one save module `src-tauri/src/utils/tag_save.rs`; `e340e5fe` every tag write goes through it, shared names, direct `lofty` removed (#1513); `32d7432e` failed saves finish a download with warnings; `8b7846df` old `tags.toml` removed, help, guard tests, D-100; `fc15998e` only the shared library's metadata module switched on, so `chrono` stays out.
+
+**Checked:** on one Mac, fmt, clippy (warnings refused), `cargo test`, `cargo deny check`, type check, frontend tests, lint, format check, build, licence checks, every audit check with `--strict` and their tests. CI run 46531260334 on `fc15998e` passed every job (Linux, Windows, macOS). The first run (46528348724) failed on `cargo deny` over `chrono`; the local check had not shown it. **Not run:** the app, a real download, a save on a real network or cloud drive, a real full disk.
+
+**Known gaps for the review:** problems recorded outside the running item's own tidying-up (a failed or cancelled item's extra copies, an item that ends early) are reported on the next item that finishes; the start-up "Unfinished file changes" message may be sent before the page listens (it is also logged); the extra-format tagging loop does not stop early on a full disk; the new folder list is not kept back when settings are imported; `.claude/CLAUDE.md` and the shared memory still describe the old tag writing; whether real downloads are of a file layout the new save accepts is untested (it refuses some fragmented MP4 files).
+
+**Next:** independent review (Opus, and Codex when available) of `a47467bf..work/tags`; wait for core #123 to merge, then re-pin the three crates (plan step C8); merge into `next-alpha`; then warn-only checking of downloads (#1508).
+
+---
+
+## ★★★★★★★★★★★★★★★ Previous — 2026-11-30 (late evening): review findings fixed on next-alpha
+
+**Landed on `next-alpha` (pushed, not yet reviewed):** `babc63c7` library-check folder search stoppable and never piling up; `38fca4e0` one running copy on Linux and Windows (adds `tauri-plugin-single-instance` 2.5.5); `ec8e8e1a` saved keys read off the download threads, callers wait their turn, one activity-log line on failure; `56772e80` two stale notes; `422d99b1` decision records D-077 to D-098 and supersession links.
+
+**Second pass (after an Opus review of those commits, not re-reviewed):** `ec389b80` a secure store that is not answering is waited for once; `2581caad` the plugin's `deep-link` feature really switched off (it was still on in `38fca4e0`); `41e756dc` four decision records restored word for word, correction recorded as D-099; `38dfa837` a test fixed for Windows line endings. Narrower library search filed as #1515.
+
+**Checked:** on one Mac, fmt, clippy (warnings refused), `cargo test`, type check, lint (3 older warnings), format check, frontend tests, licence checks, audit checks and their tests. CI run 46514686161 on `38dfa837` passed every job: Linux, Windows and macOS builds and tests, including the Linux saved-keys check. `cargo deny` is not run by a manual CI run and is not installed here. **Not run:** the app, a real download, a real locked keyring, a real second launch on Linux or Windows.
+
+**Next:** independent review of these commits; then continue with the section below (it still describes the wider plan).
+
+---
+
+## ★★★★★★★★★★★★★★ Previous — 2026-11-30 (evening): two alpha releases; waiting on the shared library
+
+**First alpha (tracker #1508):** what is on `next-alpha` (Linux keys, fixes, #1448 steps S0-S3, reviewed) **plus** tag adoption, safe saving and warn-only full checking of downloads (check failures recorded in the `.meedyadl` manifest). **Second alpha:** #1448 steps 4 onwards, off by default.
+
+**In flight:** MeedyaSuite-core #123 (master tag names, safe saving; fifth review found must-fix items, being fixed; the maintainer merges it only after a clean review) · MeedyaSuite-specs #8 (file-writing standard, being corrected) · core #125 (new-file publishing and checking, not built).
+
+**Next:** clean review of core #123 → maintainer merges → tag adoption on `work/tags` (plan in #1444 comments; the full plan is only in the assistant session's files) → core "new files" pull request (checks C1-C3) → MeedyaDL warn-only checking → whole-branch review, documentation sweep, one pull request into `alpha`. Then Linux update fix to beta/release-candidate/main (#1166), full issue sweep, and **last of all** the branch review for deletion (#1508).
+
+**Decisions after D-056** are now recorded as D-057 to D-076 in `docs/decisions/` (from the 30 Nov comments on #1437, #1444, #1448, #1508 and core #123/#125; not yet independently reviewed).
+
+**Not verified:** the app has not been launched; no real download; Codex has not reviewed any of today's work.
+
+---
+
+## ★★★★★★★★★★★★★ Previous — 2026-11-30 (later): #1448 steps S0 to S3, #1437 and #1238 built on next-alpha — START HERE
+
+**Where the work is:** branch `next-alpha`, pushed, for the next pull request into `alpha` (#1508). **Not opened; nothing merged.**
+
+**New since the section below:** `2bf1c8e8` working folders hidden from searches; `4de754ac` one source for a run's folder; `f83212d6` library check, compare only; `19761b0a` "download only what is missing" (setting, default compare only; settings schema v15); `dab943e5` removing a finished item lets its extra lyrics finish. Records D-047 to D-055. #1512 filed (blank download folder with GAMDL 3). Nothing past step S3 is built.
+
+**Review fixes (same day):** an independent review of `933e31ac` found eight points; fixed in `1a5f4584` and the commits after it on this branch (stale format tags, existing-folder choice, recording-code matching, compare only no longer delays, finish folder and narrowed lyrics runs, remembered removals, help text). The re-review passed those eight and found one more (store tags depended on timing), fixed by always asking the link's store (D-056); that last fix is not re-reviewed. Low points left are listed on #1448.
+
+**Checked on one Mac only:** fmt, clippy, full Rust tests, cargo deny, type check, frontend tests, lint, format, build, licence checks, audit checks. See the commit messages.
+
+**Not verified:** none of it independently reviewed. No real download, lookup, cloud folder or app launch. Risks to review: in a re-used labelled folder the tidying-up updates tags of existing songs; a narrowed GAMDL 3 run where everything asked for is skipped may be reported as "no files"; "download nothing" is blocked whenever extra downloads could be missing.
+
+**Next:** independent review of the whole branch (`codex review --base alpha`, and Opus); documentation sweep; then ask before opening the pull request. Then the Linux in-app update fix to the other channels (D-045). Later pull request: #1448 steps S4 onwards.
+
+**Waits on others:** #1511 open. About 7 December Tauri 2.13 (#1502) with the Arch package (#1504). Also open: #1509, #1444 (D-039), #1295.
+
+---
+
+## ★★★★★★★★★★★★ Previous — 2026-11-30 (afternoon): next-alpha holds the four finished work branches
+
+**Where the work is:** branch `next-alpha`, for the next pull request into `alpha` (#1508). **Not opened as a pull request; nothing merged.** It already held the Linux key and GAMDL 4.1.3 document work; `work/cleanup`, `work/wrapper`, `work/polish` and `work/backend` were merged into it (one conflict, in `help/settings.md`; both changes kept).
+
+**On top of the merges:** decision records D-034 to D-046; the ruleset step on this branch never deletes (#1510, same file as `fix/main-safety-checks`); project notes and memory brought up to date.
+
+**Checked on the merged code:** `cargo fmt --check`, clippy (all targets, warnings refused), full `cargo test` (2,830 passed, 8 ignored), `cargo deny check`, type check, 1,198 frontend tests, lint, format, build, licence checks, actionlint (as CI runs it, errors only), every audit check with `--strict` and their tests, the language-policy copy check. All passed, on one Mac only.
+
+**Not verified:** none of the merged work is independently reviewed. The app was not launched. Nothing ran against a real wrapper, GAMDL 4.1 download, multi-language storefront or multi-track file (#1460). The ruleset step has not run on GitHub.
+
+**Next:** build #1448 with #1437 (in this same pull request, D-040; being planned); review the whole branch (`codex review --base alpha`, and Opus); documentation sweep; then ask before opening the pull request. After this work: the Linux in-app update fix to `beta`, `release-candidate` and `main`, one pull request each (D-045).
+
+**Waits on others:** #1511 (the `main` safety checks) is open. About 7 December the Tauri 2.13 update (#1502) with the Arch package (#1504). Also open: #1509 (mirror licence duties), #1444 shared tag list (D-039), #1295 remaining design questions (D-046 settles some).
+
+---
+
+## ★★★★★★★★★★★ Previous — 2026-11-30 (midday): #1495 now also carries documents, two package updates and the Linux key fix — START HERE
 
 **Done:** `beta` (#1496), `release-candidate` (#1497) and `main` (#1498) merged; `v1.9.4-beta.26` and `v1.0.0-rc.53` published. The repository auto-merged `zip` updates #1499 to #1501.
 
@@ -21,7 +231,7 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 **Next:** about 7 December the Tauri 2.13 update (#1502) with the Arch package (#1504). Then the notifications clean-up the maintainer asked for (mark finished MeedyaDL notifications done, and propose a standing task for this repository and every tool on this computer).
 
-**Waits on the maintainer:** close the remaining replaced pull requests (the assistant is refused permission); hand test Linux keys (#1506); decide the empty offline installer (#1503).
+**Waits on the maintainer:** close the remaining replaced pull requests (the assistant is refused permission); hand test Linux keys (#1506). The offline installer was removed on the work branch for #1503 (decision D-031); not yet merged.
 
 **Not verified:** Codex has not checked `c6b102e5` onwards. Linux-only code has only GitHub's builds. Nothing has run against a real wrapper or GAMDL 4.1 download (#1460).
 

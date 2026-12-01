@@ -1,0 +1,9 @@
+# D-100 — The points settled from principles while adopting the shared tag list and safe saving
+
+- **Date:** 2026-11-30
+- **Question:** Adopting the shared tag list and safe saving raised smaller points that no record answers. How are they settled?
+- **Answer:** From the recorded principles (D-095, D-098), without a new question to the maintainer. (1) The clean-up of leftover temporary files waits seven days everywhere, because a network drive cannot be told apart from a local one. (2) The source tags added without a question to any service (`SourceStore`, `EncodeSource`, `iTunesMediaType`, the medley mark) are written only for a file with an Apple Music catalogue answer. (3) A failed save that is to be tried again is tried when the same file is saved again; MeedyaDL does not replay it on its own. (4) A file that is only in the cloud is always refused until the setting of D-075 exists. (5) The standard album artist follows the setting for standard tags set by others (D-069): kept unless the person chooses replacing. (6) The tempo is saved only into M4A and MP4 files; for other formats it is refused, because there is no safe save for it.
+- **Rules out:** A shorter clean-up wait on some drives for now; source tags on a file no catalogue confirmed; opening a cloud-only file; always replacing the album artist; saving the tempo into other formats by editing them in place.
+- **Implemented in:** `src-tauri/src/utils/tag_save.rs` and the services that call it, commits `97fb97d9` and `e340e5fe`, with the settings of `05105cf0` and the warnings of `32d7432e`, on a work branch, not merged. The same work carries out D-057, D-062, D-063, D-069, D-070, D-071, D-076 and D-080, and D-061 except the Explicit/Clean mark and the track totals.
+- **Issue:** #1444, #1508, #1513
+- **Supersedes:** nothing.

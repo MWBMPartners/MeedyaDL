@@ -692,17 +692,18 @@ export const useUiStore = create<UiState>((set, get) => ({
    * or must stay until dismissed, stays in the app.
    */
   addToast: (message, type, duration?, key?, action?, details?, options?) => {
-    const { settings } = useSettingsStore.getState();
+    // The SAVED settings: an edit nobody saved changes nothing (#1233).
+    const { savedSettings } = useSettingsStore.getState();
 
     // Resolve duration: use explicit value if provided, otherwise read from settings.
     // Error and warning toasts are persistent (0 = no auto-dismiss) unless explicitly timed.
-    // (Auto-dismiss governs in-app messages only, so it is read here, from
-    // the page's settings, and applies whatever the notification switches say.)
+    // (Auto-dismiss governs in-app messages only, so it is read here, in
+    // the page, and applies whatever the notification switches say.)
     if (duration === undefined) {
       if (type === 'error' || type === 'warning') {
         duration = 0; // Persistent — requires manual dismissal
       } else {
-        duration = (settings.notification_auto_dismiss_seconds ?? 5) * 1000;
+        duration = (savedSettings.notification_auto_dismiss_seconds ?? 5) * 1000;
       }
     }
 

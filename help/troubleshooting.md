@@ -156,6 +156,75 @@ If you turn on the option that saves a playlist file (`.m3u8`), the **first** tr
 
 ---
 
+### When MeedyaDL Could Not Save Changes to a File
+
+After a download, MeedyaDL adds details to your files (track information, lyrics, loudness values and so on). Each change is made on a copy of the file, which takes the file's place only once it has been checked. If a change cannot be saved, the download finishes **with warnings**, and the queue item says why. The **Activity** page lists each file. Apart from the "stopped part-way" case below, the file is left exactly as it was.
+
+| Message | What to do |
+|---|---|
+| "Not enough free disk space to save …" | Free up space. Each change needs room for a full copy of the file. MeedyaDL tries again the next time it saves that file. |
+| "… other names (hard links) MeedyaDL could not find …" | The file also appears under other names in folders MeedyaDL does not search. Add those folders under **Settings > Advanced > Saving Changes to Files**, so they are searched the next time MeedyaDL saves the file. MeedyaDL cannot yet go back and save the file by itself. |
+| "… an earlier save is unfinished …" | Restart MeedyaDL, or the other MeedyaSuite app that began that save, so it can finish it. |
+| "… stopped part-way …" | Every name of the file still opens a whole file. MeedyaDL finishes the change when it next starts. |
+| "… busy or the drive did not answer …" | Close programs that may be using the file and check the drive is connected. MeedyaDL tries again the next time it saves that file. |
+| "… only in the cloud …" | MeedyaDL does not open a file that is only stored online. Download it to this computer first (for example with your cloud drive's "keep on this device" choice). |
+| "… could not be saved …" | The activity log gives the reason, for example a file that is read-only or damaged. |
+
+You may also see a note about the drive itself, for example that it cannot lock files. The change was saved; the note explains what the drive could not promise.
+
+MeedyaDL does not repeat a failed change on its own. It happens again only when MeedyaDL next saves that file. How many times it keeps trying is set under **Settings > Advanced > Saving Changes to Files**.
+
+A message called **Unfinished file changes** when MeedyaDL starts means a change from an earlier run needs your attention. The Activity page names the files.
+
+**FLAC files with no spare room for tags** are left untouched. Adding details to such a file today would risk damaging the music.
+
+<details>
+<summary>More detail: temporary files beside your music</summary>
+
+While saving, MeedyaDL may briefly create files beside your music whose names begin with `.meedya-save-`, `.meedya-link-` or `.meedya-kept-` and end in `.tmp`, with matching files ending in `.lock`. They are normally removed straight away. Ones left behind are cleared up after seven days, but only when nothing could be lost by removing them. A file kept because it may be the only good copy of something is reported to you and is not removed.
+
+Never delete a `.lock` file that holds a save number unless you have checked every name of the file it belongs to: it is what tells MeedyaSuite apps that a save is unfinished.
+
+</details>
+
+---
+
+### A Download Says a File Failed Its Check
+
+After a download from Apple Music, MeedyaDL checks each new song and music video. If one fails, MeedyaDL repairs it by itself where it can: it downloads that one song or video again, checks the new copy, and puts the good copy in the damaged file's place. You do not need to do anything. This happens even when **Overwrite Existing Files** is off, because the damaged file is MeedyaDL's own unfinished download. The damaged file is not kept.
+
+| Message | What it means |
+|---|---|
+| "… was damaged, so MeedyaDL downloaded it again and put the good copy in its place." | Repaired. Nothing is left to do. |
+| "… is damaged. MeedyaDL will download it again and replace it by itself next time it starts." | A good copy could not be put in place yet, for example because you were offline or the drive was busy. MeedyaDL tries again by itself. |
+| "… could not get a good copy after several tries." | The file was kept as it is. |
+| "… could not confirm the file is unchanged, so it was left as it is." | MeedyaDL only replaces a file that is exactly as it saved it. |
+| "… its drive cannot show whether it has changed …" | Some drives do not keep enough information about files, so MeedyaDL leaves the file alone. |
+| "… cannot confirm its exact sound format …" (for a video, "video format") | MeedyaDL only replaces a file when it can be sure the new copy matches. It could not be sure, so the file was kept. |
+| "… is too badly damaged for MeedyaDL to read its details …" | MeedyaDL cannot tell what the file should be, so it was kept. |
+| "… cannot tell which song it is …" (or video) | The file does not say which Apple Music song or video it is, so it was kept. |
+| "… cannot ask Apple Music for just this song …" (or video) | MeedyaDL could not request that one item on its own, so the file was kept. |
+| "… could not replace it." | For example, the file or its folder cannot be written to. The file was kept as it is. |
+| "… MeedyaDL did not save it in this download …" | The file was there before, so it was left alone. |
+| "… (automatic repair is off)." | Repair is switched off under **Settings > Advanced > Checking Downloaded Files**. The file was kept. |
+| "MeedyaDL could not check … file(s) yet …" | Nothing is known to be wrong. MeedyaDL checks them again by itself, and installs FFmpeg if it is missing. |
+| "All files failed their check: …" | No file passed, so the download is marked failed. What happens to each file is said after those words. |
+| "Checking is set below the recommended level …" | A check is lowered or switched off under **Settings > Advanced > Checking Downloaded Files**. |
+| "… could not list the files this download wrote …" | These files were not checked. They were kept. |
+| "The check result … could not be saved …" | The warning is shown, but MeedyaDL will not remember it. |
+
+<details><summary>More detail</summary>
+
+A new copy replaces a damaged file only when it is the same song or video, the same Clean or Explicit version and the same format, and passes its own check.
+
+There are several kinds of AAC, and a file does not say which kind it is. MeedyaDL therefore also compares the sound in the new copy with the sound in the damaged file. If they do not match, it tries the other likely kinds, using at most four downloads for one file. If none matches, or the sound cannot be compared (for example when the very start of the file is damaged, or the song is very short or mostly quiet), the damaged file is kept as it is.
+
+</details>
+
+Files that failed or could not be checked are listed in the album's `manifest.meedyadl` file, or in MeedyaDL's own settings folder when there is none. An entry is removed once the file passes or has been repaired.
+
+---
+
 ### Helper Tool Errors
 
 #### Missing tools
@@ -189,13 +258,43 @@ The Python setup or GAMDL itself is damaged or missing.
 
 ### Saving a Key on Linux
 
-On Linux, MeedyaDL keeps keys (such as your MusicKit private key) in your desktop's keyring, for example **GNOME Keyring** or **KWallet**. If saving a key fails:
+MeedyaDL can keep keys (such as your MusicKit private key) in one of two places:
 
-- Check that a keyring is installed and running. GNOME and KDE Plasma normally include one; a minimal desktop or window manager may not.
-- Unlock it if it asks. If you have no default keyring yet, create one in your keyring app (for example **Passwords and Keys**, or **KWalletManager**).
-- Then save the key again in **Settings > Advanced**.
+- **Your desktop's keyring**, for example **GNOME Keyring** or **KWallet**. This is the normal choice, and the keyring locks your keys with a password.
+- **A file in MeedyaDL's own folder**, for computers with no keyring. Only your user account can open the file, but it isn't locked with a password: programs you run, and backups of your home folder, can read it.
+
+**If a key cannot be saved because there is no keyring**, no default keyring, or the keyring does not answer, MeedyaDL says which and asks whether to save it in a file instead. Choose **Save in a file** to do that, or **Cancel** to put the keyring right first. If your keyring does not answer, keys already in it that cannot be read stay there. To set up a keyring:
+
+1. Install and start a keyring. GNOME and KDE Plasma normally include one; a minimal desktop or window manager may not.
+2. Open your keyring app (for example **Passwords and Keys**, or **KWalletManager**) and create a default keyring if you have none.
+3. Save the key again in **Settings > Advanced > API Credentials**.
+
+**If saving a key says your keyring is locked**, unlock it and try again. If you sign in to your computer automatically, the keyring often stays locked until you type its password. If you would rather not be asked, you can use the file instead.
+
+**If a saved key cannot be read** (for example while your computer is waiting for you to unlock it), MeedyaDL waits a short while, then carries on without what needs it and says so once in the activity log. While your computer is still not answering, it does not wait again for about two minutes, so a download is not held up at every step. Saving or removing a key still waits for you.
+
+**Changing your mind.** **Where keys are saved**, in **Settings > Advanced > API Credentials**, shows which place is in use:
+
+- **Use a file instead** moves your keys into the file. MeedyaDL then keeps using the file until you move them back.
+- **Move keys into the keyring** moves them back.
+
+If you chose the file because there was no keyring, or it did not answer, MeedyaDL goes back to the keyring by itself the next time it starts and finds one that is already unlocked. It moves any keys in the file into it, and tells you when it has. A key you removed while using the file is removed from the keyring too, so it does not come back. If the keyring and the file hold different copies of a key, nothing is moved: choose which copy to keep under **Where keys are saved**.
 
 If you saved a key in an earlier version of MeedyaDL and it is gone after a restart, enter it once more.
+
+<details>
+<summary>More detail: the key file</summary>
+
+- It is normally `~/.local/share/com.meedyasuite.meedyadl/saved-keys.json`. **Where keys are saved** shows the exact place.
+- Only your user account (and the computer's administrator) can open it. It is not encrypted, so anything running as you can read it, and so can anyone who gets a copy of your home folder or of a disk that is not encrypted.
+- MeedyaDL's own backups, settings exports and diagnostic reports do not include it.
+- A full copy of MeedyaDL (**Export Full Copy**) that you choose to include credentials in does contain your keys, locked with the password you set for it.
+- Deleting MeedyaDL's folder deletes the file and the keys in it.
+- Keys saved in a keyring that isn't running, or that does not answer, when you switch to the file stay in that keyring.
+- The file also lists the names (not the values) of keys you removed while using it, so that they can be removed from the keyring later.
+- If MeedyaDL cannot read the file, it sets it aside under a name with `.damaged` in it, tells you in the activity log, and you need to save your keys again. **That set-aside file still holds your keys, unencrypted.** Delete it once you no longer need it. A key you had removed may still be in your keyring after this; remove it there if you want it gone.
+
+</details>
 
 ---
 
@@ -387,7 +486,11 @@ If a notice has been showing for a long time, check [GitHub Releases](https://gi
 
 ### Notifications Don't Appear
 
-Messages always appear inside MeedyaDL. Your computer shows them as system notifications only when the settings in **Settings > General > Notifications** allow it. Check these first:
+Messages appear inside MeedyaDL, and your computer also shows them as system notifications when the settings in **Settings > General > Notifications** allow it.
+
+The exception is **Notification Style: System only**. There, success and other plain messages are sent to your computer instead of being shown in the app, and if your computer blocks them, MeedyaDL cannot tell, so they are lost. Errors and warnings still show in the app. If you are missing messages, choose **System and in-app**.
+
+Check these first:
 
 - **System Notifications** is on, and **Notification Style** is not **In-app only**.
 - **Show System Notifications**: by default a system notification is shown only while MeedyaDL is not in front (behind another app, minimised or hidden in the tray) or while your pointer is on another screen. While you are looking at MeedyaDL, the message appears inside the app only. **Only when the pointer is on another screen** never shows one if you have a single screen.

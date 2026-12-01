@@ -1563,6 +1563,12 @@ pub async fn retry_download(
     // (e.g., switching from AAC to ALAC after a failed attempt).
     let settings = crate::services::config_service::load_settings(&app).unwrap_or_default();
 
+    // A download that failed because its files are damaged is not downloaded
+    // again over them: MeedyaDL repairs them by itself (#1508).
+    if queue.lock().await.failed_by_check(&download_id) {
+        return Err(DAMAGED_NOT_RETRIED.to_string());
+    }
+
     // Smart retry preview (#667). Peek at what the planner would produce
     // BEFORE mutating queue state, so a "nothing to retry — every track
     // is already on disk" outcome surfaces as a friendly Err message
@@ -1627,6 +1633,10 @@ pub async fn retry_download(
         Err(format!("Download {download_id} cannot be retried"))
     }
 }
+
+/// Why a retry of a download with damaged files is declined.
+const DAMAGED_NOT_RETRIED: &str = "Its files failed their check. MeedyaDL repairs them by \
+     itself where it can, and Retry is not offered because it would download over them.";
 
 /// One download that "Retry all failed" left alone, and the plain-English
 /// reason why. Sent to the page as part of [`BulkRetryReport`].
@@ -1782,6 +1792,13 @@ pub async fn retry_failed_bulk(
                     continue;
                 }
             };
+            if q.failed_by_check(id) {
+                skipped.push(BulkRetrySkipped {
+                    id: id.clone(),
+                    reason: DAMAGED_NOT_RETRIED.to_string(),
+                });
+                continue;
+            }
             // Smart-retry peek — same call `retry_download` makes per-item.
             if let Some(crate::services::smart_retry_planner::PlanOutcome::AllPresent {
                 total_tracks,
@@ -2790,17 +2807,8 @@ pub async fn import_manifest(app: AppHandle) -> Result<Vec<String>, String> {
             let resolved = path
                 .as_path()
                 .ok_or_else(|| "Failed to resolve manifest file path".to_string())?;
-            let contents = std::fs::read_to_string(resolved)
-                .map_err(|e| format!("Failed to read manifest file: {e}"))?;
-            let manifest: crate::models::manifest::ManifestFile =
-                serde_json::from_str(&contents)
-                    .map_err(|e| format!("Invalid manifest file: {e}"))?;
-
-            let urls: Vec<String> = manifest.sources.iter().map(|s| s.url.clone()).collect();
-
-            if urls.is_empty() {
-                return Err("Manifest contains no download sources".to_string());
-            }
+            // The page tells these failures apart by their wording (#1220).
+            let urls = crate::models::manifest::read_manifest_links(resolved)?;
 
             log::info!("Imported manifest with {} source(s)", urls.len());
             Ok(urls)
@@ -2852,7 +2860,7 @@ pub struct ScannedManifest {
 /// Whether a name ends with a label MeedyaDL adds after a download: the
 /// advisory `[Explicit]` / `[Clean]`, or a format suffix from the codec
 /// registry (`[Lossless]`, `[Dolby Atmos]`, …).
-fn name_carries_meedyadl_label(name: &str) -> bool {
+pub(crate) fn name_carries_meedyadl_label(name: &str) -> bool {
     let trimmed = name.trim_end();
     let mut labels: Vec<&str> = vec!["[Explicit]", "[Clean]"];
     labels.extend(crate::services::metadata_tag_service::registry_codec_suffixes());
@@ -3108,6 +3116,9 @@ pub async fn execute_legacy_folder_merge(
         if report.source_folder_removed { "removed" } else { "left in place" },
     );
     emit_app_log(&app, &summary);
+    if let Some(notice) = crate::services::legacy_folder_merge::temporary_files_notice(&report) {
+        emit_app_log(&app, &notice);
+    }
     for w in &report.warnings {
         log::warn!("Legacy folder merge warning: {w}");
         emit_app_log(&app, &format!("Legacy folder merge: {w}"));
@@ -3363,8 +3374,8 @@ pub async fn check_library_scan_freshness(
     manifest_date: Option<String>,
 ) -> Result<LibraryScanFreshness, String> {
     use crate::services::apple_music_api::{
-        fetch_album_metadata_with_fallback, get_private_key_from_keychain, parse_apple_music_url,
-        resolve_musickit_developer_token,
+        fetch_album_metadata_with_fallback, parse_apple_music_url,
+        resolve_musickit_developer_token, saved_private_key,
     };
 
     let Some(manifest_date) = manifest_date.filter(|s| !s.is_empty()) else {
@@ -3392,7 +3403,7 @@ pub async fn check_library_scan_freshness(
     let settings = crate::services::config_service::load_settings(&app).unwrap_or_default();
     let team_id = settings.musickit_team_id.as_deref();
     let key_id = settings.musickit_key_id.as_deref();
-    let private_key = match get_private_key_from_keychain() {
+    let private_key = match saved_private_key().await {
         Ok(pk) => pk,
         Err(_) => {
             return Ok(LibraryScanFreshness::Unknown {
@@ -3415,7 +3426,9 @@ pub async fn check_library_scan_freshness(
     };
 
     // Fetch current metadata from Apple's Catalog API.
-    match fetch_album_metadata_with_fallback(&jwt, &storefront, &album_id).await {
+    match fetch_album_metadata_with_fallback(&jwt, &storefront, &album_id, Some(&settings.language))
+        .await
+    {
         Ok(Some(metadata)) => match metadata.last_modified_date {
             Some(current_date) => {
                 if current_date == manifest_date {
@@ -3475,12 +3488,13 @@ pub async fn fetch_syllable_lyrics(
     // fetch syllable lyrics -- matching the enrichment pipeline's own Step
     // 1b resolution in `download_queue.rs`.
     let settings = config_service::load_settings(&app).unwrap_or_default();
-    let private_key = apple_music_api::get_private_key_from_keychain()?;
-    let jwt = apple_music_api::resolve_premium_feature_token(
+    let private_key = apple_music_api::saved_private_key().await?;
+    let jwt = apple_music_api::premium_feature_token(
         settings.musickit_team_id.as_deref(),
         settings.musickit_key_id.as_deref(),
         private_key.as_deref(),
     )
+    .await
     .map_err(|e| format!("JWT error: {e}"))?
     .map(|(jwt, _src)| jwt)
     .ok_or(
@@ -3547,6 +3561,16 @@ pub fn scan_enrichment_gaps(
 
 #[cfg(test)]
 mod tests {
+    /// The refusal promises no repair that may never come.
+    #[test]
+    fn a_refused_retry_does_not_promise_a_repair() {
+        assert_eq!(
+            super::DAMAGED_NOT_RETRIED,
+            "Its files failed their check. MeedyaDL repairs them by itself where it can, and \
+             Retry is not offered because it would download over them."
+        );
+    }
+
     #[test]
     fn labels_meedyadl_adds_are_recognised_in_names() {
         assert!(super::name_carries_meedyadl_label("Album [Explicit]"));
@@ -3855,5 +3879,21 @@ mod tests {
             "https://evil.example.com/x".to_string(),
         ];
         assert!(classify_batch_urls(&urls).is_err());
+    }
+
+    /// A manifest inside one of MeedyaDL's working folders is not part of
+    /// the person's library, so the Library page never lists it (#1448).
+    #[test]
+    fn the_library_scan_skips_working_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = r#"{"version":1,"app":"MeedyaDL","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z","sources":[{"platform":"apple-music","url":"https://music.apple.com/us/album/x/1","downloaded_at":"2026-01-01T00:00:00Z","tracks":[]}]}"#;
+        for sub in ["Artist/Album", ".MeedyaDL_temp.nosync/run/Album"] {
+            let folder = dir.path().join(sub);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("manifest.meedyadl"), manifest).unwrap();
+        }
+        let found = scan_for_manifests(dir.path());
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].album_dir.ends_with("Album") && !found[0].album_dir.contains("nosync"));
     }
 }

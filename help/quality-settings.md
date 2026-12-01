@@ -314,7 +314,7 @@ Choose when and for which messages in **Settings > General > Notifications**:
 |------|----------|
 | **In-app only** | Messages inside MeedyaDL only |
 | **System and in-app** (default) | System notifications as well as messages inside MeedyaDL |
-| **System only** | A plain message your system has shown is not repeated inside MeedyaDL. Errors, warnings and anything the system was not asked to show still appear inside MeedyaDL |
+| **System only** | A plain message your system has shown is not repeated inside MeedyaDL. Errors, warnings and anything the system was not asked to show still appear inside MeedyaDL. If your computer blocks notifications, success messages can be lost |
 
 You can also switch the system notification off for each kind of event (a download finished, a download failed, the queue finished, a copied link was found). The message inside the app still appears. See [Settings](settings.md) for every option. If notifications do not appear, see [Troubleshooting](troubleshooting.md#notifications-dont-appear).
 

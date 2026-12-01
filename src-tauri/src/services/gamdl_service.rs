@@ -59,6 +59,7 @@ use tokio::process::Command;
 // GamdlOptions is the typed representation of GAMDL CLI arguments.
 // It provides `to_cli_args()` which converts the struct fields into a Vec<String> of CLI flags.
 use crate::models::gamdl_options::GamdlOptions;
+use crate::services::download_queue::run_folder::RunFolder;
 // dependency_manager provides paths to managed tool binaries (FFmpeg, mp4decrypt, etc.)
 use crate::services::dependency_manager;
 // `platform` provides cross-platform path resolution; `process` provides GAMDL output parsing.
@@ -667,7 +668,8 @@ pub async fn run_gamdl(
 
     // Build the command with all arguments (python -m gamdl {urls} {--options}).
     // See build_gamdl_command() below for the full argument construction logic.
-    let cmd = build_gamdl_command(app, urls, options)?;
+    let folder = RunFolder::resolve(app, options)?;
+    let cmd = build_gamdl_command(app, urls, options, &folder)?;
 
     // Delegate to the generic engine runner for subprocess lifecycle management
     // (piped stdio, concurrent stdout/stderr streaming, event emission, exit status).
@@ -685,45 +687,19 @@ pub async fn run_gamdl(
 /// * `app` - The Tauri app handle (for path resolution)
 /// * `urls` - Apple Music URLs to download
 /// * `options` - GAMDL CLI options
+/// * `folder` - The folder this run writes into. It replaces whatever
+///   `options.output_path` says.
 ///
 /// # Errors
 ///
 /// Returns `Err(String)` if the Python binary path cannot be resolved.
-pub fn build_gamdl_command_public(
+pub(crate) fn build_gamdl_command_public(
     app: &AppHandle,
     urls: &[String],
     options: &GamdlOptions,
+    folder: &RunFolder,
 ) -> Result<Command, String> {
-    build_gamdl_command(app, urls, options)
-}
-
-/// The download folder a GAMDL run with `options` saves under, worked out
-/// the way the command builder does at the moment it starts: the run's own
-/// folder if it has one, else the saved setting, else the usual Music
-/// folder. `None` when none of those can be found, or the folder is one
-/// MeedyaDL refuses (a ".." step).
-///
-/// Recorded when the primary run starts, so later runs for the same item
-/// (the word-level lyrics pass, the extra-format copies) use exactly the
-/// folder it used, not whatever the settings say by then.
-pub(crate) fn resolved_download_folder(app: &AppHandle, options: &GamdlOptions) -> Option<String> {
-    let own = options
-        .output_path
-        .as_deref()
-        .filter(|p| !p.trim().is_empty())
-        .map(str::to_string);
-    let folder = own
-        .or_else(|| {
-            crate::services::config_service::load_settings(app)
-                .ok()
-                .map(|s| s.output_path.trim().to_string())
-                .filter(|p| !p.is_empty())
-        })
-        .or_else(|| crate::services::config_service::get_default_output_path().ok())?;
-    if crate::services::config_service::download_folder_refusal(&folder).is_some() {
-        return None;
-    }
-    Some(folder)
+    build_gamdl_command(app, urls, options, folder)
 }
 
 /// Builds the complete GAMDL command with all arguments.
@@ -742,6 +718,7 @@ fn build_gamdl_command(
     app: &AppHandle,
     urls: &[String],
     options: &GamdlOptions,
+    folder: &RunFolder,
 ) -> Result<Command, String> {
     // Resolve the portable Python binary path from app data directory.
     // This is the same Python installed by python_manager::install_python().
@@ -752,70 +729,18 @@ fn build_gamdl_command(
         return Err("Python is not installed. Run the setup wizard first.".to_string());
     }
 
+    // The folder comes from `folder` alone (#1448). It was refused, if it
+    // had to be, when it was worked out (`RunFolder::resolve`).
+    let generation = super::gamdl_capabilities::detected_cli_generation();
+    let applied = folder.apply(options, generation);
+    let options = &applied;
+
     // GAMDL 4.x is started, configured and spoken to differently, so it
     // gets its own builder. Nothing below this point runs for it, and
     // nothing in that builder runs for 3.x. See `GamdlCliGeneration`.
-    if super::gamdl_capabilities::detected_cli_generation()
-        == super::gamdl_capabilities::GamdlCliGeneration::V4
-    {
-        // A download folder MeedyaDL rejects (a ".." step) leaves the
-        // options with no folder, which the 4.x builder would read as
-        // "blank" and fill with the usual Music folder without a word.
-        // Decided here, when the download starts and the installed version
-        // is known — not when the item was queued, when it may not have
-        // been checked yet (review round 3, 12 Nov 2026).
-        let from_saved_setting;
-        let mut options = options;
-        // Blank includes a setting made only of spaces (review round 5).
-        if options
-            .output_path
-            .as_deref()
-            .is_none_or(|p| p.trim().is_empty())
-        {
-            let saved = crate::services::config_service::load_settings(app);
-            if let Err(ref e) = saved {
-                log::warn!("Could not read settings for the download folder: {e}");
-            }
-            if let Ok(settings) = saved {
-                let folder = settings.output_path.trim();
-                if !folder.is_empty() {
-                    if let Some(why) =
-                        crate::services::config_service::download_folder_refusal(folder)
-                    {
-                        return Err(why);
-                    }
-                    // A folder saved after the item was queued: use it, as
-                    // 3.x does (it reads the folder from the settings file
-                    // MeedyaDL rewrites on every save). Without this, 4.x
-                    // would fall back to the usual Music folder instead
-                    // (review round 4, 12 Nov 2026).
-                    from_saved_setting = GamdlOptions {
-                        output_path: Some(folder.to_string()),
-                        ..options.clone()
-                    };
-                    options = &from_saved_setting;
-                }
-            }
-        }
+    if generation == super::gamdl_capabilities::GamdlCliGeneration::V4 {
         return build_gamdl_v4_command(&python_bin, urls, options);
     }
-
-    // GAMDL 3 takes the download folder from the command line, or, when the
-    // download has none of its own, from the config.ini written from the
-    // saved settings. Either way a folder MeedyaDL refuses (a ".." step)
-    // must stop the download here, by name, rather than be used (#1419).
-    let saved_folder = if options
-        .output_path
-        .as_deref()
-        .is_none_or(|p| p.trim().is_empty())
-    {
-        crate::services::config_service::load_settings(app)
-            .ok()
-            .map(|s| s.output_path)
-    } else {
-        None
-    };
-    refuse_unusable_download_folder_v3(options.output_path.as_deref(), saved_folder.as_deref())?;
 
     // Start building the command: `python -m gamdl`
     // The `-m gamdl` flag runs GAMDL as a Python module, equivalent to running
@@ -851,7 +776,7 @@ fn build_gamdl_command(
     // Inject managed tool paths (FFmpeg, mp4decrypt, etc.) if the user hasn't
     // specified custom paths. This auto-detection allows the app to work
     // out-of-the-box with the tools installed by dependency_manager.rs.
-    inject_tool_paths(app, &mut cmd, options);
+    let tool_path_args = inject_tool_paths(app, &mut cmd, options);
 
     // Re-sync the managed config.ini immediately before each GAMDL invocation.
     // GAMDL 2.9.3 may overwrite config.ini with its own defaults when run,
@@ -869,15 +794,31 @@ fn build_gamdl_command(
         cmd.arg(config_path);
     }
 
-    // Remove anything secret before this goes into a log. One shared
-    // rule, keyed on the shape of a value rather than a list of option
-    // names — the list that used to live here knew about one address
-    // option and not the second one added later, so that one was logged
-    // whole, token and all.
-    let redacted_args = crate::utils::process::redact_cli_args(&cli_args);
-    log::info!("GAMDL command: python -m gamdl {urls:?} {redacted_args:?}");
+    log::info!(
+        "{}",
+        gamdl_command_log_line(urls, &cli_args, &tool_path_args)
+    );
 
     Ok(cmd)
+}
+
+/// The log line naming everything GAMDL 3.x was given: the links, the
+/// options built from the download's settings, and the helper-program paths
+/// added afterwards by `inject_tool_paths` (#1214). `--config-path`, added
+/// last, is not included.
+///
+/// Secrets are removed by the one shared rule, keyed on the shape of a value
+/// rather than a list of option names — the list that used to live here knew
+/// about one address option and not the second one added later, so that one
+/// was logged whole, token and all.
+fn gamdl_command_log_line(
+    urls: &[String],
+    cli_args: &[String],
+    tool_path_args: &[String],
+) -> String {
+    let all: Vec<String> = cli_args.iter().chain(tool_path_args).cloned().collect();
+    let redacted = crate::utils::process::redact_cli_args(&all);
+    format!("GAMDL command: python -m gamdl {urls:?} {redacted:?}")
 }
 
 /// The Python one-liner that starts GAMDL 4.x.
@@ -1050,7 +991,10 @@ fn build_gamdl_v4_command(
 /// * `app` - The Tauri app handle (for resolving tool installation paths)
 /// * `cmd` - The command to add arguments to (mutated in place)
 /// * `options` - The user's options (checked for custom path overrides)
-fn inject_tool_paths(app: &AppHandle, cmd: &mut Command, options: &GamdlOptions) {
+///
+/// # Returns
+/// The options and paths that were added, so they can be logged.
+fn inject_tool_paths(app: &AppHandle, cmd: &mut Command, options: &GamdlOptions) -> Vec<String> {
     use crate::services::gamdl_capabilities::{detected_version, GamdlFeature};
 
     // Which of these four options the installed GAMDL actually accepts
@@ -1080,6 +1024,15 @@ fn inject_tool_paths(app: &AppHandle, cmd: &mut Command, options: &GamdlOptions)
     // KNOWN, and known to be one that accepts them.
     let tool_paths_accepted = tool_paths_accepted_on(detected_version().as_deref());
 
+    // What was added, as text, for the log.
+    let mut added = Vec::new();
+    let mut add = |cmd: &mut Command, option: &str, path: &std::path::Path| {
+        cmd.arg(option);
+        cmd.arg(path);
+        added.push(option.to_string());
+        added.push(path.to_string_lossy().into_owned());
+    };
+
     // FFmpeg: accepted before 3.6, dropped in 3.6.x, then brought back in
     // 3.7 because N_m3u8DL-RE needs it.
     //
@@ -1100,8 +1053,7 @@ fn inject_tool_paths(app: &AppHandle, cmd: &mut Command, options: &GamdlOptions)
     if options.ffmpeg_path.is_none() && !ffmpeg_path_rejected {
         let ffmpeg_bin = dependency_manager::get_tool_binary_path(app, "ffmpeg");
         if ffmpeg_bin.exists() {
-            cmd.arg("--ffmpeg-path");
-            cmd.arg(&ffmpeg_bin);
+            add(cmd, "--ffmpeg-path", &ffmpeg_bin);
         }
     }
 
@@ -1111,8 +1063,7 @@ fn inject_tool_paths(app: &AppHandle, cmd: &mut Command, options: &GamdlOptions)
     if options.mp4decrypt_path.is_none() && tool_paths_accepted {
         let mp4decrypt_bin = dependency_manager::get_tool_binary_path(app, "mp4decrypt");
         if mp4decrypt_bin.exists() {
-            cmd.arg("--mp4decrypt-path");
-            cmd.arg(&mp4decrypt_bin);
+            add(cmd, "--mp4decrypt-path", &mp4decrypt_bin);
         }
     }
 
@@ -1120,8 +1071,7 @@ fn inject_tool_paths(app: &AppHandle, cmd: &mut Command, options: &GamdlOptions)
     if options.mp4box_path.is_none() && tool_paths_accepted {
         let mp4box_bin = dependency_manager::get_tool_binary_path(app, "mp4box");
         if mp4box_bin.exists() {
-            cmd.arg("--mp4box-path");
-            cmd.arg(&mp4box_bin);
+            add(cmd, "--mp4box-path", &mp4box_bin);
         }
     }
 
@@ -1133,10 +1083,11 @@ fn inject_tool_paths(app: &AppHandle, cmd: &mut Command, options: &GamdlOptions)
     if options.nm3u8dlre_path.is_none() {
         let nm3u8dlre_bin = dependency_manager::get_tool_binary_path(app, "nm3u8dlre");
         if nm3u8dlre_bin.exists() {
-            cmd.arg("--nm3u8dlre-path");
-            cmd.arg(&nm3u8dlre_bin);
+            add(cmd, "--nm3u8dlre-path", &nm3u8dlre_bin);
         }
     }
+
+    added
 }
 
 /// Does this engine release still accept `--mp4decrypt-path` and
@@ -1151,24 +1102,6 @@ fn inject_tool_paths(app: &AppHandle, cmd: &mut Command, options: &GamdlOptions)
 /// before downloading anything.
 fn tool_paths_accepted_on(version: Option<&str>) -> bool {
     version.is_some_and(crate::services::gamdl_capabilities::tool_path_flags_accepted_on)
-}
-
-/// Decides, for GAMDL 3, whether the folder a download would use is refused.
-/// The download's own folder wins when it has one (not blank); otherwise the
-/// saved setting is what GAMDL would read from config.ini. Pure so it can be
-/// tested without an app handle (#1419).
-fn refuse_unusable_download_folder_v3(
-    own: Option<&str>,
-    saved: Option<&str>,
-) -> Result<(), String> {
-    let folder = match own.filter(|p| !p.trim().is_empty()) {
-        Some(f) => Some(f),
-        None => saved,
-    };
-    match folder.and_then(super::config_service::download_folder_refusal) {
-        Some(why) => Err(why),
-        None => Ok(()),
-    }
 }
 
 #[cfg(test)]
@@ -1309,24 +1242,6 @@ mod gamdl_v4_command_tests {
     fn a_link_that_could_read_as_an_option_is_refused() {
         let urls = vec!["--output-dir=/tmp".to_string()];
         assert!(gamdl_v4_args(&urls, &with_folder()).is_err());
-    }
-
-    #[test]
-    fn gamdl_3_refuses_a_folder_with_a_parent_step_from_either_source() {
-        use super::refuse_unusable_download_folder_v3 as check;
-        // Its own folder.
-        let e = check(Some("/a/../b"), None).unwrap_err();
-        assert!(e.contains("/a/../b"), "{e}");
-        // No folder of its own: the saved setting is read and refused.
-        let e = check(None, Some("/x/../y")).unwrap_err();
-        assert!(e.contains("/x/../y"), "{e}");
-        let e = check(Some("   "), Some("/x/../y")).unwrap_err();
-        assert!(e.contains("/x/../y"), "{e}");
-        // Its own safe folder wins over a refused saved one.
-        assert!(check(Some("/ok"), Some("/x/../y")).is_ok());
-        // Blank and spaces-only are never reported as containing "..".
-        assert!(check(None, Some("   ")).is_ok());
-        assert!(check(None, None).is_ok());
     }
 
     #[test]
@@ -1603,6 +1518,34 @@ pub fn newest_release_up_to_major(json: &serde_json::Value, max_major: u32) -> O
 
 #[cfg(test)]
 mod tests {
+    /// The logged command shows the helper-program paths added after the
+    /// other options, and still removes secrets from addresses (#1214).
+    #[test]
+    fn the_logged_command_includes_the_added_tool_paths() {
+        let line = super::gamdl_command_log_line(
+            &["https://music.apple.com/x".to_string()],
+            &[
+                "--wrapper-url".to_string(),
+                "http://127.0.0.1/?token=SECRET".to_string(),
+            ],
+            &["--mp4box-path".to_string(), "/tools/MP4Box".to_string()],
+        );
+        assert!(
+            line.contains("--mp4box-path") && line.contains("/tools/MP4Box"),
+            "{line}"
+        );
+        assert!(line.contains("--wrapper-url"), "{line}");
+        assert!(!line.contains("SECRET"), "{line}");
+    }
+
+    /// The builder logs what the injection step reports having added.
+    #[test]
+    fn the_command_builder_logs_what_was_injected() {
+        let src = include_str!("gamdl_service.rs");
+        assert!(src.contains("let tool_path_args = inject_tool_paths(app, &mut cmd, options);"));
+        assert!(src.contains("gamdl_command_log_line(urls, &cli_args, &tool_path_args)"));
+    }
+
     use super::*;
 
     #[test]

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Copyright (c) 2024-2026 MeedyaSuite
+  Licensed under the MIT License. See LICENSE file in the project root.
+
+  Tells Linux which files are MeedyaDL's. Without this a .meedyadl file looks
+  like any JSON file and a .meedyabundle like any ZIP, so the file manager
+  never offers MeedyaDL (#1309). The deb, rpm and AppImage packages ship it
+  (tauri.conf.json), and the type names must match both meedyadl.desktop and
+  bundle.fileAssociations there.
+-->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/vnd.mwbmpartners.meedyadl.download+json">
+    <comment>MeedyaDL download record</comment>
+    <sub-class-of type="application/json"/>
+    <glob pattern="*.meedyadl"/>
+  </mime-type>
+  <mime-type type="application/vnd.meedyasuite.bundle+zip">
+    <comment>MeedyaDL full copy</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.meedyabundle"/>
+  </mime-type>
+</mime-info>

@@ -64,7 +64,9 @@
 
 use std::path::Path;
 
-use mp4ameta::{Data, Fourcc, Tag};
+use mp4ameta::{Data, Fourcc};
+
+use crate::utils::tag_save::{self, SaveWhat};
 
 // ============================================================
 // Constants
@@ -275,21 +277,17 @@ pub fn ttml_has_word_timing(ttml_content: &str) -> bool {
 
 /// Embeds Enhanced LRC content into an M4A/M4V file's `©lyr` metadata atom.
 ///
-/// Uses the `mp4ameta` crate to read the existing tag, set the lyrics data,
-/// and write back. This preserves all other existing metadata (artwork, track
-/// info, etc.) while updating only the lyrics atom.
+/// Saves through `utils::tag_save`, which preserves all other existing
+/// metadata (artwork, track info, etc.) while updating the lyrics atom.
 ///
 /// Takes no write lock itself. The caller's per-file loop must hold the
 /// app-wide lock for `file_path` (`utils::file_locks::global()`), because
 /// the lock is not re-entrant.
 pub fn embed_enhanced_lrc_in_file(file_path: &Path, lrc_content: &str) -> Result<(), String> {
-    let mut tag = Tag::read_from_path(file_path)
-        .map_err(|e| format!("Failed to read M4A tags from {}: {e}", file_path.display()))?;
-
-    tag.set_data(LYRICS_FOURCC, Data::Utf8(lrc_content.to_string()));
-
-    tag.write_to_path(file_path)
-        .map_err(|e| format!("Failed to write M4A tags to {}: {e}", file_path.display()))?;
+    tag_save::edit_mp4(file_path, SaveWhat::Lyrics, |tag| {
+        tag.set_data(LYRICS_FOURCC, Data::Utf8(lrc_content.to_string()));
+    })
+    .map_err(|e| format!("Failed to write M4A tags to {}: {e}", file_path.display()))?;
 
     Ok(())
 }

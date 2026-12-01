@@ -506,16 +506,24 @@ jobs:
         run: cargo test
 
       # Step 11b: On Linux, MeedyaDL keeps keys in the desktop's keyring
-      # through Secret Service. The two tests for that are marked "ignored"
-      # because they need a particular setup, which this step provides:
+      # through Secret Service, or in the key file if the person chose it. The
+      # tests for that are marked "ignored" because each needs a particular
+      # setup, which this step provides:
       #   - a private D-Bus session with GNOME Keyring in it, with a default
-      #     keyring unlocked by a value made up for this run, to save, read
-      #     and delete a test key;
-      #   - then no reachable D-Bus session at all, to check that this is
-      #     reported quickly as an error.
+      #     keyring unlocked by a value made up for this run: save, read and
+      #     delete a test key, see the keyring reported as ready, and see keys
+      #     move from the key file into it;
+      #   - the same session after the keyring is locked: reported as locked;
+      #   - a GNOME Keyring with no default keyring: reported as such;
+      #   - a GNOME Keyring that has been stopped, so it is there but does not
+      #     answer: reported as such, and left for the key file only with the
+      #     person's agreement;
+      #   - no reachable D-Bus session at all: reported quickly as an error,
+      #     reported as not running, and a key saved in the key file after
+      #     choosing it, then read back.
       # Each run must report exactly one passed test, so a renamed test cannot
-      # turn this step into one that checks nothing. The time limit covers an
-      # unlock prompt that nobody can answer.
+      # turn this step into one that checks nothing. Each has its own time
+      # limit, which covers an unlock prompt that nobody can answer.
       - name: Secret Service check (Linux)
         if: runner.os == 'Linux'
         working-directory: src-tauri
@@ -526,44 +534,100 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y dbus gnome-keyring
 
+          # Runs one ignored test by its full name and fails unless exactly
+          # one test ran and passed.
+          cat > "$RUNNER_TEMP/one-test.sh" <<'SCRIPT'
+          one_test() {
+            local log="$RUNNER_TEMP/secret-service-$2.log"
+            timeout 600 cargo test --lib "$1" -- --ignored --exact 2>&1 | tee "$log"
+            grep 'test result: ok. 1 passed' "$log"
+          }
+
+          # A throwaway home for the keyring files.
+          new_keyring_home() {
+            XDG_DATA_HOME="$(mktemp -d)"
+            XDG_RUNTIME_DIR="$(mktemp -d)"
+            export XDG_DATA_HOME XDG_RUNTIME_DIR
+            mkdir -p "$XDG_DATA_HOME/keyrings"
+          }
+
+          # Waits until the keyring has taken its name on the bus.
+          wait_for_keyring() {
+            for _ in $(seq 1 30); do
+              if dbus-send --session --print-reply --dest=org.freedesktop.DBus \
+                   /org/freedesktop/DBus org.freedesktop.DBus.NameHasOwner \
+                   string:org.freedesktop.secrets | grep 'boolean true' > /dev/null; then
+                return 0
+              fi
+              sleep 1
+            done
+            echo "::error::GNOME Keyring did not appear on the D-Bus session."
+            return 1
+          }
+          SCRIPT
+
+          # Build the tests first, so the time limits below measure the tests.
+          cargo test --lib --no-run
+
           cat > "$RUNNER_TEMP/secret-service-check.sh" <<'SCRIPT'
           set -euo pipefail
-          # A throwaway home for the keyring files, naming "login" as the
-          # default keyring. `--unlock` creates that keyring if it is missing.
-          XDG_DATA_HOME="$(mktemp -d)"
-          XDG_RUNTIME_DIR="$(mktemp -d)"
-          export XDG_DATA_HOME XDG_RUNTIME_DIR
-          mkdir -p "$XDG_DATA_HOME/keyrings"
+          source "$RUNNER_TEMP/one-test.sh"
+          new_keyring_home
+          # Name "login" as the default keyring. `--unlock` creates that
+          # keyring if it is missing.
           printf 'login' > "$XDG_DATA_HOME/keyrings/default"
           head -c 24 /dev/urandom | base64 \
             | gnome-keyring-daemon --daemonize --unlock --components=secrets > /dev/null
+          wait_for_keyring
 
-          # Wait until the keyring has taken its name on the bus.
-          ready=false
-          for _ in $(seq 1 30); do
-            if dbus-send --session --print-reply --dest=org.freedesktop.DBus \
-                 /org/freedesktop/DBus org.freedesktop.DBus.NameHasOwner \
-                 string:org.freedesktop.secrets | grep 'boolean true' > /dev/null; then
-              ready=true
-              break
-            fi
-            sleep 1
-          done
-          if [ "$ready" != true ]; then
-            echo "::error::GNOME Keyring did not appear on the D-Bus session."
-            exit 1
-          fi
+          one_test utils::secure_store::tests::linux_secret_service_round_trip round-trip
+          one_test services::key_store::tests::linux::linux_probe_running ready
+          one_test services::key_store::tests::linux::linux_keys_move_from_the_file_into_a_running_keyring move
 
-          cargo test --lib linux_secret_service_round_trip -- --ignored 2>&1 \
-            | tee "$RUNNER_TEMP/secret-service-round-trip.log"
-          grep 'test result: ok. 1 passed' "$RUNNER_TEMP/secret-service-round-trip.log"
+          # Lock the default keyring; this needs no answer from anyone.
+          dbus-send --session --print-reply --dest=org.freedesktop.secrets \
+            /org/freedesktop/secrets org.freedesktop.Secret.Service.Lock \
+            array:objpath:/org/freedesktop/secrets/collection/login
+          one_test services::key_store::tests::linux::linux_probe_locked locked
           SCRIPT
           dbus-run-session -- bash "$RUNNER_TEMP/secret-service-check.sh"
 
-          DBUS_SESSION_BUS_ADDRESS="unix:path=$RUNNER_TEMP/no-such-bus" \
-            cargo test --lib linux_secret_service_absent_fails_quickly -- --ignored 2>&1 \
-            | tee "$RUNNER_TEMP/secret-service-absent.log"
-          grep 'test result: ok. 1 passed' "$RUNNER_TEMP/secret-service-absent.log"
+          cat > "$RUNNER_TEMP/no-default-check.sh" <<'SCRIPT'
+          set -euo pipefail
+          source "$RUNNER_TEMP/one-test.sh"
+          new_keyring_home
+          # No "default" file and no --unlock: a keyring service with no
+          # default keyring.
+          gnome-keyring-daemon --daemonize --components=secrets > /dev/null
+          wait_for_keyring
+          one_test services::key_store::tests::linux::linux_probe_no_default_keyring no-default
+          SCRIPT
+          dbus-run-session -- bash "$RUNNER_TEMP/no-default-check.sh"
+
+          cat > "$RUNNER_TEMP/no-answer-check.sh" <<'SCRIPT'
+          set -euo pipefail
+          source "$RUNNER_TEMP/one-test.sh"
+          new_keyring_home
+          printf 'login' > "$XDG_DATA_HOME/keyrings/default"
+          head -c 24 /dev/urandom | base64 \
+            | gnome-keyring-daemon --daemonize --unlock --components=secrets > /dev/null
+          wait_for_keyring
+          # Stop the keyring process: it keeps its place on the bus and
+          # answers nothing.
+          keyring_pid="$(dbus-send --session --print-reply --dest=org.freedesktop.DBus \
+            /org/freedesktop/DBus org.freedesktop.DBus.GetConnectionUnixProcessID \
+            string:org.freedesktop.secrets | awk '/uint32/ {print $2}')"
+          kill -STOP "$keyring_pid"
+          trap 'kill -KILL "$keyring_pid"' EXIT
+          one_test services::key_store::tests::linux::linux_keyring_that_does_not_answer no-answer
+          SCRIPT
+          dbus-run-session -- bash "$RUNNER_TEMP/no-answer-check.sh"
+
+          source "$RUNNER_TEMP/one-test.sh"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=$RUNNER_TEMP/no-such-bus"
+          one_test utils::secure_store::tests::linux_secret_service_absent_fails_quickly absent
+          one_test services::key_store::tests::linux::linux_probe_not_running not-running
+          one_test services::key_store::tests::linux::linux_no_keyring_then_save_in_the_file_and_read_it_back file
 
       # Generate rustdoc to verify doc comments compile.
       # Only runs on ubuntu to save CI minutes (doc compilation is platform-agnostic).

@@ -195,15 +195,26 @@ impl ShutdownSignal {
 // `crate::utils::process` import re-exported above.
 // ============================================================
 
+pub(crate) mod checking;
 mod companion_lyrics;
 mod companions;
+// A developer's recorder of file details (#1521); only a test.
+#[cfg(test)]
+#[path = "facts_record/tests.rs"]
+mod facts_record;
 mod helpers;
-mod lyrics_pass;
+pub(crate) mod lyrics_pass;
 pub(crate) mod lyrics_steps;
 mod notifications;
 mod options;
 mod persistence;
 mod processing;
+pub(crate) mod repair;
+mod repair_app;
+pub(crate) mod run_folder;
+use crate::models::settings::LibraryCheckMode;
+use crate::services::library_check::plan::Links;
+use run_folder::RunFolder;
 
 // Flatten each submodule's items back into the `download_queue` namespace
 // so intra-crate references and the `#[cfg(test)] mod tests` block resolve
@@ -214,13 +225,11 @@ pub(crate) use notifications::*;
 pub(crate) use options::*;
 pub(crate) use persistence::*;
 
-// `processing`'s only cross-module symbol used by non-test code is
-// `process_queue` (re-exported `pub` below). Its remaining `pub(crate)`
-// helpers are exercised only by the `#[cfg(test)] mod tests` submodule,
-// so re-export the two the tests reach for under `cfg(test)` alone — a
-// plain `pub(crate) use processing::*;` glob would be an unused import in
-// the lib build.
-#[cfg(test)]
+// Outside this module, non-test code uses `process_queue` (re-exported `pub`
+// below) and the two helpers here, which the engine runner uses to find a
+// failed engine's error line (#1239). They are named one by one: a plain
+// `pub(crate) use processing::*;` glob would be an unused import in the lib
+// build.
 pub(crate) use processing::{extract_python_exception, is_structlog_line_start};
 
 // Sibling `services::*` modules the moved code reaches via `super::` (the
@@ -254,6 +263,7 @@ pub use notifications::test_desktop_notification;
 pub use persistence::{clear_queue_file, load_queue_from_disk, save_queue_to_disk};
 pub(crate) use processing::finish_queue_if_drained;
 pub use processing::process_queue;
+pub use repair_app::run_pending_repairs;
 
 // ============================================================
 // Queue item (internal representation with extra tracking fields)
@@ -311,6 +321,16 @@ pub(crate) struct QueueItem {
     /// starts empty. Cleared where a main download attempt starts
     /// ([`DownloadQueue::begin_run`]), never before the gap-fill run.
     pub reported_paths: Vec<PathBuf>,
+    /// The files the main download runs said they skipped because a file of
+    /// that name was already there, for the library check (#1448). In memory
+    /// only; cleared with `reported_paths`.
+    pub already_there: Vec<PathBuf>,
+    /// Where this run's files are while they are being worked on, when that
+    /// is not `status.output_path` (#1448). Always `None` today, because
+    /// every run writes straight into the library; read it through
+    /// [`QueueItem::work_path`]. In memory only. `status.output_path` stays
+    /// the one "Open Folder" and History use.
+    pub run_output: Option<String>,
     /// The number of the attempt that is allowed to change this item now
     /// (#1432). A new number is given whenever the item starts, is put back
     /// in the queue, or is cancelled, so a run that belongs to an earlier
@@ -326,10 +346,11 @@ pub(crate) struct QueueItem {
     /// owns the item, and by the reports of a run the stall check marked
     /// failed. Cleared whenever the item gets a new attempt number, so files
     /// an EARLIER attempt saved (the output path is kept for "Open Folder")
-    /// never count. Read only for a stalled run: a late clean exit counts as
-    /// "finished after all" only when files were really saved; a run that
-    /// ends without saving anything is not queued again.
-    pub stalled_run_saved_files: bool,
+    /// never count. Read in two places: a clean exit with no report of this
+    /// attempt's own goes to the "nothing was saved" handling (#1452), and a
+    /// stalled run's late clean exit counts as "finished after all" only
+    /// when files were really saved.
+    pub attempt_saved_files: bool,
     /// Set when MeedyaDL queued this item again by itself because a run the
     /// stall check had marked failed finished after all (#1432 review).
     /// While set, a second "stalled, then finished after all" only writes a
@@ -343,6 +364,17 @@ pub(crate) struct QueueItem {
     /// failure is taken back first, so one item is counted once (#1432
     /// review). Cleared once used, and by the person's Retry.
     pub stall_failure_to_withdraw: bool,
+}
+
+impl QueueItem {
+    /// The folder or file the finishing passes (the content-advisory names
+    /// and the integrity check) work on: the run's own place if it has one,
+    /// else what `status.output_path` says.
+    pub(crate) fn work_path(&self) -> Option<String> {
+        self.run_output
+            .clone()
+            .or_else(|| self.status.output_path.clone())
+    }
 }
 
 /// What happens when a run that the stall check marked failed comes to an
@@ -408,6 +440,28 @@ pub(crate) enum EndedOutside {
     Removed,
 }
 
+/// Notes a finished item that is about to be removed, so that its extra
+/// lyrics downloads may finish (#1238). Anything not finished is not noted.
+fn remember_removed_finished(
+    list: &mut Vec<(u64, Vec<String>)>,
+    lyrics_running: &std::collections::BTreeSet<u64>,
+    item: &QueueItem,
+) {
+    if item.status.state == DownloadState::Complete && lyrics_running.contains(&item.attempt) {
+        list.push((item.attempt, item.status.urls.clone()));
+    }
+}
+
+/// Whether the item failed because every file failed its check (#1508).
+fn failed_by_check(item: &QueueItem) -> bool {
+    item.status.state == DownloadState::Error
+        && item
+            .status
+            .error
+            .as_deref()
+            .is_some_and(|e| e.starts_with(crate::services::download_check::ALL_FAILED_PREFIX))
+}
+
 /// Gives out the next attempt number and moves the counter on (#1432).
 /// A free function so it can be used while one queue item is borrowed.
 fn take_attempt_number(next: &mut u64) -> u64 {
@@ -432,7 +486,7 @@ fn retire_running_attempt(
     }
     item.attempt = take_attempt_number(next);
     item.stalled_attempt = None;
-    item.stalled_run_saved_files = false;
+    item.attempt_saved_files = false;
 }
 
 /// Finds the item `attempt` may still change (#1432): the same item, still
@@ -671,6 +725,9 @@ pub struct DownloadQueue {
     /// `release_slot()` removes exactly that number, so no run can ever free
     /// another run's slot. Never longer than `max_concurrent`.
     active: Vec<u64>,
+    /// The number holding a slot for start-up repairs (#1508), which belongs
+    /// to no item.
+    maintenance: Option<u64>,
     /// The next attempt number to give out (#1432). Starts at 1 and only
     /// goes up, so a number is never reused while the app runs. Not saved:
     /// no running attempt survives a restart.
@@ -687,6 +744,15 @@ pub struct DownloadQueue {
     /// is called recursively for each item). Reset to `None` when the queue drains.
     /// A 60-second cooldown prevents duplicate warnings during rapid re-processing.
     last_preflight_at: Option<std::time::Instant>,
+    /// Finished items the person removed from the queue while their extra
+    /// lyrics downloads might still be going (#1238): each one's attempt
+    /// number and links. Removing a finished item must not stop those
+    /// downloads; Abort, and adding the same link again, do.
+    removed_finished: Vec<(u64, Vec<String>)>,
+    /// The attempts whose extra lyrics downloads are going now. Only these
+    /// are noted in `removed_finished`, so that list cannot grow with items
+    /// that have nothing left to do.
+    extra_lyrics_running: std::collections::BTreeSet<u64>,
     /// One-shot flag set by [`Self::abort_all`] (#620) and consumed by
     /// [`Self::take_recently_aborted`] when the queue would otherwise fire
     /// its post-queue action. Abort is a user-directed terminal action; the
@@ -923,10 +989,13 @@ impl DownloadQueue {
             items: VecDeque::new(),
             max_concurrent: 1,
             active: Vec::new(),
+            maintenance: None,
             next_attempt: 1,
             max_network_retries: 3,
             gamdl_version: None,
             last_preflight_at: None,
+            removed_finished: Vec::new(),
+            extra_lyrics_running: std::collections::BTreeSet::new(),
             recently_aborted: false,
             ran_since_drain: false,
             paused: false,
@@ -948,6 +1017,18 @@ impl DownloadQueue {
     /// The unique download ID for tracking this job.
     pub fn enqueue(&mut self, mut request: DownloadRequest, settings: &AppSettings) -> String {
         self.remove_terminal_duplicates_for_urls(&request.urls);
+        // Adding a link again replaces what an earlier, removed download of
+        // it may still be doing.
+        let incoming: HashSet<String> = request
+            .urls
+            .iter()
+            .map(|u| normalize_url_for_dedup(u))
+            .collect();
+        self.removed_finished.retain(|(_, urls)| {
+            !urls
+                .iter()
+                .any(|u| incoming.contains(&normalize_url_for_dedup(u)))
+        });
 
         let mut seen_urls = HashSet::new();
         request
@@ -1034,10 +1115,12 @@ impl DownloadQueue {
             storefront_fallback_attempted: false,
             added_template_suffixes: Vec::new(),
             reported_paths: Vec::new(),
+            already_there: Vec::new(),
+            run_output: None,
             // A fresh attempt number for a new item (#1432).
             attempt: take_attempt_number(&mut self.next_attempt),
             stalled_attempt: None,
-            stalled_run_saved_files: false,
+            attempt_saved_files: false,
             auto_retried_after_stall: false,
             stall_failure_to_withdraw: false,
         };
@@ -1296,7 +1379,13 @@ impl DownloadQueue {
                 if let Some(n) = self.items[idx].stalled_attempt {
                     self.end_live_stalled_run(n);
                 }
-                self.items.remove(idx);
+                if let Some(item) = self.items.remove(idx) {
+                    remember_removed_finished(
+                        &mut self.removed_finished,
+                        &self.extra_lyrics_running,
+                        &item,
+                    );
+                }
                 log::info!("Deleted download {download_id} from queue");
                 Ok(true)
             }
@@ -1310,6 +1399,9 @@ impl DownloadQueue {
     /// Number of items removed.
     pub fn clear_finished(&mut self) -> usize {
         let before = self.items.len();
+        for item in &self.items {
+            remember_removed_finished(&mut self.removed_finished, &self.extra_lyrics_running, item);
+        }
         self.items.retain(|item| {
             !matches!(
                 item.status.state,
@@ -1346,6 +1438,9 @@ impl DownloadQueue {
             .collect();
         for n in gone {
             self.end_live_stalled_run(n);
+        }
+        for item in &self.items {
+            remember_removed_finished(&mut self.removed_finished, &self.extra_lyrics_running, item);
         }
         self.items.retain(|item| {
             matches!(
@@ -1413,6 +1508,8 @@ impl DownloadQueue {
     /// having to iterate the queue themselves (#620).
     pub fn abort_all(&mut self) -> AbortSummary {
         let mut summary = AbortSummary::default();
+        // Abort stops everything, including what removed items still do.
+        self.removed_finished.clear();
         // #895: collect ids to evict, then call evict_activity_counter
         // OUTSIDE the borrow of `self.items` (the eviction function
         // doesn't touch the queue, so this is just cleanliness).
@@ -1621,7 +1718,7 @@ impl DownloadQueue {
                     && i.attempt == attempt.number
                     && i.stalled_attempt == Some(attempt.number)
             }) {
-                item.stalled_run_saved_files = true;
+                item.attempt_saved_files = true;
                 return;
             }
         }
@@ -1684,7 +1781,7 @@ impl DownloadQueue {
                     item.status.progress = 100.0;
                     // This attempt has saved a file (#1432 review). Read only
                     // if the stall check later marks this attempt failed.
-                    item.stalled_run_saved_files = true;
+                    item.attempt_saved_files = true;
                     // Also remember every path, not just the last: a download
                     // can write to several album folders (#1446).
                     push_reported_path(&mut item.reported_paths, path);
@@ -1725,7 +1822,42 @@ impl DownloadQueue {
     pub(crate) fn begin_run(&mut self, attempt: &Attempt) {
         if let Some(item) = find_owned(&mut self.items, attempt) {
             item.reported_paths.clear();
+            item.already_there.clear();
         }
+    }
+
+    /// Sets the folder "Open Folder" opens for a download whose files were
+    /// all in the library already. Only for the attempt that owns the item.
+    pub(crate) fn set_library_folder(&mut self, attempt: &Attempt, folder: &str) {
+        if let Some(item) = find_owned(&mut self.items, attempt) {
+            item.status.output_path = Some(folder.to_string());
+            item.status.output_is_directory = true;
+        }
+    }
+
+    /// Remembers a file GAMDL said was already there (see
+    /// `QueueItem::already_there`). Does nothing for an attempt that no
+    /// longer owns the item.
+    pub(crate) fn record_already_there(&mut self, attempt: &Attempt, path: &str) {
+        if let Some(item) = find_owned(&mut self.items, attempt) {
+            push_reported_path(&mut item.already_there, path);
+        }
+    }
+
+    /// The links and option overrides the item was asked for with.
+    pub(crate) fn request_of(&self, download_id: &str) -> (Vec<String>, Option<GamdlOptions>) {
+        self.items
+            .iter()
+            .find(|i| i.status.id == download_id)
+            .map(|i| (i.request.urls.clone(), i.request.options.clone()))
+            .unwrap_or_default()
+    }
+
+    /// The files this attempt's runs said were already there.
+    pub(crate) fn already_there_of(&mut self, attempt: &Attempt) -> Vec<PathBuf> {
+        find_owned(&mut self.items, attempt)
+            .map(|item| item.already_there.clone())
+            .unwrap_or_default()
     }
 
     /// Marks a download as errored and sets the error message.
@@ -2477,6 +2609,27 @@ impl DownloadQueue {
         })
     }
 
+    /// Takes the queue's slot for start-up repairs (#1508), so that no
+    /// download runs alongside them. `None` while a download holds it or the
+    /// person has paused the queue.
+    pub(crate) fn reserve_maintenance(&mut self) -> Option<u64> {
+        if self.paused || !self.active.is_empty() || self.maintenance.is_some() {
+            return None;
+        }
+        let number = take_attempt_number(&mut self.next_attempt);
+        self.active.push(number);
+        self.maintenance = Some(number);
+        Some(number)
+    }
+
+    /// Gives that slot back.
+    pub(crate) fn release_maintenance(&mut self, number: u64) {
+        if self.maintenance == Some(number) {
+            self.maintenance = None;
+            self.release_slot_number(number);
+        }
+    }
+
     /// Gives back the slot held by `attempt`, and only that slot (#1432).
     ///
     /// Returns whether a slot was actually freed. Calling it again for the
@@ -2513,14 +2666,14 @@ impl DownloadQueue {
         self.active
             .iter()
             .copied()
-            .filter(|n| !self.items.iter().any(|i| i.attempt == *n))
+            .filter(|n| self.maintenance != Some(*n) && !self.items.iter().any(|i| i.attempt == *n))
             .collect()
     }
 
     /// Frees a slot found by [`Self::orphaned_slots`], but only if it is
     /// still orphaned at this moment. Returns whether it freed one.
     pub(crate) fn release_orphaned_slot(&mut self, number: u64) -> bool {
-        if self.items.iter().any(|i| i.attempt == number) {
+        if self.maintenance == Some(number) || self.items.iter().any(|i| i.attempt == number) {
             return false;
         }
         self.release_slot_number(number)
@@ -2557,6 +2710,37 @@ impl DownloadQueue {
                 && i.attempt == attempt.number
                 && i.status.state != DownloadState::Cancelled
         })
+    }
+
+    /// Should this attempt's extra lyrics downloads carry on? As
+    /// [`Self::should_keep_running`], and also after the person removed the
+    /// item once it had finished (#1238). Cancel and Retry still stop them.
+    #[must_use]
+    pub(crate) fn extra_lyrics_may_run(&self, attempt: &Attempt) -> bool {
+        self.should_keep_running(attempt)
+            || self
+                .removed_finished
+                .iter()
+                .any(|(number, _)| *number == attempt.number)
+    }
+
+    /// Notes that this attempt's extra lyrics downloads have started.
+    pub(crate) fn begin_extra_lyrics(&mut self, attempt: &Attempt) {
+        self.extra_lyrics_running.insert(attempt.number);
+    }
+
+    /// Forgets this attempt's extra lyrics downloads once they have ended,
+    /// however they ended.
+    pub(crate) fn end_extra_lyrics(&mut self, attempt: &Attempt) {
+        self.extra_lyrics_running.remove(&attempt.number);
+        self.removed_finished
+            .retain(|(number, _)| *number != attempt.number);
+    }
+
+    /// How many removed items are still remembered. Tests only.
+    #[cfg(test)]
+    pub(crate) fn removed_finished_count(&self) -> usize {
+        self.removed_finished.len()
     }
 
     /// Has the item ended from outside this attempt (#1432)? `None` while
@@ -2604,7 +2788,7 @@ impl DownloadQueue {
         item.status.state = DownloadState::Error;
         item.status.error = Some(error.to_string());
         item.stalled_attempt = Some(attempt.number);
-        // `stalled_run_saved_files` already says whether THIS attempt
+        // `attempt_saved_files` already says whether THIS attempt
         // reported a saved file before the stall (it is cleared whenever the
         // item gets a new attempt number, so an earlier attempt's files do
         // not count); the run's later reports are added as they come in.
@@ -2628,6 +2812,20 @@ impl DownloadQueue {
         true
     }
 
+    /// Has this `attempt`, while it still owns the item, reported saving at
+    /// least one file (#1452)? `false` for any other attempt, including one
+    /// the stall check marked failed (see
+    /// [`Self::stalled_run_saved_files`]).
+    #[must_use]
+    pub(crate) fn attempt_saved_files(&self, attempt: &Attempt) -> bool {
+        self.items.iter().any(|i| {
+            i.status.id == attempt.id
+                && i.attempt == attempt.number
+                && i.stalled_attempt != Some(attempt.number)
+                && i.attempt_saved_files
+        })
+    }
+
     /// Has the run the stall check marked failed (this `attempt`) saved at
     /// least one file (#1432 review)? `false` for any other attempt.
     #[must_use]
@@ -2636,7 +2834,7 @@ impl DownloadQueue {
             i.status.id == attempt.id
                 && i.attempt == attempt.number
                 && i.stalled_attempt == Some(attempt.number)
-                && i.stalled_run_saved_files
+                && i.attempt_saved_files
         })
     }
 
@@ -2728,7 +2926,7 @@ impl DownloadQueue {
         item.status.eta = None;
         // No longer "stopped as stuck": it finished.
         item.stalled_attempt = None;
-        item.stalled_run_saved_files = false;
+        item.attempt_saved_files = false;
         SpotifyLateFinish::Completed { summarised }
     }
 
@@ -2949,6 +3147,13 @@ impl DownloadQueue {
     ///
     /// # Returns
     /// `true` if the item was found and reset, `false` otherwise.
+    /// Whether the item failed because every file failed its check (#1508).
+    pub(crate) fn failed_by_check(&self, download_id: &str) -> bool {
+        self.items
+            .iter()
+            .any(|i| i.status.id == download_id && failed_by_check(i))
+    }
+
     /// Peek at what a smart-retry plan *would* produce for `download_id`
     /// without mutating queue state (#667). Returns `None` when the item
     /// doesn't exist or has no output path — those cases just fall
@@ -2977,6 +3182,12 @@ impl DownloadQueue {
 
     pub fn retry(&mut self, download_id: &str, settings: &AppSettings) -> bool {
         if let Some(item) = self.items.iter_mut().find(|i| i.status.id == download_id) {
+            // A download that failed because its files are damaged is never
+            // downloaded again over them from here: MeedyaDL repairs them by
+            // itself (#1508).
+            if failed_by_check(item) {
+                return false;
+            }
             if item.status.state == DownloadState::Error
                 || item.status.state == DownloadState::Cancelled
             {
@@ -3079,6 +3290,7 @@ impl DownloadQueue {
             if (item.status.state == DownloadState::Error
                 || item.status.state == DownloadState::Cancelled)
                 && item.status.used_wrapper
+                && !failed_by_check(item)
             {
                 // Re-merge options from the original request with current settings
                 // Work the service out from the link again rather than reading
@@ -3333,10 +3545,12 @@ impl DownloadQueue {
                 storefront_fallback_attempted: false,
                 added_template_suffixes: Vec::new(),
                 reported_paths: Vec::new(),
+                already_there: Vec::new(),
+                run_output: None,
                 // A fresh attempt number for a restored item (#1432).
                 attempt: take_attempt_number(&mut self.next_attempt),
                 stalled_attempt: None,
-                stalled_run_saved_files: false,
+                attempt_saved_files: false,
                 auto_retried_after_stall: false,
                 stall_failure_to_withdraw: false,
             };

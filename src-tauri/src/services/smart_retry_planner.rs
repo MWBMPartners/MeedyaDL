@@ -340,7 +340,7 @@ fn accumulate_suffix(path: &Path, inventory: &mut BTreeSet<String>) {
 /// a future `"[AAC]"` suffix would shadow `"[AAC Legacy]"`. Today's
 /// `codecs.toml` doesn't have any such overlap but the safeguard is
 /// cheap.
-fn detect_codec_suffix(stem: &str) -> String {
+pub(crate) fn detect_codec_suffix(stem: &str) -> String {
     let mut best = String::new();
     for codec in &CODEC_REGISTRY.audio {
         if let Some(suffix) = codec.suffix.as_deref() {

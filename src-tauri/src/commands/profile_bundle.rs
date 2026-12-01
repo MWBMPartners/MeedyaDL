@@ -229,7 +229,13 @@ pub async fn export_profile(
                 "Credentials cannot be included without a password — set a password in the export dialog.".to_string(),
             );
         };
-        match collect_credentials_blob(&app) {
+        // On a blocking thread: reading the saved keys may wait for the
+        // secure store.
+        let blob_app = app.clone();
+        let collected = tokio::task::spawn_blocking(move || collect_credentials_blob(&blob_app))
+            .await
+            .map_err(|e| format!("The saved-key task stopped unexpectedly: {e}"))?;
+        match collected {
             Ok(plaintext) if !plaintext.is_empty() => {
                 let encrypted = encrypt_credentials(password, &plaintext)
                     .map_err(|e| format!("Failed to encrypt credentials: {e}"))?;
@@ -482,7 +488,7 @@ struct CredentialsBlobV1 {
     webplayer_developer_token: Option<String>,
 }
 
-/// Read the install's credentials from disk + keychain and
+/// Read the install's credentials from disk and the saved keys and
 /// JSON-serialise them. Returns `Ok(Vec::new())` (empty blob)
 /// when the install has no credentials at all — caller can
 /// short-circuit without adding the credentials section.
@@ -522,7 +528,7 @@ fn collect_credentials_blob(app: &AppHandle) -> Result<Vec<u8>, String> {
 /// Restore the credentials blob into the install: cookies file
 /// gets written to `anchor_settings.cookies_path` (or a default
 /// `{app_data}/cookies.txt` if unset), private key + web-player
-/// token get re-injected into the OS keychain. Called by the
+/// token get saved again in the store in use. Called by the
 /// import path on the user's confirmation of the credentials
 /// section.
 ///
@@ -545,7 +551,12 @@ fn restore_credentials_blob(
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).ok();
         }
-        std::fs::write(&path, content).map_err(|e| format!("Failed to write cookies file: {e}"))?;
+        // Private: the cookies are a signed-in Apple Music session.
+        crate::utils::atomic_write::atomic_write_private(
+            &path,
+            content.as_bytes(),
+            "cookies file",
+        )?;
     }
 
     if let Some(pem) = blob.musickit_private_key {
@@ -1046,7 +1057,15 @@ pub async fn import_profile(
                 }
                 other => format!("Failed to decrypt credentials: {other}"),
             })?;
-        restore_credentials_blob(&app, &plaintext, &pre_import_settings)?;
+        // On a blocking thread: saving the keys may wait for the secure
+        // store.
+        let restore_app = app.clone();
+        let anchor = pre_import_settings.clone();
+        tokio::task::spawn_blocking(move || {
+            restore_credentials_blob(&restore_app, &plaintext, &anchor)
+        })
+        .await
+        .map_err(|e| format!("The saved-key task stopped unexpectedly: {e}"))??;
 
         // P4 success path — clear the "skipped" flag (default false) so
         // the frontend doesn't show the misleading "skipped" toast.

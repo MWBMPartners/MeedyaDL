@@ -1,35 +1,26 @@
 // Copyright (c) 2024-2026 MeedyaSuite
 // Licensed under the MIT License. See LICENSE file in the project root.
 //
-// Secure credential storage IPC commands.
-// Provides the frontend with the ability to securely store, retrieve,
-// and delete sensitive credentials (API keys, wrapper URLs, etc.)
-// using the operating system's native keychain/keyring.
+// Saved-key IPC commands.
+// Lets the frontend save, read and delete the keys it is allowed to, turn
+// developer access on and off, and (on Linux) choose where keys are kept.
 //
-// Platform backends:
-// - macOS: Keychain
-// - Windows: Windows Credential Manager
-// - Linux: Secret Service (GNOME Keyring / KWallet)
-//
-// ## Architecture
-//
-// This module uses the `keyring` crate (https://docs.rs/keyring/latest/keyring/)
-// to provide a cross-platform abstraction over OS-level secure storage.
-// All credentials are stored under a single service name (SERVICE_NAME)
-// with different keys for different secrets. This keeps credentials out of
-// plain-text config files and leverages OS-level encryption and access control.
-//
-// Currently used for:
-// - Wrapper URL (for GAMDL's Apple Music API wrapper)
-// - Future: YouTube Music / Spotify API keys
+// Where a key actually lives is decided by `services::key_store`: the macOS
+// Keychain, the Windows Credential Manager, or on Linux the desktop's keyring
+// (GNOME Keyring, KWallet) or, if the person chose it, a key file in
+// MeedyaDL's own folder.
 //
 // ## Frontend Mapping (src/lib/tauri-commands.ts)
 //
-// | Rust Command       | TypeScript Function       | Line |
-// |--------------------|---------------------------|------|
-// | store_credential   | storeCredential(k, v)     | ~133 |
-// | get_credential     | getCredential(k)          | ~138 |
-// | delete_credential  | deleteCredential(k)       | ~143 |
+// | Rust Command           | TypeScript Function        |
+// |------------------------|----------------------------|
+// | store_credential       | storeCredential(k, v)      |
+// | get_credential         | getCredential(k)           |
+// | delete_credential      | deleteCredential(k)        |
+// | get_key_store_status   | getKeyStoreStatus()        |
+// | switch_key_store       | switchKeyStore(store)      |
+// | resolve_key_conflict   | resolveKeyConflict(k, s)   |
+// | take_key_store_notices | takeKeyStoreNotices()      |
 //
 // ## References
 //
@@ -38,34 +29,20 @@
 // - macOS Keychain Services: https://developer.apple.com/documentation/security/keychain_services
 // - Windows Credential Manager: https://learn.microsoft.com/en-us/windows/win32/secauthn/credential-manager
 
-use crate::context_err;
-use crate::utils::secure_store::describe_keyring_error;
+use crate::services::key_store::{self, Account, KeyStoreStatus, MoveReport, StoreKind};
 
-/// The service name used as the namespace in the OS keychain.
-/// All credentials stored by this app use this identifier.
-///
-/// In keychain terminology, credentials are stored as (service, account) pairs:
-/// - **service** = this constant (identifies our app)
-/// - **account** = the `key` parameter passed to each command
-///
-/// This means credentials appear in Keychain Access (macOS) as:
-///   Service: "com.meedyasuite.meedyadl"
-///   Account: "`wrapper_url`" (or whatever key was used)
-///
-/// **Not** derived from `tauri.conf.json`'s `identifier` field at compile
-/// time -- this has always been a manually-maintained value that
-/// historically just happened to equal the bundle identifier. Points at
-/// `crate::utils::platform::CURRENT_BUNDLE_IDENTIFIER` (shared with
-/// `services::apple_music_api::SERVICE_NAME`) rather than duplicating the
-/// literal. Entries written under the OLD value
-/// (`crate::utils::platform::OLD_BUNDLE_IDENTIFIER`) before the
-/// 2026-07-24 rename are migrated forward by `services::bundle_migration`
-/// on first launch -- see that module for the full account list.
-///
-/// See: <https://docs.rs/keyring/latest/keyring/struct.Entry.html>
-const SERVICE_NAME: &str = crate::utils::platform::CURRENT_BUNDLE_IDENTIFIER;
+/// Runs a key operation away from the async runtime's threads: it can wait a
+/// long time for the person to unlock the store.
+async fn off_runtime<T: Send + 'static, E: std::fmt::Display + Send + 'static>(
+    work: impl FnOnce() -> Result<T, E> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| format!("The saved-key task stopped unexpectedly: {e}"))?
+        .map_err(|e| e.to_string())
+}
 
-/// Keychain accounts the universal `store_credential` / `get_credential` /
+/// The saved keys the universal `store_credential` / `get_credential` /
 /// `delete_credential` IPCs are allowed to touch.
 ///
 /// **Adding to this list MUST be reviewed for post-XSS exfiltration
@@ -77,7 +54,7 @@ const SERVICE_NAME: &str = crate::utils::platform::CURRENT_BUNDLE_IDENTIFIER;
 /// post-XSS attacker (hostile help-content markdown, compromised npm
 /// dep, future stored-XSS) could `invoke('get_credential', { key:
 /// 'webplayer_developer_token' })` or worse — `'musickit_private_key'`
-/// — and exfiltrate Apple Developer credentials from the OS keychain.
+/// — and exfiltrate Apple Developer credentials from the secure store.
 /// The allowlist closes that escalation path while preserving the only
 /// legitimate frontend caller in
 /// `src/components/settings/tabs/AdvancedTab.tsx`.
@@ -86,13 +63,19 @@ const SERVICE_NAME: &str = crate::utils::platform::CURRENT_BUNDLE_IDENTIFIER;
 /// * `musickit_private_key` — set/get by the AdvancedTab MusicKit
 ///   credentials editor.
 ///
-/// Other keychain accounts stay reachable only via their dedicated
+/// Other saved keys stay reachable only via their dedicated
 /// IPCs:
 /// * `webplayer_developer_token` → `has_webplayer_token`,
 ///   `clear_webplayer_token`.
 /// * `dev_access_token` → `check_dev_access`, `activate_dev_access`,
 ///   `deactivate_dev_access`.
 const ALLOWED_CREDENTIAL_KEYS: &[&str] = &["musickit_private_key"];
+
+/// The saved key behind an allowed credential name.
+fn allowed_account(key: &str) -> Result<Account, String> {
+    check_credential_key_allowed(key)?;
+    Account::from_name(key).ok_or_else(|| format!("Unknown credential key: {key}"))
+}
 
 /// Verify that the supplied credential key is on the allowlist.
 ///
@@ -112,167 +95,136 @@ fn check_credential_key_allowed(key: &str) -> Result<(), String> {
     }
 }
 
-/// Stores a credential securely in the OS keychain.
+/// Saves a credential in the store in use.
 ///
 /// **Frontend caller:** `storeCredential(key, value)` in `src/lib/tauri-commands.ts`
 ///
-/// If a credential with the same key already exists, it is overwritten.
-/// This is used for storing wrapper URLs, future API keys for
-/// `YouTube` Music / Spotify integrations, and other sensitive data.
-///
-/// The credential is stored using the OS native secure storage:
-/// - macOS: Keychain Services (encrypted, requires user authentication)
-/// - Windows: Credential Manager (DPAPI encrypted)
-/// - Linux: Secret Service API (GNOME Keyring or `KWallet`)
+/// If a credential with the same name already exists, it is overwritten.
 ///
 /// # Arguments
-/// * `key` - A unique identifier for the credential (e.g., "`wrapper_url`").
-///   This becomes the "account" field in the keychain entry.
-/// * `value` - The secret value to store. Stored as the "password" field.
+/// * `key` - The name of the credential; it must be on the allowlist.
+/// * `value` - The secret value to save. It is never logged.
 ///
 /// # Errors
 ///
-/// Returns `Err(String)` if the OS keychain is inaccessible (locked, permission
-/// denied, or backend unavailable).
-///
-/// # Returns
-/// * `Ok(())` - Credential stored (or overwritten) successfully.
-/// * `Err(String)` - Keychain access error (locked keychain, permission denied, etc.).
-///
-/// # Security Note
-/// The value is never logged — only the key name is logged for auditability.
+/// Returns a plain sentence if the name is not allowed, the store is locked or
+/// does not answer, or (Linux) there is no keyring to save into.
 #[tauri::command]
 pub async fn store_credential(key: String, value: String) -> Result<(), String> {
-    // #938 — reject any key not on the allowlist BEFORE creating a
-    // keyring handle, so an attacker probing the IPC can't enumerate
-    // valid keys via keyring-error vs allowlist-error response shapes.
-    check_credential_key_allowed(&key)?;
-
-    // Create a keyring entry handle for the (service, key) pair.
-    // Entry::new() can fail if the OS keychain backend is unavailable.
-    // See: https://docs.rs/keyring/latest/keyring/struct.Entry.html#method.new
-    let entry = context_err!(
-        keyring::Entry::new(SERVICE_NAME, &key),
-        "Failed to create keyring entry"
-    )?;
-
-    // Store the credential in the OS keychain.
-    // set_password() creates or overwrites the credential atomically.
-    entry
-        .set_password(&value)
-        .map_err(|e| describe_keyring_error("save the key", &e))?;
-
-    // Log the key name only (never the value) for debugging and auditing
-    log::info!("Credential '{key}' stored securely");
-    Ok(())
+    // #938 — reject any name not on the allowlist BEFORE touching a store, so
+    // an attacker probing the IPC can't enumerate valid names from the shape
+    // of the error.
+    let account = allowed_account(&key)?;
+    off_runtime(move || key_store::set(account, &value)).await
 }
 
-/// Retrieves a credential from the OS keychain.
+/// Reads a credential from the store in use.
 ///
 /// **Frontend caller:** `getCredential(key)` in `src/lib/tauri-commands.ts`
 ///
-/// Returns `Some(value)` if the credential exists, `None` if it was never stored.
-/// Returns an `Err` if the keychain is locked, access is denied, or the
-/// keychain backend encounters an unexpected error.
-///
-/// The distinction between `Ok(None)` (not found) and `Err(...)` (access error)
-/// is important: the frontend treats `None` as "not yet configured" (show setup
-/// prompt) vs. an error which indicates a system-level problem.
-///
-/// # Arguments
-/// * `key` - The unique identifier used when storing the credential
-///   (e.g., "`wrapper_url`").
+/// The distinction between `Ok(None)` (not saved) and `Err(...)` (the store
+/// could not be read) is important: the frontend treats `None` as "not yet
+/// configured". On Linux with no keyring, and the keyring chosen, the answer
+/// is `Ok(None)`.
 ///
 /// # Errors
 ///
-/// Returns `Err(String)` if the OS keychain is inaccessible (locked, permission
-/// denied, or backend unavailable).
-///
-/// # Returns
-/// * `Ok(Some(String))` - The credential value was retrieved successfully.
-/// * `Ok(None)` - No credential exists for this key (never been stored).
-/// * `Err(String)` - Keychain access error (locked, permission denied, etc.).
+/// Returns a plain sentence if the name is not allowed, or the store is locked,
+/// does not answer or otherwise fails.
 #[tauri::command]
 pub async fn get_credential(key: String) -> Result<Option<String>, String> {
-    // #938 — reject any key not on the allowlist. CRITICAL: return
-    // `Err` (not `Ok(None)`) so the response distinguishes
-    // "you're not allowed to read this" from "this key is unset". An
-    // `Ok(None)` would let an attacker probe whether a sensitive key
-    // exists via the response shape.
-    check_credential_key_allowed(&key)?;
-
-    // Create a keyring entry handle for the lookup
-    let entry = context_err!(
-        keyring::Entry::new(SERVICE_NAME, &key),
-        "Failed to create keyring entry"
-    )?;
-
-    // Attempt to retrieve the stored password.
-    // The keyring crate distinguishes between "not found" and other errors,
-    // which we map to Ok(None) and Err() respectively.
-    match entry.get_password() {
-        // Credential found — return the secret value
-        Ok(password) => Ok(Some(password)),
-        // NoEntry means the credential was never stored — this is expected
-        // behavior on first run, not an error condition.
-        // See: https://docs.rs/keyring/latest/keyring/enum.Error.html#variant.NoEntry
-        Err(keyring::Error::NoEntry) => Ok(None),
-        // Any other error indicates a system-level problem:
-        // locked keychain, permission denied, backend unavailable, etc.
-        Err(e) => Err(describe_keyring_error("read the saved key", &e)),
-    }
+    // #938 — reject any name not on the allowlist. CRITICAL: return `Err`
+    // (not `Ok(None)`) so the response distinguishes "you're not allowed to
+    // read this" from "this is not saved". An `Ok(None)` would let an attacker
+    // probe whether a sensitive key exists via the response shape.
+    let account = allowed_account(&key)?;
+    off_runtime(move || key_store::get(account)).await
 }
 
-/// Deletes a credential from the OS keychain.
+/// Deletes a credential from the store in use.
 ///
 /// **Frontend caller:** `deleteCredential(key)` in `src/lib/tauri-commands.ts`
 ///
-/// This operation is idempotent — returns `Ok(())` even if the credential
-/// didn't exist. This simplifies frontend logic: the caller doesn't need
-/// to check existence before deletion.
-///
-/// # Arguments
-/// * `key` - The unique identifier of the credential to delete
-///   (e.g., "`wrapper_url`").
+/// Returns `Ok(())` if the credential was removed or there was none.
 ///
 /// # Errors
 ///
-/// Returns `Err(String)` if the OS keychain is inaccessible (locked, permission
-/// denied, or backend unavailable).
-///
-/// # Returns
-/// * `Ok(())` - Credential deleted, or it didn't exist (both are success).
-/// * `Err(String)` - Keychain access error (locked, permission denied, etc.).
+/// Returns a plain sentence if the name is not allowed, or the store cannot
+/// say that the key is gone (locked, not answering, or on Linux no keyring).
 #[tauri::command]
 pub async fn delete_credential(key: String) -> Result<(), String> {
-    // #938 — reject any key not on the allowlist before touching the
-    // keyring. Same threat model as store_credential: an attacker
-    // shouldn't be able to delete dedicated-IPC keys
-    // (`webplayer_developer_token`, `dev_access_token`) via the
-    // universal accessor.
-    check_credential_key_allowed(&key)?;
+    // #938 — same threat model as store_credential: a script shouldn't be able
+    // to delete keys that have their own commands (the web player key and the
+    // developer access marker) through this one.
+    let account = allowed_account(&key)?;
+    off_runtime(move || key_store::delete(account)).await
+}
 
-    // Create a keyring entry handle for the deletion
-    let entry = context_err!(
-        keyring::Entry::new(SERVICE_NAME, &key),
-        "Failed to create keyring entry"
-    )?;
+// ============================================================
+// Where keys are kept (Linux)
+// ============================================================
 
-    // Attempt to delete the credential from the OS keychain.
-    // We explicitly handle NoEntry as a success case for idempotency.
-    match entry.delete_credential() {
-        Ok(()) => {
-            log::info!("Credential '{key}' deleted");
-            Ok(())
-        }
-        Err(keyring::Error::NoEntry) => {
-            // Credential didn't exist — this is fine, deletion is idempotent.
-            // No log message needed since there was nothing to delete.
-            Ok(())
-        }
-        // Any other error is a real failure (locked keychain, etc.)
-        Err(e) => Err(describe_keyring_error("delete the saved key", &e)),
+/// Where keys are kept and what state the stores are in. Never returns a key.
+///
+/// **Frontend caller:** `getKeyStoreStatus()` in `src/lib/tauri-commands.ts`
+///
+/// # Errors
+///
+/// Returns a plain sentence if the remembered choice cannot be read.
+#[tauri::command]
+pub async fn get_key_store_status() -> Result<KeyStoreStatus, String> {
+    off_runtime(key_store::status).await
+}
+
+/// Moves the keys into `store` and remembers it (Linux). Never returns a key.
+///
+/// **Frontend caller:** `switchKeyStore(store)` in `src/lib/tauri-commands.ts`
+///
+/// If the two stores hold different values for a key, nothing is changed and
+/// the answer names those keys. `leave_unreadable` is the person's agreement,
+/// when choosing the file, that keys an unanswering keyring cannot give stay in
+/// it; it never applies to a locked keyring.
+///
+/// # Errors
+///
+/// Returns a plain sentence if the move could not be made.
+#[tauri::command]
+pub async fn switch_key_store(
+    store: StoreKind,
+    leave_unreadable: bool,
+) -> Result<MoveReport, String> {
+    off_runtime(move || key_store::switch_to(store, leave_unreadable)).await
+}
+
+/// Keeps one of two differing copies of a key (Linux). Never returns a key.
+///
+/// **Frontend caller:** `resolveKeyConflict(key, keep)` in `src/lib/tauri-commands.ts`
+///
+/// `key` is one of the names given in a conflict list; only a key that is
+/// waiting for a choice can be named.
+///
+/// # Errors
+///
+/// Returns a plain sentence if there is nothing to choose for that key, or the
+/// chosen copy could not be written.
+#[tauri::command]
+pub async fn resolve_key_conflict(key: String, keep: StoreKind) -> Result<MoveReport, String> {
+    let account =
+        Account::from_name(&key).ok_or_else(|| format!("Unknown credential key: {key}"))?;
+    off_runtime(move || key_store::resolve_conflict(account, keep)).await
+}
+
+/// Messages about saved keys that have not been shown in the app yet. Each is
+/// returned once, and is written to the activity log as it is handed over.
+///
+/// **Frontend caller:** `takeKeyStoreNotices()` in `src/lib/tauri-commands.ts`
+#[tauri::command]
+pub fn take_key_store_notices(app: tauri::AppHandle) -> Vec<String> {
+    let messages = key_store::take_notices();
+    for message in &messages {
+        crate::utils::activity_log::emit_app_log(&app, message);
     }
+    messages
 }
 
 /// Validates MusicKit credentials by generating a JWT and testing it against
@@ -330,12 +282,11 @@ pub async fn validate_musickit_credentials(
         );
     }
 
-    // 2. Get private key from OS keychain
-    let private_key = apple_music_api::get_private_key_from_keychain()?
-        .ok_or(
-            "MusicKit private key not found in OS keychain. \
-             Paste your .p8 private key content in Settings > Advanced > API Credentials and click 'Save to Keychain'.",
-        )?;
+    // 2. Get the saved private key
+    let private_key = apple_music_api::saved_private_key().await?.ok_or(
+        "No MusicKit private key is saved. Paste your .p8 private key content in \
+             Settings > Advanced > API Credentials and choose 'Save key'.",
+    )?;
 
     // 3. Generate JWT
     let jwt =
@@ -441,7 +392,7 @@ pub fn has_embedded_musickit_token() -> bool {
     crate::services::apple_music_api::has_embedded_musickit_developer_token()
 }
 
-/// Returns true if a web player developer token is stored in the OS keychain.
+/// Returns true if a usable web player developer token is saved.
 ///
 /// **Frontend caller:** `hasWebplayerToken()` in `src/lib/tauri-commands.ts`
 ///
@@ -449,21 +400,27 @@ pub fn has_embedded_musickit_token() -> bool {
 /// login window during cookie import. It serves as a last-resort fallback for
 /// premium API features when the user has no MusicKit credentials.
 ///
-/// Runs off the main thread: the secure store may stop to ask the person to
-/// unlock it, and the window must stay usable while it waits.
-#[tauri::command(async)]
-pub fn has_webplayer_token() -> bool {
-    crate::services::apple_music_api::has_webplayer_token()
+/// Reads the key on a blocking thread: the secure store may stop to ask the
+/// person to unlock it, and the window and downloads must carry on meanwhile.
+#[tauri::command]
+pub async fn has_webplayer_token() -> bool {
+    tauri::async_runtime::spawn_blocking(crate::services::apple_music_api::has_webplayer_token)
+        .await
+        .unwrap_or(false)
 }
 
-/// Deletes the web player developer token from the OS keychain.
+/// Deletes the saved web player developer token.
 ///
 /// **Frontend caller:** `clearWebplayerToken()` in `src/lib/tauri-commands.ts`
 ///
-/// Idempotent — returns `Ok(())` even if no token was stored.
+/// Idempotent — returns `Ok(())` if no token was stored.
+///
+/// # Errors
+///
+/// Returns a plain sentence if the store cannot say that the token is gone.
 #[tauri::command]
 pub async fn clear_webplayer_token() -> Result<(), String> {
-    crate::services::apple_music_api::clear_webplayer_token_from_keychain()
+    off_runtime(crate::services::apple_music_api::clear_webplayer_token_from_keychain).await
 }
 
 // ============================================================
@@ -516,35 +473,30 @@ const DEV_ACCESS_MIN_SALT_BYTES: usize = 16;
 /// The length, in bytes, of the derived key a passphrase record stores.
 const DEV_ACCESS_KEY_BYTES: usize = 32;
 
-/// Keychain account name for the developer access sentinel.
-const DEV_ACCESS_KEYCHAIN_KEY: &str = "dev_access_token";
-
-/// Sentinel value stored in keychain when dev access is active.
+/// Sentinel value saved while developer access is active.
 const DEV_ACCESS_SENTINEL: &str = "meedya-dev-active";
 
 /// Checks whether developer access is currently active.
 ///
 /// **Frontend caller:** `checkDevAccess()` in `src/lib/tauri-commands.ts`
 ///
-/// Checks both the OS keychain sentinel and the `dev_access_enabled`
-/// settings field. Either being active is sufficient.
+/// Checks both the saved sentinel and the `dev_access_enabled` settings
+/// field. Either being active is sufficient.
 ///
-/// Runs off the main thread: the secure store may stop to ask the person to
-/// unlock it, and the window must stay usable while it waits.
-#[tauri::command(async)]
-pub fn check_dev_access(app: tauri::AppHandle) -> bool {
-    // Fast path: check settings first (in-memory, no keychain I/O)
+/// Reads the key on a blocking thread: the secure store may stop to ask the
+/// person to unlock it, and the window and downloads must carry on meanwhile.
+#[tauri::command]
+pub async fn check_dev_access(app: tauri::AppHandle) -> bool {
+    // Fast path: check settings first (in-memory, no key store)
     if let Ok(settings) = crate::services::config_service::load_settings(&app) {
         if settings.dev_access_enabled {
             return true;
         }
     }
 
-    // Slow path: check keychain sentinel
-    let Ok(entry) = keyring::Entry::new(SERVICE_NAME, DEV_ACCESS_KEYCHAIN_KEY) else {
-        return false;
-    };
-    matches!(entry.get_password(), Ok(val) if val == DEV_ACCESS_SENTINEL)
+    // Slow path: check the saved sentinel
+    let saved = off_runtime(|| key_store::get(Account::DevAccess)).await;
+    matches!(saved, Ok(Some(val)) if val == DEV_ACCESS_SENTINEL)
 }
 
 /// A passphrase record read out of [`DEV_ACCESS_HASH`].
@@ -614,7 +566,7 @@ fn same_bytes(a: &[u8], b: &[u8]) -> bool {
 /// Decides whether a typed passphrase unlocks developer access.
 ///
 /// Split out from [`activate_dev_access`] so the rules can be tested on their
-/// own — the command itself needs a running app and writes to the OS keychain,
+/// own — the command itself needs a running app and writes to the key store,
 /// neither of which belongs in a unit test.
 ///
 /// Refused, in this order:
@@ -673,11 +625,19 @@ fn passphrase_is_accepted(passphrase: &str, configured: Option<&str>) -> bool {
 ///
 /// **Frontend caller:** `activateDevAccess(passphrase)` in `src/lib/tauri-commands.ts`
 ///
-/// The passphrase is checked by [`passphrase_is_accepted`]. On success, stores
-/// a keychain sentinel and enables `dev_access_enabled` in settings. Returns
-/// whether activation succeeded.
+/// The passphrase is checked by [`passphrase_is_accepted`]. On success, saves
+/// the sentinel in the key store and enables `dev_access_enabled` in settings.
+/// Returns whether activation succeeded: if either save fails, nothing is left
+/// turned on.
 ///
-/// On failure, returns `false` silently (no error hint to prevent brute-forcing).
+/// # Errors
+///
+/// Only for an accepted passphrase whose marker the key store refused to save
+/// (for example, Linux with no keyring): the plain reason, so that it does not
+/// look like a wrong passphrase.
+///
+/// A refused passphrase returns `false` silently (no error hint to prevent
+/// brute-forcing).
 ///
 /// **Rate-limited** at 5 attempts per 60-second sliding window (#940), which
 /// slows guessing through the app itself (post-XSS, hostile markdown, a
@@ -687,14 +647,17 @@ fn passphrase_is_accepted(passphrase: &str, configured: Option<&str>) -> bool {
 /// existing rate-limiter pattern used by `start_download`,
 /// `import_cookies_from_browser`, and `check_all_updates`.
 #[tauri::command]
-pub async fn activate_dev_access(app: tauri::AppHandle, passphrase: String) -> bool {
-    // Reject after 5 attempts in the rolling 60-second window. The IPC
-    // returns `-> bool` (not Result) so we map the rate-limit Err to
-    // a plain `false` — visually indistinguishable to the attacker from
-    // a wrong-passphrase rejection, denying them a usable oracle.
+pub async fn activate_dev_access(
+    app: tauri::AppHandle,
+    passphrase: String,
+) -> Result<bool, String> {
+    // Reject after 5 attempts in the rolling 60-second window. The rate
+    // limit answers a plain `false` — visually indistinguishable to the
+    // attacker from a wrong-passphrase rejection, denying them a usable
+    // oracle.
     if crate::utils::rate_limiter::check_rate_limit("activate_dev_access", 5, 60).is_err() {
         log::warn!("activate_dev_access: rate-limited (possible brute-force attempt)");
-        return false;
+        return Ok(false);
     }
 
     // The check runs hundreds of thousands of hash rounds on purpose, which can
@@ -706,47 +669,48 @@ pub async fn activate_dev_access(app: tauri::AppHandle, passphrase: String) -> b
     .await
     .unwrap_or(false);
     if !accepted {
-        return false;
+        return Ok(false);
     }
 
-    // Store keychain sentinel
-    if let Ok(entry) = keyring::Entry::new(SERVICE_NAME, DEV_ACCESS_KEYCHAIN_KEY) {
-        let _ = entry.set_password(DEV_ACCESS_SENTINEL);
+    // Save the sentinel. If the key store refuses, developer access stays off.
+    if let Err(e) = off_runtime(|| key_store::set(Account::DevAccess, DEV_ACCESS_SENTINEL)).await {
+        log::error!("Developer access not activated: {e}");
+        return Err(format!("Developer access was not turned on. {e}"));
     }
 
     // Enable in settings: one field, written on its own, so nothing else
     // in the file changes (#1439). If the write fails, activation is
-    // undone (the keychain sentinel removed) and `false` returned: the
-    // backend's developer-only checks read the file, so reporting success
-    // would show developer access as on while it still acts as off.
+    // undone (the sentinel removed) and `false` returned: the backend's
+    // developer-only checks read the file, so reporting success would show
+    // developer access as on while it still acts as off.
     if let Err(e) = crate::services::config_service::update_settings_field(&app, |s| {
         s.dev_access_enabled = true;
     }) {
         log::error!("Developer access not activated: saving the setting failed: {e}");
-        if let Ok(entry) = keyring::Entry::new(SERVICE_NAME, DEV_ACCESS_KEYCHAIN_KEY) {
-            let _ = entry.delete_credential();
+        if let Err(e) = off_runtime(|| key_store::delete(Account::DevAccess)).await {
+            log::warn!("The developer access marker could not be removed again: {e}");
         }
-        return false;
+        return Ok(false);
     }
 
     log::info!("Developer access activated");
-    true
+    Ok(true)
 }
 
 /// Deactivates developer access.
 ///
 /// **Frontend caller:** `deactivateDevAccess()` in `src/lib/tauri-commands.ts`
 ///
-/// Removes the keychain sentinel and disables `dev_access_enabled` in settings.
+/// Removes the saved sentinel and disables `dev_access_enabled` in settings.
+///
+/// # Errors
+///
+/// Returns a plain sentence if the sentinel cannot be removed (nothing is
+/// changed then) or the setting cannot be saved.
 #[tauri::command]
 pub async fn deactivate_dev_access(app: tauri::AppHandle) -> Result<(), String> {
-    // Remove keychain sentinel
-    if let Ok(entry) = keyring::Entry::new(SERVICE_NAME, DEV_ACCESS_KEYCHAIN_KEY) {
-        match entry.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => {}
-            Err(e) => return Err(format!("Failed to remove dev access sentinel: {e}")),
-        }
-    }
+    // Remove the sentinel
+    off_runtime(|| key_store::delete(Account::DevAccess)).await?;
 
     // Disable in settings: one field, written on its own (#1439). A failed
     // write is reported, so the Settings screen never shows developer access
@@ -795,6 +759,14 @@ mod tests {
         // If a future PR adds it here, the post-XSS escalation primitive
         // returns.
         assert!(check_credential_key_allowed("webplayer_developer_token").is_err());
+    }
+
+    #[test]
+    fn every_allowed_name_is_a_saved_key() {
+        for name in ALLOWED_CREDENTIAL_KEYS {
+            assert!(allowed_account(name).is_ok(), "{name}");
+        }
+        assert!(allowed_account("dev_access_token").is_err());
     }
 
     #[test]

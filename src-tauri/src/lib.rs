@@ -634,6 +634,176 @@ fn parse_deep_link_url(deep_link_url: &str) -> Option<(String, Option<String>)> 
     Some((url, codec))
 }
 
+/// Why a file opened from outside the app was not used, in words for the
+/// person, with the technical reason where there is one. Sent to the page as
+/// the `file-open-failed` event.
+#[derive(Debug, Clone, serde::Serialize)]
+struct FileOpenProblem {
+    message: String,
+    details: Option<String>,
+}
+
+/// The links in a file the operating system asked MeedyaDL to open, or why
+/// there are none to use.
+fn links_in_opened_file(path: &std::path::Path) -> Result<Vec<String>, FileOpenProblem> {
+    let problem = |message: &str, details: Option<String>| FileOpenProblem {
+        message: message.to_string(),
+        details,
+    };
+    let extension = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    match extension.as_deref() {
+        Some("meedyadl") => models::manifest::read_manifest_links(path).map_err(|reason| {
+            let message = if reason.starts_with("Failed to read") {
+                "MeedyaDL could not read the file you opened. Check that it still exists and you can open it, then try again."
+            } else if reason.starts_with("Invalid manifest") {
+                "The file you opened is not a MeedyaDL download record it can read."
+            } else {
+                "The download record you opened has no links in it, so there is nothing to download."
+            };
+            problem(message, Some(reason))
+        }),
+        // Registered to MeedyaDL, but restoring one replaces settings, so it
+        // is only ever done from its own screen.
+        Some("meedyabundle") => Err(problem(
+            "Opening a full copy does not restore it. To restore it, go to Settings > General > Full Copy of MeedyaDL and choose Import Full Copy.",
+            None,
+        )),
+        _ => Err(problem("MeedyaDL cannot open that kind of file.", None)),
+    }
+}
+
+/// The file MeedyaDL was started to open, as a `file://` address, from the
+/// program's arguments.
+///
+/// Linux and Windows hand an opened file to the program as its one argument
+/// (a path, or on Linux sometimes a `file://` address), and the deep link
+/// plugin takes only `meedyadl://` addresses, so without this a double-clicked
+/// `.meedyadl` file started MeedyaDL and did nothing (#1309). macOS sends an
+/// event instead.
+fn opened_file_from_args(
+    args: &[std::ffi::OsString],
+    current_dir: &std::path::Path,
+) -> Option<url::Url> {
+    let [_program, argument] = args else {
+        return None;
+    };
+    let path = match argument.to_str().and_then(|a| url::Url::parse(a).ok()) {
+        Some(url) if url.scheme() == "file" => url.to_file_path().ok()?,
+        // A one-letter "scheme" is a Windows drive letter, not an address.
+        Some(url) if url.scheme().len() > 1 => return None,
+        _ => current_dir.join(argument),
+    };
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    if !matches!(extension.as_str(), "meedyadl" | "meedyabundle") {
+        return None;
+    }
+    url::Url::from_file_path(path).ok()
+}
+
+/// What a second launch asks the running app to open: a `meedyadl://` link
+/// or a file, when that is its one argument.
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+fn opening_from_args(
+    args: &[std::ffi::OsString],
+    current_dir: &std::path::Path,
+) -> Option<url::Url> {
+    if let [_program, argument] = args {
+        let link = argument.to_str().and_then(|a| url::Url::parse(a).ok());
+        if let Some(link) = link.filter(|url| url.scheme() == "meedyadl") {
+            return Some(link);
+        }
+    }
+    opened_file_from_args(args, current_dir)
+}
+
+/// Keeps what second launches ask to open until the window can hear about it.
+/// A second launch can arrive while this one is still starting, and an event
+/// sent then would be lost.
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+struct OpenGate {
+    /// `Some` until the window is taken to be listening.
+    waiting: std::sync::Mutex<Option<Vec<url::Url>>>,
+}
+
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+impl OpenGate {
+    const fn new() -> Self {
+        Self {
+            waiting: std::sync::Mutex::new(Some(Vec::new())),
+        }
+    }
+
+    /// Hands `url` back to be opened now, or keeps it for [`OpenGate::open`].
+    fn offer(&self, url: url::Url) -> Option<url::Url> {
+        let mut waiting = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+        match waiting.as_mut() {
+            Some(kept) => {
+                kept.push(url);
+                None
+            }
+            None => Some(url),
+        }
+    }
+
+    /// The window is listening: returns what was kept, in the order it came.
+    fn open(&self) -> Vec<url::Url> {
+        let mut waiting = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+        waiting.take().unwrap_or_default()
+    }
+}
+
+static SECOND_LAUNCH_OPENS: OpenGate = OpenGate::new();
+
+/// Brings the main window forward, also when it is minimised or hidden.
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+fn bring_to_front(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+/// Called in the running app when MeedyaDL is started again (Linux and
+/// Windows): shows the window and opens what the new launch was given. The
+/// new launch has already ended, or is about to.
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+fn second_launch(app: &tauri::AppHandle, args: Vec<String>, current_dir: String) {
+    log::info!("MeedyaDL was started again; showing the running window");
+    bring_to_front(app);
+    let args: Vec<std::ffi::OsString> = args.into_iter().map(Into::into).collect();
+    let Some(url) = opening_from_args(&args, std::path::Path::new(&current_dir)) else {
+        return;
+    };
+    if let Some(url) = SECOND_LAUNCH_OPENS.offer(url) {
+        // Off this thread: reading the file may be slow, and the new launch
+        // waits until this call returns.
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || handle_deep_link_urls(&app, vec![url]));
+    }
+}
+
+/// Keeps MeedyaDL to one running copy on Linux and Windows, where opening a
+/// `.meedyadl` file or a `meedyadl://` link starts the program again. A second
+/// copy would restore and process the same saved queue. This must be the
+/// first plugin registered: the second copy ends while it is being set up,
+/// before anything else runs.
+///
+/// Not used on macOS: the system sends the file or link to the running app,
+/// and moving to Applications starts the moved copy on purpose.
+///
+/// Restarting (after an update, or from Settings) is not affected: Tauri lets
+/// go of the one-copy mark before it starts the new process.
+fn register_single_instance(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
+    #[cfg(any(target_os = "linux", windows))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(second_launch));
+    builder
+}
+
 /// Handles a list of deep link URLs by parsing each one and emitting a
 /// `deep-link-download` event to the frontend for the first valid URL.
 ///
@@ -651,50 +821,43 @@ fn handle_deep_link_urls(app: &tauri::AppHandle, urls: Vec<url::Url>) {
         let url_str = deep_url.as_str();
         log::info!("Deep link received: {url_str}");
 
-        // Handle .meedyadl file associations (file:// URLs)
+        // A file opened in the file manager arrives as a file:// URL. Both
+        // outcomes are shown to the person: before #1220 a file that could
+        // not be read did nothing except write to the log file.
         if deep_url.scheme() == "file" {
             if let Ok(file_path) = deep_url.to_file_path() {
-                if file_path.extension().and_then(|e| e.to_str()) == Some("meedyadl") {
-                    log::info!("Manifest file opened: {}", file_path.display());
-                    match std::fs::read_to_string(&file_path) {
-                        Ok(contents) => {
-                            match serde_json::from_str::<models::manifest::ManifestFile>(&contents)
-                            {
-                                Ok(manifest) => {
-                                    let manifest_urls: Vec<String> =
-                                        manifest.sources.iter().map(|s| s.url.clone()).collect();
-                                    if !manifest_urls.is_empty() {
-                                        // Join all URLs with newlines for multi-URL textarea input
-                                        let joined_urls = manifest_urls.join("\n");
-                                        let payload = serde_json::json!({
-                                            "url": joined_urls,
-                                            "codec": serde_json::Value::Null,
-                                        });
-                                        if let Err(e) = app.emit("deep-link-download", payload) {
-                                            log::error!(
-                                                "Failed to emit manifest download event: {e}"
-                                            );
-                                        }
-                                        if let Some(window) = app.get_webview_window("main") {
-                                            let _ = window.show();
-                                            let _ = window.set_focus();
-                                        }
-                                        utils::activity_log::emit_app_log(
-                                            app,
-                                            &format!(
-                                                "Manifest imported: {} source(s)",
-                                                manifest_urls.len()
-                                            ),
-                                        );
-                                        return;
-                                    }
-                                }
-                                Err(e) => log::warn!("Failed to parse manifest: {e}"),
-                            }
+                match links_in_opened_file(&file_path) {
+                    Ok(manifest_urls) => {
+                        log::info!("Manifest file opened: {}", file_path.display());
+                        // Join all URLs with newlines for multi-URL textarea input
+                        let payload = serde_json::json!({
+                            "url": manifest_urls.join("\n"),
+                            "codec": serde_json::Value::Null,
+                        });
+                        if let Err(e) = app.emit("deep-link-download", payload) {
+                            log::error!("Failed to emit manifest download event: {e}");
                         }
-                        Err(e) => log::warn!("Failed to read manifest file: {e}"),
+                        utils::activity_log::emit_app_log(
+                            app,
+                            &format!("Manifest imported: {} source(s)", manifest_urls.len()),
+                        );
+                    }
+                    Err(problem) => {
+                        log::warn!(
+                            "Opened file not used: {}",
+                            problem.details.as_deref().unwrap_or(&problem.message)
+                        );
+                        if let Err(e) = app.emit("file-open-failed", &problem) {
+                            log::error!("Failed to emit file-open-failed event: {e}");
+                        }
+                        utils::activity_log::emit_app_log(app, &problem.message);
                     }
                 }
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+                return;
             }
         }
 
@@ -775,11 +938,24 @@ fn setup_deep_link_handler(app: &tauri::App) {
                 handle_deep_link_urls(&startup_handle, urls);
             }
             Ok(_) => {
-                // No startup deep link — normal launch
+                // No startup deep link. On Linux and Windows the app may
+                // still have been started to open a file.
+                if cfg!(any(windows, target_os = "linux")) {
+                    let args: Vec<_> = std::env::args_os().collect();
+                    let current_dir = std::env::current_dir().unwrap_or_default();
+                    if let Some(url) = opened_file_from_args(&args, &current_dir) {
+                        handle_deep_link_urls(&startup_handle, vec![url]);
+                    }
+                }
             }
             Err(e) => {
                 log::debug!("Could not check startup deep link: {e}");
             }
+        }
+
+        // What further launches asked to open while this one was starting.
+        for url in SECOND_LAUNCH_OPENS.open() {
+            handle_deep_link_urls(&startup_handle, vec![url]);
         }
     });
 
@@ -1050,6 +1226,11 @@ pub fn run() {
             None
         };
 
+    // A fault inside the MP4 tag library on a damaged file is caught and
+    // refused by the save module; it must not be filed as a crash. This goes
+    // after the crash handler and Sentry so that it runs before both.
+    utils::tag_save::install_panic_filter();
+
     // Initialise the tracing subscriber with dual-output logging (stderr + file).
     // The `_tracing_guard` must be kept alive to ensure the file appender
     // flushes on shutdown. Replaces the previous `env_logger::init()` call.
@@ -1062,7 +1243,8 @@ pub fn run() {
     // `Builder::default()` creates a new builder with sensible defaults.
     // Each chained method returns the builder, allowing fluent configuration.
     // Reference: https://docs.rs/tauri/latest/tauri/struct.Builder.html
-    let builder = tauri::Builder::default()
+    // The one-copy plugin goes on first, before every other plugin.
+    let builder = register_single_instance(tauri::Builder::default())
         // ---------------------------------------------------------------
         // Managed State
         // ---------------------------------------------------------------
@@ -1212,6 +1394,7 @@ pub fn run() {
             commands::dependencies::check_gamdl_status,
             commands::dependencies::install_gamdl,
             commands::dependencies::install_gamdl_version,
+            commands::dependencies::get_gamdl_wrapper_note,
             commands::dependencies::get_gamdl_support_window,
             commands::dependencies::get_gamdl_capabilities,
             commands::dependencies::check_votify_status,
@@ -1317,6 +1500,10 @@ pub fn run() {
             commands::credentials::store_credential,
             commands::credentials::get_credential,
             commands::credentials::delete_credential,
+            commands::credentials::get_key_store_status,
+            commands::credentials::switch_key_store,
+            commands::credentials::resolve_key_conflict,
+            commands::credentials::take_key_store_notices,
             commands::credentials::validate_musickit_credentials,
             commands::credentials::has_embedded_musickit_token,
             commands::credentials::has_webplayer_token,
@@ -1538,27 +1725,20 @@ pub fn run() {
             // anything below reads `settings.json` / `queue.json` /
             // `history.json` from it (queue recovery, activity log dir
             // resolution, the download index first-startup ingest, etc. all
-            // happen later in this closure). Copies legacy data + keychain
-            // entries forward; see `services::bundle_migration` for the
-            // full non-destructive, idempotent design.
-            let migration_summary = services::bundle_migration::run(&app_data_dir);
-            if !migration_summary.is_empty() {
+            // happen later in this closure). Copies legacy data forward; see
+            // `services::bundle_migration` for the full non-destructive,
+            // idempotent design.
+            let migration = services::bundle_migration::run(&app_data_dir);
+            if !migration.summary.is_empty() {
                 utils::activity_log::emit_app_log(
                     app.handle(),
                     &format!(
                         "First-launch migration from legacy app identifier '{}': {}",
                         utils::platform::OLD_BUNDLE_IDENTIFIER,
-                        migration_summary.join("; ")
+                        migration.summary.join("; ")
                     ),
                 );
             }
-
-            // Linux: earlier builds saved keys in the kernel keyring, which
-            // is emptied at restart. Move any it still holds into the desktop's
-            // keyring. On its own thread, because the desktop keyring may stop
-            // to ask for it to be unlocked.
-            #[cfg(target_os = "linux")]
-            std::thread::spawn(services::bundle_migration::move_linux_kernel_keys);
 
             // macOS self-relocation eligibility check (#1057). Deliberately
             // placed immediately AFTER the bundle-identifier migration
@@ -1708,8 +1888,36 @@ pub fn run() {
                 services::activity_log_writer::ACTIVITY_LOG_RETENTION_DAYS
             );
 
+            // Start the thread that does all reading and saving of keys. Its
+            // first job, off this thread because the secure store may stop to
+            // ask to be unlocked, is the start-up moves: keys saved under the
+            // old identifier, and on Linux keys left in the kernel keyring or
+            // waiting for a keyring to appear. Anything that wants a key
+            // queues behind that job. It starts after the activity log's file
+            // writer, so that what it says is kept, and before anything below
+            // that could want a key.
+            services::key_store::init(app.handle(), &app_data_dir, migration.move_old_keys);
+
+            // Finish any file save an earlier run left unfinished, before
+            // anything that saves can run (the queue starts below).
+            utils::tag_save::start(app.handle());
+
             // Restore any persisted queue items and schedule delayed processing
             setup_queue_recovery(app);
+
+            // Finish checks and repairs of damaged downloads that an earlier
+            // run left to do (#1508). After saving has started above, and
+            // using the queue's own slot.
+            {
+                use tauri::Manager;
+                let queue: tauri::State<'_, services::download_queue::QueueHandle> =
+                    app.state();
+                let repairs = services::download_queue::run_pending_repairs(
+                    app.handle().clone(),
+                    queue.inner().clone(),
+                );
+                tauri::async_runtime::spawn(repairs);
+            }
 
             // Spawn the external queue watchdog (#818). Runs on its own
             // top-level tokio task so it can't be killed by a hang in
@@ -1827,6 +2035,210 @@ pub fn run() {
         // Reference: https://docs.rs/tauri/latest/tauri/macro.generate_context.html
         .run(tauri::generate_context!())
         .expect("Failed to start MeedyaDL application");
+}
+
+#[cfg(test)]
+mod file_argument_tests {
+    //! The file MeedyaDL was started to open (#1309).
+    use super::opened_file_from_args;
+    use std::ffi::OsString;
+
+    fn opened(args: &[&str], dir: &std::path::Path) -> Option<std::path::PathBuf> {
+        let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+        opened_file_from_args(&args, dir).and_then(|url| url.to_file_path().ok())
+    }
+
+    #[test]
+    fn takes_a_path_a_file_address_or_a_relative_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("My Album #1.meedyadl");
+        let address = url::Url::from_file_path(&file).unwrap().to_string();
+        for argument in [file.to_str().unwrap(), &address, "My Album #1.meedyadl"] {
+            assert_eq!(
+                opened(&["meedyadl", argument], dir.path()),
+                Some(file.clone()),
+                "{argument}"
+            );
+        }
+        assert!(opened(&["meedyadl", "Copy.MeedyaBundle"], dir.path()).is_some());
+    }
+
+    #[test]
+    fn leaves_everything_else_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        for args in [
+            vec!["meedyadl"],
+            vec!["meedyadl", "--flag"],
+            vec!["meedyadl", "notes.txt"],
+            vec!["meedyadl", "meedyadl://download?url=x.meedyadl"],
+            vec!["meedyadl", "https://example.com/a.meedyadl"],
+            vec!["meedyadl", "a.meedyadl", "b.meedyadl"],
+        ] {
+            assert_eq!(opened(&args, dir.path()), None, "{args:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod second_launch_tests {
+    //! One running copy on Linux and Windows (#1508).
+    use super::{opening_from_args, OpenGate};
+    use std::ffi::OsString;
+
+    #[test]
+    fn a_second_launch_passes_on_a_link_or_a_file_and_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let opening = |args: &[&str]| {
+            let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+            opening_from_args(&args, dir.path())
+        };
+        let link = "meedyadl://download?url=https://music.apple.com/gb/album/x/1";
+        assert_eq!(opening(&["meedyadl", link]).unwrap().as_str(), link);
+        let file = opening(&["meedyadl", "a.meedyadl"]).unwrap();
+        assert_eq!(file.to_file_path().unwrap(), dir.path().join("a.meedyadl"));
+        for nothing in [
+            vec!["meedyadl"],
+            vec!["meedyadl", "--flag"],
+            vec!["meedyadl", "https://example.com/"],
+            vec!["meedyadl", link, "more"],
+        ] {
+            assert_eq!(opening(&nothing), None, "{nothing:?}");
+        }
+    }
+
+    #[test]
+    fn openings_wait_until_the_window_is_listening() {
+        let gate = OpenGate::new();
+        let url = |n: u32| url::Url::parse(&format!("meedyadl://download?url={n}")).unwrap();
+        assert_eq!(gate.offer(url(1)), None);
+        assert_eq!(gate.offer(url(2)), None);
+        assert_eq!(gate.open(), [url(1), url(2)]);
+        assert_eq!(gate.offer(url(3)), Some(url(3)));
+        assert!(gate.open().is_empty());
+    }
+
+    #[test]
+    fn the_one_copy_plugin_goes_on_first_and_not_on_macos() {
+        let source: String = include_str!("lib.rs")
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        let run = &source[source.find("pubfnrun(){").unwrap()..];
+        let first = run.find("register_single_instance(tauri::Builder::default())");
+        assert!(first.unwrap() < run.find(".plugin(").unwrap());
+        assert!(source.contains(
+            r#"#[cfg(any(target_os="linux",windows))]letbuilder=builder.plugin(tauri_plugin_single_instance::init(second_launch));"#
+        ));
+        // A Windows checkout may end lines with "\r\n".
+        let manifest = include_str!("../Cargo.toml").replace('\r', "");
+        let table = manifest
+            .find("[target.'cfg(any(target_os = \"linux\", windows))'.dependencies]")
+            .unwrap();
+        assert!(manifest.find("\ntauri-plugin-single-instance").unwrap() > table);
+        // With the plugin's own link feature on, it would handle a second
+        // launch's link as well as `second_launch`.
+        assert!(manifest.contains("\ntauri-plugin-single-instance = \"2.5.5\"\n"));
+    }
+}
+
+#[cfg(test)]
+mod linux_file_type_tests {
+    //! The Linux packages must name every file type MeedyaDL declares, in both
+    //! the menu entry and the type list (#1309).
+
+    #[test]
+    fn desktop_entry_mime_list_and_package_config_agree() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let desktop = include_str!("../meedyadl.desktop");
+        let mime_xml = include_str!("../meedyadl-mime.xml");
+        let line = |key: &str| {
+            desktop
+                .lines()
+                .find_map(|l| l.strip_prefix(key))
+                .unwrap_or_else(|| panic!("no {key} line"))
+        };
+        // Without %u an opened file or link is never passed to the app.
+        assert!(line("Exec=").ends_with(" %u"));
+        let types: Vec<&str> = line("MimeType=").split(';').collect();
+        assert!(types.contains(&"x-scheme-handler/meedyadl"));
+
+        for association in config["bundle"]["fileAssociations"].as_array().unwrap() {
+            let mime = association["mimeType"].as_str().unwrap();
+            assert!(types.contains(&mime), "desktop entry lacks {mime}");
+            assert!(mime_xml.contains(&format!("<mime-type type=\"{mime}\">")));
+            for ext in association["ext"].as_array().unwrap() {
+                let glob = format!("<glob pattern=\"*.{}\"/>", ext.as_str().unwrap());
+                assert!(mime_xml.contains(&glob), "no {glob}");
+            }
+        }
+        let linux = &config["bundle"]["linux"];
+        for package in ["deb", "rpm"] {
+            assert_eq!(linux[package]["desktopTemplate"], "meedyadl.desktop");
+        }
+        for package in ["deb", "rpm", "appimage"] {
+            let files = linux[package]["files"].as_object().unwrap();
+            assert!(files.iter().any(|(to, from)| {
+                to.starts_with("/usr/share/mime/packages/") && from == "meedyadl-mime.xml"
+            }));
+        }
+    }
+}
+
+#[cfg(test)]
+mod opened_file_tests {
+    //! A file opened from outside the app either yields links or says why not
+    //! (#1220).
+    use super::links_in_opened_file;
+
+    fn write(dir: &std::path::Path, name: &str, contents: &str) -> std::path::PathBuf {
+        let path = dir.join(name);
+        std::fs::write(&path, contents).unwrap();
+        path
+    }
+
+    const RECORD: &str = r#"{"version":1,"app":"MeedyaDL","created_at":"2026-01-01T00:00:00Z",
+        "updated_at":"2026-01-01T00:00:00Z","sources":[{"platform":"apple-music",
+        "url":"https://music.apple.com/us/album/a/1","downloaded_at":"2026-01-01T00:00:00Z",
+        "tracks":[]}]}"#;
+
+    #[test]
+    fn a_download_record_gives_its_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(dir.path(), "a.MEEDYADL", RECORD);
+        assert_eq!(
+            links_in_opened_file(&path).unwrap(),
+            ["https://music.apple.com/us/album/a/1"]
+        );
+    }
+
+    #[test]
+    fn every_unusable_file_says_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let empty = RECORD.split("\"sources\"").next().unwrap().to_string() + "\"sources\":[]}";
+        let cases = [
+            (dir.path().join("missing.meedyadl"), "could not read"),
+            (
+                write(dir.path(), "bad.meedyadl", "{"),
+                "not a MeedyaDL download record",
+            ),
+            (write(dir.path(), "empty.meedyadl", &empty), "has no links"),
+            (write(dir.path(), "b.meedyabundle", "x"), "Import Full Copy"),
+            (
+                write(dir.path(), "c.txt", "x"),
+                "cannot open that kind of file",
+            ),
+        ];
+        for (path, expected) in cases {
+            let problem = links_in_opened_file(&path).unwrap_err();
+            assert!(
+                problem.message.contains(expected),
+                "{}: {}",
+                path.display(),
+                problem.message
+            );
+        }
+    }
 }
 
 #[cfg(test)]

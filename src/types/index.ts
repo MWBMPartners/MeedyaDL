@@ -615,6 +615,23 @@ export interface AppSettings {
   notify_queue_finished: boolean;
   /** System notification when a copied Apple Music link is found (#1431). */
   notify_clipboard_link: boolean;
+  /** The library check before a download (#1448, #1437). */
+  library_check_mode: LibraryCheckMode;
+  /** How deeply new songs and music videos are checked after a download. */
+  download_check_depths: CheckDepths;
+  /** Repair a download that fails its check by itself. */
+  repair_damaged_downloads: boolean;
+  /** Folders, besides the download folder, searched for a file's other names
+   * (hard links) before changing it. */
+  save_link_folders: string[];
+  /** Tries straight away when a file is busy (0 to 5). */
+  save_retries_immediate: number;
+  /** More tries when MeedyaDL next saves the same file (0 to 10). */
+  save_retries_later_runs: number;
+  /** Replace standard details set by other programs (off: keep them). */
+  save_replace_standard_tags: boolean;
+  /** Keep the date a file was last changed. */
+  save_keep_modified_date: boolean;
   /** Smart re-download detection via Apple Music API lastModifiedDate.
    * When enabled, compares stored manifest data against fresh API response
    * to detect if an album has changed since the user's last download. */
@@ -1680,6 +1697,10 @@ export interface WrapperTestResult {
   response_time_ms: number | null;
   /** Human-readable error message if connection failed */
   error: string | null;
+  /** Whether the wrapper that answered suits the installed GAMDL; null when nothing answered */
+  compatibility: 'compatible' | 'incompatible' | 'unchecked' | null;
+  /** Why it does not suit, or why that could not be told */
+  compatibility_message: string | null;
 }
 
 /**
@@ -1934,6 +1955,28 @@ export type ToastType = 'success' | 'error' | 'warning' | 'info';
  * - `always`: every time.
  */
 export type NativeNotificationWhen = 'background_or_other_screen' | 'other_screen_only' | 'always';
+
+/** How deeply one part of a downloaded file is checked. */
+export type CheckDepth = 'off' | 'quick' | 'full';
+
+/** The depth for each kind of content (Rust `CheckDepths`). */
+export interface CheckDepths {
+  /** The sound of an audio file. */
+  audio: CheckDepth;
+  /** The pictures of a video. */
+  video: CheckDepth;
+  /** The sound inside a video. */
+  sound_in_video: CheckDepth;
+}
+
+/**
+ * What MeedyaDL does with its look through the library before a download
+ * (#1448). Mirrors the Rust `LibraryCheckMode` enum.
+ * - `off`: no check.
+ * - `shadow` (default): check, and only note the comparison in the activity log.
+ * - `use`: ask only for the songs that are missing (still being tested).
+ */
+export type LibraryCheckMode = 'off' | 'shadow' | 'use';
 
 /**
  * Which messages may become system notifications (#1431). Mirrors the Rust
@@ -2317,7 +2360,7 @@ export interface ArtworkResult {
 // API Field Audit Types
 // ============================================================
 
-/** Result of auditing an Apple Music API response against the tag registry (tags.toml). */
+/** Result of auditing an Apple Music API response against the shared tag list. */
 export interface ApiAuditResult {
   /** Apple Music album ID that was audited */
   album_id: string;
@@ -2327,11 +2370,11 @@ export interface ApiAuditResult {
   total_album_fields: number;
   /** Total unique JSON attribute paths found in the first track's response */
   total_track_fields: number;
-  /** Fields that are mapped to tags in tags.toml */
+  /** Fields that are mapped to tags in the shared tag list */
   known_fields: AuditField[];
-  /** Fields in the API response but NOT in tags.toml */
+  /** Fields in the API response but NOT in the shared tag list */
   unknown_fields: AuditField[];
-  /** Tag IDs defined in tags.toml but not found in this API response */
+  /** Tag IDs defined in the shared tag list but not found in this API response */
   missing_fields: string[];
   /** Number of tracks in the album */
   track_count: number;
@@ -2347,6 +2390,6 @@ export interface AuditField {
   value_type: string;
   /** Sample value (truncated to 200 chars) */
   sample_value: string | null;
-  /** Which tag ID in tags.toml maps to this field (null for unknown fields) */
+  /** Which tag ID in the shared tag list maps to this field (null for unknown fields) */
   mapped_tag_id: string | null;
 }

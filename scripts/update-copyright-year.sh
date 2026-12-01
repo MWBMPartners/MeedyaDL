@@ -163,7 +163,7 @@ process_tree ./src-tauri/src -name "*.rs"
 
 # --- Rust build script and root-level Cargo/Tauri config ---
 for file in src-tauri/build.rs src-tauri/Cargo.toml src-tauri/deny.toml \
-            src-tauri/tags.toml src-tauri/rust-toolchain.toml \
+            src-tauri/rust-toolchain.toml \
             src-tauri/tool-versions.toml src-tauri/tauri.conf.json \
             src-tauri/Entitlements.plist; do
     process_file "$file"

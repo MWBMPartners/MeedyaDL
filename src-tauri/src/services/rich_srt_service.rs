@@ -29,6 +29,10 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use meedya_core::metadata::names;
+
+use crate::utils::tag_save::{self, SaveWhat};
+
 // ============================================================
 // Constants
 // ============================================================
@@ -36,9 +40,6 @@ use std::path::Path;
 /// TTML Styling namespace (W3C standard) for tts:* attributes.
 /// Shared with `ass_subtitle_service` via `pub(crate)`.
 pub(crate) const TTS_NS: &str = "http://www.w3.org/ns/ttml#styling";
-
-/// Apple iTunes freeform atom namespace for subtitle embedding.
-const ITUNES_NAMESPACE: &str = "com.apple.iTunes";
 
 // ============================================================
 // Style Types
@@ -306,12 +307,21 @@ fn clean_vtt_tags(line: &str) -> String {
 
 /// Embed subtitle content as freeform atoms in a media file.
 ///
-/// Uses the `mp4ameta` crate to write subtitle text as freeform atoms
-/// in the `com.apple.iTunes` namespace. Preserves all existing metadata.
+/// Writes the subtitle text as freeform atoms in the `com.apple.iTunes`
+/// namespace, saved through `utils::tag_save`. Preserves all existing
+/// metadata.
 ///
 /// Atom names:
 /// - `subtitles-srt` — SRT subtitle content
 /// - `subtitles-vtt` — WebVTT subtitle content
+///
+/// Beside each text it writes, in the `MeedyaMeta` namespace (#1253):
+/// - `SubtitlesSrtLanguage` / `SubtitlesVttLanguage` — the language of the
+///   `.ttml` the text comes from ([`ttml_language_tag`]), `und` when it is
+///   not known;
+/// - `SubtitlesSrtPurpose` / `SubtitlesVttPurpose` — `lyrics`.
+///
+/// The text atoms themselves keep their names and content.
 ///
 /// Takes no write lock itself. The caller's per-file loop must hold the
 /// app-wide lock for `file_path` (`utils::file_locks::global()`), because
@@ -320,30 +330,71 @@ pub fn embed_subtitles_in_file(
     file_path: &Path,
     srt_content: Option<&str>,
     vtt_content: Option<&str>,
+    language: &str,
 ) -> Result<(), String> {
-    use mp4ameta::{Data, FreeformIdent, Tag};
+    use mp4ameta::{Data, FreeformIdent};
 
-    let mut tag = Tag::read_from_path(file_path)
-        .map_err(|e| format!("Failed to read media file metadata: {e}"))?;
+    tag_save::edit_mp4(file_path, SaveWhat::Subtitles, |tag| {
+        if let Some(srt) = srt_content {
+            tag.set_data(
+                FreeformIdent::new_static(names::ITUNES_NAMESPACE, names::SUBTITLES_SRT),
+                Data::Utf8(srt.to_string()),
+            );
+            label_embedded_text(
+                tag,
+                names::SUBTITLES_SRT_LANGUAGE,
+                names::SUBTITLES_SRT_PURPOSE,
+                language,
+            );
+        }
 
-    if let Some(srt) = srt_content {
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "subtitles-srt"),
-            Data::Utf8(srt.to_string()),
-        );
-    }
-
-    if let Some(vtt) = vtt_content {
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "subtitles-vtt"),
-            Data::Utf8(vtt.to_string()),
-        );
-    }
-
-    tag.write_to_path(file_path)
-        .map_err(|e| format!("Failed to write subtitle metadata: {e}"))?;
+        if let Some(vtt) = vtt_content {
+            tag.set_data(
+                FreeformIdent::new_static(names::ITUNES_NAMESPACE, names::SUBTITLES_VTT),
+                Data::Utf8(vtt.to_string()),
+            );
+            label_embedded_text(
+                tag,
+                names::SUBTITLES_VTT_LANGUAGE,
+                names::SUBTITLES_VTT_PURPOSE,
+                language,
+            );
+        }
+    })
+    .map_err(|e| format!("Failed to write subtitle metadata: {e}"))?;
 
     Ok(())
+}
+
+/// Writes the language and purpose labels of one embedded text, under the
+/// names in the shared MeedyaSuite tag list.
+fn label_embedded_text(
+    tag: &mut mp4ameta::Tag,
+    language_name: &'static str,
+    purpose_name: &'static str,
+    language: &str,
+) {
+    use mp4ameta::{Data, FreeformIdent};
+    let namespace = names::MEEDYA_NAMESPACE;
+    tag.set_data(
+        FreeformIdent::new_static(namespace, language_name),
+        Data::Utf8(language.to_string()),
+    );
+    tag.set_data(
+        FreeformIdent::new_static(namespace, purpose_name),
+        Data::Utf8(names::SUBTITLES_PURPOSE_LYRICS_VALUE.to_string()),
+    );
+}
+
+/// The language to record for text made from a `.ttml`: the `xml:lang` of
+/// its root element, as a standard tag, or `und` when there is no `.ttml`,
+/// it cannot be read, or it states no recognisable language.
+pub(crate) fn ttml_language_tag(ttml: Option<&str>) -> String {
+    let doc = ttml.and_then(|t| roxmltree::Document::parse(t).ok());
+    crate::utils::language::stored_file_language(
+        doc.as_ref()
+            .and_then(|d| d.root_element().attribute((roxmltree::NS_XML_URI, "lang"))),
+    )
 }
 
 // ============================================================

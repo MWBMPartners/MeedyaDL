@@ -1295,20 +1295,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dashmap"
-version = "6.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e6361d5c062261c78a176addb82d4c821ae42bed6089de0e12603cd25de2059c"
-dependencies = [
- "cfg-if",
- "crossbeam-utils",
- "hashbrown 0.14.5",
- "lock_api",
- "once_cell",
- "parking_lot_core",
-]
-
-[[package]]
 name = "data-encoding"
 version = "2.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1671,12 +1657,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "env_home"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c7f84e12ccf0a7ddc17a6c41c93326024c42920d7ee630d04950e6926645c0fe"
-
-[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2018,12 +1998,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cd417de3d1d015fc3bfd2b1ea46dfc7bab72ef86f1cc7cc9c78e728b34a6d1fd"
 
 [[package]]
-name = "futures-timer"
-version = "3.0.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af43fadb8a98512d547e37b4e92e0ced13e205c061b87b4623eff01d918d6968"
-
-[[package]]
 name = "futures-util"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2037,15 +2011,6 @@ dependencies = [
  "memchr",
  "pin-project-lite",
  "slab",
-]
-
-[[package]]
-name = "fuzzy-matcher"
-version = "0.3.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "54614a3312934d066701a80f20f15fa3b56d67ac7722b39eea5b4c9dd1d66c94"
-dependencies = [
- "thread_local",
 ]
 
 [[package]]
@@ -2187,11 +2152,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "899def5c37c4fd7b2664648c28120ecec138e4d395b459e5ca34f9cce2dd77fd"
 dependencies = [
  "cfg-if",
- "js-sys",
  "libc",
  "r-efi 5.3.0",
  "wasip2",
- "wasm-bindgen",
 ]
 
 [[package]]
@@ -2318,29 +2281,6 @@ dependencies = [
  "glib-sys",
  "libc",
  "system-deps",
-]
-
-[[package]]
-name = "governor"
-version = "0.8.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "be93b4ec2e4710b04d9264c0c7350cdd62a8c20e5e4ac732552ebb8f0debe8eb"
-dependencies = [
- "cfg-if",
- "dashmap",
- "futures-sink",
- "futures-timer",
- "futures-util",
- "getrandom 0.3.4",
- "no-std-compat",
- "nonzero_ext",
- "parking_lot",
- "portable-atomic",
- "quanta",
- "rand 0.9.5",
- "smallvec",
- "spinning_top",
- "web-time",
 ]
 
 [[package]]
@@ -2769,6 +2709,9 @@ dependencies = [
  "icu_properties",
  "icu_provider",
  "smallvec",
+ "utf16_iter",
+ "utf8_iter",
+ "write16",
  "zerovec",
 ]
 
@@ -3470,8 +3413,8 @@ dependencies = [
 
 [[package]]
 name = "meedya-codecs"
-version = "0.1.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?branch=main#29eef388fa71c1be8b0004f56c1c8ffd19704e10"
+version = "0.3.0"
+source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=eb0c45daca025bc3f9c6758fe850c8d45e3a69ee#eb0c45daca025bc3f9c6758fe850c8d45e3a69ee"
 dependencies = [
  "serde",
  "serde_json",
@@ -3484,63 +3427,27 @@ dependencies = [
 ]
 
 [[package]]
-name = "meedya-codecs"
-version = "0.1.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=0a4654ff4db30d27fc0e29699f342a93ebc86d94#0a4654ff4db30d27fc0e29699f342a93ebc86d94"
-dependencies = [
- "meedya-metadata 0.1.0 (git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=0a4654ff4db30d27fc0e29699f342a93ebc86d94)",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "which 7.0.3",
-]
-
-[[package]]
 name = "meedya-core"
-version = "0.1.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=0a4654ff4db30d27fc0e29699f342a93ebc86d94#0a4654ff4db30d27fc0e29699f342a93ebc86d94"
+version = "0.3.0"
+source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=eb0c45daca025bc3f9c6758fe850c8d45e3a69ee#eb0c45daca025bc3f9c6758fe850c8d45e3a69ee"
 dependencies = [
- "meedya-codecs 0.1.0 (git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=0a4654ff4db30d27fc0e29699f342a93ebc86d94)",
- "meedya-fingerprint 0.1.0 (git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=0a4654ff4db30d27fc0e29699f342a93ebc86d94)",
- "meedya-metadata 0.1.0 (git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=0a4654ff4db30d27fc0e29699f342a93ebc86d94)",
+ "meedya-metadata",
 ]
 
 [[package]]
 name = "meedya-fingerprint"
-version = "0.1.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?branch=main#29eef388fa71c1be8b0004f56c1c8ffd19704e10"
+version = "0.3.0"
+source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=eb0c45daca025bc3f9c6758fe850c8d45e3a69ee#eb0c45daca025bc3f9c6758fe850c8d45e3a69ee"
 dependencies = [
  "base64 0.22.1",
  "log",
  "reqwest 0.12.28",
- "rusty-chromaprint 0.3.0",
+ "rusty-chromaprint",
  "serde",
  "serde_json",
  "symphonia",
  "thiserror 2.0.21",
  "tokio",
-]
-
-[[package]]
-name = "meedya-fingerprint"
-version = "0.1.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=0a4654ff4db30d27fc0e29699f342a93ebc86d94#0a4654ff4db30d27fc0e29699f342a93ebc86d94"
-dependencies = [
- "reqwest 0.12.28",
- "rusty-chromaprint 0.2.0",
- "serde",
- "serde_json",
- "symphonia",
- "symphonia-bundle-flac",
- "symphonia-bundle-mp3",
- "symphonia-codec-aac",
- "symphonia-codec-alac",
- "symphonia-format-isomp4",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -3554,12 +3461,12 @@ dependencies = [
 
 [[package]]
 name = "meedya-lyrics"
-version = "0.1.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?branch=main#29eef388fa71c1be8b0004f56c1c8ffd19704e10"
+version = "0.3.0"
+source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=eb0c45daca025bc3f9c6758fe850c8d45e3a69ee#eb0c45daca025bc3f9c6758fe850c8d45e3a69ee"
 dependencies = [
  "async-trait",
  "lofty",
- "meedya-metadata 0.1.0 (git+https://github.com/MWBMPartners/MeedyaSuite-core?branch=main)",
+ "meedya-metadata",
  "quick-xml 0.36.2",
  "reqwest 0.12.28",
  "serde",
@@ -3569,37 +3476,24 @@ dependencies = [
 
 [[package]]
 name = "meedya-metadata"
-version = "0.1.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?branch=main#29eef388fa71c1be8b0004f56c1c8ffd19704e10"
+version = "0.3.0"
+source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=eb0c45daca025bc3f9c6758fe850c8d45e3a69ee#eb0c45daca025bc3f9c6758fe850c8d45e3a69ee"
 dependencies = [
+ "libc",
  "lofty",
  "log",
- "meedya-codecs 0.1.0 (git+https://github.com/MWBMPartners/MeedyaSuite-core?branch=main)",
- "meedya-fingerprint 0.1.0 (git+https://github.com/MWBMPartners/MeedyaSuite-core?branch=main)",
+ "meedya-codecs",
+ "meedya-fingerprint",
  "mp4ameta",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
+ "time",
  "toml 0.8.2",
-]
-
-[[package]]
-name = "meedya-metadata"
-version = "0.1.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=0a4654ff4db30d27fc0e29699f342a93ebc86d94#0a4654ff4db30d27fc0e29699f342a93ebc86d94"
-dependencies = [
- "async-trait",
- "fuzzy-matcher",
- "governor",
- "keyring",
- "lofty",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "toml 0.8.2",
- "tracing",
+ "winapi-util",
+ "windows-sys 0.61.2",
+ "xattr",
 ]
 
 [[package]]
@@ -3610,17 +3504,18 @@ dependencies = [
  "arboard",
  "base64 0.22.1",
  "cookie",
+ "dbus-secret-service",
  "dirs",
  "flate2",
  "fs2",
+ "icu_normalizer",
  "jsonwebtoken",
  "keyring",
  "libc",
- "lofty",
  "log",
  "lzma-rs",
  "meedya-core",
- "meedya-fingerprint 0.1.0 (git+https://github.com/MWBMPartners/MeedyaSuite-core?branch=main)",
+ "meedya-fingerprint",
  "meedya-lang",
  "meedya-lyrics",
  "mp4ameta",
@@ -3648,6 +3543,7 @@ dependencies = [
  "tauri-plugin-os",
  "tauri-plugin-process",
  "tauri-plugin-shell",
+ "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "tempfile",
  "thiserror 2.0.21",
@@ -3875,18 +3771,6 @@ dependencies = [
  "cfg_aliases",
  "libc",
 ]
-
-[[package]]
-name = "no-std-compat"
-version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b93853da6d84c2e3c7d730d6473e8817692dd89be387eb01b94d7f108ecb5b8c"
-
-[[package]]
-name = "nonzero_ext"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38bf9645c8b145698bb0b18a4637dcacbc421ea49bef2317e4fd8065a387cf21"
 
 [[package]]
 name = "normpath"
@@ -4861,21 +4745,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
 
 [[package]]
-name = "quanta"
-version = "0.12.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3ab5a9d756f0d97bdc89019bd2e4ea098cf9cde50ee7564dde6b81ccc8f06c7"
-dependencies = [
- "crossbeam-utils",
- "libc",
- "once_cell",
- "raw-cpuid",
- "wasi",
- "web-sys",
- "winapi",
-]
-
-[[package]]
 name = "quick-error"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5060,15 +4929,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "caa0f4137e1c0a72f4c651489402276c8e8e1cf081f3b0ba156d2cbeef09e86a"
 dependencies = [
  "rand_core 0.10.1",
-]
-
-[[package]]
-name = "raw-cpuid"
-version = "11.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "498cd0dc59d73224351ee52a95fee0f1a617a2eae0e7d9d720cc622c73a54186"
-dependencies = [
- "bitflags 2.13.2",
 ]
 
 [[package]]
@@ -5350,18 +5210,6 @@ dependencies = [
 
 [[package]]
 name = "rubato"
-version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e6dd52e80cfc21894deadf554a5673002938ae4625f7a283e536f9cf7c17b0d5"
-dependencies = [
- "num-complex",
- "num-integer",
- "num-traits",
- "realfft",
-]
-
-[[package]]
-name = "rubato"
 version = "0.16.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5258099699851cfd0082aeb645feb9c084d9a5e1f1b8d5372086b989fc5e56a1"
@@ -5554,21 +5402,11 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rusty-chromaprint"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1755646867c36ecb391776deaa0b557a76d3badf20c142de7282630c34b20440"
-dependencies = [
- "rubato 0.14.1",
- "rustfft",
-]
-
-[[package]]
-name = "rusty-chromaprint"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "59e4234523e38d9c12201955f8216e1a60313e64c5077f4e1cf49b0db77bd7e8"
 dependencies = [
- "rubato 0.16.2",
+ "rubato",
  "rustfft",
 ]
 
@@ -6277,15 +6115,6 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps",
-]
-
-[[package]]
-name = "spinning_top"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9cf02766a1eb909bc7653557c66b384e44edc3ad979e6257c6173c65ea51bc7d"
-dependencies = [
- "lock_api",
 ]
 
 [[package]]
@@ -7081,6 +6910,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "tauri-plugin-single-instance"
+version = "2.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "726b6da0dd5bd1344f84f4108a622c07d01923baacb5c803a605189672c5352f"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tauri",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "windows-sys 0.61.2",
+ "zbus 5.19.0",
+]
+
+[[package]]
 name = "tauri-plugin-updater"
 version = "2.14.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7841,6 +7686,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "utf16_iter"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1c7de35d9d8757dbc1f5125dc8b51438c68b4430546a735c3a9b91aaaaf9a18a"
+dependencies = [
+ "utf_types",
+]
+
+[[package]]
 name = "utf8-zero"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8205,18 +8059,6 @@ dependencies = [
  "either",
  "home",
  "rustix 0.38.44",
- "winsafe",
-]
-
-[[package]]
-name = "which"
-version = "7.0.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "24d643ce3fd3e5b54854602a080f34fb10ab75e0b813ee32d00ca2b44fa74762"
-dependencies = [
- "either",
- "env_home",
- "rustix 1.1.6",
  "winsafe",
 ]
 
@@ -8758,6 +8600,12 @@ name = "wit-bindgen"
 version = "0.57.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
+
+[[package]]
+name = "write16"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d1890f4022759daae28ed4fe62859b1236caebfc61ede2f63ed4e695f3f6d936"
 
 [[package]]
 name = "writeable"

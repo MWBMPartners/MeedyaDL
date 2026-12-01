@@ -3109,56 +3109,6 @@ fn set_error_does_not_overwrite_complete_item() {
 }
 
 // ==========================================================
-// 11a-2. integrity_failure_message() tests (#1021)
-// ==========================================================
-
-/// Nothing was probed (e.g. ffprobe unavailable, no M4A files) — never
-/// a failure, regardless of the (empty) suspect list.
-#[test]
-fn integrity_failure_message_none_when_nothing_checked() {
-    assert_eq!(integrity_failure_message(0, &[]), None);
-}
-
-/// Partial hit: some files fine, some suspect. Not a hard failure —
-/// the caller surfaces this as a warning instead, since most of the
-/// album downloaded correctly.
-#[test]
-fn integrity_failure_message_none_when_partial() {
-    assert_eq!(
-        integrity_failure_message(3, &["01 Track.m4a".to_string()]),
-        None
-    );
-}
-
-/// Every probed file is suspect — a hard failure.
-///
-/// Also pins that this message starts with the shared
-/// `GAMDL_BUG_MARKER` (#1231) — it names a known GAMDL defect
-/// (gamdl#328), so the History/Queue error display's "Report this
-/// bug to GAMDL" option must be able to recognise it.
-#[test]
-fn integrity_failure_message_some_when_all_suspect() {
-    let suspects = vec![
-        "01 Track.m4a".to_string(),
-        "02 Track.m4a".to_string(),
-        "03 Track.m4a".to_string(),
-    ];
-    let msg = integrity_failure_message(3, &suspects);
-    assert!(msg.is_some());
-    let msg = msg.unwrap();
-    assert!(msg.starts_with(process::GAMDL_BUG_MARKER));
-    assert!(msg.contains("gamdl#328"));
-    assert!(msg.contains("01 Track.m4a"));
-}
-
-/// Single-file download where the one probed file is suspect.
-#[test]
-fn integrity_failure_message_some_for_single_suspect_file() {
-    let suspects = vec!["01 Track.m4a".to_string()];
-    assert!(integrity_failure_message(1, &suspects).is_some());
-}
-
-// ==========================================================
 // 11b. delete() tests (#685)
 // ==========================================================
 
@@ -7095,13 +7045,14 @@ fn every_tag_write_site_takes_the_app_wide_lock() {
     let lyrics_steps = include_str!("lyrics_steps.rs");
     let processing = include_str!("processing.rs");
 
-    // T1: Step 0 iTunes tags, per file.
-    let t1 = function_text(tag_service, "pub fn apply_itunes_supplementary_tags(");
-    assert!(locks_before(t1, "lock_blocking(", ".write_to_path("), "T1");
-    // T2: Step 1, around the read and write.
+    // T2: Step 1 (with the iTunes details), around the save.
     let t2 = function_text(tag_service, "async fn enrich_single_file(");
     assert!(
-        locks_before(t2, "lock_blocking(&tag_path)", ".write_to_path(&tag_path)"),
+        locks_before(
+            t2,
+            "lock_blocking(&tag_path)",
+            "tag_save::edit_mp4(&tag_path"
+        ),
         "T2"
     );
     // T3: the extra-format tier tags, per file.
@@ -7151,16 +7102,6 @@ fn every_tag_write_site_takes_the_app_wide_lock() {
             "async fn write_replaygain_tags(",
         ),
         (
-            "replaygain mp4",
-            include_str!("../replaygain_service.rs"),
-            "async fn write_replaygain_mp4(",
-        ),
-        (
-            "replaygain lofty",
-            include_str!("../replaygain_service.rs"),
-            "async fn write_replaygain_lofty(",
-        ),
-        (
             "song.link",
             include_str!("../odesli_service.rs"),
             "pub async fn write_url_atoms(",
@@ -7171,18 +7112,16 @@ fn every_tag_write_site_takes_the_app_wide_lock() {
             !text.contains(".lock(") && !text.contains("lock_blocking("),
             "{name}: the lock is taken outside the blocking job"
         );
-        if name != "replaygain tags" {
-            assert!(
-                text.contains("run_blocking_locked("),
-                "{name}: the write does not hold the lock inside its blocking job"
-            );
-            // AcoustID's fingerprint step legitimately runs on its own blocking
-            // thread; it takes no lock and writes nothing.
-            assert!(
-                name == "acoustid" || !text.contains("spawn_blocking("),
-                "{name}: a bare spawn_blocking came back"
-            );
-        }
+        assert!(
+            text.contains("run_blocking_locked(") && text.contains("tag_save::"),
+            "{name}: the write does not hold the lock inside its blocking job"
+        );
+        // AcoustID's fingerprint step legitimately runs on its own blocking
+        // thread; it takes no lock and writes nothing.
+        assert!(
+            name == "acoustid" || !text.contains("spawn_blocking("),
+            "{name}: a bare spawn_blocking came back"
+        );
     }
     // All three get the download's in-flight tracker.
     assert!(
@@ -7476,7 +7415,7 @@ fn begin_run_clears_reported_paths_and_gap_fill_does_not() {
     assert_eq!(processing.matches("begin_run(").count(), 1);
     let begin = processing.find("begin_run(").unwrap();
     let primary = processing
-        .find("let result = run_download_with_events(")
+        .find("let result: Result<(Vec<String>, RunFolder), String>")
         .expect("the primary run");
     let gap_fill = processing
         .find("&gapfill_options,")
@@ -7792,7 +7731,7 @@ fn other_folder_files_never_reach_the_main_lists() {
     );
     let flat: String = pass.split_whitespace().collect();
     assert!(
-        flat.contains("&other_fresh,true,)"),
+        flat.contains("&other_fresh,true,None,)"),
         "the pass must ask for no per-file skip lines"
     );
     for forbidden in [
@@ -7823,7 +7762,7 @@ fn other_folder_files_never_reach_the_main_lists() {
     let flat: String = main_call[..main_call.find(".await").unwrap()]
         .split_whitespace()
         .collect();
-    assert!(flat.ends_with("&date_stamp_files,false,)"));
+    assert!(flat.ends_with("&date_stamp_files,false,itunes_tracks.as_deref(),)"));
 }
 
 /// The look-through runs only for GAMDL 3.x (or an unknown version) on a
@@ -8309,4 +8248,782 @@ fn the_wrapper_address_named_in_the_log_is_the_one_in_use() {
     let uses =
         |v: &str| crate::services::gamdl_capabilities::GamdlFeature::WrapperUrl.is_available_on(v);
     assert!(uses("3.9.1") && uses("3.6") && !uses("3.5.2"));
+}
+
+// ==========================================================
+// #1452 — an earlier attempt's saved files do not count
+// ==========================================================
+
+/// A first attempt saves a file and fails; the retried attempt must not be
+/// read as having saved anything, although the folder is still remembered.
+#[test]
+fn an_earlier_attempts_saved_file_does_not_count_for_a_retry() {
+    let mut q = DownloadQueue::new();
+    let id = enqueue_one(&mut q);
+    let a = q.next_pending().unwrap().attempt;
+    q.update_item_progress(
+        &a,
+        &process::GamdlOutputEvent::Complete {
+            path: "/music/Artist/Album".to_string(),
+        },
+    );
+    assert!(q.attempt_saved_files(&a));
+    assert!(q.set_error(&a, "failed"));
+    q.release_slot(&a);
+    assert!(q.retry(&id, &AppSettings::default()));
+    let b = q.next_pending().unwrap().attempt;
+    assert!(!q.attempt_saved_files(&b));
+    assert!(!q.attempt_saved_files(&a));
+}
+
+/// The clean-exit check asks about this attempt, not the kept folder.
+#[test]
+fn clean_exit_check_uses_the_per_attempt_flag() {
+    let src = include_str!("processing.rs");
+    assert!(src.contains("let has_output = q.attempt_saved_files(&attempt);"));
+}
+
+/// An item whose download folder holds an album from before this run, with
+/// `output_path` still naming an earlier attempt's folder.
+fn item_with_an_earlier_folder(base: &std::path::Path) -> (DownloadQueue, String) {
+    let album = base.join("Artist").join("Album");
+    std::fs::create_dir_all(&album).unwrap();
+    std::fs::write(album.join("01 Old.m4a"), b"old").unwrap();
+    let mut q = DownloadQueue::new();
+    let id = enqueue_one(&mut q);
+    let item = q.items.iter_mut().find(|i| i.status.id == id).unwrap();
+    item.merged_options.output_path = Some(base.to_string_lossy().into_owned());
+    item.status.output_path = Some("/earlier/attempt".to_string());
+    item.status.output_is_directory = true;
+    (q, id)
+}
+
+/// Nothing new on disk: not a success, and "Open Folder" keeps the earlier
+/// folder.
+#[test]
+fn clean_exit_with_no_new_files_fails_and_keeps_the_earlier_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut q, id) = item_with_an_earlier_folder(dir.path());
+    let base = dir.path().to_string_lossy().into_owned();
+    for (codec, io) in [(false, false), (true, false), (false, true)] {
+        assert!(!super::processing::recover_clean_exit_output(
+            &mut q,
+            &id,
+            codec,
+            io,
+            Some(&base),
+            1,
+        ));
+        assert_eq!(
+            q.get_status()[0].output_path.as_deref(),
+            Some("/earlier/attempt")
+        );
+    }
+}
+
+/// A new file landed: a success, pointing at the folder found now.
+#[test]
+fn clean_exit_with_new_files_points_at_the_found_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut q, id) = item_with_an_earlier_folder(dir.path());
+    let base = dir.path().to_string_lossy().into_owned();
+    assert!(super::processing::recover_clean_exit_output(
+        &mut q,
+        &id,
+        false,
+        false,
+        Some(&base),
+        0,
+    ));
+    let status = &q.get_status()[0];
+    assert!(status.output_path.as_deref().unwrap().ends_with("Album"));
+}
+
+// ==========================================================
+// #1466 — no extra-format copies after a wrapper problem
+// ==========================================================
+
+/// Which failures stop the extra copies, and which let them run.
+#[test]
+fn extra_copies_are_skipped_after_wrapper_failures_that_would_stop_them() {
+    use super::processing::{extra_copies_skip_line, wrapper_copies_skip_line};
+    for category in [
+        "wrapper_version_mismatch",
+        "wrapper_session_failed",
+        "wrapper_sign_in_needed",
+    ] {
+        assert!(wrapper_copies_skip_line(category).is_some(), "{category}");
+        assert!(extra_copies_skip_line(category).is_some(), "{category}");
+    }
+    // Only some formats need the wrapper's decryptor.
+    assert!(extra_copies_skip_line("wrapper_decrypt_unavailable").is_none());
+    assert!(extra_copies_skip_line("codec").is_none());
+    // These two are skipped on the error path only, as before.
+    for category in ["network", "rate_limit"] {
+        assert!(extra_copies_skip_line(category).is_some(), "{category}");
+        assert!(wrapper_copies_skip_line(category).is_none(), "{category}");
+    }
+}
+
+/// Both failure paths ask before starting the copies.
+#[test]
+fn both_failure_paths_ask_before_starting_extra_copies() {
+    let src = include_str!("processing.rs");
+    assert!(src.contains("wrapper_copies_skip_line(error_category)"));
+    assert!(src.contains("= extra_copies_skip_line(error_category)"));
+}
+
+// ==========================================================
+// #1238 — Cancel ends extra work that is already running
+// ==========================================================
+
+/// Has the process with this number ended? A process that has ended but not
+/// yet been collected by its parent still shows, with a state of `Z`.
+#[cfg(unix)]
+async fn process_ends(pid: u32) -> bool {
+    for _ in 0..100 {
+        let out = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .unwrap();
+        let state = String::from_utf8_lossy(&out.stdout);
+        if state.trim().is_empty() || state.trim_start().starts_with('Z') {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    false
+}
+
+/// A program that runs far longer than the test, standing in for GAMDL.
+#[cfg(unix)]
+fn long_running_program() -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new("sleep");
+    cmd.arg("60");
+    cmd
+}
+
+/// Cancel during an extra lyrics download ends the running program and
+/// starts no further format.
+#[cfg(unix)]
+#[tokio::test]
+async fn cancel_ends_a_running_extra_lyrics_download() {
+    use crate::models::gamdl_options::LyricsFormat;
+    let queue = new_queue_handle();
+    let (attempt, id) = {
+        let mut q = queue.lock().await;
+        let id = enqueue_one(&mut q);
+        (q.next_pending().unwrap().attempt, id)
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<u32>();
+    let stopped = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let run = tokio::spawn({
+        let (queue, stopped) = (queue.clone(), stopped.clone());
+        async move {
+            super::companions::run_extra_lyrics_downloads(
+                &queue,
+                &attempt,
+                &ShutdownSignal::new(),
+                &[LyricsFormat::Lrc, LyricsFormat::Srt],
+                |_| Ok(long_running_program()),
+                |_, step| match step {
+                    super::companions::ExtraLyricsStep::Starting { pid } => {
+                        tx.send(pid.unwrap()).unwrap();
+                    }
+                    super::companions::ExtraLyricsStep::Stopped => {
+                        stopped.store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
+                    _ => panic!("the program should neither fail nor finish"),
+                },
+            )
+            .await;
+        }
+    });
+    let pid = rx.recv().await.unwrap();
+    assert!(queue.lock().await.cancel(&id));
+    tokio::time::timeout(std::time::Duration::from_secs(15), run)
+        .await
+        .expect("the downloads stop after Cancel")
+        .unwrap();
+    assert!(stopped.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(rx.try_recv().is_err(), "the second format never started");
+    assert!(process_ends(pid).await, "the running program was ended");
+}
+
+/// Cancel while the tidying-up waits on a download of its own (as for a
+/// music video) stops the task, which ends that program.
+#[cfg(unix)]
+#[tokio::test]
+async fn cancel_ends_a_program_the_tidying_up_is_waiting_for() {
+    let queue = new_queue_handle();
+    let (attempt, id) = {
+        let mut q = queue.lock().await;
+        let id = enqueue_one(&mut q);
+        (q.next_pending().unwrap().attempt, id)
+    };
+    let mut cmd = long_running_program();
+    cmd.kill_on_drop(true);
+    let mut child = cmd.spawn().unwrap();
+    let pid = child.id().unwrap();
+    let mut task = tokio::spawn(async move {
+        let _ = child.wait().await;
+    });
+    assert!(queue.lock().await.cancel(&id));
+    let waited = tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        super::helpers::wait_for_task_or_stop(
+            &queue,
+            &attempt,
+            std::time::Duration::from_secs(600),
+            &mut task,
+        ),
+    )
+    .await
+    .expect("the wait ends after Cancel");
+    assert_eq!(waited, AttemptWait::Replaced);
+    assert!(process_ends(pid).await, "the program was ended");
+}
+
+/// The completion task waits for the tidying-up through the helper that
+/// stops it.
+#[test]
+fn completion_task_stops_the_tidying_up_through_the_helper() {
+    let src = include_str!("processing.rs");
+    assert!(src.contains("let waited = wait_for_task_or_stop("));
+}
+
+// ==========================================================
+// #1239 — a Spotify failure shows why it failed
+// ==========================================================
+
+/// The stored error keeps votify's own line, from either kind of exit, and
+/// an engine error line already stored is not replaced by a bare exit code.
+#[test]
+fn a_spotify_failure_keeps_the_real_cause() {
+    use super::processing::{spotify_no_files_message, spotify_notification_category};
+    let cause = "httpx.ConnectError: Connection refused";
+    let mut q = DownloadQueue::new();
+    enqueue_one(&mut q);
+    let a = q.next_pending().unwrap().attempt;
+    q.update_item_progress(
+        &a,
+        &process::GamdlOutputEvent::Error {
+            message: cause.to_string(),
+        },
+    );
+    let message = crate::services::engine_runner::engine_exit_result(
+        "votify",
+        false,
+        1,
+        Some(cause.to_string()),
+    )
+    .unwrap_err();
+    assert!(q.set_error(&a, &message));
+    assert!(q.get_status()[0].error.as_deref().unwrap().contains(cause));
+    assert!(spotify_no_files_message(Some(cause)).contains(cause));
+    assert_eq!(spotify_notification_category(&message), "network");
+    // The sign-in line of the notification names Apple Music, so it is not
+    // used for Spotify.
+    assert_eq!(
+        spotify_notification_category("Could not authenticate with the provided cookies"),
+        "unknown"
+    );
+}
+
+/// The Spotify path shows the line the engine run handed back.
+#[test]
+fn the_spotify_path_uses_the_engines_error_line() {
+    let src = include_str!("processing.rs");
+    assert!(src.contains("spotify_no_files_message(cause.as_deref())"));
+}
+
+// ----------------------------------------------------------
+// MeedyaDL's working folders are invisible to every search (#1448, step S0)
+// ----------------------------------------------------------
+
+/// A library album, then (so they are the most recently changed folders)
+/// a download being put together and a held folder, each with newer music,
+/// video and manifest files.
+fn library_with_working_folders() -> (tempfile::TempDir, std::path::PathBuf) {
+    let base = tempfile::tempdir().unwrap();
+    let album = base.path().join("Artist").join("Album");
+    std::fs::create_dir_all(&album).unwrap();
+    std::fs::write(album.join("01 Song.m4a"), b"x").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    for working in [".MeedyaDL_temp.nosync", ".meedyadl_held.NOSYNC"] {
+        let inside = base.path().join(working).join("A").join("B");
+        std::fs::create_dir_all(&inside).unwrap();
+        std::fs::write(inside.join("01.m4a"), b"x").unwrap();
+        std::fs::write(inside.join("02.m4v"), b"x").unwrap();
+        std::fs::write(inside.join("01.ttml"), b"x").unwrap();
+    }
+    // One directly under an artist folder too.
+    let nested = base.path().join("Artist").join(".MeedyaDL_temp.nosync");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::write(nested.join("09.m4a"), b"x").unwrap();
+    (base, album)
+}
+
+#[test]
+fn working_folders_are_never_the_album_folder() {
+    let (base, album) = library_with_working_folders();
+    let found = find_album_directory(base.path(), None, None).unwrap();
+    assert_eq!(std::path::PathBuf::from(found), album);
+    // Nor when the hints name a working folder.
+    assert!(super::helpers::find_directory_case_insensitive(
+        base.path(),
+        "Artist",
+        ".meedyadl_temp.nosync"
+    )
+    .is_none());
+    assert!(super::helpers::find_directory_case_insensitive(
+        base.path(),
+        ".meedyadl_temp.nosync",
+        "A"
+    )
+    .is_none());
+    let hinted = find_album_directory(base.path(), Some(".MeedyaDL_temp.nosync"), Some("A/B"));
+    assert_eq!(
+        hinted.map(std::path::PathBuf::from).as_deref(),
+        Some(album.as_path())
+    );
+}
+
+#[test]
+fn working_folders_are_left_out_of_every_before_run_list() {
+    use super::lyrics_pass;
+    let (base, album) = library_with_working_folders();
+    let song = album.join("01 Song.m4a");
+    let (count, videos, music) = lyrics_pass::files_before_run(base.path());
+    assert_eq!(count, 1);
+    assert!(videos.is_empty());
+    assert_eq!(
+        music.unwrap().iter().collect::<Vec<_>>(),
+        vec![&song],
+        "only the library's own file"
+    );
+    assert_eq!(
+        lyrics_pass::audio_files_in(base.path())
+            .into_iter()
+            .collect::<Vec<_>>(),
+        vec![song.clone()]
+    );
+    assert!(lyrics_pass::ttml_files_in(base.path()).is_empty());
+    assert!(lyrics_pass::video_files_to_depth(base.path(), 10).is_empty());
+    assert!(super::companions::snapshot_video_files(&base.path().to_string_lossy()).is_empty());
+    assert_eq!(count_audio_files_in_directory(base.path()), 1);
+    assert_eq!(
+        lyrics_pass::fresh_m4a_under(
+            base.path(),
+            None,
+            Some(std::time::UNIX_EPOCH),
+            true,
+            &|| { false }
+        ),
+        Some(vec![song])
+    );
+}
+
+#[test]
+fn a_search_started_inside_a_working_folder_still_works() {
+    let (base, _) = library_with_working_folders();
+    let run = base.path().join(".MeedyaDL_temp.nosync");
+    assert_eq!(super::lyrics_pass::files_before_run(&run).0, 2);
+}
+
+/// The finishing passes work on the run's own place when it has one (#1448),
+/// and on `status.output_path` otherwise (every run today).
+#[test]
+fn the_finishing_passes_use_the_runs_own_place_when_it_has_one() {
+    let mut queue = DownloadQueue::new();
+    enqueue_one(&mut queue);
+    let item = &mut queue.items[0];
+    assert_eq!(item.work_path(), None);
+    item.status.output_path = Some("/library/Album".to_string());
+    assert_eq!(item.work_path().as_deref(), Some("/library/Album"));
+    item.run_output = Some("/elsewhere/Album".to_string());
+    assert_eq!(item.work_path().as_deref(), Some("/elsewhere/Album"));
+    assert_eq!(item.status.output_path.as_deref(), Some("/library/Album"));
+}
+
+// ----------------------------------------------------------
+// The library check's view of GAMDL's skips (#1448, step S2)
+// ----------------------------------------------------------
+
+#[test]
+fn the_skipped_file_is_read_from_either_gamdl_line() {
+    use super::companions::already_there_path;
+    assert_eq!(
+        already_there_path("↷ Song: skipped → /m/A/Album/01 Song.m4a"),
+        Some("/m/A/Album/01 Song.m4a")
+    );
+    assert_eq!(
+        already_there_path(
+            "[WARNING  10:00:00] [Track 1/2] Skipping \"Song\": Media file already exists: /m/A/01 Song.m4a"
+        ),
+        Some("/m/A/01 Song.m4a")
+    );
+    for other in [
+        "↷ Song: skipped (Media is not streamable)",
+        "✓ Song: downloaded → /m/A/01 Song.m4a",
+        "Skipping \"Song\": Requested format is not available",
+    ] {
+        assert_eq!(already_there_path(other), None, "{other}");
+    }
+}
+
+#[test]
+fn files_already_there_are_kept_for_the_current_run_only() {
+    let mut queue = DownloadQueue::new();
+    let id = enqueue_one(&mut queue);
+    let attempt = queue.attempt_of(&id);
+    queue.record_already_there(&attempt, "/m/A/01.m4a");
+    queue.record_already_there(&attempt, "/m/A/01.m4a");
+    assert_eq!(
+        queue.already_there_of(&attempt),
+        [std::path::PathBuf::from("/m/A/01.m4a")]
+    );
+    queue.begin_run(&attempt);
+    assert!(queue.already_there_of(&attempt).is_empty());
+}
+
+/// The check is taken before the main run and compared before any later step
+/// can rename a file.
+#[test]
+fn the_library_check_runs_before_the_download_and_is_compared_right_after() {
+    let processing = include_str!("processing.rs");
+    let at = |what: &str| processing.find(what).expect(what);
+    let look = at("let library_check_started");
+    let run = at("let result: Result<(Vec<String>, RunFolder), String>");
+    let compare = at("compare_library_check(&app_clone, &queue_clone, &attempt, picture)");
+    let handled = at("Ok((warnings, run_folder)) => {");
+    assert!(look < run && run < compare && compare < handled);
+}
+
+// ----------------------------------------------------------
+// Asking only for missing songs (#1448 step S3, #1437)
+// ----------------------------------------------------------
+
+#[test]
+fn library_copies_leave_out_extra_copies_only_when_every_song_can_be_named() {
+    use super::companions::add_library_copies;
+    use super::lyrics_pass::ExistingCopies;
+    let copies = [(SongCodec::Aac, 1, 1), (SongCodec::Alac, 1, 2)];
+    let tracks = vec![(1, 1, "11".to_string()), (1, 2, "12".to_string())];
+
+    let mut found = ExistingCopies::default();
+    add_library_copies(&mut found, &SongCodec::Aac, &copies, &tracks);
+    assert_eq!(found.tracks, [(1, 1)]);
+    assert!(found.labelled);
+
+    // No album details, or a song missing from them: nothing is added.
+    for known in [Vec::new(), vec![(1, 2, "12".to_string())]] {
+        let mut found = ExistingCopies::default();
+        add_library_copies(&mut found, &SongCodec::Aac, &copies, &known);
+        assert_eq!(found, ExistingCopies::default());
+    }
+    // No copy in this format.
+    let mut found = ExistingCopies::default();
+    add_library_copies(&mut found, &SongCodec::Atmos, &copies, &tracks);
+    assert_eq!(found, ExistingCopies::default());
+}
+
+#[test]
+fn the_formats_asked_for_are_the_first_choice_then_each_extra_copys_first() {
+    use super::processing::formats_asked_for;
+    let mut settings = crate::models::settings::AppSettings::default();
+    settings.companion_mode = crate::models::settings::CompanionMode::AtmosToLossless;
+    let options = GamdlOptions {
+        song_codec_priority: Some("atmos,alac,aac".to_string()),
+        ..Default::default()
+    };
+    assert_eq!(
+        formats_asked_for(&options, &settings),
+        [SongCodec::Atmos, SongCodec::Alac]
+    );
+    assert!(formats_asked_for(&GamdlOptions::default(), &settings).is_empty());
+}
+
+/// Where the plan reaches: only when the person chose to use the check; a
+/// download with nothing to fetch ends before GAMDL; every run that saves
+/// songs is given the same links; an existing folder is never renamed.
+#[test]
+fn the_library_plan_is_wired_into_every_run_that_saves_songs() {
+    let processing: String = include_str!("processing.rs")
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    let at = |what: &str| processing.find(what).unwrap_or_else(|| panic!("{what}"));
+    at("ifcheck_mode==LibraryCheckMode::Use");
+    let nothing = at("ifrequest.as_ref().is_some_and(|p|p.links==Links::Nothing)");
+    assert!(nothing < at("letresult:Result<(Vec<String>,RunFolder),String>"));
+    at("&run_urls,&download_options,&folder,");
+    at("&run_urls,&gapfill_options,");
+    at("run_word_lyrics_pass(&enrich_app,&enrich_attempt,&enrich_run_urls,");
+    at("content_advisory_in_filenames&&!enrich_keeps_folder_name");
+    // A lyrics-only download is never narrowed.
+    let lyrics_only = at("ifoptions.synced_lyrics_only==Some(true){returnplan::RequestPlan::all");
+    assert!(lyrics_only < at("plan::plan_request(picture,&formats"));
+}
+
+// ----------------------------------------------------------
+// Removing a finished item lets its extra lyrics finish (#1238)
+// ----------------------------------------------------------
+
+/// A queue with one started item, finished.
+fn finished_item() -> (DownloadQueue, Attempt, String) {
+    let mut q = DownloadQueue::new();
+    let id = enqueue_one(&mut q);
+    let attempt = q.next_pending().unwrap().attempt;
+    q.begin_extra_lyrics(&attempt);
+    assert!(q.set_complete(&attempt));
+    q.release_slot(&attempt);
+    (q, attempt, id)
+}
+
+/// Only items whose extra lyrics are still being downloaded are remembered
+/// after removal, and they are forgotten when that ends.
+#[test]
+fn removed_items_are_remembered_only_while_their_lyrics_work_runs() {
+    let mut q = DownloadQueue::new();
+    let id = enqueue_one(&mut q);
+    let attempt = q.next_pending().unwrap().attempt;
+    assert!(q.set_complete(&attempt));
+    assert!(q.delete(&id).unwrap());
+    assert_eq!(q.removed_finished_count(), 0);
+
+    let (mut q, attempt, id) = finished_item();
+    assert!(q.delete(&id).unwrap());
+    assert_eq!(q.removed_finished_count(), 1);
+    q.end_extra_lyrics(&attempt);
+    assert_eq!(q.removed_finished_count(), 0);
+    assert!(!q.extra_lyrics_may_run(&attempt));
+}
+
+#[test]
+fn removing_a_finished_item_lets_its_extra_lyrics_finish() {
+    type Remove = fn(&mut DownloadQueue, &str);
+    let ways: [Remove; 3] = [
+        |q, id| assert!(q.delete(id).unwrap()),
+        |q, _| assert_eq!(q.clear_finished(), 1),
+        |q, _| assert_eq!(q.clear_all(), 1),
+    ];
+    for remove in ways {
+        let (mut q, attempt, id) = finished_item();
+        remove(&mut q, &id);
+        assert!(q.extra_lyrics_may_run(&attempt));
+        // Everything else about the removed item still stops.
+        assert!(!q.should_keep_running(&attempt));
+        q.abort_all();
+        assert!(!q.extra_lyrics_may_run(&attempt), "Abort stops them");
+    }
+}
+
+#[test]
+fn cancel_retry_and_unfinished_removal_still_stop_extra_lyrics() {
+    // Cancelled while still working, then removed.
+    let mut q = DownloadQueue::new();
+    let id = enqueue_one(&mut q);
+    let attempt = q.next_pending().unwrap().attempt;
+    assert!(q.cancel(&id));
+    assert!(!q.extra_lyrics_may_run(&attempt));
+    q.clear_finished();
+    assert!(!q.extra_lyrics_may_run(&attempt));
+
+    // Failed, then removed.
+    let mut q = DownloadQueue::new();
+    let id = enqueue_one(&mut q);
+    let attempt = q.next_pending().unwrap().attempt;
+    q.set_error(&attempt, "broken");
+    assert!(q.delete(&id).unwrap());
+    assert!(!q.extra_lyrics_may_run(&attempt));
+
+    // Added again after removal: the new download replaces the old work.
+    let (mut q, attempt, id) = finished_item();
+    assert!(q.delete(&id).unwrap());
+    enqueue_one(&mut q);
+    assert!(!q.extra_lyrics_may_run(&attempt));
+}
+
+/// A finished item removed while its extra lyrics program runs: the program
+/// is left to finish, and the next format still starts.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_running_extra_lyrics_download_survives_removing_the_finished_item() {
+    use crate::models::gamdl_options::LyricsFormat;
+    let queue = new_queue_handle();
+    let (attempt, id) = {
+        let mut q = queue.lock().await;
+        let id = enqueue_one(&mut q);
+        let attempt = q.next_pending().unwrap().attempt;
+        assert!(q.set_complete(&attempt));
+        (attempt, id)
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<bool>();
+    let (started_tx, mut started) = tokio::sync::mpsc::unbounded_channel::<()>();
+    let run = tokio::spawn({
+        let queue = queue.clone();
+        async move {
+            super::companions::run_extra_lyrics_downloads(
+                &queue,
+                &attempt,
+                &ShutdownSignal::new(),
+                &[LyricsFormat::Lrc, LyricsFormat::Srt],
+                |_| {
+                    let mut cmd = tokio::process::Command::new("sleep");
+                    cmd.arg("1");
+                    Ok(cmd)
+                },
+                |_, step| match step {
+                    super::companions::ExtraLyricsStep::Starting { .. } => {
+                        let _ = started_tx.send(());
+                    }
+                    super::companions::ExtraLyricsStep::Finished(out) => {
+                        tx.send(out.status.success()).unwrap();
+                    }
+                    _ => {
+                        tx.send(false).unwrap();
+                    }
+                },
+            )
+            .await;
+        }
+    });
+    started.recv().await.unwrap();
+    assert!(queue.lock().await.delete(&id).unwrap());
+    tokio::time::timeout(std::time::Duration::from_secs(15), run)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(queue.lock().await.removed_finished_count(), 0);
+    assert_eq!(rx.recv().await, Some(true));
+    assert_eq!(rx.recv().await, Some(true));
+}
+
+/// Compare-only mode never holds the download back: the check is started
+/// beside it and waited for only briefly afterwards, and the song list it
+/// fetched is used again by the tidying-up.
+#[test]
+fn compare_only_does_not_delay_the_download_or_ask_twice() {
+    let processing: String = include_str!("processing.rs")
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    let at = |what: &str| processing.find(what).unwrap_or_else(|| panic!("{what}"));
+    let start = at("(LibraryCheckMode::Shadow,Some(root))=>{");
+    let spawned = start + processing[start..].find("tokio::spawn(").unwrap();
+    assert!(spawned < at("letresult:Result<(Vec<String>,RunFolder),String>"));
+    assert!(!processing[start..spawned].contains(".await"));
+    at("tokio::time::timeout(crate::services::library_check::COMPARE_ONLY_WAIT,");
+    at("song_list_for_tags(enrich_lookup.as_ref(),&aid,&storefront,");
+}
+
+/// Both ways of running the check go through `look_for_attempt`, which gives
+/// it up when the download is cancelled, aborted or replaced, or MeedyaDL is
+/// quitting.
+#[test]
+fn the_library_check_is_given_up_with_its_download() {
+    let processing: String = include_str!("processing.rs")
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    assert_eq!(processing.matches("library_check::look(").count(), 1);
+    assert_eq!(processing.matches("look_for_attempt(").count(), 3);
+    assert!(processing.contains(
+        "while!shutdown.is_triggered()&&queue.lock().await.should_keep_running(&attempt)"
+    ));
+}
+
+// ----------------------------------------------------------
+// A narrowed download's lyrics runs and a nothing-to-fetch finish (#1448)
+// ----------------------------------------------------------
+
+/// Lyrics-only runs for a narrowed download ask for the same songs, into the
+/// same folder, so they make no lyrics files for songs that were left out and
+/// no second, empty album folder.
+#[test]
+fn lyrics_runs_follow_a_narrowed_download() {
+    use super::companions::{lyrics_run_request, NarrowedRun};
+    let urls = vec!["https://music.apple.com/gb/album/x/9".to_string()];
+    let base = GamdlOptions {
+        album_folder_template: Some("{album_artist}/{album}".to_string()),
+        ..Default::default()
+    };
+    let (links, options) = lyrics_run_request(&urls, &base, None);
+    assert_eq!(links, urls);
+    assert_eq!(options.album_folder_template, base.album_folder_template);
+
+    let narrowed = NarrowedRun {
+        links: vec!["https://music.apple.com/gb/album/_/9?i=2".to_string()],
+        existing_folder_template: Some("Artist/Album [Explicit]".to_string()),
+    };
+    let (links, options) = lyrics_run_request(&urls, &base, Some(&narrowed));
+    assert_eq!(links, narrowed.links);
+    for template in [
+        options.album_folder_template,
+        options.compilation_folder_template,
+    ] {
+        assert_eq!(template.as_deref(), Some("Artist/Album [Explicit]"));
+    }
+
+    let processing: String = include_str!("processing.rs")
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    assert_eq!(processing.matches("narrowed.as_ref(),").count(), 3);
+    assert!(processing.contains("&lyrics_targets,&enrich_run_urls,"));
+}
+
+/// The folder shown for a download with nothing to fetch is written only by
+/// the attempt that still owns the item.
+#[test]
+fn only_the_owning_attempt_sets_the_library_folder() {
+    let mut q = DownloadQueue::new();
+    let id = enqueue_one(&mut q);
+    let attempt = q.next_pending().unwrap().attempt;
+    q.set_library_folder(&attempt, "/lib/Artist/Album");
+    assert_eq!(
+        q.get_status()[0].output_path.as_deref(),
+        Some("/lib/Artist/Album")
+    );
+    assert!(q.get_status()[0].output_is_directory);
+    assert!(q.cancel(&id));
+    q.set_library_folder(&attempt, "/elsewhere");
+    assert_eq!(
+        q.get_status()[0].output_path.as_deref(),
+        Some("/lib/Artist/Album")
+    );
+}
+
+/// What could not be saved into a download's files becomes warnings on its
+/// item, and the item is announced as finished with warnings.
+#[test]
+fn save_problems_finish_an_item_with_warnings() {
+    use crate::services::notification_service::NotifyKind;
+    use crate::utils::tag_save::{ProblemKind, SaveProblem, SaveWhat};
+    let problem = SaveProblem {
+        path: std::path::PathBuf::from("/music/01.m4a"),
+        what: SaveWhat::Details,
+        kind: ProblemKind::NoSpace,
+        detail: "no room".to_string(),
+    };
+    for (problems, expected) in [
+        (vec![problem], NotifyKind::DownloadWarnings),
+        (Vec::new(), NotifyKind::DownloadComplete),
+    ] {
+        let mut queue = DownloadQueue::new();
+        enqueue_one(&mut queue);
+        let attempt = queue.next_pending().unwrap().attempt;
+
+        let warned = super::helpers::add_save_warnings(&mut queue, &attempt, &problems);
+        let announced = super::helpers::finish_item(&mut queue, &attempt, None, warned);
+
+        assert_eq!(announced, Some(expected));
+        let status = &queue.get_status()[0];
+        assert_eq!(status.state, DownloadState::Complete);
+        assert_eq!(status.warnings.len(), problems.len());
+        if !problems.is_empty() {
+            assert!(status.warnings[0].starts_with("Not enough free disk space"));
+        }
+    }
 }

@@ -62,6 +62,14 @@ const MOCK_SETTINGS: AppSettings = {
   notify_download_failed: true,
   notify_queue_finished: true,
   notify_clipboard_link: true,
+  library_check_mode: 'shadow',
+  download_check_depths: { audio: 'full', video: 'quick', sound_in_video: 'full' },
+  repair_damaged_downloads: true,
+  save_link_folders: [],
+  save_retries_immediate: 2,
+  save_retries_later_runs: 3,
+  save_replace_standard_tags: false,
+  save_keep_modified_date: false,
   smart_redownload_detection: true,
   clipboard_monitoring: true,
   default_song_codec: 'aac',
@@ -198,6 +206,14 @@ const BASE_SETTINGS: AppSettings = {
   notify_download_failed: true,
   notify_queue_finished: true,
   notify_clipboard_link: true,
+  library_check_mode: 'shadow',
+  download_check_depths: { audio: 'full', video: 'quick', sound_in_video: 'full' },
+  repair_damaged_downloads: true,
+  save_link_folders: [],
+  save_retries_immediate: 2,
+  save_retries_later_runs: 3,
+  save_replace_standard_tags: false,
+  save_keep_modified_date: false,
   smart_redownload_detection: true,
   clipboard_monitoring: true,
   default_song_codec: 'alac',
@@ -437,6 +453,8 @@ describe('settingsStore', () => {
       // and saves), but takes the queue's one-off (which it never edits).
       expect(state.settings.after_queue_action).toBe('do_nothing');
       expect(state.settings.after_queue_once).toBeNull();
+      // What an edit is measured against: the file (#1233).
+      expect(state.fileAfterQueueAction).toBe('do_nothing');
       // Everything else still comes from the file.
       expect(state.savedSettings.output_path).toBe('/tmp/test-output');
     });
@@ -500,6 +518,15 @@ describe('settingsStore', () => {
       vi.mocked(commands.getSettings).mockResolvedValueOnce(BASE_SETTINGS);
       await useSettingsStore.getState().loadSettings();
       expect(useSettingsStore.getState().hasLoaded).toBe(true);
+    });
+
+    it('measures later edits against the after-queue action just saved (#1233)', async () => {
+      vi.mocked(commands.saveSettings).mockResolvedValueOnce(undefined);
+      useSettingsStore.getState().updateSettings({ after_queue_action: 'play_sound' });
+
+      await useSettingsStore.getState().saveSettings();
+
+      expect(useSettingsStore.getState().fileAfterQueueAction).toBe('play_sound');
     });
 
     it('saves current settings to the backend', async () => {

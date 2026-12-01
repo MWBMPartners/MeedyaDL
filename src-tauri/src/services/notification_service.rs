@@ -60,7 +60,7 @@ pub enum NotifyKind {
     DownloadComplete,
     /// A download failed.
     DownloadFailed,
-    /// A download finished, but some files may need downloading again.
+    /// A download finished with warnings (listed on its queue item).
     DownloadWarnings,
     /// Everything in the queue is done.
     QueueFinished,
@@ -653,7 +653,7 @@ pub fn single_result_text(kind: NotifyKind, label: &str, reason: Option<&str>) -
         ),
         NotifyKind::DownloadWarnings => (
             "Download finished with warnings".to_string(),
-            format!("{label} finished, but some files may need downloading again."),
+            format!("{label} finished with warnings. See the queue for details."),
         ),
         _ => (
             "Download finished".to_string(),
@@ -680,6 +680,11 @@ pub fn short_failure_reason(category: &str) -> &'static str {
         "codec" | "license_declined" => "The chosen format is not available for it.",
         "tool" => "A helper program needs attention in Settings > Tools.",
         "stalled" => "It stopped making progress. You can retry it from History.",
+        "damaged" => "Its files failed their check. They were kept.",
+        "wrapper_version_mismatch" => "GAMDL and the wrapper versions do not match.",
+        "wrapper_session_failed" => "The wrapper did not answer as expected.",
+        "wrapper_sign_in_needed" => "The wrapper needs you to sign in to Apple Music again.",
+        "wrapper_decrypt_unavailable" => "The wrapper is not ready for this format. Restart it.",
         _ => DEFAULT_FAILURE_REASON,
     }
 }
@@ -984,7 +989,7 @@ pub fn notify_download_failed(app: &AppHandle, label: &str, category: &str) {
     );
 }
 
-/// A download finished, but some files may need downloading again.
+/// A download finished with warnings (listed on its queue item).
 pub fn notify_download_warnings(app: &AppHandle, label: &str) {
     let (title, body) = single_result_text(NotifyKind::DownloadWarnings, label, None);
     notify(
@@ -1266,6 +1271,22 @@ fn windows_beep() {
 
 #[cfg(test)]
 mod tests {
+    /// Every wrapper category has its own line, not the "open MeedyaDL" one
+    /// (#1466).
+    #[test]
+    fn wrapper_failures_have_their_own_notification_line() {
+        for category in [
+            "wrapper_version_mismatch",
+            "wrapper_session_failed",
+            "wrapper_sign_in_needed",
+            "wrapper_decrypt_unavailable",
+        ] {
+            let line = super::short_failure_reason(category);
+            assert_ne!(line, super::DEFAULT_FAILURE_REASON, "{category}");
+            assert!(line.contains("wrapper"), "{category}: {line}");
+        }
+    }
+
     use super::*;
 
     const ALL_KINDS: [NotifyKind; 9] = [

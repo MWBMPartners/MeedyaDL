@@ -78,14 +78,15 @@
  *   - **MusicKit (Apple Developer)** -- Team ID, Key ID, and private key
  *     for Apple Music API access. Used by animated artwork, metadata
  *     enrichment, and music video companion downloads. Private key stored
- *     in the OS keychain via `storeCredential` / `getCredential` IPC.
+ *     through `storeCredential` / `getCredential` IPC. Where it is kept
+ *     (and the choice Linux has) is in `KeyStorage.tsx`.
  *   - **AcoustID** -- Optional API key override. Release builds ship with
  *     a built-in key; users can provide their own if desired.
  *   - **song.link (Odesli)** -- Access key for the "Links on Other Music
  *     Services" option in Settings &gt; Metadata. Required since Odesli
  *     closed free public access to song.link in 2026.
  *   - **API Field Audit** -- Developer tool: fetch an album from the
- *     Apple Music API and compare its fields against tags.toml.
+ *     Apple Music API and compare its fields against the shared tag list.
  *
  * ## Section 7: Setup
  *
@@ -109,7 +110,6 @@ import { useId, useState, useEffect, useCallback, useMemo, useRef, type FormEven
 // wizard reset and DevToolsSection's deactivate flow). Per-field
 // reads/writes go through `useSettingsField` (audit v2 #6).
 import { useSettingsStore } from '@/stores/settingsStore';
-import { withErrorToast } from '@/lib/withErrorToast';
 import { useSettingsField } from '@/hooks/useSettingsField';
 
 // Shared form components: Select for mode dropdowns, Toggle for boolean switches,
@@ -137,6 +137,7 @@ import { GamdlFourNote } from '@/components/settings/GamdlFourNote';
 
 // TypeScript union types for download and remux mode values.
 import type {
+  LibraryCheckMode,
   DownloadMode,
   RemuxMode,
   DrmBackend,
@@ -144,6 +145,8 @@ import type {
   WrapperV2LoginResult,
   ApiAuditResult,
   LogLevel,
+  CheckDepth,
+  CheckDepths,
 } from '@/types';
 
 // Platform detection hook for Wrapper feature gating.
@@ -159,6 +162,7 @@ import {
   wrapperAuthStatus,
   storeCredential,
   getCredential,
+  switchKeyStore,
   validateMusicKitCredentialsWithInput,
   hasEmbeddedAcoustidKey,
   auditApiFields,
@@ -200,8 +204,11 @@ import {
   WRAPPER_SIGN_IN_FAILED,
   explainError,
   rawError,
+  showBackendError,
   showError,
 } from '@/lib/errorMessages';
+import { fileOfferReason, keyPlace, useKeyStoreStatus, type FileOfferReason } from '@/lib/keyStore';
+import { KeyStoreSettings, NoKeyringDialog } from './KeyStorage';
 
 /**
  * Download mode dropdown options.
@@ -238,6 +245,76 @@ const GAMDL_IDLE_TIMEOUT_OPTIONS = [
   { value: '15', label: '15 minutes' },
   { value: '30', label: '30 minutes' },
 ];
+
+/** The library check choices (#1448). "Use" is marked as still being tested. */
+const LIBRARY_CHECK_OPTIONS: { value: LibraryCheckMode; label: string }[] = [
+  { value: 'off', label: 'Off' },
+  { value: 'shadow', label: 'Compare only (default)' },
+  { value: 'use', label: 'Download only what is missing (testing)' },
+];
+
+/** Tries straight away when a file is busy. */
+const SAVE_IMMEDIATE_OPTIONS = [0, 1, 2, 3, 4, 5].map((n) => ({
+  value: String(n),
+  label: n === 2 ? '2 (default)' : String(n),
+}));
+
+/** Further tries, one each time the same file is next saved. */
+const SAVE_LATER_OPTIONS = [0, 1, 2, 3, 5, 10].map((n) => ({
+  value: String(n),
+  label: n === 3 ? '3 (default)' : String(n),
+}));
+
+/**
+ * The list of other folders searched for a file's other names: pick a folder,
+ * add it, and remove any row.
+ */
+function SaveLinkFoldersField({
+  folders,
+  onChange,
+}: {
+  folders: string[];
+  onChange: (folders: string[]) => void;
+}) {
+  const [picked, setPicked] = useState<string | null>(null);
+  const add = () => {
+    if (!picked) return;
+    if (!folders.includes(picked)) onChange([...folders, picked]);
+    setPicked(null);
+  };
+  return (
+    <div className="space-y-2">
+      <FilePickerButton
+        label="Other folders to search for a file's other names"
+        description="Only needed if you use hard links (one file with names in several folders). The download folder is always searched."
+        directory
+        value={picked}
+        onChange={setPicked}
+        placeholder="No folder selected"
+      />
+      <Button variant="secondary" size="sm" onClick={add} disabled={!picked}>
+        Add folder
+      </Button>
+      {folders.length > 0 && (
+        <ul className="space-y-1">
+          {folders.map((folder) => (
+            <li key={folder} className="flex items-center justify-between gap-2">
+              <span className="truncate text-sm text-content-primary">{folder}</span>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => onChange(folders.filter((f) => f !== folder))}
+                aria-label={`Remove ${folder}`}
+              >
+                Remove
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 /**
  * Unlocking-method dropdown options (#1189).
@@ -296,8 +373,8 @@ function WrapperDecryptField({
 /**
  * AdvancedTab -- Renders the Advanced settings tab.
  *
- * Contains sections: Processing, Wrapper, File Options, Error Reporting,
- * Diagnostics, API Credentials (with API Field Audit), and Setup.
+ * Contains sections: Processing, Wrapper, File Options, Saving Changes to
+ * Files, Checking Downloaded Files, Error Reporting, Diagnostics, API Credentials (with API Field Audit), and Setup.
  */
 export function AdvancedTab() {
   /** Fix 9 (a11y audit): ties the "MusicKit Private Key (.p8)" <label> to its <textarea>. */
@@ -307,6 +384,12 @@ export function AdvancedTab() {
   const downloadMode = useSettingsField('download_mode');
   const remuxMode = useSettingsField('remux_mode');
   const gamdlIdleTimeout = useSettingsField('gamdl_idle_timeout_minutes');
+  const libraryCheckMode = useSettingsField('library_check_mode');
+  const saveKeepModifiedDate = useSettingsField('save_keep_modified_date');
+  const saveReplaceStandardTags = useSettingsField('save_replace_standard_tags');
+  const saveRetriesImmediate = useSettingsField('save_retries_immediate');
+  const saveRetriesLaterRuns = useSettingsField('save_retries_later_runs');
+  const saveLinkFolders = useSettingsField('save_link_folders');
   const truncate = useSettingsField('truncate');
   const excludeTags = useSettingsField('exclude_tags');
   const sentryEnabled = useSettingsField('sentry_enabled');
@@ -349,21 +432,32 @@ export function AdvancedTab() {
   const setupCompleted = useSettingsField('setup_completed');
   const devAccessEnabled = useSettingsField('dev_access_enabled');
   /** Platform detection for Wrapper feature gating (Linux x86_64 only) */
-  const { supportsWrapper } = usePlatform();
+  const { platform, supportsWrapper } = usePlatform();
 
   /** Wrapper connection test state */
-  const [testState, setTestState] = useState<'idle' | 'testing' | 'success' | 'error'>('idle');
+  const [testState, setTestState] = useState<
+    'idle' | 'testing' | 'success' | 'unchecked' | 'error'
+  >('idle');
   const [testResult, setTestResult] = useState<WrapperTestResult | null>(null);
 
   // ── MusicKit credential state ──
-  /** Whether a private key is stored in the OS keychain */
+  /** Whether a private key is saved */
   const [keyStored, setKeyStored] = useState(false);
   /** Current private key textarea input */
   const [keyInput, setKeyInput] = useState('');
-  /** Status message after saving key to keychain */
+  /** Status message after saving the key */
   const [keyStatus, setKeyStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   /** What saving the key threw, if it failed (shown with InlineError). */
   const [keySaveError, setKeySaveError] = useState<unknown>(null);
+  /** Where keys are kept; Linux has a choice (see KeyStorage.tsx). */
+  const keyStore = useKeyStoreStatus();
+  const refreshKeyStore = keyStore.refresh;
+  /** Why the "save in a file?" question is open, or null when it is closed. */
+  const [fileOffer, setFileOffer] = useState<FileOfferReason | null>(null);
+  /** True while the file is being set up and the key saved in it. */
+  const [savingInFile, setSavingInFile] = useState(false);
+  /** What went wrong when saving in the file. */
+  const [fileSaveError, setFileSaveError] = useState<unknown>(null);
   /** Whether a credential validation test is in progress */
   const [validating, setValidating] = useState(false);
   /** Result message from the credential validation test */
@@ -484,12 +578,17 @@ export function AdvancedTab() {
     setTestResult(null);
   }, [testAddress]);
 
-  // Check for stored MusicKit private key on mount
-  useEffect(() => {
+  /** Asks whether a MusicKit private key is saved. */
+  const checkKeyStored = useCallback(() => {
     getCredential('musickit_private_key')
       .then((val) => setKeyStored(!!val))
       .catch(() => setKeyStored(false));
   }, []);
+
+  // Check for a saved MusicKit private key on mount
+  useEffect(() => {
+    checkKeyStored();
+  }, [checkKeyStored]);
 
   // Check for built-in AcoustID key on mount
   useEffect(() => {
@@ -522,14 +621,21 @@ export function AdvancedTab() {
     try {
       const result = await testWrapperConnection(testAddress);
       setTestResult(result);
-      setTestState(result.reachable ? 'success' : 'error');
+      // An answer is only a success if what answered suits the installed GAMDL.
+      if (!result.reachable || result.compatibility === 'incompatible') setTestState('error');
+      else setTestState(result.compatibility === 'compatible' ? 'success' : 'unchecked');
     } catch {
       setTestResult(null);
       setTestState('error');
     }
   };
 
-  /** Saves the MusicKit private key to the OS keychain. */
+  /**
+   * Saves the MusicKit private key. If that fails on Linux because the
+   * keyring is missing or not answering, asks whether to save it in a file
+   * instead. A locked keyring only ever shows the backend's "unlock it"
+   * message.
+   */
   const handleSaveKey = useCallback(async () => {
     if (!keyInput.trim()) return;
     setKeyStatus('saving');
@@ -538,13 +644,48 @@ export function AdvancedTab() {
       setKeyStatus('saved');
       setKeyStored(true);
       setKeyInput('');
+      await refreshKeyStore();
     } catch (err) {
       // The backend says what is wrong with the secure store (locked, not
       // running and so on), so keep it to show under the button.
       setKeySaveError(err);
       setKeyStatus('error');
+      const reason = fileOfferReason(await refreshKeyStore());
+      if (reason) {
+        setFileSaveError(null);
+        setFileOffer(reason);
+      }
     }
-  }, [keyInput]);
+  }, [keyInput, refreshKeyStore]);
+
+  /** Chooses the key file, then saves the key the person typed in it. */
+  const handleSaveInFile = useCallback(async () => {
+    setSavingInFile(true);
+    setFileSaveError(null);
+    try {
+      // Keys may be left in the keyring only if the question said so.
+      const report = await switchKeyStore('file', fileOffer === 'not_answering');
+      if (report.conflicts.length > 0) {
+        throw 'Nothing was moved. Close this, and under Where keys are saved choose which copy to keep.';
+      }
+      await storeCredential('musickit_private_key', keyInput.trim());
+      setFileOffer(null);
+      setKeyStatus('saved');
+      setKeyStored(true);
+      setKeyInput('');
+    } catch (err) {
+      setFileSaveError(err);
+    } finally {
+      setSavingInFile(false);
+      await refreshKeyStore();
+    }
+  }, [fileOffer, keyInput, refreshKeyStore]);
+
+  /** After keys are moved: ask again what is saved and where. */
+  const handleKeysMoved = useCallback(() => {
+    checkKeyStored();
+    void refreshKeyStore();
+  }, [checkKeyStored, refreshKeyStore]);
 
   /** Tests MusicKit credentials by generating a JWT and hitting the Apple Music API. */
   const handleTestCredentials = useCallback(async () => {
@@ -630,14 +771,28 @@ export function AdvancedTab() {
         />
       </SettingsSection>
 
+      {/* ── Library check ── */}
+      <SettingsSection
+        title="Library Check"
+        description="Before downloading an album or song, MeedyaDL can look at what you already have."
+      >
+        <Select
+          label="Check Your Library Before Downloading"
+          description="Compare only: downloads start as before; the check runs alongside, may add up to two seconds afterwards, and notes in the activity log how it compares. Download only what is missing is still being tested: it checks first (up to 30 seconds), then leaves out songs you already have under labelled names, such as [Lossless]. AAC downloads are never narrowed. Neither does anything when Overwrite Existing Files is on."
+          options={LIBRARY_CHECK_OPTIONS}
+          value={libraryCheckMode.value}
+          onChange={(e) => libraryCheckMode.set(e.target.value as LibraryCheckMode)}
+        />
+      </SettingsSection>
+
       {/* ── File Options ── */}
       <SettingsSection
         title="File Options"
-        description="Filename truncation and metadata tag exclusions."
+        description="How long file names may be, and which details are left out of your files."
       >
         <Input
           label="Truncate Filenames"
-          description="Maximum filename length (leave empty for no limit)"
+          description="The longest a file name may be. Leave empty for no limit."
           type="number"
           min={10}
           max={255}
@@ -650,7 +805,7 @@ export function AdvancedTab() {
         />
         <Input
           label="Excluded Tags"
-          description="Comma-separated list of metadata tags to exclude from downloaded files"
+          description="Details to leave out of your downloaded files, separated by commas. (Technically: metadata tags to exclude.)"
           value={excludeTags.value.join(', ')}
           placeholder="e.g., lyrics, comment"
           onChange={(e) => {
@@ -663,6 +818,43 @@ export function AdvancedTab() {
         />
       </SettingsSection>
 
+      {/* ── Saving changes to files ── */}
+      <SettingsSection
+        title="Saving Changes to Files"
+        description="What happens when MeedyaDL adds details to your music and video files."
+      >
+        <Toggle
+          label="Keep the date a file was last changed"
+          description="Off: a file MeedyaDL changes shows today's date."
+          checked={saveKeepModifiedDate.value}
+          onChange={saveKeepModifiedDate.set}
+        />
+        <Toggle
+          label="Replace details set by other programs"
+          description="Off: album artist, composer, genre, copyright and similar standard details already in a file (often from the download tool) are kept."
+          checked={saveReplaceStandardTags.value}
+          onChange={saveReplaceStandardTags.set}
+        />
+        <Select
+          label="Tries straight away when a file is busy"
+          description="How many more times MeedyaDL tries at once when a file is in use or the drive does not answer."
+          options={SAVE_IMMEDIATE_OPTIONS}
+          value={String(saveRetriesImmediate.value)}
+          onChange={(e) => saveRetriesImmediate.set(Number(e.target.value))}
+        />
+        <Select
+          label="Later tries"
+          description="How many more times MeedyaDL tries when it next saves that file."
+          options={SAVE_LATER_OPTIONS}
+          value={String(saveRetriesLaterRuns.value)}
+          onChange={(e) => saveRetriesLaterRuns.set(Number(e.target.value))}
+        />
+        <SaveLinkFoldersField folders={saveLinkFolders.value} onChange={saveLinkFolders.set} />
+      </SettingsSection>
+
+      {/* ── Checking downloaded files ── */}
+      <CheckingFilesSection />
+
       {/* ── Error Reporting ── */}
       <SettingsSection
         title="Error Reporting"
@@ -670,7 +862,7 @@ export function AdvancedTab() {
       >
         <Toggle
           label="Send Anonymous Crash Reports"
-          description="When enabled, anonymous crash data (error message, stack trace, app version, OS) is sent to our error tracking service to help identify and fix bugs. No personal data, download history, or account information is ever included. Requires an app restart to take effect."
+          description="Sends us an anonymous report when something goes wrong, so we can find and fix the fault. A report holds the error message, where in the program it happened (the stack trace), the app version and your operating system. No personal data, download history, or account information is ever included. Takes effect after you restart MeedyaDL."
           checked={sentryEnabled.value}
           onChange={sentryEnabled.set}
         />
@@ -711,7 +903,7 @@ export function AdvancedTab() {
       </SettingsSection>
 
       {/* ── Diagnostics ── */}
-      <SettingsSection title="Diagnostics" description="Verbose logging for troubleshooting.">
+      <SettingsSection title="Diagnostics" description="Extra detail for tracking down problems.">
         {/* Notification facts (#834, reworked #1431): the saved switch
             and style, the platform, whether this is a development build,
             and on Windows the app identity. Read-only. */}
@@ -726,7 +918,7 @@ export function AdvancedTab() {
 
         <Toggle
           label="Verbose Activity Log"
-          description="Emits detailed [VERBOSE] messages to the Activity Log for issue tracking and debugging. On alpha, beta and release-candidate builds (and any build before 1.0), this setting is kept across restarts. On full releases, it resets to off on each restart as a safety measure."
+          description="Writes much more detail to the Activity Log, to help track down a problem. These lines are marked [VERBOSE]. On alpha, beta and release-candidate builds (and any build before 1.0), this setting is kept across restarts. On full releases, it resets to off on each restart as a safety measure."
           checked={verboseActivityLog.value}
           onChange={verboseActivityLog.set}
         />
@@ -750,7 +942,7 @@ export function AdvancedTab() {
         )}
         <Toggle
           label="Show Full GAMDL Tracebacks"
-          description="Stops MeedyaDL from passing --no-exceptions to GAMDL, so uncaught Python exceptions include the full stack trace instead of a single user-facing line. Useful for reporting bugs against upstream GAMDL; noisy for everyday use because v3.0 structlog lines interleave with raw tracebacks."
+          description="When the download tool (GAMDL) fails unexpectedly, show its whole technical error report instead of one line. Helps when reporting a fault in GAMDL, but fills the Activity Log in everyday use. (Technically: MeedyaDL stops passing --no-exceptions.)"
           checked={verboseGamdlExceptions.value}
           onChange={verboseGamdlExceptions.set}
         />
@@ -904,7 +1096,7 @@ export function AdvancedTab() {
       {/* ── Wrapper ── */}
       <SettingsSection
         title="Wrapper"
-        description="Alternative authentication via a locally-running wrapper service."
+        description="Another way to sign in to Apple Music, using a helper program (the wrapper) that you run yourself."
         defaultOpen={false}
       >
         {!supportsWrapper && (
@@ -917,7 +1109,7 @@ export function AdvancedTab() {
 
         <Toggle
           label="Use Wrapper"
-          description="Use a locally-running wrapper service for authentication instead of browser cookies. The wrapper handles Apple ID login and DRM key exchange, providing more reliable access to Dolby Atmos and other protected formats. Most users should leave this disabled and use cookies instead."
+          description="Sign in through a helper program (the wrapper) that you run yourself, instead of using browser cookies. It signs in with your Apple ID and can get Dolby Atmos and other protected formats more reliably. Most people should leave this off and use cookies."
           checked={useWrapper.value}
           onChange={useWrapper.set}
           helpTopic="wrapper"
@@ -927,7 +1119,7 @@ export function AdvancedTab() {
           <>
             <Toggle
               label="Auto-Retry without Wrapper"
-              description="When a download fails after exhausting all retries, automatically re-queue it with wrapper disabled (falls back to cookie-based authentication). Without this, you'll be prompted to retry manually."
+              description="If a download still fails after all its retries, MeedyaDL queues it again without the wrapper, signing in with your browser cookies instead. With this off, you retry it yourself."
               checked={autoRetryWithoutWrapper.value}
               onChange={autoRetryWithoutWrapper.set}
             />
@@ -966,13 +1158,13 @@ export function AdvancedTab() {
               <>
                 <Input
                   label="Wrapper Account URL"
-                  description="URL of your locally-running wrapper-v1 service. The default (http://127.0.0.1:30020) works if the wrapper is running on your machine with default settings. See Help > Wrapper for setup instructions."
+                  description="The web address of your older wrapper (wrapper-v1). The standard one, http://127.0.0.1:30020, works if the wrapper runs on this computer with its usual settings. See Help > Wrapper for setup instructions."
                   value={wrapperAccountUrl.value}
                   onChange={(e) => wrapperAccountUrl.set(e.target.value)}
                 />
                 <Input
                   label="Wrapper m3u8 Address"
-                  description="GAMDL 3.1+ fetches the HLS master playlist URL from a TCP socket on this address (default: 127.0.0.1:20020). Your wrapper must expose an m3u8 service on this host:port. Ignored on GAMDL 3.0 and earlier; removed entirely in GAMDL 3.6 (wrapper-v2 replaces this with a single HTTP endpoint)."
+                  description="A second address your wrapper answers on, which the download tool asks for each track's audio location. The standard one is 127.0.0.1:20020. Only GAMDL 3.1 to 3.5 use it. (Technically: the host and port that serve the m3u8 playlist address.)"
                   value={wrapperM3u8Ip.value}
                   onChange={(e) => wrapperM3u8Ip.set(e.target.value)}
                   placeholder="127.0.0.1:20020"
@@ -1001,9 +1193,17 @@ export function AdvancedTab() {
                   Connected ({testResult.response_time_ms}ms)
                 </span>
               )}
+              {testState === 'unchecked' && testResult && (
+                <span role="status" className="text-xs text-status-warning-text">
+                  Answered ({testResult.response_time_ms}ms), but not checked.{' '}
+                  {testResult.compatibility_message}
+                </span>
+              )}
               {testState === 'error' && (
                 <span role="alert" className="text-xs text-status-error-text">
-                  {testResult?.error || 'Connection failed'}
+                  {testResult?.compatibility === 'incompatible'
+                    ? `Answered, but this wrapper will not work. ${testResult.compatibility_message}`
+                    : testResult?.error || 'Connection failed'}
                 </span>
               )}
             </div>
@@ -1146,8 +1346,8 @@ export function AdvancedTab() {
             </label>
             <p className="text-xs text-content-secondary">
               {keyStored
-                ? 'A private key is stored in your OS keychain. Paste a new key below to replace it.'
-                : 'Paste the contents of your .p8 private key file. Stored securely in the OS keychain, not in settings files.'}
+                ? `A private key is saved in ${keyPlace(keyStore.status, platform)}. Paste a new key below to replace it.`
+                : `Paste the contents of your .p8 private key file. It is saved in ${keyPlace(keyStore.status, platform)}, not in settings files.`}
             </p>
             <textarea
               id={musicKitPrivateKeyId}
@@ -1167,24 +1367,32 @@ export function AdvancedTab() {
                 onClick={handleSaveKey}
                 disabled={!keyInput.trim() || keyStatus === 'saving'}
               >
-                {keyStatus === 'saving' ? 'Saving…' : 'Save to Keychain'}
+                {keyStatus === 'saving' ? 'Saving…' : 'Save key'}
               </Button>
               {/* Fix 13 (a11y audit): same as Test Connection above. */}
               {keyStatus === 'saved' && (
                 <span role="status" className="text-xs text-status-success-text">
-                  Saved to keychain
+                  Saved in {keyPlace(keyStore.status, platform)}
                 </span>
               )}
               {keyStored && keyStatus === 'idle' && (
-                <span className="text-xs text-status-success-text">Key stored in keychain</span>
+                <span className="text-xs text-status-success-text">Key saved</span>
               )}
             </div>
-            {keyStatus === 'error' && (
+            {keyStatus === 'error' && fileOffer === null && (
               <InlineError
                 {...explainError('MeedyaDL could not save the key. Try again.', keySaveError)}
               />
             )}
+            <NoKeyringDialog
+              reason={fileOffer}
+              busy={savingInFile}
+              error={fileSaveError}
+              onSaveInFile={handleSaveInFile}
+              onCancel={() => setFileOffer(null)}
+            />
           </div>
+          <KeyStoreSettings status={keyStore.status} onChanged={handleKeysMoved} />
           <div className="flex items-start gap-2">
             <Button
               className="shrink-0"
@@ -1311,7 +1519,7 @@ export function AdvancedTab() {
           </DisclosureButton>
           <p className="text-xs text-content-tertiary leading-relaxed mb-4">
             Developer tool: fetch an album from the Apple Music API and compare its fields against
-            the known tag definitions in tags.toml. Discovers new or unknown API fields.
+            the shared tag list. Discovers new or unknown API fields.
           </p>
 
           {auditExpanded && (
@@ -1376,7 +1584,7 @@ export function AdvancedTab() {
                   {auditResult.unknown_fields.length > 0 && (
                     <div>
                       <h3 className="text-sm font-medium text-amber-400 mb-1">
-                        Unknown Fields (not in tags.toml)
+                        Unknown Fields (not in the tag list)
                       </h3>
                       <div className="max-h-48 overflow-y-auto bg-surface-secondary rounded-platform-sm p-2 space-y-1">
                         {auditResult.unknown_fields.map((field) => (
@@ -1403,7 +1611,7 @@ export function AdvancedTab() {
                   {auditResult.missing_fields.length > 0 && (
                     <div>
                       <h3 className="text-sm font-medium text-gray-400 mb-1">
-                        Missing Fields (in tags.toml but not in API response)
+                        Missing Fields (in the tag list but not in API response)
                       </h3>
                       <div className="text-xs font-mono text-content-tertiary">
                         {auditResult.missing_fields.join(', ')}
@@ -1518,6 +1726,71 @@ function NotificationDiagnosticsRow() {
         Notifications to try it.
       </p>
     </div>
+  );
+}
+
+const AUDIO_CHECK_OPTIONS = [
+  { value: 'full', label: 'Full check: play the sound all the way through (recommended)' },
+  { value: 'quick', label: 'Quick check: structure and length only' },
+  { value: 'off', label: 'Off' },
+];
+
+const VIDEO_CHECK_OPTIONS = [
+  { value: 'quick', label: 'Quick check: structure, tracks and length (recommended)' },
+  { value: 'full', label: 'Full check: decode the whole picture (slow)' },
+  { value: 'off', label: 'Off' },
+];
+
+const VIDEO_SOUND_CHECK_OPTIONS = [
+  { value: 'full', label: 'Full check: play the sound all the way through (recommended)' },
+  { value: 'quick', label: 'Quick check' },
+  { value: 'off', label: 'Off' },
+];
+
+/** How deeply new files are checked after a download (#1508). */
+function CheckingFilesSection() {
+  const depths = useSettingsField('download_check_depths');
+  const repair = useSettingsField('repair_damaged_downloads');
+  const { audio, video, sound_in_video: soundInVideo } = depths.value;
+  const lowered = audio !== 'full' || video === 'off' || soundInVideo !== 'full';
+  const set = (part: keyof CheckDepths) => (e: { target: { value: string } }) =>
+    depths.set({ ...depths.value, [part]: e.target.value as CheckDepth });
+
+  return (
+    <SettingsSection
+      title="Checking Downloaded Files"
+      description="After a download, MeedyaDL checks each new song and music video, and repairs a damaged one by itself. Anything below the recommended level counts as not fully checked."
+    >
+      <Toggle
+        label="Repair Damaged Downloads Automatically"
+        description="On: a song or music video that fails its check is downloaded again, checked, and put in the damaged file's place, even when Overwrite Existing Files is off. Off: it is kept as it is and listed in a warning."
+        checked={repair.value}
+        onChange={repair.set}
+      />
+      <Select
+        label="Songs and Other Audio"
+        options={AUDIO_CHECK_OPTIONS}
+        value={audio}
+        onChange={set('audio')}
+      />
+      <Select
+        label="Music Video Pictures"
+        options={VIDEO_CHECK_OPTIONS}
+        value={video}
+        onChange={set('video')}
+      />
+      <Select
+        label="Sound in Music Videos"
+        options={VIDEO_SOUND_CHECK_OPTIONS}
+        value={soundInVideo}
+        onChange={set('sound_in_video')}
+      />
+      {lowered && (
+        <p className="text-xs text-status-warning-text" role="status">
+          Below the recommended level: new files will be marked not fully checked.
+        </p>
+      )}
+    </SettingsSection>
   );
 }
 
@@ -1644,7 +1917,7 @@ function IntegrityScanSection() {
  * Shows token status, web player token management, and a deactivate button.
  * The GAMDL log-level dropdown changes the page's copy of the settings
  * (through `useSettingsField`) and is written to disk when the person saves.
- * The Clear button removes the web player token from the keychain straight
+ * The Clear button removes the saved web player token straight
  * away, and Deactivate turns developer access off and saves that straight
  * away. The MusicKit fields are only read here.
  */
@@ -1677,32 +1950,35 @@ function DevToolsSection() {
   const hasUserCreds = !!musickitTeamId.value?.trim() && !!musickitKeyId.value?.trim();
 
   const handleClearWebplayerToken = async () => {
-    await clearWebplayerToken();
-    setWebplayerStatus(false);
+    // The backend refuses when it cannot tell that the key is gone, and says
+    // why; the tick stays in that case.
+    try {
+      await clearWebplayerToken();
+      setWebplayerStatus(false);
+    } catch (err) {
+      showBackendError('MeedyaDL could not remove the saved key. Try again.', err);
+    }
   };
 
   const handleDeactivate = async () => {
-    // A failure (the keychain entry or the setting could not be changed) is
-    // shown to the person, and the page's copy is left as it is (#1439).
-    const ok = await withErrorToast(
-      async () => {
-        await deactivateDevAccess();
-        return true;
-      },
-      {
-        errorMsg:
-          'MeedyaDL could not turn off developer access. Try again; if it keeps happening, restart MeedyaDL.',
-      }
-    );
-    if (ok) {
+    // A failure (the saved marker or the setting could not be changed) is
+    // shown to the person, in the backend's own words when they are plain,
+    // and the page's copy is left as it is (#1439).
+    try {
+      await deactivateDevAccess();
       syncSaved({ dev_access_enabled: false });
+    } catch (err) {
+      showBackendError(
+        'MeedyaDL could not turn off developer access. Try again; if it keeps happening, restart MeedyaDL.',
+        err
+      );
     }
   };
 
   return (
     <SettingsSection
       title="Developer Tools"
-      description="Internal diagnostics and token management."
+      description="Checks and sign-in keys used when developing MeedyaDL."
     >
       <div className="space-y-4">
         {/* Token resolution hierarchy status */}
@@ -1865,8 +2141,8 @@ function DiagnosticBundleSection() {
       <p className="text-xs text-content-secondary mb-2">
         Captures the last 200 activity-log entries, component versions, a redacted settings
         snapshot, and your output-directory tree into a Markdown bundle suitable for pasting into a
-        GitHub issue. Credentials, file contents, and keychain material are never included. Username
-        paths are redacted to <code>/Users/{'{user}'}</code>.
+        GitHub issue. Credentials, file contents, and saved keys are never included. Username paths
+        are redacted to <code>/Users/{'{user}'}</code>.
       </p>
       <Input
         value={summary}

@@ -28,3 +28,89 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-020](D-020-publish-arch-package-with-in-app-updates.md) | 2026-11-30 | Should an Arch Linux package be published | In force |
 | [D-021](D-021-only-dirs-and-toml-from-the-major-updates.md) | 2026-11-30 | Which major package updates go into #1495 | In force |
 | [D-022](D-022-linux-key-fix-ships-in-1495-and-is-tested-on-alpha.md) | 2026-11-30 | Where the Linux saved-keys fix goes | In force |
+| [D-023](D-023-pr-1493-closed-not-merged.md) | 2026-11-30 | Should pull request #1493 (a build-tools update already on `main`) be merged | Carried out |
+| [D-024](D-024-hold-automatic-update-1507.md) | 2026-11-30 | Hold the automatic package update #1507 for later | Could not be applied |
+| [D-025](D-025-dismiss-glib-alert-until-tauri-2-13.md) | 2026-11-30 | The `glib` security alert until Tauri 2.13 | In force |
+| [D-026](D-026-linux-key-file-readable-only-by-the-user.md) | 2026-11-30 | How the Linux key file is protected | Chosen, not yet carried out |
+| [D-027](D-027-when-the-linux-key-file-is-used.md) | 2026-11-30 | When MeedyaDL starts using the Linux key file | Chosen, not yet carried out |
+| [D-028](D-028-move-keys-into-a-keyring-that-appears.md) | 2026-11-30 | What happens to the key file when a keyring appears later | Chosen, not yet carried out |
+| [D-029](D-029-gamdl-4-1-0-to-4-1-2-not-refused-for-the-hang.md) | 2026-11-30 | Refuse GAMDL 4.1.0 to 4.1.2 for the wrapper-download hang | In force |
+| [D-030](D-030-next-alpha-pull-request-holds-smaller-items.md) | 2026-11-30 | The contents of the next `alpha` pull request | Partly superseded by D-040 |
+| [D-031](D-031-remove-the-offline-installer.md) | 2026-11-30 | The offline installer | Carried out on a work branch (not merged) |
+| [D-032](D-032-usage-statistics-design-first.md) | 2026-11-30 | Usage statistics: implement, design first | Chosen, not yet carried out |
+| [D-033](D-033-main-safety-check-fixes-own-pull-request.md) | 2026-11-30 | How the `main` safety-check fixes land | Chosen, not yet carried out |
+| [D-034](D-034-temporary-subtitle-files-stay-behind-in-folder-merge.md) | 2026-11-30 | Temporary subtitle files in a legacy-folder merge | Carried out on a work branch (not merged) |
+| [D-035](D-035-keep-system-only-behaviour-and-correct-the-help.md) | 2026-11-30 | "System only" notifications when the computer blocks them | Carried out on a work branch (not merged) |
+| [D-036](D-036-send-metadata-language-keep-the-safety-check.md) | 2026-11-30 | Metadata language on album detail requests | Carried out on a work branch (not merged) |
+| [D-037](D-037-label-embedded-subtitles-with-language-and-purpose.md) | 2026-11-30 | Language and purpose labels for embedded subtitles | Carried out on a work branch (not merged) |
+| [D-038](D-038-help-note-for-wrapper-address-after-rollback.md) | 2026-11-30 | Going back to an older MeedyaDL after the Wrapper URL became automatic | Carried out on a work branch (not merged) |
+| [D-039](D-039-tag-names-from-the-meedyasuite-library.md) | 2026-11-30 | Which tag names are used, and where the master list lives | Chosen, not yet carried out |
+| [D-040](D-040-1448-and-1437-go-into-the-next-alpha-pull-request.md) | 2026-11-30 | Staging downloads (#1448) and the second-copy fault (#1437) join the next `alpha` pull request | Partly superseded by D-047 |
+| [D-041](D-041-ruleset-step-never-deletes.md) | 2026-11-30 | The step that applies branch protection rules never deletes one | Chosen, not yet merged |
+| [D-042](D-042-main-claude-md-false-statements-may-be-corrected.md) | 2026-11-30 | False statements in `main`'s project instructions | Carried out on a work branch (not merged) |
+| [D-043](D-043-always-commit-and-push-finished-work.md) | 2026-11-30 | Committing and pushing finished work | In force |
+| [D-044](D-044-one-real-machine-test-on-1460.md) | 2026-11-30 | Real-machine checks for #1457, #1458 and #1213 | In force |
+| [D-045](D-045-carry-the-linux-update-fix-to-the-other-channels.md) | 2026-11-30 | The Linux in-app update fix on the other branches | Chosen, not yet carried out |
+| [D-046](D-046-usage-statistics-design-answers.md) | 2026-11-30 | Usage statistics: where they go, the ID, and asking first | Chosen, not yet carried out |
+| [D-047](D-047-only-the-first-four-steps-of-1448.md) | 2026-11-30 | Only the first four steps of #1448 go into this pull request | In force again (see D-099); carried out on a work branch (not merged) |
+| [D-048](D-048-failed-download-keeps-cancelled-discards.md) | 2026-11-30 | Finished songs of a failed or cancelled download | Chosen, not yet carried out |
+| [D-049](D-049-existing-album-folder-keeps-its-name.md) | 2026-11-30 | An existing album folder is used under its existing name | Carried out on a work branch (not merged) |
+| [D-050](D-050-cloud-only-files-are-never-opened.md) | 2026-11-30 | Files that are only in the cloud | Partly superseded by D-075 |
+| [D-051](D-051-1437-fixed-through-the-library-check.md) | 2026-11-30 | How the second-copy fault is fixed while the holding folder does not exist yet | Carried out on a work branch (not merged) |
+| [D-052](D-052-removing-a-finished-item-keeps-its-lyrics-downloads.md) | 2026-11-30 | Removing a finished download while its extra lyrics are still downloading | Carried out on a work branch (not merged) |
+| [D-053](D-053-embedded-subtitle-purpose-for-lyrics-is-lyrics.md) | 2026-11-30 | The purpose recorded for embedded song lyrics | Carried out on a work branch (not merged) |
+| [D-054](D-054-main-audio-track-by-the-language-policy.md) | 2026-11-30 | Which audio track counts as the main one | Carried out on a work branch (not merged) |
+| [D-055](D-055-cancel-on-the-key-file-question-asks-again.md) | 2026-11-30 | Pressing Cancel on the question about saving keys in a file | Carried out on a work branch (not merged) |
+| [D-056](D-056-store-tags-from-the-links-own-store.md) | 2026-11-30 | Country and store-link tags come from the link's own store | Carried out on a work branch (not merged) |
+| [D-057](D-057-old-tag-names-move-to-new-names.md) | 2026-11-30 | Old tag names are moved to the new names | Carried out on a work branch (not merged) |
+| [D-058](D-058-tags-in-the-same-alpha-merge.md) | 2026-11-30 | The tag work joins the same `alpha` merge, which waits for the library change | Partly superseded by D-067 |
+| [D-059](D-059-download-only-missing-refreshes-tags.md) | 2026-11-30 | Download only what is missing may refresh the tags of songs already there | Carried out on a work branch (not merged) |
+| [D-060](D-060-safe-saving-first-answer.md) | 2026-11-30 | Saving tag changes: copy, check, replace, with hard-linked files saved in place | Partly superseded by D-062, D-063 |
+| [D-061](D-061-shared-tag-names.md) | 2026-11-30 | How the shared tag names are made up | Partly carried out on a work branch (not merged) |
+| [D-062](D-062-save-results-one-by-one.md) | 2026-11-30 | Fingerprint, loudness and link results are saved one by one | Partly superseded by D-063; the rest carried out on a work branch (not merged) |
+| [D-063](D-063-no-file-edited-in-place.md) | 2026-11-30 | No file is edited in place and no backup copy is made | Carried out on a work branch for changes to existing files (not merged) |
+| [D-064](D-064-writing-new-files.md) | 2026-11-30 | How new files are written and published | Partly superseded by D-088 |
+| [D-065](D-065-checking-downloaded-files.md) | 2026-11-30 | How deeply files are checked, and what happens when a check cannot run | Partly carried out on a work branch (not merged) |
+| [D-066](D-066-holding-folder-steps-in-this-release.md) | 2026-11-30 | The file-moving steps of #1448 come into this `alpha` release | Superseded by D-067 (see D-099) |
+| [D-067](D-067-two-alpha-releases.md) | 2026-11-30 | Two `alpha` releases: warn-only checking first, the holding folder second | Partly superseded by D-102, D-103; the rest partly carried out on a work branch (not merged) |
+| [D-068](D-068-replaced-files-held-30-days.md) | 2026-11-30 | A file replaced by Overwrite is held 30 days, then sent to the Trash | Partly superseded by D-077, D-078, D-079 |
+| [D-069](D-069-fixed-writing-rules-and-settings.md) | 2026-11-30 | Which writing rules are fixed, what they cover, and what people can change | Partly superseded by D-089; carried out on a work branch for changes to existing files (not merged) |
+| [D-070](D-070-drives-with-limits.md) | 2026-11-30 | Drives and saves with limits: carry on with a warning where it is safe | Partly superseded by D-076, D-080; carried out on a work branch (not merged) |
+| [D-071](D-071-clean-up-of-temporary-files.md) | 2026-11-30 | What the clean-up of temporary files may delete | Carried out on a work branch (not merged) |
+| [D-072](D-072-replaced-cover-picture-held.md) | 2026-11-30 | A replaced cover picture is held 30 days | Partly superseded by D-073, D-074 |
+| [D-073](D-073-first-release-replaces-cover-pictures.md) | 2026-11-30 | In the first `alpha` release, cover pictures are replaced as now | Partly superseded by D-074 |
+| [D-074](D-074-cover-pictures-while-holding-is-off.md) | 2026-11-30 | While the holding folder is off, cover pictures are replaced without being held | Chosen, not yet carried out |
+| [D-075](D-075-cloud-only-files-setting.md) | 2026-11-30 | Opening or replacing cloud-only files becomes a setting, off by default | Chosen, not yet carried out |
+| [D-076](D-076-hard-links-need-file-locks.md) | 2026-11-30 | A file with several names on a drive that cannot lock files is left unchanged | Carried out on a work branch (not merged) |
+| [D-077](D-077-hold-on-another-drive.md) | 2026-11-30 | When holding needs another drive, the old file is copied there and confirmed first | Chosen, not yet carried out |
+| [D-078](D-078-delete-held-only-after-confirming.md) | 2026-11-30 | Without a Trash, a held file is deleted only after the new file is confirmed | Chosen, not yet carried out |
+| [D-079](D-079-any-hold-period.md) | 2026-11-30 | The hold period may be any value, including zero | Chosen, not yet carried out |
+| [D-080](D-080-no-counts-and-no-locks.md) | 2026-11-30 | A drive that can neither count a file's names nor lock files: files are left unchanged | Carried out on a work branch (not merged) |
+| [D-081](D-081-weak-drive-rules-only-stricter.md) | 2026-11-30 | The name-count and file-lock rules may only be made stricter | Chosen, not yet carried out |
+| [D-082](D-082-hold-just-outside-synced-folder.md) | 2026-11-30 | A library in a synced folder: replaced files are held just outside it | Chosen, not yet carried out |
+| [D-083](D-083-windows-junctions.md) | 2026-11-30 | A Windows junction at a new file's final name is left alone | Chosen, not yet carried out |
+| [D-084](D-084-replaced-shortcut-held.md) | 2026-11-30 | A shortcut replaced by an overwrite is held 30 days | Chosen, not yet carried out |
+| [D-085](D-085-number-free-for-all-names.md) | 2026-11-30 | A numbered name must be free for the song and all its side files | Chosen, not yet carried out |
+| [D-086](D-086-number-whole-set-for-side-clash.md) | 2026-11-30 | A taken side-file name numbers the whole set | Chosen, not yet carried out |
+| [D-087](D-087-later-side-file.md) | 2026-11-30 | A side file added later replaces another only when overwriting is on | Chosen, not yet carried out |
+| [D-088](D-088-discard-true-duplicates.md) | 2026-11-30 | With overwriting off, a true duplicate is discarded and reported | Chosen, not yet carried out |
+| [D-089](D-089-requested-deletions.md) | 2026-11-30 | Deletions the person asks for are allowed | Chosen, not yet carried out |
+| [D-090](D-090-unchecked-gets-real-name.md) | 2026-11-30 | A new file whose check could not run gets its real name | Chosen, not yet carried out |
+| [D-091](D-091-numbered-file-replaces-on-passing.md) | 2026-11-30 | A numbered file that later passes its check replaces the original | Chosen, not yet carried out |
+| [D-092](D-092-lowered-checks.md) | 2026-11-30 | Checking may be lowered or switched off, but then counts as not fully checked | Partly carried out on a work branch (not merged) |
+| [D-093](D-093-byte-comparison-for-tag-edits.md) | 2026-11-30 | Tag changes are checked by comparing the audio and video data byte for byte | Chosen, not yet carried out |
+| [D-094](D-094-gap-wording-accepted.md) | 2026-11-30 | The standard's remaining unconfirmed wording is accepted | Chosen, not yet carried out |
+| [D-095](D-095-edge-cases-from-principles.md) | 2026-11-30 | Edge cases are settled from the maintainer's stated principles | In force |
+| [D-096](D-096-file-writing-standard-frozen.md) | 2026-11-30 | The file-writing standard is frozen after the current update | In force |
+| [D-097](D-097-first-alpha-still-waits.md) | 2026-11-30 | The first `alpha` release still waits for tag changes, safe saving and warn-only checking | In force |
+| [D-098](D-098-ask-well-and-design-for-real-users.md) | 2026-11-30 | Ask well, and design for real users, on every AI tool | In force |
+| [D-099](D-099-status-notes-of-d047-d060-d062-d066.md) | 2026-11-30 | How the status notes of D-047, D-060, D-062 and D-066 are to be read | In force |
+| [D-100](D-100-tag-adoption-applied-from-principles.md) | 2026-11-30 | The points settled from principles while adopting the shared tag list and safe saving | Carried out on a work branch (not merged) |
+| [D-101](D-101-download-checking-applied-from-principles.md) | 2026-12-01 | The points settled from principles while building warn-only checking of downloads | Partly superseded by D-102, D-103; the rest carried out on a work branch (not merged) |
+| [D-102](D-102-check-again-only-for-damaged-files.md) | 2026-12-01 | What Retry does for a damaged file in the first release | Superseded by D-103 |
+| [D-103](D-103-automatic-repair-of-damaged-downloads.md) | 2026-12-01 | MeedyaDL repairs a damaged download by itself (no manual steps for the person), and the first `alpha` release waits for it | Partly superseded by D-104; the rest carried out on a work branch (not merged) |
+| [D-104](D-104-aac-repair-by-comparing-the-sound.md) | 2026-12-01 | A damaged AAC song is repaired when the new copy's sound matches | Partly superseded by D-105; the rest carried out on a work branch (not merged) |
+| [D-105](D-105-aac-confirmed-only-by-real-sound.md) | 2026-12-01 | An AAC kind is confirmed only by matching real sound | Carried out on a work branch (not merged) |
+| [D-106](D-106-stop-rules.md) | 2026-11-30 | When work stops: a review is clean when no serious problem remains; no endless rounds | In force |
+| [D-107](D-107-build-the-three-testing-helpers.md) | 2026-12-01 | Build the three helpers for the real-machine checks | Carried out on a work branch (not merged) |
+| [D-108](D-108-real-machine-checks-after-the-alpha-is-published.md) | 2026-12-01 | The real-machine checks run on the published alpha build; the alpha pull request may be opened (not merged) | In force |

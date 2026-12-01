@@ -101,6 +101,7 @@ What you can do with the queue:
 
 - **Cancel** stops one item straight away. Any extra format copies it was making are stopped too.
 - **Retry** tries a failed item again. If part of an album is already saved, MeedyaDL downloads only the tracks that are missing. If every track is already there, it tells you instead of downloading again.
+- MeedyaDL repairs a file that fails its check by itself where it can. An item that failed only because of its checks has no Retry button, because retrying would download over its files. See [A download says a file failed its check](troubleshooting.md).
 - **Retry without Wrapper** (only on items that used the wrapper) tries again using your cookies instead. See [Wrapper Authentication](wrapper.md).
 - **Retry all failed** (in the **More** menu) retries every failed item. It asks you to confirm first and shows how many.
 - **Right-click an item** for a menu: Copy Source Link, Open Folder (once files exist), Retry, and Retry without Wrapper where it applies.
@@ -259,11 +260,15 @@ The manifest is a text file. It holds the album's link, each track's details (ti
 
 ### Downloading again from a manifest
 
-There are three ways:
+There are three ways in the app:
 
 1. **Import button** on the Download page. Pick a `.meedyadl` file. Its links go into the link box, one per line, so you can look them over. Press **Add to Queue** to download.
-2. **Drag and drop.** Drop a `.meedyadl` file onto the MeedyaDL window. MeedyaDL checks the file first. If it is not one it understands, or has no links, you are told and nothing changes. Otherwise the links go into the link box, as with the Import button. Up to 500 links are taken from one file. If there are more, a message says only the first 500 were used.
+2. **Drag and drop.** Drop a `.meedyadl` file onto the MeedyaDL window. MeedyaDL checks the file first. If it is not one it understands, or has no links, you are told and nothing changes. Otherwise the links go into the link box, as with the Import button.
 3. **Import a queue file** in the **More** menu on the Queue page. It also accepts these files. Items go straight into the queue.
+
+You can also open a `.meedyadl` file from your file manager. If MeedyaDL is already open, the file opens in that window.
+
+On the Download page, one file or folder adds at most 500 links (this covers **Import**, **Link List**, **Scan**, a dropped file and a file you open). If there are more, a message says only the first 500 were added. If a file cannot be used, MeedyaDL says why.
 
 Importing on the Download page only fills in the links. The downloads use your current settings plus any choices you make on screen. Importing on the Queue page also restores the per-download choices that were saved in the file.
 
@@ -279,7 +284,30 @@ Press **Re-download** on a row to fix it:
 
 - **Missing songs or formats:** MeedyaDL asks only for what is missing and keeps the songs already in the folder. It never replaces them.
 - **Only "Content updated":** the album is downloaded again only if **Overwrite Existing Files** is on in **Settings > General > Preferences**, and then only files with the same names are replaced. With that setting off, nothing is queued and a message tells you to turn it on.
-- **Renamed files:** if the album's files or folder carry a label such as `[Explicit]`, `[Clean]` or `[Lossless]`, a re-download may add a second copy beside them, so MeedyaDL asks first.
+- **Renamed files:** if the album's files or folder carry a label such as `[Explicit]`, `[Clean]` or `[Lossless]`, a re-download may add a second copy beside them, so MeedyaDL asks first. The [Library check](#library-check), set to download only what is missing, is meant to prevent this.
+
+---
+
+## Library check
+
+Before it downloads an album, or one song from an album, MeedyaDL can look at what is already in your download folder. Choose what it does in **Settings > Advanced > Library Check**:
+
+- **Compare only (default):** downloads work as before and start straight away. The check runs alongside: it asks Apple for the album's song list, looks for the album's folder and reads the music files in it. Afterwards MeedyaDL may wait up to two seconds for it, and then the activity log has a line saying how many songs the check agreed on with what was skipped as already there. If it had not finished, there is no line.
+- **Download only what is missing (testing):** this is still being tested, so try it only if you are happy to look over the results. Songs you already have under a labelled name, such as `01 Song [Lossless]`, are not downloaded again. MeedyaDL checks before the download starts, which can take up to 30 seconds. AAC downloads are never narrowed. If every song is already there, nothing is downloaded, none of your files are changed (including their details, lyrics and artwork), and the activity log says so.
+- **Off:** no check.
+
+<details><summary>More detail</summary>
+
+- **What is read.** To find the album, MeedyaDL reads the names of the folders in your download folder, down to the level where your folder templates put albums (with the usual templates, that is every artist folder and the album folders inside it), and it does this for each album you download. It opens music files only in folders named after that album, and in the disc folders inside them. The check changes nothing.
+- On a very large library, a network drive or a slow disk this can take a while. MeedyaDL gives up after 30 seconds, or when you cancel the download or quit, and then downloads as before. If a drive has stopped answering and an earlier check is still waiting on it, the next check is skipped and the activity log says so.
+- A song counts as already there only when the details saved inside the file show it is that song, in the format you are asking for first. A file name on its own never counts. If a file's name label, its saved details and its sound disagree about its format, it does not count.
+- **AAC downloads are never narrowed.** An AAC copy's name carries no format label, so MeedyaDL cannot tell which kind of AAC it is, and downloads as before. The same goes for any file whose format cannot be told for sure.
+- Whenever MeedyaDL cannot be sure, it downloads as before. This includes playlists, artist pages, your own library, and files that are stored only in the cloud (those are never opened).
+- If songs are being left out, the album has one labelled folder, every music file in it is labelled, and it holds nothing at the place of a song being downloaded, the missing songs are added to that folder under its existing name. MeedyaDL then updates the details inside the songs in that folder, as it does after any download into an album folder.
+- If every song is there but something else the download would save may be missing (for example music videos or an animated cover are switched on), it downloads as before.
+- The check does nothing when **Overwrite Existing Files** is on.
+
+</details>
 
 ---
 

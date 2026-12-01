@@ -35,6 +35,64 @@ pub struct ManifestFile {
     /// One entry per platform the content was downloaded from.
     /// Appended to (not replaced) when re-downloading from a new platform.
     pub sources: Vec<ManifestSource>,
+    /// Files whose check failed, or that could not be fully checked (#1508).
+    /// Only problems are kept: a later full pass removes the entry.
+    ///
+    /// Kept here at the top, not inside a source, because [`Self::merge_source`]
+    /// replaces a whole source and would lose them. The version stays 1, as
+    /// the field is only added; an older MeedyaDL that saves the manifest
+    /// again drops it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<ManifestCheck>,
+}
+
+/// [`ManifestCheck::result`] of a file whose check ran and failed.
+pub const CHECK_FAILED: &str = "failed";
+/// [`ManifestCheck::result`] of a file that was not fully checked.
+pub const CHECK_NOT_FULLY: &str = "not_fully_checked";
+
+/// What is remembered about one file that did not pass its check.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ManifestCheck {
+    /// The file, relative to the manifest's folder, with `/` separators. (In
+    /// the app's own record of files with no manifest, the file's name; the
+    /// full path is stored beside it.)
+    pub file: String,
+    /// [`CHECK_FAILED`] or [`CHECK_NOT_FULLY`].
+    pub result: String,
+    /// The part the result is about: "structure", "sound" or "picture".
+    pub part: String,
+    /// Why.
+    pub reason: String,
+    /// What actually ran, for example "sound: full; structure: quick".
+    pub ran: String,
+    /// When, as RFC 3339.
+    pub checked_at: String,
+    /// The checking program's version line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    /// The file's size when it was checked, so that a different file under
+    /// the same name is not taken for this one.
+    pub size: u64,
+}
+
+/// Adds `check` to `checks`, in place of any entry for the same file.
+///
+/// One entry is never replaced: a failure stays when the same file (by size)
+/// is later only "not fully checked", because that check showed nothing
+/// about the damage found.
+pub fn put_check(checks: &mut Vec<ManifestCheck>, check: ManifestCheck) {
+    match checks.iter_mut().find(|c| c.file == check.file) {
+        Some(old) => {
+            let keep_failure = old.result == CHECK_FAILED
+                && check.result != CHECK_FAILED
+                && old.size == check.size;
+            if !keep_failure {
+                *old = check;
+            }
+        }
+        None => checks.push(check),
+    }
 }
 
 /// A single platform source entry within the manifest.
@@ -202,6 +260,22 @@ impl ManifestFile {
             created_at: now.clone(),
             updated_at: now,
             sources: vec![source],
+            checks: Vec::new(),
+        }
+    }
+
+    /// Takes over the check records of a manifest being merged into this one.
+    /// Where both have one for a file, a failure wins.
+    pub fn merge_checks(&mut self, checks: Vec<ManifestCheck>) {
+        for check in checks {
+            match self.checks.iter_mut().find(|c| c.file == check.file) {
+                Some(old) => {
+                    if check.result == CHECK_FAILED && old.result != CHECK_FAILED {
+                        *old = check;
+                    }
+                }
+                None => self.checks.push(check),
+            }
         }
     }
 
@@ -242,6 +316,23 @@ impl ManifestFile {
 // ============================================================
 // Unit tests
 // ============================================================
+
+/// Reads the download links out of a `.meedyadl` file on disk.
+///
+/// Used by both ways the backend reads one: the Import button and a file
+/// opened in the file manager. The Download page matches on the start of
+/// these messages (`handleImportManifest` in `DownloadForm.tsx`), so change
+/// the two together.
+pub fn read_manifest_links(path: &std::path::Path) -> Result<Vec<String>, String> {
+    let contents =
+        std::fs::read_to_string(path).map_err(|e| format!("Failed to read manifest file: {e}"))?;
+    let manifest: ManifestFile =
+        serde_json::from_str(&contents).map_err(|e| format!("Invalid manifest file: {e}"))?;
+    if manifest.sources.is_empty() {
+        return Err("Manifest contains no download sources".to_string());
+    }
+    Ok(manifest.sources.into_iter().map(|s| s.url).collect())
+}
 
 #[cfg(test)]
 mod tests {

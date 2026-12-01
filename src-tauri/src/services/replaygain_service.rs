@@ -41,13 +41,11 @@
 
 use std::path::{Path, PathBuf};
 
-use mp4ameta::{Data, FreeformIdent, Tag};
+use meedya_core::metadata::CommonTag;
 use tauri::AppHandle;
 
 use crate::services::dependency_manager;
-
-/// Apple iTunes freeform atom namespace (standard for `ReplayGain` in M4A files).
-const ITUNES_NAMESPACE: &str = "com.apple.iTunes";
+use crate::utils::tag_save::{self, NotSaved, SaveWhat};
 
 /// Default `ReplayGain` reference level in LUFS (EBU R128 standard).
 /// Used when the user hasn't configured a custom level.
@@ -243,8 +241,11 @@ pub async fn process_replaygain_for_directory(
                 log::debug!(
                     "ReplayGain tagging failed for {}: {}",
                     file_path.display(),
-                    e
+                    e.message
                 );
+                if e.no_space {
+                    break;
+                }
             }
         }
     }
@@ -267,12 +268,20 @@ pub async fn process_replaygain_for_directory(
 // Internal: Per-File Analysis and Tagging
 // ============================================================
 
+/// Why one file's loudness values were not saved.
+#[derive(Debug)]
+struct Unwritten {
+    message: String,
+    /// The disk is full, so the other files are not tried.
+    no_space: bool,
+}
+
 /// Write `ReplayGain` tags to a single audio file.
 ///
-/// Dispatches to the appropriate tagging mechanism based on file format:
-/// - **MP4-family** (M4A, M4V, MP4, M4P, M4B): iTunes freeform atoms via `mp4ameta`
-/// - **Vorbis Comment** (FLAC, OGG, OGA, Opus): Standard ReplayGain Vorbis Comment fields via `lofty`
-/// - **ID3v2** (MP3): TXXX user-defined text frames via `lofty`
+/// The shared library picks the right form for the file: iTunes freeform atoms
+/// for the MP4 family, Vorbis Comment fields for FLAC/OGG/Opus, TXXX frames
+/// for MP3. A file it cannot save without risk (for example FLAC with no room
+/// for tags, #1513) is refused and left as it was.
 ///
 /// Always writes track-level tags. Album-level tags are only written
 /// when the album gain values are provided (`Some`).
@@ -287,155 +296,45 @@ async fn write_replaygain_tags(
     album_peak: Option<f64>,
     file_locks: Option<&std::sync::Arc<crate::utils::file_locks::FileWriteLocks>>,
     in_flight: Option<&std::sync::Arc<tokio::sync::RwLock<()>>>,
-) -> Result<(), String> {
-    let format = detect_format(file_path).ok_or_else(|| {
-        format!(
-            "Unsupported format for ReplayGain tagging: {}",
-            file_path.display()
-        )
-    })?;
+) -> Result<(), Unwritten> {
+    if detect_format(file_path).is_none() {
+        return Err(Unwritten {
+            message: format!(
+                "Unsupported format for ReplayGain tagging: {}",
+                file_path.display()
+            ),
+            no_space: false,
+        });
+    }
+
+    let mut tags = vec![
+        (
+            CommonTag::ReplayGainTrackGain,
+            format!("{track_gain_db:.2} dB"),
+        ),
+        (CommonTag::ReplayGainTrackPeak, format!("{track_peak:.6}")),
+    ];
+    if let (Some(ag), Some(ap)) = (album_gain_db, album_peak) {
+        tags.push((CommonTag::ReplayGainAlbumGain, format!("{ag:.2} dB")));
+        tags.push((CommonTag::ReplayGainAlbumPeak, format!("{ap:.6}")));
+    }
 
     // The per-file write lock (#779 Option 2) and the download's in-flight
     // hold are taken inside the blocking write and last until it really
-    // ends (#1442), whether mp4ameta or lofty does the write.
-    match format {
-        AudioFormat::Mp4 => {
-            write_replaygain_mp4(
-                file_path,
-                track_gain_db,
-                track_peak,
-                album_gain_db,
-                album_peak,
-                file_locks,
-                in_flight,
-            )
-            .await
-        }
-        AudioFormat::VorbisComment | AudioFormat::Id3v2 => {
-            write_replaygain_lofty(
-                file_path,
-                track_gain_db,
-                track_peak,
-                album_gain_db,
-                album_peak,
-                file_locks,
-                in_flight,
-            )
-            .await
-        }
-    }
-}
-
-/// Write `ReplayGain` tags to an MP4-family file via `mp4ameta`.
-///
-/// Uses iTunes freeform atoms under the `com.apple.iTunes` namespace,
-/// the de facto standard for ReplayGain in MP4/M4A containers.
-async fn write_replaygain_mp4(
-    file_path: &Path,
-    track_gain_db: f64,
-    track_peak: f64,
-    album_gain_db: Option<f64>,
-    album_peak: Option<f64>,
-    file_locks: Option<&std::sync::Arc<crate::utils::file_locks::FileWriteLocks>>,
-    in_flight: Option<&std::sync::Arc<tokio::sync::RwLock<()>>>,
-) -> Result<(), String> {
+    // ends (#1442).
     let tag_path = file_path.to_path_buf();
     crate::utils::file_locks::run_blocking_locked(file_locks, in_flight, file_path, move || {
-        let mut tag =
-            Tag::read_from_path(&tag_path).map_err(|e| format!("Failed to read MP4: {e}"))?;
-
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "replaygain_track_gain"),
-            Data::Utf8(format!("{track_gain_db:.2} dB")),
-        );
-        tag.set_data(
-            FreeformIdent::new_static(ITUNES_NAMESPACE, "replaygain_track_peak"),
-            Data::Utf8(format!("{track_peak:.6}")),
-        );
-
-        if let (Some(ag), Some(ap)) = (album_gain_db, album_peak) {
-            tag.set_data(
-                FreeformIdent::new_static(ITUNES_NAMESPACE, "replaygain_album_gain"),
-                Data::Utf8(format!("{ag:.2} dB")),
-            );
-            tag.set_data(
-                FreeformIdent::new_static(ITUNES_NAMESPACE, "replaygain_album_peak"),
-                Data::Utf8(format!("{ap:.6}")),
-            );
-        }
-
-        tag.write_to_path(&tag_path)
-            .map_err(|e| format!("Failed to write MP4: {e}"))?;
-
-        Ok::<(), String>(())
+        tag_save::write_common(&tag_path, SaveWhat::Loudness, &tags)
     })
     .await
-    .map_err(|e| format!("ReplayGain MP4 tag task panicked: {e}"))??;
-
-    Ok(())
-}
-
-/// Write `ReplayGain` tags to FLAC/OGG/Opus/MP3 files via `lofty`.
-///
-/// - FLAC/OGG/Opus: Vorbis Comment fields (the ReplayGain specification's native format)
-/// - MP3: ID3v2 TXXX user-defined text frames
-///
-/// Uses uppercase key names (`REPLAYGAIN_TRACK_GAIN`) per the ReplayGain spec.
-/// `lofty` automatically selects the correct tag type based on the file format.
-async fn write_replaygain_lofty(
-    file_path: &Path,
-    track_gain_db: f64,
-    track_peak: f64,
-    album_gain_db: Option<f64>,
-    album_peak: Option<f64>,
-    file_locks: Option<&std::sync::Arc<crate::utils::file_locks::FileWriteLocks>>,
-    in_flight: Option<&std::sync::Arc<tokio::sync::RwLock<()>>>,
-) -> Result<(), String> {
-    let tag_path = file_path.to_path_buf();
-    crate::utils::file_locks::run_blocking_locked(file_locks, in_flight, file_path, move || {
-        use lofty::config::WriteOptions;
-        use lofty::prelude::*;
-
-        let mut tagged_file = lofty::read_from_path(&tag_path)
-            .map_err(|e| format!("Failed to read {}: {e}", tag_path.display()))?;
-
-        // Get or create the primary tag for this format.
-        // lofty picks the correct tag type: VorbisComments for FLAC/OGG, ID3v2 for MP3.
-        let tag = match tagged_file.primary_tag_mut() {
-            Some(t) => t,
-            None => {
-                // No existing tag — insert a new primary tag
-                let tag_type = tagged_file.primary_tag_type();
-                tagged_file.insert_tag(lofty::tag::Tag::new(tag_type));
-                tagged_file
-                    .primary_tag_mut()
-                    .ok_or_else(|| "Failed to create primary tag".to_string())?
-            }
-        };
-
-        // Write track-level tags
-        tag.insert_text(
-            ItemKey::ReplayGainTrackGain,
-            format!("{track_gain_db:.2} dB"),
-        );
-        tag.insert_text(ItemKey::ReplayGainTrackPeak, format!("{track_peak:.6}"));
-
-        // Write album-level tags (when enabled)
-        if let (Some(ag), Some(ap)) = (album_gain_db, album_peak) {
-            tag.insert_text(ItemKey::ReplayGainAlbumGain, format!("{ag:.2} dB"));
-            tag.insert_text(ItemKey::ReplayGainAlbumPeak, format!("{ap:.6}"));
-        }
-
-        tagged_file
-            .save_to_path(&tag_path, WriteOptions::default())
-            .map_err(|e| format!("Failed to write {}: {e}", tag_path.display()))?;
-
-        Ok::<(), String>(())
+    .map_err(|e| Unwritten {
+        message: format!("ReplayGain tag task panicked: {e}"),
+        no_space: false,
+    })?
+    .map_err(|e: NotSaved| Unwritten {
+        no_space: e.is_no_space(),
+        message: e.to_string(),
     })
-    .await
-    .map_err(|e| format!("ReplayGain lofty tag task panicked: {e}"))??;
-
-    Ok(())
 }
 
 // ============================================================
@@ -504,10 +403,10 @@ fn map_shared_replaygain_result(
 
 /// Audio format families for `ReplayGain` tag writing.
 ///
-/// Each family uses a different tagging mechanism:
-/// - `Mp4`: iTunes freeform atoms via `mp4ameta` (M4A, M4V, MP4, M4P, M4B)
-/// - `VorbisComment`: Vorbis Comment fields via `lofty` (FLAC, OGG, OGA, Opus)
-/// - `Id3v2`: TXXX user-defined text frames via `lofty` (MP3)
+/// Each family stores the values in its own way (done by the shared library):
+/// - `Mp4`: iTunes freeform atoms (M4A, M4V, MP4, M4P, M4B)
+/// - `VorbisComment`: Vorbis Comment fields (FLAC, OGG, OGA, Opus)
+/// - `Id3v2`: TXXX user-defined text frames (MP3)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AudioFormat {
     Mp4,
@@ -534,7 +433,7 @@ const SUPPORTED_EXTENSIONS: &[(&str, AudioFormat)] = &[
     // MP3 (future: YouTube via yt-dlp)
     ("mp3", AudioFormat::Id3v2),
     // Matroska / WebM / OGV video containers (#329)
-    // ReplayGain tags written via Vorbis Comments (lofty supports these)
+    // Listed for analysis; the tag save is refused for these today (#329).
     ("mkv", AudioFormat::VorbisComment),
     ("webm", AudioFormat::VorbisComment),
     ("ogv", AudioFormat::VorbisComment),
@@ -831,5 +730,24 @@ mod tests {
             detect_format(Path::new("video.ogv")),
             Some(AudioFormat::VorbisComment)
         );
+    }
+
+    /// A FLAC file with no room for tags is refused, reported and left as it
+    /// was (#1513).
+    #[tokio::test]
+    async fn a_refused_flac_save_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("refused-by-replaygain.flac");
+        let original: &[u8] = include_bytes!("../../tests/fixtures/tone-nopad.flac");
+        std::fs::write(&path, original).unwrap();
+
+        let result = write_replaygain_tags(&path, -6.5, 0.5, None, None, None, None).await;
+
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        let problems = crate::utils::tag_save::take_problems();
+        assert!(problems
+            .iter()
+            .any(|p| p.path == path && p.kind == crate::utils::tag_save::ProblemKind::Failed));
     }
 }

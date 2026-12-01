@@ -369,6 +369,33 @@ fn migrate_settings(settings: &mut AppSettings) {
         settings.settings_version = 14;
     }
 
+    // v14 -> v15: adds `library_check_mode` (#1448, #1437). An older file has
+    // no entry and serde fills in the default (compare only, which changes
+    // nothing about downloads).
+    if settings.settings_version == 14 {
+        settings.settings_version = 15;
+    }
+
+    // v15 -> v16: adds the five "saving changes to files" settings. An older
+    // file has no entries and serde fills in the defaults (no extra folders,
+    // 2 immediate and 3 later tries, keep other programs' details, do not
+    // keep the old file date).
+    if settings.settings_version == 15 {
+        settings.settings_version = 16;
+    }
+
+    // v16 -> v17: adds `download_check_depths` (#1508). An older file has no
+    // entry and serde fills in the recommended depths.
+    if settings.settings_version == 16 {
+        settings.settings_version = 17;
+    }
+
+    // v17 -> v18: adds `repair_damaged_downloads` (#1508). An older file has
+    // no entry and serde fills in the default (on).
+    if settings.settings_version == 17 {
+        settings.settings_version = 18;
+    }
+
     if old_version != settings.settings_version {
         log::info!(
             "Migrated settings from v{old_version} to v{}",
@@ -3135,6 +3162,145 @@ mod tests {
             assert_eq!(s.wrapper_url, typed);
             assert_eq!(s.settings_version, CURRENT_SETTINGS_VERSION);
         }
+    }
+
+    #[test]
+    fn migrate_v14_to_v15_gives_the_library_check_its_compare_only_default() {
+        use crate::models::settings::LibraryCheckMode;
+        let mut old = serde_json::to_value(default_settings()).unwrap();
+        old.as_object_mut().unwrap().remove("library_check_mode");
+        old["settings_version"] = 14.into();
+        let mut s: AppSettings = serde_json::from_value(old).unwrap();
+        migrate_settings(&mut s);
+        assert_eq!(s.settings_version, CURRENT_SETTINGS_VERSION);
+        assert_eq!(s.library_check_mode, LibraryCheckMode::Shadow);
+    }
+
+    #[test]
+    fn migrate_v15_to_v16_gives_the_saving_settings_their_defaults() {
+        let mut old = serde_json::to_value(default_settings()).unwrap();
+        let map = old.as_object_mut().unwrap();
+        for key in [
+            "save_link_folders",
+            "save_retries_immediate",
+            "save_retries_later_runs",
+            "save_replace_standard_tags",
+            "save_keep_modified_date",
+        ] {
+            assert!(map.remove(key).is_some(), "{key}");
+        }
+        old["settings_version"] = 15.into();
+        let mut s: AppSettings = serde_json::from_value(old).unwrap();
+        migrate_settings(&mut s);
+        assert_eq!(s.settings_version, CURRENT_SETTINGS_VERSION);
+        assert!(s.save_link_folders.is_empty());
+        assert_eq!(s.save_retries_immediate, 2);
+        assert_eq!(s.save_retries_later_runs, 3);
+        assert!(!s.save_replace_standard_tags);
+        assert!(!s.save_keep_modified_date);
+    }
+
+    #[test]
+    fn migrate_v16_to_v17_gives_the_recommended_check_depths() {
+        use meedya_core::metadata::check::{CheckDepths, Depth};
+        let mut old = serde_json::to_value(default_settings()).unwrap();
+        assert!(old
+            .as_object_mut()
+            .unwrap()
+            .remove("download_check_depths")
+            .is_some());
+        old["settings_version"] = 16.into();
+        let mut s: AppSettings = serde_json::from_value(old).unwrap();
+        migrate_settings(&mut s);
+        assert_eq!(s.settings_version, CURRENT_SETTINGS_VERSION);
+        assert_eq!(s.download_check_depths, CheckDepths::STANDARD);
+
+        // The default, what the page sends, and an unreadable value.
+        assert_eq!(
+            default_settings().download_check_depths,
+            CheckDepths::STANDARD
+        );
+        let mut value = serde_json::to_value(default_settings()).unwrap();
+        assert_eq!(
+            value["download_check_depths"],
+            serde_json::json!({"audio":"full","video":"quick","sound_in_video":"full"})
+        );
+        value["download_check_depths"] = serde_json::json!({"audio":"quick"});
+        let read: AppSettings = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(
+            read.download_check_depths,
+            CheckDepths {
+                audio: Depth::Quick,
+                ..CheckDepths::STANDARD
+            }
+        );
+        value["download_check_depths"] = serde_json::json!({"audio":"deeper"});
+        let read: AppSettings = serde_json::from_value(value).unwrap();
+        assert_eq!(read.download_check_depths, CheckDepths::STANDARD);
+    }
+
+    #[test]
+    fn migrate_v17_to_v18_switches_automatic_repair_on() {
+        let mut old = serde_json::to_value(default_settings()).unwrap();
+        assert!(old
+            .as_object_mut()
+            .unwrap()
+            .remove("repair_damaged_downloads")
+            .is_some());
+        old["settings_version"] = 17.into();
+        let mut s: AppSettings = serde_json::from_value(old).unwrap();
+        migrate_settings(&mut s);
+        assert_eq!(s.settings_version, CURRENT_SETTINGS_VERSION);
+        assert!(s.repair_damaged_downloads);
+        assert!(default_settings().repair_damaged_downloads);
+        s.repair_damaged_downloads = false;
+        let back: AppSettings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert!(!back.repair_damaged_downloads);
+    }
+
+    #[test]
+    fn the_saving_settings_survive_a_round_trip() {
+        let mut s = AppSettings {
+            save_link_folders: vec!["/music/other".to_string()],
+            save_retries_immediate: 5,
+            save_retries_later_runs: 10,
+            save_replace_standard_tags: true,
+            save_keep_modified_date: true,
+            ..default_settings()
+        };
+        migrate_settings(&mut s);
+        let json = serde_json::to_string(&s).unwrap();
+        let back: AppSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.save_link_folders, vec!["/music/other".to_string()]);
+        assert_eq!(back.save_retries_immediate, 5);
+        assert_eq!(back.save_retries_later_runs, 10);
+        assert!(back.save_replace_standard_tags);
+        assert!(back.save_keep_modified_date);
+    }
+
+    #[test]
+    fn the_library_check_setting_survives_a_round_trip() {
+        use crate::models::settings::LibraryCheckMode;
+        for (mode, stored) in [
+            (LibraryCheckMode::Off, "off"),
+            (LibraryCheckMode::Shadow, "shadow"),
+            (LibraryCheckMode::Use, "use"),
+        ] {
+            let mut s = AppSettings {
+                library_check_mode: mode,
+                ..default_settings()
+            };
+            migrate_settings(&mut s);
+            let json = serde_json::to_value(&s).unwrap();
+            assert_eq!(json["library_check_mode"], stored);
+            let back: AppSettings = serde_json::from_value(json).unwrap();
+            assert_eq!(back.library_check_mode, mode);
+        }
+        // A value from a newer build falls back to compare only.
+        let mut json = serde_json::to_value(default_settings()).unwrap();
+        json["library_check_mode"] = "something-new".into();
+        let back: AppSettings = serde_json::from_value(json).unwrap();
+        assert_eq!(back.library_check_mode, LibraryCheckMode::Shadow);
     }
 
     #[test]

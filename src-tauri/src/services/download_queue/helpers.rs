@@ -9,6 +9,10 @@
 
 use super::*;
 
+use meedya_core::metadata::check::{CheckReport, Depth, Outcome, Part};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
 /// Normalises a URL for duplicate detection by lowercasing the domain,
 /// stripping trailing slashes, and removing query parameters except
 /// essential ones like `?i=` (Apple Music track IDs within album URLs).
@@ -217,14 +221,68 @@ pub(crate) fn count_attempt_result(
     crate::services::notification_service::count_result(kind);
 }
 
+/// Puts what could not be saved into the item's warnings, as one plain line
+/// for each kind of trouble. Returns whether there was anything.
+pub(crate) fn add_save_warnings(
+    q: &mut DownloadQueue,
+    attempt: &Attempt,
+    problems: &[crate::utils::tag_save::SaveProblem],
+) -> bool {
+    if problems.is_empty() {
+        return false;
+    }
+    q.add_warnings(attempt, &crate::utils::tag_save::describe(problems));
+    true
+}
+
+/// Puts what the file checks found into the item's warnings. Returns
+/// whether there was anything.
+pub(crate) fn add_check_warnings(
+    q: &mut DownloadQueue,
+    attempt: &Attempt,
+    lines: &[String],
+) -> bool {
+    if lines.is_empty() {
+        return false;
+    }
+    q.add_warnings(attempt, lines);
+    true
+}
+
+/// Marks the attempt's item complete, or failed when every checked file
+/// failed its check. Only a REAL change is counted and returned for announcing
+/// (#1431); `None` when nothing changed. Call with the slot still held, so
+/// the queue summary cannot miss the count.
+pub(crate) fn finish_item(
+    q: &mut DownloadQueue,
+    attempt: &Attempt,
+    check_failure: Option<&str>,
+    finished_with_warnings: bool,
+) -> Option<crate::services::notification_service::NotifyKind> {
+    use crate::services::notification_service::NotifyKind;
+    let kind = if let Some(message) = check_failure {
+        q.set_error(attempt, message)
+            .then_some(NotifyKind::DownloadFailed)
+    } else {
+        let done = if finished_with_warnings {
+            NotifyKind::DownloadWarnings
+        } else {
+            NotifyKind::DownloadComplete
+        };
+        q.set_complete(attempt).then_some(done)
+    }?;
+    count_attempt_result(q, attempt, kind);
+    Some(kind)
+}
+
 /// Did an attempt's tidying-up genuinely finish (#1432 review)? Only when
 /// nothing in it was cut short (a time limit, or the attempt being
-/// replaced) and the files passed the integrity check. Anything less must
+/// replaced) and not every file failed its check. Anything less must
 /// not count as a stalled run "finishing after all", or an album that hangs
 /// in the same place every time would be queued again and again.
 #[must_use]
-pub(crate) const fn tidying_up_finished(cut_short: bool, integrity_failed: bool) -> bool {
-    !cut_short && !integrity_failed
+pub(crate) const fn tidying_up_finished(cut_short: bool, check_failed: bool) -> bool {
+    !cut_short && !check_failed
 }
 
 /// How often a long wait checks whether its attempt should still run
@@ -261,18 +319,60 @@ pub(crate) async fn wait_while_attempt_runs<F>(
 where
     F: Future + Unpin,
 {
+    wait_while(
+        queue,
+        attempt,
+        limit,
+        work,
+        DownloadQueue::should_keep_running,
+    )
+    .await
+}
+
+/// [`wait_while_attempt_runs`] with the "carry on?" question passed in.
+pub(crate) async fn wait_while<F>(
+    queue: &QueueHandle,
+    attempt: &Attempt,
+    limit: std::time::Duration,
+    work: &mut F,
+    keep: fn(&DownloadQueue, &Attempt) -> bool,
+) -> AttemptWait
+where
+    F: Future + Unpin,
+{
     let deadline = tokio::time::Instant::now() + limit;
     loop {
         tokio::select! {
             _ = &mut *work => return AttemptWait::Done,
             () = tokio::time::sleep_until(deadline) => return AttemptWait::TimedOut,
             () = tokio::time::sleep(ATTEMPT_CHECK_INTERVAL) => {
-                if !queue.lock().await.should_keep_running(attempt) {
+                if !keep(&*queue.lock().await, attempt) {
                     return AttemptWait::Replaced;
                 }
             }
         }
     }
+}
+
+/// Waits for one of an attempt's background tasks like
+/// [`wait_while_attempt_runs`], and stops the task unless it finished: the
+/// time limit passed, or the item was cancelled, retried or removed.
+///
+/// Stopping the task drops whatever it was waiting on, so a program it
+/// started with `kill_on_drop` (a music-video or lyrics download inside the
+/// tidying-up) is ended too (#1238).
+pub(crate) async fn wait_for_task_or_stop<T>(
+    queue: &QueueHandle,
+    attempt: &Attempt,
+    limit: std::time::Duration,
+    task: &mut tokio::task::JoinHandle<T>,
+) -> AttemptWait {
+    let waited = wait_while_attempt_runs(queue, attempt, limit, task).await;
+    if waited != AttemptWait::Done {
+        task.abort();
+        let _ = task.await;
+    }
+    waited
 }
 
 /// The last step for an attempt that failed (#1432, maintainer decision 5).
@@ -462,7 +562,10 @@ pub(crate) fn find_album_directory(
     // GAMDL's default template creates: base_dir/Artist/Album/
     if let (Some(artist), Some(album)) = (artist_hint, album_hint) {
         let targeted = base_dir.join(artist).join(album);
-        if targeted.is_dir() && has_direct_audio_files(&targeted) {
+        let in_working_folder = [artist, album]
+            .iter()
+            .any(|n| crate::utils::working_folders::is_working_folder(n.as_ref()));
+        if !in_working_folder && targeted.is_dir() && has_direct_audio_files(&targeted) {
             log::info!(
                 "find_album_directory: targeted match at {}",
                 targeted.display()
@@ -514,7 +617,7 @@ pub(crate) fn find_directory_case_insensitive(
 
     for entry in entries.flatten() {
         let path = entry.path();
-        if !path.is_dir() {
+        if !path.is_dir() || crate::utils::working_folders::is_working_folder_path(&path) {
             continue;
         }
         let dir_name = path.file_name()?.to_string_lossy().to_lowercase();
@@ -527,7 +630,9 @@ pub(crate) fn find_directory_case_insensitive(
         };
         for album_entry in album_entries.flatten() {
             let album_path = album_entry.path();
-            if !album_path.is_dir() {
+            if !album_path.is_dir()
+                || crate::utils::working_folders::is_working_folder_path(&album_path)
+            {
                 continue;
             }
             let album_dir_name = album_path.file_name()?.to_string_lossy().to_lowercase();
@@ -569,7 +674,9 @@ pub(crate) fn find_deepest_audio_dir(
 
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_dir() {
+        // MeedyaDL's working folders are often the most recently changed
+        // folders there are, and are never an album (#1448).
+        if path.is_dir() && !crate::utils::working_folders::is_working_folder_path(&path) {
             // If this directory directly contains audio files, it's a candidate
             if has_direct_audio_files(&path) {
                 if let Ok(meta) = std::fs::metadata(&path) {
@@ -821,43 +928,6 @@ pub(crate) fn count_audio_files_in_directory(dir: &std::path::Path) -> usize {
     .len()
 }
 
-/// Decides whether a post-download output integrity report (#1021) should
-/// fail the item outright, given the number of files probed and how many
-/// of those came back suspect.
-///
-/// Pure and side-effect-free so it's directly unit-testable.
-///
-/// Returns `Some(message)` — an actionable error naming the upstream
-/// truncated-write bug (gamdl#328) — only when EVERY probed file is
-/// suspect (`checked > 0 && suspect_files.len() == checked`). A partial
-/// hit (some files fine, some suspect) is not a hard failure here — the
-/// caller surfaces those as a prominent warning instead, since most of the
-/// album downloaded correctly. `checked == 0` (nothing was probed — e.g.
-/// ffprobe unavailable, no M4A files found) is never a failure.
-///
-/// This message starts with [`process::GAMDL_BUG_MARKER`] because it
-/// names a defect in GAMDL itself, already tracked upstream as
-/// gamdl#328 — not something MeedyaDL got wrong, and not a content
-/// problem the user caused. That prefix is what lets the History/Queue
-/// error display offer "Report this bug to GAMDL" for exactly this
-/// message (issue #1231); see the marker's own doc comment for the
-/// full reasoning and the frontend file it must stay byte-identical
-/// with.
-pub(crate) fn integrity_failure_message(
-    checked: usize,
-    suspect_files: &[String],
-) -> Option<String> {
-    if checked > 0 && suspect_files.len() == checked {
-        Some(format!(
-            "{}all {checked} probed file(s) appear corrupted or truncated ({}) — a known upstream truncated-write defect (gamdl#328). Try re-downloading.",
-            process::GAMDL_BUG_MARKER,
-            suspect_files.join(", "),
-        ))
-    } else {
-        None
-    }
-}
-
 /// Unified completion-task timeout (#776).
 ///
 /// Single source of truth for "how long is this download legitimately
@@ -984,6 +1054,319 @@ use super::progress_stages::{set_label_only, set_stage, set_stage_with_label, Pr
 // Manifest writer
 // ============================================================
 
+/// Held by everything that reads, changes and writes a `manifest.meedyadl`
+/// or the app's own check records, so no writer drops another's change.
+static MANIFEST_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Waits for the turn to change a manifest.
+pub(crate) fn lock_manifest_writes() -> std::sync::MutexGuard<'static, ()> {
+    // A writer that stopped part-way left a whole file behind (the write is
+    // atomic), so the lock is still good to use.
+    MANIFEST_WRITE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The folders whose manifest may record a check of `file`: its own, its
+/// parent and its grandparent, never above `library_root`. Nearest first.
+fn manifest_folders<'a>(file: &'a Path, library_root: &Path) -> Vec<&'a Path> {
+    file.ancestors()
+        .skip(1)
+        .take(3)
+        .filter(|folder| folder.starts_with(library_root))
+        .collect()
+}
+
+/// `file` relative to `folder`, with `/` between the parts.
+fn relative_name(file: &Path, folder: &Path) -> Option<String> {
+    let relative = file.strip_prefix(folder).ok()?;
+    Some(
+        relative
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/"),
+    )
+}
+
+/// The record of a report that did not pass, or `None` for one that needs no
+/// record (passed, or cancelled).
+fn check_record(
+    report: &CheckReport,
+    file: String,
+) -> Option<crate::models::manifest::ManifestCheck> {
+    use crate::models::manifest::{ManifestCheck, CHECK_FAILED, CHECK_NOT_FULLY};
+    if !report.needs_record() {
+        return None;
+    }
+    let word = |part: Part| match part {
+        Part::Sound => "sound",
+        Part::Picture => "picture",
+        _ => "structure",
+    };
+    let depth = |depth: Depth| match depth {
+        Depth::Off => "off",
+        Depth::Quick => "quick",
+        _ => "full",
+    };
+    let (result, part, reason) = match &report.outcome {
+        Outcome::Failed { part, reason } => (CHECK_FAILED, word(*part), reason.clone()),
+        Outcome::CouldNotRun { part, why } => (CHECK_NOT_FULLY, word(*part), why.to_string()),
+        _ => (
+            CHECK_NOT_FULLY,
+            // The part that was checked least.
+            if report.ran.sound.is_some_and(|d| d < Depth::Full) {
+                "sound"
+            } else if report.ran.picture.is_some_and(|d| d < Depth::Quick) {
+                "picture"
+            } else {
+                "structure"
+            },
+            "checked below the recommended level".to_string(),
+        ),
+    };
+    let ran = [
+        ("sound", report.ran.sound),
+        ("picture", report.ran.picture),
+        ("structure", Some(report.ran.structure)),
+    ]
+    .into_iter()
+    .filter_map(|(name, ran)| ran.map(|ran| format!("{name}: {}", depth(ran))))
+    .collect::<Vec<_>>()
+    .join("; ");
+    Some(ManifestCheck {
+        file,
+        result: result.to_string(),
+        part: part.to_string(),
+        reason,
+        ran,
+        checked_at: crate::utils::time_compat::now_rfc3339(),
+        tool: report.tool.clone(),
+        size: std::fs::metadata(&report.path).map_or(0, |m| m.len()),
+    })
+}
+
+/// A manifest read for adding check records, or `None` when there is none or
+/// it cannot be read. One that cannot be read is never written over here.
+fn read_manifest_for_checks(path: &Path) -> Option<crate::models::manifest::ManifestFile> {
+    let text = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str(&text)
+        .map_err(|e| log::warn!("Not adding check results to {}: {e}", path.display()))
+        .ok()
+}
+
+/// Removes the saved check results of `files` (they passed, or are gone),
+/// from the manifests near them and from the app's list. Returns the files
+/// whose result could not be removed. Touches no media file.
+pub(crate) fn forget_checks(
+    files: &[PathBuf],
+    library_root: &Path,
+    data_dir: &Path,
+) -> Vec<PathBuf> {
+    use crate::services::check_records;
+
+    if files.is_empty() {
+        return Vec::new();
+    }
+    let _manifest_write = lock_manifest_writes();
+    let mut failed: std::collections::BTreeSet<PathBuf> = std::collections::BTreeSet::new();
+    for file in files {
+        for folder in manifest_folders(file, library_root) {
+            let path = folder.join("manifest.meedyadl");
+            if !path.exists() {
+                continue;
+            }
+            // One that cannot be read may still hold the record.
+            let Some(mut manifest) = read_manifest_for_checks(&path) else {
+                failed.insert(file.clone());
+                continue;
+            };
+            let Some(name) = relative_name(file, folder) else {
+                continue;
+            };
+            let before = manifest.checks.len();
+            manifest.checks.retain(|c| c.file != name);
+            if before == manifest.checks.len() {
+                continue;
+            }
+            manifest.updated_at = crate::utils::time_compat::now_rfc3339();
+            if let Err(e) =
+                crate::utils::atomic_write::atomic_write_json(&path, &manifest, "manifest")
+            {
+                log::warn!("{e}");
+                failed.insert(file.clone());
+            }
+        }
+    }
+    match check_records::load(data_dir) {
+        Ok(mut records) => {
+            let before = records.len();
+            records.retain(|r| !files.contains(&r.path));
+            if before != records.len() {
+                if let Err(e) = check_records::save(data_dir, &records) {
+                    log::warn!("{e}");
+                    failed.extend(files.iter().cloned());
+                }
+            }
+        }
+        Err(e) => {
+            log::warn!("{e}");
+            failed.extend(files.iter().cloned());
+        }
+    }
+    failed.into_iter().collect()
+}
+
+/// Remembers every file that did not pass its check, and forgets the ones
+/// that now did. Returns the lines to show when a result could not be saved.
+///
+/// A record goes into the `manifest.meedyadl` in the file's folder, its
+/// parent or its grandparent (never above `library_root`); with none of
+/// those, into the app's own list in `data_dir`. A cancelled check changes
+/// nothing. Nothing here touches the media files.
+pub(crate) fn record_checks(
+    reports: &[CheckReport],
+    library_root: &Path,
+    data_dir: &Path,
+) -> Vec<String> {
+    use crate::models::manifest::{put_check, ManifestFile};
+    use crate::services::check_records::{self, AppCheckRecord};
+
+    let _manifest_write = lock_manifest_writes();
+    // Each manifest is read once and written once, if it changed.
+    let mut manifests: BTreeMap<PathBuf, Option<(ManifestFile, bool)>> = BTreeMap::new();
+    let app = check_records::load(data_dir);
+    let (mut app_records, app_error) = match app {
+        Ok(records) => (records, None),
+        Err(e) => (Vec::new(), Some(e)),
+    };
+    let mut app_changed = false;
+    // The files whose record is in a manifest not yet written.
+    let mut waiting: BTreeMap<PathBuf, Vec<(PathBuf, crate::models::manifest::ManifestCheck)>> =
+        BTreeMap::new();
+    let mut unsaved: Vec<PathBuf> = Vec::new();
+    let mut for_app: Vec<(PathBuf, crate::models::manifest::ManifestCheck)> = Vec::new();
+
+    for report in reports {
+        if report.outcome == Outcome::Cancelled {
+            continue;
+        }
+        let passed = !report.needs_record();
+        let mut placed = false;
+        for folder in manifest_folders(&report.path, library_root) {
+            let path = folder.join("manifest.meedyadl");
+            let Some((manifest, changed)) = manifests
+                .entry(path.clone())
+                .or_insert_with(|| read_manifest_for_checks(&path).map(|m| (m, false)))
+            else {
+                continue;
+            };
+            let Some(name) = relative_name(&report.path, folder) else {
+                continue;
+            };
+            if passed {
+                let before = manifest.checks.len();
+                manifest.checks.retain(|c| c.file != name);
+                *changed |= before != manifest.checks.len();
+            } else if !placed {
+                if let Some(check) = check_record(report, name.clone()) {
+                    // A failure remembered in the app's list moves here
+                    // first, so a weaker result cannot take its place.
+                    if let Some(old) = app_records.iter().find(|r| r.path == report.path) {
+                        let mut old = old.check.clone();
+                        old.file = name;
+                        put_check(&mut manifest.checks, old);
+                    }
+                    put_check(&mut manifest.checks, check.clone());
+                    *changed = true;
+                    placed = true;
+                    waiting
+                        .entry(path)
+                        .or_default()
+                        .push((report.path.clone(), check));
+                }
+            }
+        }
+        if passed || placed {
+            // The manifest (or the pass) takes the place of an older entry in
+            // the app's list. A failure there still counts against this one.
+            if passed {
+                let before = app_records.len();
+                app_records.retain(|r| r.path != report.path);
+                app_changed |= before != app_records.len();
+            }
+        } else {
+            let name = crate::services::download_check::file_label(&report.path);
+            if let Some(check) = check_record(report, name) {
+                for_app.push((report.path.clone(), check));
+            }
+        }
+    }
+
+    for (path, entry) in manifests {
+        let Some((mut manifest, true)) = entry else {
+            continue;
+        };
+        manifest.updated_at = crate::utils::time_compat::now_rfc3339();
+        match crate::utils::atomic_write::atomic_write_json(&path, &manifest, "manifest") {
+            Ok(()) => {
+                for (file, _) in waiting.remove(&path).unwrap_or_default() {
+                    let before = app_records.len();
+                    app_records.retain(|r| r.path != file);
+                    app_changed |= before != app_records.len();
+                }
+            }
+            // Kept in the app's list instead.
+            Err(e) => {
+                log::warn!("{e}");
+                for_app.extend(waiting.remove(&path).unwrap_or_default());
+            }
+        }
+    }
+
+    for (path, check) in for_app {
+        if app_error.is_some() {
+            unsaved.push(path);
+            continue;
+        }
+        match app_records.iter_mut().find(|r| r.path == path) {
+            Some(record) => {
+                let mut one = vec![record.check.clone()];
+                put_check(&mut one, check);
+                record.check = one.remove(0);
+            }
+            None => app_records.push(AppCheckRecord { path, check }),
+        }
+        app_changed = true;
+    }
+    if app_changed && app_error.is_none() {
+        if let Err(e) = check_records::save(data_dir, &app_records) {
+            log::warn!("{e}");
+            unsaved.extend(
+                reports
+                    .iter()
+                    .filter(|r| app_records.iter().any(|a| a.path == r.path))
+                    .map(|r| r.path.clone()),
+            );
+        }
+    }
+    if let Some(e) = &app_error {
+        log::warn!("{e}");
+    }
+    if unsaved.is_empty() {
+        return Vec::new();
+    }
+    let names: Vec<String> = unsaved
+        .iter()
+        .map(|p| crate::services::download_check::file_label(p))
+        .collect();
+    vec![format!(
+        "The check result of {} file(s) could not be saved, so it will not be remembered: {}.",
+        names.len(),
+        crate::services::download_check::name_list(&names)
+    )]
+}
+
 /// Write or update a `.meedyadl` manifest file in the album output directory.
 ///
 /// If a manifest already exists, the new source is merged (append or
@@ -1001,27 +1384,10 @@ use super::progress_stages::{set_label_only, set_stage, set_stage_with_label, Pr
 /// grows further consider a `WriteManifestRequest` struct.
 /// # This reads, changes and writes the file in three separate steps
 ///
-/// Nothing locks it in between, so two of these running at once for the
-/// same album folder would each read the same "before" copy and the
-/// second to finish would drop the first one's source — silently, since
-/// merging is exactly what this file exists to do.
-///
-/// **That cannot happen today**, and a review asked the question, so
-/// here is the answer rather than a guess. Three things hold:
-///
-/// * The queue runs one item at a time, so two albums cannot be here at
-///   once.
-/// * Within one item there is a single call on each service's path — one
-///   for Apple Music at the end of the pass that adds information, one on
-///   the Spotify path — and an album only ever takes one of them.
-/// * The extra copies in other formats all finish before that pass
-///   starts; they do not write here themselves.
-///
-/// **If you add a second caller on the same path, or make the queue run
-/// items in parallel, this needs a lock first.** The merging is what
-/// makes it dangerous: two writers do not collide loudly, they just
-/// quietly lose one of the two records, and the only symptom is a
-/// re-download fetching one format instead of two.
+/// Two of these running at once for the same folder would each read the same
+/// "before" copy, and the second to finish would drop the first one's change,
+/// silently. [`record_checks`] and the legacy folder merge write the same
+/// file, so every writer holds [`lock_manifest_writes`] while it works.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn write_manifest(
     album_dir: &str,
@@ -1034,6 +1400,9 @@ pub(crate) fn write_manifest(
     companion_tiers: Option<Vec<Vec<String>>>,
 ) {
     use crate::models::manifest::{ManifestFile, ManifestSource, ManifestTrack};
+
+    // Held over the whole read, change and write (see above).
+    let _manifest_write = lock_manifest_writes();
 
     let dir = std::path::Path::new(album_dir);
     if !dir.exists() {

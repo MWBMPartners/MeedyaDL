@@ -134,7 +134,7 @@ pub mod atomic_write;
 
 /// Per-file write-coordination locks for concurrent enrichment stages
 /// (#779 Option 2). When AcoustID and ReplayGain both write freeform
-/// atoms to the same M4A file via `mp4ameta::Tag::write_to_path`, the
+/// atoms to the same M4A file (`tag_save`), the
 /// read-modify-write cycle races at the byte level — last write wins,
 /// losing the other stage's atoms. `FileWriteLocks` serialises writes
 /// at the granularity of a single file so the slow per-file analyses
@@ -203,13 +203,22 @@ pub mod language;
 /// into host and port (#1433).
 pub mod wrapper_address;
 
+/// MeedyaDL's own working folders (#1448): the two folder names every search
+/// through the download folder must step over.
+pub mod working_folders;
+
 /// Date and time helpers (#1449): the one place that writes and reads
 /// stored dates, so their text form never drifts from what older versions
 /// of the app wrote.
 pub mod time_compat;
 
+/// Saving changes to music and video files (#1444): the only caller of the
+/// shared library's save functions, with the records, the later tries and the
+/// plain wording for what could not be saved.
+pub mod tag_save;
+
 /// Plain wording for failures of the computer's secure store (macOS
 /// Keychain, Windows Credential Manager, the Linux desktop keyring).
 ///
-/// Used by: `commands::credentials`, `services::apple_music_api`
+/// Used by: `services::key_store`
 pub mod secure_store;

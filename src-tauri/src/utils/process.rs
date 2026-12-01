@@ -1603,6 +1603,7 @@ pub fn error_guidance(category: &str) -> &'static str {
         "auth" => "Try refreshing your cookies (Settings > Authentication) or check your wrapper connection.",
         "network" => "Check your internet connection. The download will auto-retry when connectivity is restored.",
         "io" => "Check that your output directory is accessible and has sufficient disk space.",
+        "damaged" => "Every file in this download failed its check, so they may be damaged. MeedyaDL keeps them and repairs them by itself where it can.",
         "io_transient" => "A file was briefly locked (permission denied) while GAMDL wrote to its temp folder — usually antivirus or a file indexer scanning the new file. MeedyaDL retries automatically. If it keeps happening, add MeedyaDL's Temp folder (Settings > Tools > Temp path) to your antivirus exclusions.",
         "codec" => "This format may not be available for this content. Try a different quality setting.",
         "not_found" => "This content may have been removed from Apple Music or the URL may be incorrect.",
@@ -1860,23 +1861,20 @@ fn is_credentials_prompt_refused(message: &str) -> bool {
 /// GAMDL's own GitHub page only makes sense for a handful of failures
 /// MeedyaDL can already name as GAMDL's fault (not a content problem,
 /// not something MeedyaDL got wrong) — the music-video cover-art bug
-/// just below, and the truncated-write bug in
-/// `download_queue::helpers::integrity_failure_message`. Before this
-/// constant existed the two sides of that connection had drifted:
-/// the frontend looked for a prefix ("GAMDL bug") that no backend
-/// message actually started with (issue #1231), so the option could
-/// never appear at all.
+/// just below. Before this constant existed the two sides of that
+/// connection had drifted: the frontend looked for a prefix ("GAMDL bug")
+/// that no backend message actually started with (issue #1231), so the
+/// option could never appear at all.
 ///
 /// **The frontend's `isGamdlBug()` in
 /// `src/components/common/ErrorMessageDisplay.tsx` must match this
 /// exact string.** Rust and TypeScript cannot share a constant across
 /// the IPC boundary, so it is duplicated by value on both sides — each
-/// copy carries a comment pointing at the other file. Both real
-/// backend messages that use this marker have a test pinning their
-/// exact wording against it: `gamdl_mv_cover_template_bug_message_starts_with_the_marker`
-/// below, and `integrity_failure_message_some_when_all_suspect` in
-/// `download_queue::tests`. A future edit here is caught by those,
-/// rather than silently un-linking the feature a second time.
+/// copy carries a comment pointing at the other file. The real backend
+/// message that uses this marker has a test pinning its exact wording
+/// against it: `gamdl_mv_cover_template_bug_message_starts_with_the_marker`
+/// below. A future edit here is caught by it, rather than silently
+/// un-linking the feature a second time.
 pub const GAMDL_BUG_MARKER: &str = "GAMDL bug — ";
 
 /// Detect GAMDL's music-video cover-art URL templating bug.

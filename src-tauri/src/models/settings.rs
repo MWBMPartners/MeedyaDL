@@ -1129,6 +1129,52 @@ pub struct AppSettings {
     #[serde(default = "default_true")]
     pub notify_clipboard_link: bool,
 
+    /// The library check before a download (#1448, #1437). Default:
+    /// compare only (`shadow`).
+    #[serde(default, deserialize_with = "lenient_enum")]
+    pub library_check_mode: LibraryCheckMode,
+
+    // --- Checking downloaded files (settings v17) ---
+    /// How deeply each new song and music video is checked after a download
+    /// (#1508). Default: the recommended depths (sound played through, video
+    /// pictures read). Anything lower marks files "not fully checked". A
+    /// value this version cannot read gives the recommended depths.
+    #[serde(default, deserialize_with = "lenient_enum")]
+    pub download_check_depths: meedya_core::metadata::check::CheckDepths,
+
+    /// Repair a download that fails its check by itself (#1508): download
+    /// that one song or video again, check it, and put it in the damaged
+    /// file's place. Default: on.
+    #[serde(default = "default_true")]
+    pub repair_damaged_downloads: bool,
+
+    // --- Saving changes to files (settings v16) ---
+    /// Folders, besides the download folder, to search for a file's other
+    /// names (hard links) before changing it, so every name keeps showing
+    /// the same file. Default: none.
+    #[serde(default)]
+    pub save_link_folders: Vec<String>,
+
+    /// How many times a save is tried again straight away when the file is
+    /// busy or the drive does not answer (used up to 5). Default: 2.
+    #[serde(default = "default_save_retries_immediate")]
+    pub save_retries_immediate: u32,
+
+    /// How many more times a save that failed that way is tried, each time
+    /// MeedyaDL next saves the same file in a later run (used up to 10).
+    /// Default: 3.
+    #[serde(default = "default_save_retries_later_runs")]
+    pub save_retries_later_runs: u32,
+
+    /// Replace standard details another program put in a file (album artist,
+    /// composer, genre, copyright and the like). Default: off, they are kept.
+    #[serde(default)]
+    pub save_replace_standard_tags: bool,
+
+    /// Keep a changed file's "last changed" date as it was. Default: off.
+    #[serde(default)]
+    pub save_keep_modified_date: bool,
+
     /// Smart re-download detection using Apple Music API `lastModifiedDate`.
     /// When enabled and a user queues a URL that was previously downloaded,
     /// MeedyaDL compares the stored `lastModifiedDate` from the `.meedyadl`
@@ -1245,7 +1291,7 @@ pub struct AppSettings {
     ///
     /// 1. **Apple Music API** (Step 6) — queries music video relationships
     ///    for each track. Requires MusicKit credentials (Team ID, Key ID,
-    ///    and private key in OS keychain). Gracefully skipped when
+    ///    and a saved private key). Gracefully skipped when
     ///    credentials are not configured.
     /// 2. **MusicBrainz ISRC lookup** (Step 6b) — discovers videos via
     ///    ISRC codes. No credentials required. Apple Music URLs found
@@ -1290,7 +1336,7 @@ pub struct AppSettings {
     /// Look up links to the same album on other music services using
     /// song.link (#295). When this is on, the enrichment step sends the
     /// album's link to song.link and writes whatever comes back into
-    /// each track as `MeedyaMeta:<Service>Url` tags, and into the
+    /// each track as `MeedyaMeta:SongLink<Service>Url` tags, and into the
     /// album's manifest file.
     ///
     /// Odesli closed free public access to song.link in 2026, so this
@@ -1446,7 +1492,7 @@ pub struct AppSettings {
     /// the same album on disk. Applied during metadata enrichment after
     /// download completes (requires MusicKit credentials for API access).
     /// Only affects file/folder naming — embedded metadata tags are
-    /// written separately via tags.toml (`AlbumAdvisory`, `iTunesAdvisory`).
+    /// written separately from the tag registry (`AlbumAdvisory`, `iTunesAdvisory`).
     #[serde(default = "default_true")]
     pub content_advisory_in_filenames: bool,
 
@@ -1496,7 +1542,7 @@ pub struct AppSettings {
     /// 3:4) alongside the audio files, if animated artwork is available.
     ///
     /// Requires valid `MusicKit` credentials (`musickit_team_id`,
-    /// `musickit_key_id`, and a private key stored in the OS keychain).
+    /// `musickit_key_id`, and a saved private key).
     pub animated_artwork_enabled: bool,
 
     /// Whether to set the OS "hidden" attribute on downloaded animated
@@ -1567,8 +1613,9 @@ pub struct AppSettings {
     /// `animated_artwork_enabled` is `true`.
     ///
     /// **Note:** The private key itself (`.p8` file content) is stored
-    /// securely in the OS keychain under the key `"musickit_private_key"`,
-    /// NOT in this settings struct.
+    /// through `services::key_store` (the system's secure store, or on Linux
+    /// optionally the key file) under the name `"musickit_private_key"`, NOT
+    /// in this settings struct.
     pub musickit_key_id: Option<String>,
 
     // ================================================================
@@ -2228,6 +2275,21 @@ pub enum NativeNotificationScope {
     Everything,
 }
 
+/// What MeedyaDL does with its look through the library before a download
+/// (#1448, #1437).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LibraryCheckMode {
+    /// No check.
+    Off,
+    /// Check, and only note in the activity log how it compares with what
+    /// GAMDL skipped. Changes nothing about the download.
+    #[default]
+    Shadow,
+    /// Ask GAMDL only for the songs that are missing (still being proved).
+    Use,
+}
+
 /// Serde default helper: returns `true` for `auto_start_queue`.
 /// Used by `#[serde(default = "default_auto_start_queue")]` because
 /// `bool::default()` returns `false`, but we need `true` for backward
@@ -2295,9 +2357,19 @@ fn default_wrapper_decrypt_ip() -> String {
     String::new()
 }
 
+/// Default number of immediate tries for a save that finds the file busy.
+const fn default_save_retries_immediate() -> u32 {
+    2
+}
+
+/// Default number of later-run tries for such a save.
+const fn default_save_retries_later_runs() -> u32 {
+    3
+}
+
 /// Current settings schema version.
 /// Increment this when making backwards-incompatible changes to AppSettings.
-pub const CURRENT_SETTINGS_VERSION: u32 = 14;
+pub const CURRENT_SETTINGS_VERSION: u32 = 18;
 
 impl Default for AppSettings {
     /// Creates default settings that match the project brief requirements.
@@ -2381,6 +2453,17 @@ impl Default for AppSettings {
             notify_download_failed: true,
             notify_queue_finished: true,
             notify_clipboard_link: true,
+            // Compare only until the check has proved itself (#1448).
+            library_check_mode: LibraryCheckMode::Shadow,
+            // Saving changes to files: keep what other programs set, and
+            // let a changed file show today's date.
+            download_check_depths: meedya_core::metadata::check::CheckDepths::STANDARD,
+            repair_damaged_downloads: true,
+            save_link_folders: Vec::new(),
+            save_retries_immediate: default_save_retries_immediate(),
+            save_retries_later_runs: default_save_retries_later_runs(),
+            save_replace_standard_tags: false,
+            save_keep_modified_date: false,
             smart_redownload_detection: true,
             clipboard_monitoring: true,
 

@@ -54,7 +54,7 @@ pub(crate) async fn notify_item_failed(
     crate::services::notification_service::notify_download_failed(app, &label, error_category);
 }
 
-/// A download finished, but some files may need downloading again.
+/// A download finished with warnings (listed on its queue item).
 pub(crate) async fn notify_item_warnings(app: &AppHandle, queue: &QueueHandle, download_id: &str) {
     let label = item_label(queue, download_id).await;
     crate::services::notification_service::notify_download_warnings(app, &label);

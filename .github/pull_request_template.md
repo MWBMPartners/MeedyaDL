@@ -18,7 +18,7 @@ don't apply.
 - [ ] React / TypeScript frontend (`src/`)
 - [ ] IPC surface (new/changed `#[tauri::command]`)
 - [ ] Settings schema (`models/settings.rs` + TS types)
-- [ ] Engine / codec / tool config (`engines.toml`, `codecs.toml`, `tool-versions.toml`, `tags.toml`)
+- [ ] Engine / codec / tool config (`engines.toml`, `codecs.toml`, `tool-versions.toml`)
 - [ ] CI / workflows (`.github/`)
 - [ ] Documentation (README, CLAUDE.md, `Project_Plan.md`, `help/*.md`)
 - [ ] Other: _____

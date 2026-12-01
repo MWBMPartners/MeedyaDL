@@ -44,6 +44,7 @@ import { useTranslation } from 'react-i18next';
 
 /** Global UI store hook -- provides the `toasts` array and `removeToast` action */
 import { useUiStore, setToastDismissalPaused } from '@/stores/uiStore';
+import { STAYS_LIVE_ATTRIBUTE } from '@/lib/dialogBackground';
 
 /** TypeScript types for a single toast message and the union of toast types */
 import type { Toast, ToastType } from '@/types';
@@ -406,7 +407,14 @@ export function ToastContainer() {
 
   return (
     <>
-      <div className="sr-only" role="alert" data-testid="toast-announcer-alert">
+      {/* Both announcers stay available while a dialog is open (#1220);
+          the visible messages do not. */}
+      <div
+        className="sr-only"
+        role="alert"
+        data-testid="toast-announcer-alert"
+        {...{ [STAYS_LIVE_ATTRIBUTE]: '' }}
+      >
         {alertToast?.message ?? ''}
       </div>
       <div
@@ -414,6 +422,7 @@ export function ToastContainer() {
         role="status"
         aria-live="polite"
         data-testid="toast-announcer-status"
+        {...{ [STAYS_LIVE_ATTRIBUTE]: '' }}
       >
         {statusToast?.message ?? ''}
       </div>

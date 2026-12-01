@@ -407,6 +407,7 @@ mod tests {
             );
         }
         ManifestFile {
+            checks: Vec::new(),
             version: 1,
             app: "MeedyaDL".to_string(),
             created_at: "2026-05-18T00:00:00Z".to_string(),

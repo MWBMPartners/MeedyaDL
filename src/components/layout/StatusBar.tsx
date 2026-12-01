@@ -102,6 +102,9 @@ function AfterQueueIndicator() {
   // Read ONLY to decide whether to show the "(unsaved change)" note --
   // never to decide what the bar actually says is going to happen.
   const editedAlways = useSettingsStore((s) => s.settings.after_queue_action);
+  // What the screen started from, to tell an edit apart from the file and
+  // the running app disagreeing (#1233).
+  const fileAlways = useSettingsStore((s) => s.fileAfterQueueAction);
 
   // One-shot overrides persistent; show nothing for do_nothing
   const action = savedOnce ?? savedAlways ?? 'do_nothing';
@@ -118,7 +121,7 @@ function AfterQueueIndicator() {
   // actually being shown above: the moment that one-off runs and clears
   // itself, this is the value that takes over, and the person should
   // know it does not match what they last typed.
-  const hasUnsavedStandingEdit = editedAlways !== savedAlways;
+  const hasUnsavedStandingEdit = editedAlways !== fileAlways;
   const fullText = hasUnsavedStandingEdit ? `${text} ${t('statusBar.unsavedChangeNote')}` : text;
 
   return (

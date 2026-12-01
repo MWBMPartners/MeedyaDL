@@ -97,15 +97,27 @@ tauri-build = { version = "2", features = [] }
 # the v1.8 bumper bundle caught this; the rev pin prevents the same
 # class of breakage from recurring.
 #
-# `features = ["full"]` enables every module (metadata + codecs +
-# fingerprint + lyrics + providers + tags-extended + library-import + db).
+# Only the `metadata` module is switched on, the one MeedyaDL uses through
+# this crate (fingerprint and lyrics are direct dependencies below). The
+# `full` set also pulls in modules that depend on `chrono`, which is no longer
+# maintained (RUSTSEC-2026-0543; MeedyaDL stopped using it in #1449).
+#
+# **Pinned to the merge commit of core's pull request #135 on core `main`**
+# (`eb0c45d`), which holds the shared tag list and safe saving (core #123) and
+# the file checks (core #125, switched on by `check-ffmpeg`: it runs the
+# FFmpeg the app already installs, as a separate program, and links nothing).
+# It includes the fixes for FFmpeg 7 and 8 calling healthy files damaged.
+# `meedya-fingerprint` and `meedya-lyrics` below carry the same revision, so
+# all the shared crates come from one commit.
 #
 # **Bumping this commit:**
 #   1. `gh api repos/MWBMPartners/MeedyaSuite-core/commits/main --jq '.sha'`
-#   2. Replace the `rev` below with the new SHA.
-#   3. `cargo update -p meedya-core` to refresh Cargo.lock.
+#   2. Replace the `rev` below, and on `meedya-fingerprint` and
+#      `meedya-lyrics`, with the new SHA.
+#   3. `cargo update -p meedya-core -p meedya-fingerprint -p meedya-lyrics`
+#      to refresh Cargo.lock.
 #   4. Run the full test suite — upstream may have changed APIs.
-meedya-core = { git = "https://github.com/MWBMPartners/MeedyaSuite-core", rev = "0a4654ff4db30d27fc0e29699f342a93ebc86d94", features = ["full"] }
+meedya-core = { git = "https://github.com/MWBMPartners/MeedyaSuite-core", rev = "eb0c45daca025bc3f9c6758fe850c8d45e3a69ee", default-features = false, features = ["metadata", "check-ffmpeg"] }
 
 # meedya-lang -- The shared implementation of the Media Language & BCP 47
 # Policy (MWBM-MEDIA-LANG 1.0.0): reading, putting into standard form,
@@ -321,9 +333,9 @@ toml = "1"
 #     (Tauri's window library).
 #   - "linux-native": the Linux kernel keyring. It is NOT where keys are saved:
 #     it forgets everything on restart, which is where earlier builds kept
-#     them. It stays only so the one-time move in
-#     `services/bundle_migration.rs` can read those keys. With
-#     "sync-secret-service" also on, keyring uses Secret Service by default.
+#     them. It stays only so those keys can be read once and moved: the move
+#     is in `services/key_store/moves.rs`. With "sync-secret-service" also
+#     on, keyring uses Secret Service by default.
 #
 # Do not switch to "async-secret-service": it deadlocks when called from
 # inside the tokio runtime (keyring issue 132).
@@ -469,14 +481,11 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 # direct deps locally — see #353 Phase 3 commit `19d7f2e6` for the
 # swap and `52983b35`/`<this commit>` for the dep retargets.
 #
-# Security note: these two deps are pinned to a branch, not a tag or
-# `rev`, so `cargo update` can silently move them to a new commit on
-# MeedyaSuite-core's `main`. Release builds MUST run `cargo build
-# --locked` (or otherwise honour `Cargo.lock`) so the exact commit
-# these two crates resolve to is reproducible and reviewed, not
-# whatever `main` happens to contain at build time.
-meedya-fingerprint = { git = "https://github.com/MWBMPartners/MeedyaSuite-core", branch = "main", features = ["chromaprint"] }
-meedya-lyrics      = { git = "https://github.com/MWBMPartners/MeedyaSuite-core", branch = "main" }
+# Both are pinned to the same `rev` as `meedya-core` above (a merge commit
+# on core `main`), so `cargo update` cannot move them on its own. Re-pin them
+# together with `meedya-core`. Release builds still honour `Cargo.lock`.
+meedya-fingerprint = { git = "https://github.com/MWBMPartners/MeedyaSuite-core", rev = "eb0c45daca025bc3f9c6758fe850c8d45e3a69ee", features = ["chromaprint"] }
+meedya-lyrics      = { git = "https://github.com/MWBMPartners/MeedyaSuite-core", rev = "eb0c45daca025bc3f9c6758fe850c8d45e3a69ee" }
 
 # ---- Credential encryption for .meedyabundle (#876 P4) ----
 
@@ -591,6 +600,13 @@ cookie = "0.18"
 # @see https://docs.rs/url/ -- url crate documentation
 url = "2"
 
+# ---- Unicode composition ----
+# The library check (#1448) compares folder names as composed letters, because
+# a Mac can store an accented letter as two code points. Already built in as
+# a dependency of the url crate.
+# @see https://docs.rs/icu_normalizer/
+icu_normalizer = "2"
+
 # ---- System Locale Detection ----
 
 # sys-locale -- Cross-platform system locale detection.
@@ -615,14 +631,6 @@ sys-locale = "0.3"
 # audio stream data, so it is safe for both ALAC and EC-3 (Atmos) payloads.
 # @see https://docs.rs/mp4ameta/ -- mp4ameta API reference
 mp4ameta = "0.13"
-
-# lofty -- Format-agnostic audio metadata reader/writer.
-# Used for ReplayGain tag writing on non-MP4 formats (FLAC, MP3, OGG, Opus).
-# Supports Vorbis Comments (FLAC/OGG/Opus) and ID3v2 TXXX frames (MP3).
-# MP4-family tagging continues to use mp4ameta for consistency with the
-# existing metadata enrichment pipeline.
-# @see https://docs.rs/lofty/ -- lofty API reference
-lofty = "0.22"
 
 # ---- Audio Fingerprinting (Chromaprint) ----
 #
@@ -723,6 +731,13 @@ libc = "0.2"
 # `renameat2(…, RENAME_NOREPLACE)`. Already in the dependency tree.
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+# The library `keyring` itself uses to reach the desktop keyring (Secret
+# Service), so already in the dependency tree. Named here for two things in
+# `services/key_store`: reading the exact error inside a `keyring` error
+# (locked, no default keyring, or nothing running) and looking at the keyring
+# without ever raising a request to unlock it. No features of its own are
+# needed; `keyring` turns on the encryption it uses.
+dbus-secret-service = { version = "4.2", default-features = false }
 
 # Windows: the Windows form of that step, `MoveFileExW` WITHOUT
 # `MOVEFILE_REPLACE_EXISTING` (Rust's own rename passes that flag, so it
@@ -741,6 +756,18 @@ libc = "0.2"
 # `MessageBeep`, the system alert sound the after-queue "Play a sound"
 # action plays (`services::notification_service::play_alert_sound`, #1431).
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_UI_WindowsAndMessaging"] }
+
+# tauri-plugin-single-instance -- Keeps MeedyaDL to one running copy on Linux
+# and Windows. Opening a `.meedyadl` file or a `meedyadl://` link while
+# MeedyaDL runs starts the program again there; without this the second copy
+# stayed open and restored and processed the same saved queue. The second copy
+# now hands its arguments to the running one and ends. Do not switch on its
+# `deep-link` feature: `second_launch` in lib.rs opens links and files itself,
+# and with the feature each link would be handled twice. Not used on macOS,
+# which sends the running app an event instead.
+# License: MIT / Apache-2.0
+[target.'cfg(any(target_os = "linux", windows))'.dependencies]
+tauri-plugin-single-instance = "2.5.5"
 
 # ============================================================
 # [patch.crates-io] -- our own copy of rookie (#1413)

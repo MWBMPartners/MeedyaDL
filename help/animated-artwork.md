@@ -120,7 +120,7 @@ The `.p8` file is plain text. You need to copy everything inside it.
 3. Type your Team ID into **MusicKit Team ID**.
 4. Type your Key ID into **MusicKit Key ID**.
 5. Paste the key you copied into **MusicKit Private Key (.p8)**.
-6. Click **Save to Keychain**. MeedyaDL keeps the key in your computer's secure store (macOS Keychain, Windows Credential Manager or Linux Secret Service). The status then reads **Saved to keychain**. Next time you open this screen it reads **Key stored in keychain**.
+6. Click **Save key**. MeedyaDL keeps the key in your computer's secure store (macOS Keychain, Windows Credential Manager or the Linux desktop keyring), and says where it saved it. Next time you open this screen it reads **Key saved**. On Linux with no keyring, see [Saving a Key on Linux](troubleshooting.md#saving-a-key-on-linux).
 7. Click **Test Credentials**. MeedyaDL checks your details with Apple and tells you if something is wrong.
 8. Click **Save Changes**.
 
@@ -205,7 +205,7 @@ Files saved before you change the setting stay as they were. To show hidden file
 ### No video files appear
 
 - Check that **MusicKit Team ID**, **MusicKit Key ID** and the private key are all filled in under **Settings > Advanced > API Credentials**.
-- The key status should read **Key stored in keychain**, with the note "A private key is stored in your OS keychain…".
+- The key status should read **Key saved**, with a note beginning "A private key is saved in…".
 - Not every album has animated art. Try a popular, recent album to check that your setup works.
 
 ### "Invalid MusicKit private key"

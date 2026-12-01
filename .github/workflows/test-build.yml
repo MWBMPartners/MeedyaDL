@@ -1,0 +1,164 @@
+# Copyright (c) 2024-2026 MeedyaSuite
+# Licensed under the MIT License. See LICENSE file in the project root.
+#
+# Test Build
+# ==========
+# Builds UNSIGNED installers from a branch, for trying work on real computers
+# before it is released (#1521, used by the checks in #1522).
+#
+# How to ask for one:
+#   git push origin <your-branch>:test-build/<any-name>
+# (A "Run workflow" button only appears once this file is on the default
+# branch; the push works from the start.)
+#
+# What it deliberately cannot do:
+#   - It uses no secrets and no signing keys, and may only read the code.
+#   - It makes no release, no tag and no updater file. The installers are kept
+#     as downloads on the run page for 14 days, then GitHub deletes them.
+#   - It runs only for `test-build/**` branches, which no release, channel or
+#     forward-port workflow listens to.
+#
+# Because no build-time values are supplied, a test build has no built-in
+# AcoustID key, no crash reporting, no remote pause notices and no developer
+# access. Everything else is the code as it stands.
+
+name: Test Build
+
+on:
+  push:
+    branches:
+      - 'test-build/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The damage helper must work wherever the checks are run. Kept apart from
+  # the builds, so a failing helper test never costs anyone an installer.
+  helper:
+    name: Testing helper (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-24.04]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          persist-credentials: false
+
+      - name: Test the damage helper
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then PY=python; else PY=python3; fi
+          "$PY" tools/real-machine/test_damage_watch.py
+
+  build:
+    name: Installer (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS Apple Silicon
+            id: mac
+            os: macos-latest
+            target: aarch64-apple-darwin
+            bundles: app,dmg
+            # "-" signs the app "ad hoc": no certificate and no key. Without
+            # it, macOS calls a downloaded app damaged and will not open it.
+            signing: '-'
+            files: src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+
+          - name: Windows x64
+            id: windows-intel
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundles: nsis
+            files: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+
+          - name: Windows ARM64
+            id: windows-on-arm
+            os: windows-latest
+            target: aarch64-pc-windows-msvc
+            bundles: nsis
+            files: src-tauri/target/aarch64-pc-windows-msvc/release/bundle/nsis/*.exe
+
+          # ubuntu-24.04, never ubuntu-latest: the same reason as release.yml.
+          - name: Linux x64
+            id: linux-intel
+            os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            bundles: deb,appimage
+            files: |
+              src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/deb/*.deb
+              src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/appimage/*.AppImage
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          persist-credentials: false
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev \
+            libgtk-3-dev
+
+      - name: Setup Node.js
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6
+        with:
+          node-version: 'lts/*'
+          cache: 'npm'
+
+      # The version actually used is the one pinned in
+      # src-tauri/rust-toolchain.toml.
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@631a55b12751854ce901bb631d5902ceb48146f7 # stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@42dc69e1aa15d09112580998cf2ef0119e2e91ae # v2.9.1
+        with:
+          workspaces: src-tauri
+
+      - name: Install npm dependencies
+        run: npm ci --no-audit --no-fund --no-progress
+
+      - name: Build the unsigned installer
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          BUNDLES: ${{ matrix.bundles }}
+          SIGNING: ${{ matrix.signing }}
+        run: |
+          set -euo pipefail
+          # No updater files: they need the release signing key.
+          echo '{"bundle":{"createUpdaterArtifacts":false}}' > "$RUNNER_TEMP/test-build.json"
+          if [ -n "$SIGNING" ]; then export APPLE_SIGNING_IDENTITY="$SIGNING"; fi
+          npx tauri build --target "$TARGET" --bundles "$BUNDLES" \
+            --config "$RUNNER_TEMP/test-build.json"
+
+      - name: Keep the installer as a download on this run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: MeedyaDL-test-build-${{ matrix.id }}-${{ github.sha }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+          retention-days: 14

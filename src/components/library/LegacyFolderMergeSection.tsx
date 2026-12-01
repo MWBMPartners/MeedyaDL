@@ -112,9 +112,14 @@ export function LegacyFolderMergeSection() {
       // subtitle files kept beside each track). The merge's own warnings
       // (files it could not move) are folded under "Details".
       const moved = `moved ${report.audio_moved} music file${report.audio_moved === 1 ? '' : 's'} and ${report.sidecars_moved} lyrics or subtitle file${report.sidecars_moved === 1 ? '' : 's'}`;
+      // Left on purpose, so said apart from anything that failed.
+      const kept = report.temporary_files_left;
+      const keptNote = kept
+        ? ` ${kept} unfinished subtitle file${kept === 1 ? '' : 's'} stayed in the old folder.`
+        : '';
       if (report.warnings.length > 0) {
         addToast(
-          `Merged "${report.pair.album_basename}": ${moved}, but ${report.warnings.length} thing${report.warnings.length === 1 ? '' : 's'} could not be moved. Check the album folder; the details list them.`,
+          `Merged "${report.pair.album_basename}": ${moved}, but ${report.warnings.length} thing${report.warnings.length === 1 ? '' : 's'} could not be moved. Check the album folder; the details list them.${keptNote}`,
           'warning',
           undefined,
           undefined,
@@ -122,7 +127,7 @@ export function LegacyFolderMergeSection() {
           report.warnings.join('\n')
         );
       } else {
-        addToast(`Merged "${report.pair.album_basename}": ${moved}.`, 'success');
+        addToast(`Merged "${report.pair.album_basename}": ${moved}.${keptNote}`, 'success');
       }
     } catch (err) {
       showError(
@@ -237,7 +242,7 @@ export function LegacyFolderMergeSection() {
               <span className="font-mono text-content-primary">
                 {activePreview.pair.suffixed_path}
               </span>
-              , and the now-empty source folder removed.
+              , and the source folder removed once it is empty.
             </p>
 
             <ul className="text-content-primary space-y-1 list-disc list-inside">
@@ -252,6 +257,12 @@ export function LegacyFolderMergeSection() {
                 {activePreview.other_count} other file{activePreview.other_count === 1 ? '' : 's'}{' '}
                 (cover art, etc.)
               </li>
+              {activePreview.temporary_count > 0 && (
+                <li>
+                  {activePreview.temporary_count} unfinished subtitle file
+                  {activePreview.temporary_count === 1 ? '' : 's'} will stay in the old folder
+                </li>
+              )}
               {activePreview.will_merge_manifest && (
                 <li>
                   <code className="font-mono text-xs">manifest.meedyadl</code> will be merged

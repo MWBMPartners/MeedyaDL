@@ -71,10 +71,11 @@ pub mod stored_preference;
 /// to `services::download_queue` and `services::gamdl_service`.
 pub mod gamdl;
 
-/// Secure credential storage commands (store, retrieve, delete).
+/// Saved-key commands (save, read, delete), where keys are kept on Linux,
+/// and developer access.
 ///
-/// Uses the OS keychain (macOS Keychain, Windows Credential Vault, Linux
-/// Secret Service) to store sensitive values like API tokens or cookies.
+/// Keys go through `services::key_store`: the macOS Keychain, Windows
+/// Credential Manager, or on Linux the desktop keyring or the key file.
 pub mod credentials;
 
 /// Update checking commands (check versions, upgrade GAMDL).
@@ -125,7 +126,7 @@ pub mod clipboard;
 /// API field audit command — diagnostic tool for discovering new API fields.
 ///
 /// Provides `audit_api_fields` which fetches an Apple Music album and diffs
-/// its JSON attributes against the known tag definitions in `tags.toml`.
+/// its JSON attributes against the tag definitions in the tag registry.
 /// Delegates to `services::api_audit_service`.
 pub mod api_audit;
 

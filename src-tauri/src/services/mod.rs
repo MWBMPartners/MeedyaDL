@@ -130,6 +130,10 @@ pub mod update_checker;
 /// DPAPI decryption, and Linux D-Bus Secret Service integration.
 pub mod cookie_service;
 
+/// Reading, saving, removing and moving the keys MeedyaDL keeps, in the
+/// computer's secure store or (on Linux) the key file.
+pub mod key_store;
+
 /// Embedded Apple Music login window service.
 ///
 /// Manages a secondary webview window where users can sign in to Apple
@@ -148,12 +152,12 @@ pub mod login_window_service;
 ///
 /// Saves `FrontCover.mp4` (square, 1:1) and `FrontCoverPortrait.mp4`
 /// (portrait, 3:4) alongside downloaded album files. Requires user-provided
-/// `MusicKit` credentials (Team ID, Key ID, private key in OS keychain).
+/// `MusicKit` credentials (Team ID, Key ID and a saved private key).
 pub mod animated_artwork_service;
 
 /// Shared Apple Music (`MusicKit`) API client and authentication module.
 ///
-/// Provides JWT generation, URL parsing, keychain access, and the enriched
+/// Provides JWT generation, URL parsing, the saved Apple Music keys, and the enriched
 /// catalog API call that returns album metadata (ISRC, UPC, genre, advisory,
 /// artist IDs) plus animated artwork URLs in a single request.
 ///
@@ -249,7 +253,7 @@ pub mod replaygain_service;
 /// BPM (tempo) analysis service.
 ///
 /// Detects BPM from audio files using bpm-analyzer crate (wavelet decomposition)
-/// and writes metadata tags (tmpo for M4A, TBPM for MP3, BPM for FLAC).
+/// and writes the `tmpo` tag into M4A/MP4 files only.
 ///
 /// Used by: `download_queue` (post-download enrichment, when `bpm_analysis_enabled`)
 pub mod bpm_service;
@@ -542,7 +546,7 @@ pub mod backup_service;
 /// API field audit service — diagnostic tool for discovering new API fields.
 ///
 /// Fetches a real album from the Apple Music API and diffs the raw JSON
-/// response against known tag definitions in `tags.toml`. Reports new/
+/// response against tag definitions in the tag registry. Reports new/
 /// unknown fields for human review. Does NOT auto-embed unknown fields.
 pub mod api_audit_service;
 
@@ -627,6 +631,17 @@ pub mod smart_download;
 /// per-track URL list so a retry only re-fetches the tracks that
 /// actually failed (versus today's "re-run the whole album URL" path).
 pub mod smart_retry_planner;
+
+/// The library check (#1448, #1437): what the library already holds of the
+/// songs a download asks for.
+pub mod library_check;
+
+/// Warn-only checking of the files a download has just written (#1508),
+/// using the shared library's checks. The only place that builds a checker.
+pub mod download_check;
+
+/// Check results for files that have no download record beside them.
+pub mod check_records;
 
 /// Pre-queue duplicate detector (#510).
 ///

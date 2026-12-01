@@ -47,8 +47,13 @@ vi.mock('@/stores/uiStore', () => ({
 // tests, so they come from a mock function's return value rather than a
 // fixed object.
 const getSettingsMock = vi.fn();
+const getEditedSettingsMock = vi.fn();
 vi.mock('@/stores/settingsStore', () => ({
-  useSettingsStore: { getState: () => ({ settings: getSettingsMock() }) },
+  useSettingsStore: {
+    // `settings` is the Settings screen's copy, edits and all; the hook must
+    // act on `savedSettings` (#1233).
+    getState: () => ({ settings: getEditedSettingsMock(), savedSettings: getSettingsMock() }),
+  },
 }));
 
 const readClipboardMock = vi.fn();
@@ -351,6 +356,22 @@ describe('useClipboardMonitor', () => {
       const { unmount } = renderHook(() => useClipboardMonitor(false));
       await poll();
       expect(readClipboardMock).not.toHaveBeenCalled();
+      unmount();
+    });
+
+    // #1233: the Settings screen's unsaved switch decides nothing.
+    it.each([
+      [true, false, 1],
+      [false, true, 0],
+    ])('follows the saved switch (%s) over an unsaved edit (%s)', async (saved, edited, reads) => {
+      getSettingsMock.mockReturnValue({ clipboard_monitoring: saved });
+      getEditedSettingsMock.mockReturnValue({ clipboard_monitoring: edited });
+      readClipboardMock.mockResolvedValue('just some ordinary text');
+
+      const { unmount } = renderHook(() => useClipboardMonitor(true));
+      await poll();
+
+      expect(readClipboardMock).toHaveBeenCalledTimes(reads);
       unmount();
     });
 

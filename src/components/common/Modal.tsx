@@ -11,6 +11,10 @@
  *   - Dismissal via clicking the backdrop outside the panel.
  *   - Configurable maximum width via the `maxWidth` Tailwind class.
  *
+ * **While a dialog is open the rest of the app is inert** (see
+ * `lib/dialogBackground.ts`), messages included; only their screen-reader
+ * announcements carry on.
+ *
  * **Implementation notes:**
  * This component does NOT use `React.createPortal` -- it renders inline in
  * the component tree. The `fixed inset-0 z-50` classes ensure it covers the
@@ -50,6 +54,8 @@ import { useTranslation } from 'react-i18next';
  */
 import { X } from 'lucide-react';
 
+import { makeBackgroundInert } from '@/lib/dialogBackground';
+
 /**
  * Props accepted by the {@link Modal} component.
  */
@@ -86,6 +92,20 @@ interface ModalProps {
   maxWidth?: string;
 }
 
+/** Undoes the marks that make the page behind the top dialog unavailable. */
+let restoreBackground: (() => void) | undefined;
+
+/**
+ * Make everything but the top-most dialog unavailable (#1220), including any
+ * dialog under it. Called whenever a dialog opens or closes; with none open
+ * the page is given back.
+ */
+function updateBackground(): void {
+  restoreBackground?.();
+  const top = openDialogs[openDialogs.length - 1];
+  restoreBackground = top?.overlay ? makeBackgroundInert(top.overlay) : undefined;
+}
+
 /**
  * Every open dialog, in the order it opened; the last one is on top.
  *
@@ -97,7 +117,7 @@ interface ModalProps {
  * the person having seen it (stand-in review, 24 Sept 2026). Now only the
  * top-most dialog handles Tab and Escape.
  */
-const openDialogs: object[] = [];
+const openDialogs: { overlay: HTMLElement | null }[] = [];
 
 /**
  * The layer each open dialog is drawn on. A new dialog goes one above the
@@ -130,9 +150,10 @@ const dialogLayers = new Map<object, number>();
  * @param maxWidth - Tailwind max-width class (default: 'max-w-lg')
  */
 export function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' }: ModalProps) {
-  // This dialog's own place in `openDialogs`. A plain object, so identity
-  // is all that is compared.
-  const dialogToken = useRef<object>({});
+  // This dialog's own place in `openDialogs`. Compared by identity; it also
+  // carries the backdrop element once drawn.
+  const dialogToken = useRef<{ overlay: HTMLElement | null }>({ overlay: null });
+  const overlayRef = useRef<HTMLDivElement>(null);
   // This dialog's layer on screen: 1 for the first open dialog, 2 for one
   // opened on top of it, and so on. See the `style` on the overlay below.
   const [layer, setLayer] = useState(1);
@@ -293,8 +314,11 @@ export function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' }:
       const nextLayer = Math.min(Math.max(0, ...dialogLayers.values()) + 1, 50);
       dialogLayers.set(token, nextLayer);
       setLayer(nextLayer);
-      // Save the previously focused element to restore later
+      // Save the previously focused element to restore later. Before the
+      // page is made inert, which takes focus away from it.
       previousFocusRef.current = document.activeElement as HTMLElement;
+      token.overlay = overlayRef.current;
+      updateBackground();
       document.addEventListener('keydown', handleKeyDown);
       // Move focus into the modal after a tick (allows render to complete)
       // See: https://developer.mozilla.org/en-US/docs/Web/API/Window/requestAnimationFrame
@@ -311,6 +335,8 @@ export function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' }:
         if (at !== -1) openDialogs.splice(at, 1);
         dialogLayers.delete(token);
         document.removeEventListener('keydown', handleKeyDown);
+        // Before focus is restored: an inert element cannot take it.
+        updateBackground();
         // Restore focus to the element that opened the modal -- this now
         // only runs when `open` actually flips back to false (or the
         // component unmounts), not on every unrelated re-render.
@@ -337,6 +363,7 @@ export function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' }:
      * - onClick={onClose}: clicking the backdrop dismisses the modal.
      */
     <div
+      ref={overlayRef}
       className="fixed inset-0 z-50 flex items-center justify-center bg-surface-overlay"
       // Drawn in OPENING order, the same order the keyboard uses. Every
       // dialog used to share `z-50`, so which one appeared on top was

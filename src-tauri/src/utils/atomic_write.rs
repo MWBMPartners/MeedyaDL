@@ -63,6 +63,95 @@ pub fn atomic_write_json<T: Serialize + ?Sized>(
     Ok(())
 }
 
+/// Writes `bytes` to `path` so that only the person's own account can read
+/// them, and so that a crash leaves either the old file or the new one.
+///
+/// For files holding something private (saved keys, sign-in cookies):
+///
+/// - the bytes go into a new temporary file in the same folder, with a random
+///   name. On macOS and Linux it is created with permissions `0600` (owner
+///   only), and creating it fails if anything, including a link, already has
+///   that name;
+/// - the temporary file is flushed to disk, then renamed over `path`, and on
+///   macOS and Linux the folder is flushed too;
+/// - the temporary file is removed if any step before the rename fails.
+///
+/// Because the file is renamed into place, a link at `path` is replaced by an
+/// ordinary file; nothing is written through it. On Windows the file takes the
+/// folder's permissions.
+///
+/// `context` is a short label used in the error messages.
+///
+/// # Errors
+///
+/// Returns a sentence naming the step that failed. It never includes `bytes`.
+pub fn atomic_write_private(path: &Path, bytes: &[u8], context: &str) -> Result<(), String> {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| format!("Failed to write {context}: the path has no file name"))?;
+    let random = uuid::Uuid::new_v4().simple().to_string();
+    let tmp = path.with_file_name(format!("{name}.{}.tmp", &random[..8]));
+    write_private_through(&tmp, path, bytes, context)
+}
+
+/// The work behind [`atomic_write_private`], with the temporary name passed in
+/// so a test can put something in its way.
+fn write_private_through(
+    tmp: &Path,
+    path: &Path,
+    bytes: &[u8],
+    context: &str,
+) -> Result<(), String> {
+    use std::io::Write;
+
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    // A failure here leaves nothing of ours behind: if the name was already
+    // taken, what is there belongs to someone else and is not removed.
+    let mut file = options
+        .open(tmp)
+        .map_err(|e| format!("Failed to create {context}: {e}"))?;
+
+    let written = (|| {
+        // The mode given at creation can only lose bits to the process's
+        // umask; setting it again makes it exactly owner read and write.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        }
+        file.write_all(bytes)?;
+        file.sync_all()
+    })();
+    drop(file);
+
+    let renamed = written
+        .map_err(|e| format!("Failed to write {context}: {e}"))
+        .and_then(|()| {
+            std::fs::rename(tmp, path).map_err(|e| format!("Failed to rename {context}: {e}"))
+        });
+    if let Err(e) = renamed {
+        let _ = std::fs::remove_file(tmp);
+        return Err(e);
+    }
+
+    // Flush the folder so the rename itself survives a power cut. The new file
+    // is already in place, so a failure here is only logged.
+    #[cfg(unix)]
+    if let Some(parent) = path.parent() {
+        if let Err(e) = std::fs::File::open(parent).and_then(|folder| folder.sync_all()) {
+            log::warn!("Could not flush the folder holding {context}: {e}");
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,5 +253,74 @@ mod tests {
             result.as_ref().unwrap_err().contains("sample"),
             "error should mention context label"
         );
+    }
+
+    /// Names of the files left in `dir`.
+    #[cfg(unix)]
+    fn names_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[cfg(unix)]
+    fn mode_of(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o7777
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_write_is_owner_only_and_leaves_no_temporary_file() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("secret.json");
+        atomic_write_private(&path, b"value", "secret").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"value");
+        assert_eq!(mode_of(&path), 0o600);
+        assert_eq!(names_in(dir.path()), ["secret.json"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_write_narrows_a_file_others_could_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("secret.json");
+        std::fs::write(&path, b"old").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        atomic_write_private(&path, b"new", "secret").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        assert_eq!(mode_of(&path), 0o600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_write_refuses_a_link_at_the_temporary_name() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("secret.json");
+        let tmp = dir.path().join("secret.json.tmp");
+        let elsewhere = dir.path().join("elsewhere");
+        std::os::unix::fs::symlink(&elsewhere, &tmp).unwrap();
+        assert!(write_private_through(&tmp, &path, b"value", "secret").is_err());
+        assert!(
+            !elsewhere.exists(),
+            "nothing may be written through the link"
+        );
+        assert!(!path.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_write_removes_the_temporary_file_when_it_fails() {
+        let dir = TempDir::new().unwrap();
+        // A folder with something in it cannot be replaced by a file.
+        let path = dir.path().join("taken");
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("inside"), b"x").unwrap();
+        assert!(atomic_write_private(&path, b"value", "secret").is_err());
+        assert_eq!(names_in(dir.path()), ["taken"]);
     }
 }

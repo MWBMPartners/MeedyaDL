@@ -99,7 +99,8 @@ import { useKonamiCode } from './hooks/useKonamiCode';
 /** Sets the page title AND the native window title (see Fix 14 below). */
 import { setWindowTitle } from './lib/windowTitle';
 import { useClipboardMonitor } from './hooks/useClipboardMonitor';
-import { activateDevAccess, checkAppRelocation } from './lib/tauri-commands';
+import { checkAppRelocation } from './lib/tauri-commands';
+import { turnOnDevAccess } from './lib/devAccess';
 
 /* ─── Zustand Stores ─────────────────────────────────────────────────── */
 /*
@@ -275,6 +276,13 @@ import { initI18n, changeUiLanguage, systemLanguageOrEnglish } from './lib/i18n'
 import type { GamdlProgress, ActivityLogEntry, ComponentUpdate } from './types';
 import { showBackendError, showError } from '@/lib/errorMessages';
 import { showAppNotification, type AppNotificationEvent } from '@/lib/appNotifications';
+import { showKeyStoreNotices } from '@/lib/keyStoreNotices';
+import {
+  showFileOpenProblem,
+  showOpenedLinks,
+  type FileOpenProblem,
+  type OpenedLinks,
+} from '@/lib/openedFromOutside';
 
 /**
  * The root component that serves as the entry point for the application UI.
@@ -334,22 +342,16 @@ function App() {
   const handleKonami = useCallback(() => setShowDevPrompt(true), []);
   useKonamiCode(handleKonami);
 
-  // Sends the typed passphrase for checking, closes the prompt and, on success,
-  // records `dev_access_enabled` in the page's copy of the settings.
+  // Sends the typed passphrase for checking and closes the prompt.
+  // `turnOnDevAccess` records the result, or says why it could not be saved.
   const handleDevSubmit = useCallback(async () => {
     // Do not even ask when nothing has been typed (#1162). The backend refuses
     // an empty passphrase too, but sending one would burn one of the five
     // attempts allowed per minute for no reason.
     if (devPassphrase.trim().length === 0) return;
-    const ok = await activateDevAccess(devPassphrase);
+    await turnOnDevAccess(devPassphrase);
     setShowDevPrompt(false);
     setDevPassphrase('');
-    if (ok) {
-      // Activation writes only `dev_access_enabled = true`, so only that
-      // field is updated here. Reloading every setting from disk would throw
-      // away unsaved changes on the Settings screen (#1439).
-      useSettingsStore.getState().syncSaved({ dev_access_enabled: true });
-    }
   }, [devPassphrase]);
 
   /*
@@ -1352,34 +1354,21 @@ function App() {
     if (!isReady) return;
 
     let unlistenDeepLink: (() => void) | undefined;
-    // Subscribes to links opened through the `meedyadl://` address scheme.
+    let unlistenOpenProblem: (() => void) | undefined;
+    // Subscribes to links and files opened from outside the app.
     const setup = async () => {
       try {
-        unlistenDeepLink = await listen<{ url: string; codec: string | null }>(
-          'deep-link-download',
-          (event) => {
-            try {
-              const { url, codec } = event.payload;
-
-              // Navigate to the Download page
-              useUiStore.getState().setPage('download');
-
-              // Pre-fill the URL input via the download store
-              useDownloadStore.getState().setUrlInput(url);
-
-              // Show a toast confirming the URL was received
-              const codecSuffix = codec ? ` (codec: ${codec})` : '';
-              useUiStore
-                .getState()
-                .addToast(`URL received from external link${codecSuffix}`, 'info');
-              // A console.debug line used to repeat the full address here.
-              // It was removed: the toast above already tells the person,
-              // and writing whole addresses to the console only spreads
-              // them further (the polish check refuses console.debug/log).
-            } catch (err) {
-              console.error('Error in deep-link-download handler:', err);
-            }
+        unlistenDeepLink = await listen<OpenedLinks>('deep-link-download', (event) => {
+          try {
+            // Never write the address to the console: that only spreads it
+            // further (the polish check refuses console.debug/log).
+            showOpenedLinks(event.payload);
+          } catch (err) {
+            console.error('Error in deep-link-download handler:', err);
           }
+        });
+        unlistenOpenProblem = await listen<FileOpenProblem>('file-open-failed', (event) =>
+          showFileOpenProblem(event.payload)
         );
       } catch {
         /* Tauri API unavailable */
@@ -1387,7 +1376,10 @@ function App() {
     };
     setup();
 
-    return () => unlistenDeepLink?.();
+    return () => {
+      unlistenDeepLink?.();
+      unlistenOpenProblem?.();
+    };
   }, [isReady]);
 
   /*
@@ -1446,6 +1438,29 @@ function App() {
         buffer = [];
       }
     };
+  }, []);
+
+  /*
+   * Messages about saved keys (for example, that they were moved into the
+   * keyring at start-up). Some happen before the page is listening, so the
+   * backend keeps them: fetch once now and again on each event. This sits
+   * after the activity-log listener above, so that the log line the backend
+   * writes while handing a message over is received.
+   */
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    const setup = async () => {
+      try {
+        unlisten = await listen('key-store-notice', () => {
+          void showKeyStoreNotices();
+        });
+        await showKeyStoreNotices();
+      } catch {
+        /* Tauri API unavailable in test/browser environment */
+      }
+    };
+    setup();
+    return () => unlisten?.();
   }, []);
 
   /*

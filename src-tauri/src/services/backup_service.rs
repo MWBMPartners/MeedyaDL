@@ -349,6 +349,18 @@ fn prune_old_backups(root: &Path, keep: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Saved keys, and the choice of where they are kept, belong to this
+    /// computer. Backups copy only the files named in `SNAPSHOT_FILES`, and a
+    /// restore only writes those, so naming them there is what would let a
+    /// backup carry them.
+    #[test]
+    fn backups_never_include_the_saved_keys_or_the_choice() {
+        for name in SNAPSHOT_FILES {
+            assert!(!name.starts_with("saved-keys"), "{name}");
+            assert_ne!(*name, crate::services::key_store::CHOICE_FILE);
+        }
+    }
     use std::fs::write;
 
     fn touch(p: &Path, content: &str) {

@@ -157,7 +157,7 @@ These are all in **Settings > Lyrics** and are off unless noted:
 - **Generate WebVTT Subtitles** makes `.vtt` files, used by web video players and media servers such as Plex and Jellyfin.
 - **Generate Rich SRT from TTML** (on by default) makes SRT files with bold, italic and colours.
 - **Generate ASS Subtitles** makes `.ass` files with colours and positions, used by VLC, mpv and MPC-HC.
-- **Embed Subtitles in Media Files** stores SRT and WebVTT text inside MP4, M4A and M4V files.
+- **Embed Subtitles in Media Files** stores SRT and WebVTT text inside MP4, M4A and M4V files. Beside each it records the language of the lyrics (marked as unknown when the lyrics do not say) and that the text is lyrics. Most players do not show this text as a subtitle track.
 
 ### Which songs get lyric files
 
@@ -227,7 +227,7 @@ Every downloaded file is filled in with:
 | **Copyright** | The copyright notice |
 | **Lyrics** | The lyrics, when **Embed Lyrics / Captions** is on |
 
-Beyond these basics, MeedyaDL adds extra tags after each download. These say how good the file is, where it came from, and more. They never remove or change anything that is already there. The next section lists them.
+Beyond these basics, MeedyaDL adds extra tags after each download. These say how good the file is, where it came from, and more. They keep what is already in the file; the one exception is that tag names written by earlier versions of MeedyaDL are moved to the current names. The next section lists them.
 
 For music files (M4A) and video files (MP4, M4V), the information is stored in the same way iTunes and Apple Music store it, so all of these players read it. FLAC files use the standard FLAC tag names.
 
@@ -259,51 +259,62 @@ The full list of tags is in the [Metadata Mapping Reference](metadata-mapping.md
 <details>
 <summary>More detail: the tags MeedyaDL writes</summary>
 
-Tags that do not have a standard place are written as custom tags under two names: `com.apple.iTunes` (the name players already know) and `MeedyaMeta` (MeedyaDL's own name). Common names such as `LABEL`, `COPYRIGHT`, `COMPILATION` and `TOTALTRACKS` are also written, because tools such as MusicBrainz Picard, Mp3tag and foobar2000 look for them.
+Tags that do not have a standard place are written as custom tags in two groups: `com.apple.iTunes` (the group players already know) and `MeedyaMeta` (MeedyaDL's own group). Some tags go into both groups and some into only one. Names are written exactly as shown here.
 
 **Quality tags (always on)**
 
 | Tag | Value |
 | --- | --- |
 | `com.apple.iTunes:isLossless` | `Y` for lossless (ALAC) |
-| `SpatialType` | `Dolby Atmos` |
-| `isBinaural` | `Y` for binaural versions |
-| `isDownmix` | `Y` for stereo downmix versions |
+| `SpatialType` (both groups) | `Dolby Atmos` or `Dolby Digital` |
+| `isBinaural` (both groups) | `Y` for binaural versions |
+| `isDownmix` (both groups) | `Y` for stereo downmix versions |
 
-**Source and layout tags (always on)**
+**Source tags (for songs matched with the Apple Music catalogue)**
 
 | Tag | Value |
 | --- | --- |
-| `SourceStore` | `Apple Music` |
-| `iTunesMediaType` | `Music` or `Music Video` |
-| `isMedley` | `Y`, only if the title contains "Medley" |
-| `ChannelConfig` | The speaker layout, such as `2.0`, `5.1` or `7.1` |
+| `SourceStore` (both groups) | `Apple Music` |
+| `com.apple.iTunes:EncodeSource` | `Web` |
+| `com.apple.iTunes:iTunesMediaType` | `Music` |
+| `com.apple.iTunes:isMedley` | `Y`, only if the title contains "Medley" |
+
+**Layout tag (always on)**
+
+| Tag | Value |
+| --- | --- |
+| `com.apple.iTunes:ChannelConfig` | The speaker layout, such as `2.0`, `5.1` or `7.1` |
 
 **Album and track tags (written when your Apple Music developer credentials are set up)**
 
-| Tag | Value |
-| --- | --- |
-| `ISRC` | The song's recording code, for example `USRC12345678` |
-| `UPC` and `Barcode` | The album barcode |
-| `AlbumAdvisory` and `iTunesAdvisory` | `explicit` or `clean` |
-| `AlbumArtistID`, `iTunesArtistID`, `iTunesCatalogID` | Apple's ID numbers |
-| `AlbumGenre` and `Genre` | The genre or genres |
-| `AppleAudioTraits` | For example `lossy-stereo, lossless, dolby-atmos` |
-| `AppleDigitalMaster` | `true` or `false` |
-| `ReleaseDate` and `AlbumReleaseDate` | For example `2022-10-21` |
-| `Composer` | The writer's name |
-| `DurationMs` | The length in milliseconds |
-| `HasLyrics` | `true` or `false` |
-| `TrackUrl` and `PreviewUrl` | The song's web address and its 30-second preview address |
-| `LABEL` | The record label |
-| `COPYRIGHT` | The copyright notice |
-| `COMPILATION` | `true` or `false` |
-| `AlbumIsSingle` and `AlbumIsComplete` | `true` or `false` |
-| `AlbumMasteredForItunes` | `true` or `false` |
-| `AlbumTrackCount` and `TOTALTRACKS` | The number of tracks on the album |
-| `AlbumEditorialNote` | A short editorial summary |
+A tag is written only when Apple Music sends a value for it.
 
-Each of these is also written under the `MeedyaMeta` name with an `Apple` prefix, for example `MeedyaMeta:AppleRecordLabel`.
+| In `com.apple.iTunes` | In `MeedyaMeta` | Value |
+| --- | --- | --- |
+| `ISRC` | (not written) | The song's recording code, for example `USRC12345678` |
+| `UPC` and `BARCODE` | `AppleMusicUPC` | The album barcode |
+| `AlbumAdvisory` | `AppleMusicAlbumContentRating` | `explicit` or `clean`, for the album |
+| `iTunesAdvisory` | `AppleMusicContentRating` | `explicit` or `clean`, for the song |
+| `iTunesArtistID` and `AlbumArtistID` | `AppleMusicArtistId` and `AppleMusicAlbumArtistId` | Apple's numbers for the song's and the album's artist |
+| (not written) | `AppleMusicAlbumArtistName` | The album artist |
+| `iTunesCatalogID` and `StoreID/AppleMusic` | `AppleMusicSongId` | Apple's number for the song |
+| `Genre` (song) and `AlbumGenre` (album) | `AppleMusicGenres` and `AppleMusicAlbumGenre` | The genre or genres |
+| `ReleaseDate` (song) and `AlbumReleaseDate` (album) | `AppleMusicReleaseDate` and `AppleMusicAlbumReleaseDate` | For example `2022-10-21` |
+| `Composer` | `AppleMusicComposerName` | The writer's name |
+| `LABEL` | `AppleMusicRecordLabel` | The record label |
+| `COPYRIGHT` | `AppleMusicCopyright` | The copyright notice |
+| `COMPILATION`, `AlbumIsSingle`, `AlbumIsComplete` | `AppleMusicIsCompilation`, `AppleMusicIsSingle`, `AppleMusicIsComplete` | `true` or `false` |
+| `AppleDigitalMaster` (song) and `AlbumMasteredForItunes` (album) | `AppleMusicDigitalMaster` and `AppleMusicMasteredForItunes` | `true` or `false` |
+| `AlbumTrackCount` and `TOTALTRACKS` | `AppleMusicTrackCount` | The number of tracks on the album |
+| `AlbumEditorialNote` | `AppleMusicEditorialNote` | A short editorial summary |
+| (not written) | `AppleMusicAudioTraits` | For example `lossy-stereo, lossless, atmos` |
+| `DurationMs` | `AppleMusicDurationMs` | The length in milliseconds |
+| `HasLyrics` | `AppleMusicHasLyrics` | `true` or `false` |
+| `PlayParamsId` | `AppleMusicPlayParamsId` | Apple's play number for the song |
+| `TrackUrl` and `PreviewUrl` | `AppleMusicTrackUrl` and `AppleMusicPreviewUrl` | The song's web address and its 30-second preview address |
+| `MotionArtURL` and `MotionArtPortraitURL` | `AppleMusicMotionArtURL` and `AppleMusicMotionArtPortraitURL` | Links to the animated covers, when the album has them |
+
+The [Metadata Mapping Reference](metadata-mapping.md) lists the other tags too, such as the last-updated date.
 
 </details>
 
@@ -349,7 +360,7 @@ Turn on **Look up where else each album is available** in **Settings > Metadata 
 <details>
 <summary>More detail: how the link tags are named</summary>
 
-Each link is saved as a tag named `MeedyaMeta:<Service>Url`, for example `MeedyaMeta:SpotifyUrl`, `MeedyaMeta:TidalUrl` or `MeedyaMeta:DeezerUrl`. The name comes from whatever song.link calls the service, so a service that song.link adds later gets a tag with no update to MeedyaDL. The only cost is the spelling: YouTube Music becomes `YoutubeMusicUrl`.
+Each link is saved as a tag named `MeedyaMeta:SongLink<Service>Url`, for example `MeedyaMeta:SongLinkSpotifyUrl`, `MeedyaMeta:SongLinkTidalUrl` or `MeedyaMeta:SongLinkDeezerUrl`. The name says the address is what song.link reported. A service that song.link adds later gets a tag with no update to MeedyaDL. Names written by earlier versions, such as `SpotifyUrl`, move to the new ones the next time MeedyaDL changes that file.
 
 </details>
 

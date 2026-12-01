@@ -102,6 +102,14 @@ const DEFAULT_SETTINGS: AppSettings = {
   notify_download_failed: true, // ...when one fails or finishes with warnings (#1431)
   notify_queue_finished: true, // ...when the queue finishes (#1431)
   notify_clipboard_link: true, // ...when a copied link is found (#1431)
+  library_check_mode: 'shadow' as const, // Library check: compare only (#1448)
+  download_check_depths: { audio: 'full', video: 'quick', sound_in_video: 'full' }, // Recommended checks of new files (#1508)
+  repair_damaged_downloads: true, // Repair damaged downloads automatically (#1508)
+  save_link_folders: [], // No extra folders searched for a file's other names
+  save_retries_immediate: 2, // Tries straight away when a file is busy
+  save_retries_later_runs: 3, // More tries when the file is next saved
+  save_replace_standard_tags: false, // Keep details set by other programs
+  save_keep_modified_date: false, // A changed file shows today's date
   smart_redownload_detection: true, // Detect changes via API lastModifiedDate before re-downloading
   clipboard_monitoring: true, // Monitor clipboard for supported URLs
   default_song_codec: 'alac', // Preferred audio codec: Apple Lossless
@@ -289,9 +297,14 @@ interface SettingsState {
    * `savedSettings`; the Settings screen itself keeps reading and
    * writing `settings`, since that is the copy it is meant to edit.
    *
-   * What this can NOT promise, for fields other than the two after-queue
-   * ones (Codex, #1222 review). Nothing reads those from here today;
-   * anything that starts to must deal with both points first:
+   * Who else reads it (#1233): the three ways of aborting the queue
+   * (`abort_queue_confirm`), the clipboard watcher
+   * (`clipboard_monitoring`) and a message's auto-dismiss time
+   * (`notification_auto_dismiss_seconds`), so that an edit nobody saved
+   * changes nothing.
+   *
+   * What this can NOT promise for every field. A new reader must check
+   * both points for its field first:
    *   - Some callers of `syncSaved` / `syncSidebarCollapsed` update the
    *     page's copies BEFORE their own write has finished, and not all of
    *     them undo it if the write fails (setup finished, the
@@ -300,11 +313,21 @@ interface SettingsState {
    *   - The backend tidies some values as it saves them (it trims and
    *     upper-cases the MusicKit IDs, for example), and a save records the
    *     value as it was sent, not as it was written.
-   * The after-queue fields are exact: nothing tidies them, and the one
-   * caller that used to update them early (the Download page's one-off)
-   * now waits for its write to succeed.
+   * None of the fields read above is affected: nothing tidies them, and
+   * the one early update among them ("don't ask again") is undone if its
+   * write fails.
    */
   savedSettings: AppSettings;
+
+  /**
+   * The standing after-queue action as the Settings screen last got it from
+   * the file, or put it there. `savedSettings` cannot answer "has this been
+   * edited?" for it, because that holds what the running app will do, which
+   * can differ from the file (a damaged file, a restored backup). The status
+   * bar compared against it and showed "(unsaved change)" when nobody had
+   * edited anything (#1233).
+   */
+  fileAfterQueueAction: AppSettings['after_queue_action'];
 
   /**
    * `true` while `loadSettings()` is awaiting the Rust backend response.
@@ -481,6 +504,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   // -------------------------------------------------------------------------
   settings: DEFAULT_SETTINGS,
   savedSettings: DEFAULT_SETTINGS, // Nothing has been loaded from disk yet, so this is the same placeholder
+  fileAfterQueueAction: DEFAULT_SETTINGS.after_queue_action,
   isLoading: false, // No load in progress at creation time
   hasLoaded: false, // No successful load yet: saving is refused until there is one (#1237)
   isDirty: false, // No unsaved changes at creation time
@@ -540,7 +564,14 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       const savedSettings: AppSettings = { ...fromFile, ...(queueSays ?? {}) };
 
       // Replace the entire settings object and mark as clean (not dirty).
-      set({ settings, savedSettings, isLoading: false, isDirty: false, hasLoaded: true });
+      set({
+        settings,
+        savedSettings,
+        fileAfterQueueAction: fromFile.after_queue_action,
+        isLoading: false,
+        isDirty: false,
+        hasLoaded: true,
+      });
     } catch (e) {
       // Normalize the error to a string regardless of its runtime type.
       const message = e instanceof Error ? e.message : String(e);
@@ -605,6 +636,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       // whatever `savedSettings` already held for them instead.
       set((state) => ({
         isDirty: false,
+        fileAfterQueueAction: snapshot.after_queue_action,
         savedSettings: {
           ...snapshot,
           after_queue_once: state.savedSettings.after_queue_once,

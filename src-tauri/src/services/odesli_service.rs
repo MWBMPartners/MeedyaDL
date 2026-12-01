@@ -11,8 +11,8 @@
 //!
 //! Even before MeedyaDL supports M9/M10 services natively, the
 //! cross-platform URLs ride to disk via the `manifest.meedyadl` and
-//! the `MeedyaMeta:<Platform>Url` freeform atoms (one per service —
-//! see [`atom_name_for_platform`]). Users can:
+//! the `MeedyaMeta:SongLink<Platform>Url` freeform atoms (one per service —
+//! the shared library names them, [`mm::service_link_name`]). Users can:
 //!   - See where else the same content exists (manifest inspection).
 //!   - Cross-reference a MeedyaDL-downloaded album with their other
 //!     library tools (Picard / beets read the freeform atoms).
@@ -56,9 +56,10 @@
 //! ## Pacing
 //!
 //! Only one Odesli request is ever in flight for the whole process at
-//! a time, no matter how many albums happen to be enriching in
-//! parallel — there is one shared limiter, not one per album. Without
-//! a key we wait 6.5 seconds between requests (nine a minute,
+//! a time — there is one shared limiter, not one per album. The queue
+//! normally works on one download at a time, so lookups usually follow
+//! one another anyway; the limiter does not rely on that, and holds
+//! even if two lookups ever overlap. Without a key we wait 6.5 seconds between requests (nine a minute,
 //! comfortably under the ten we know are allowed); with a key we wait
 //! 1.1 seconds (about fifty-four a minute, comfortably under the
 //! sixty we're assuming). [`request_gap`] is the single place that
@@ -97,10 +98,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use mp4ameta::{Data, FreeformIdent, Tag};
+use meedya_core::metadata as mm;
+use mp4ameta::{Data, FreeformIdent};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 use tokio::time::Instant;
+
+use crate::utils::tag_save::{self, SaveWhat};
 
 /// Public-facing Odesli endpoint. Versioned `v1-alpha.1` per the
 /// Songlink docs; stable in practice for years.
@@ -155,9 +159,8 @@ struct Limiter {
 }
 
 /// One limiter for the whole process, so every album's Odesli lookup
-/// — however many are enriching in parallel — queues through the same
-/// gate instead of each keeping its own clock and racing the others
-/// into the same rate limit.
+/// queues through the same gate instead of each keeping its own clock
+/// and racing the others into the same rate limit.
 static LIMITER: LazyLock<Mutex<Limiter>> = LazyLock::new(|| {
     Mutex::new(Limiter {
         last_request_at: None,
@@ -343,37 +346,6 @@ fn classify_unauthorised(body: &str) -> OdesliError {
         Some("INVALID_ACCESS_KEY") => OdesliError::KeyRejected,
         _ => OdesliError::Http(401),
     }
-}
-
-/// Turns an Odesli platform key (`spotify`, `youtubeMusic`, …) into
-/// the freeform atom name we write its URL under (`SpotifyUrl`,
-/// `YoutubeMusicUrl`, …).
-///
-/// This is deliberately mechanical — capitalise the first letter,
-/// leave the rest exactly as Odesli sent it, add `Url` — rather than
-/// a hand-written table mapping every known platform to its atom
-/// name. A table needs updating every time Odesli adds a service;
-/// this doesn't, so a platform we've never even heard of still lands
-/// on disk under a sensible name with zero code changes. The
-/// trade-off is spelling: a platform whose own brand capitalises
-/// differently than "just the first letter" comes out slightly off —
-/// this produces `YoutubeMusicUrl`, not `YouTubeMusicUrl`. That's
-/// judged an acceptable, purely cosmetic cost for never having to
-/// maintain a table by hand.
-///
-/// Only names made entirely of ASCII letters and digits are accepted.
-/// Anything else — empty, punctuation, spaces, non-ASCII characters —
-/// is refused outright, so we can never build a freeform atom name
-/// that looks confusing or trips up something downstream that reads
-/// these atoms.
-pub(crate) fn atom_name_for_platform(platform: &str) -> Option<String> {
-    if platform.is_empty() || !platform.chars().all(|c| c.is_ascii_alphanumeric()) {
-        return None;
-    }
-    let mut chars = platform.chars();
-    let first = chars.next()?.to_ascii_uppercase();
-    let rest: String = chars.collect();
-    Some(format!("{first}{rest}Url"))
 }
 
 /// Whether a URL is safe to write into a file as metadata: an actual
@@ -798,8 +770,9 @@ pub async fn lookup(
 }
 
 /// Writes every cross-platform URL Odesli found onto disk as freeform
-/// atoms, one atom per service (`SpotifyUrl`, `YoutubeUrl`, …), on
-/// every M4A file found under `album_dir`.
+/// atoms, one atom per service (`SongLinkSpotifyUrl`, `SongLinkYouTubeUrl`,
+/// …), on every M4A file found under `album_dir`. Older names in a file move
+/// to these in the same save. Stops when the disk is full.
 ///
 /// This never returns an error and can never fail a download —
 /// writing this metadata is a nice extra, not something any download
@@ -833,7 +806,7 @@ pub async fn write_url_atoms(
     let pairs: Vec<(String, String)> = urls
         .iter()
         .filter_map(|(platform, url)| {
-            let atom_name = atom_name_for_platform(platform)?;
+            let atom_name = mm::service_link_name(platform)?;
             url_is_writable(url).then(|| (atom_name, url.clone()))
         })
         .collect();
@@ -858,31 +831,31 @@ pub async fn write_url_atoms(
             file_locks,
             in_flight,
             &file_path,
-            move || -> Result<(), String> {
-                let mut tag = Tag::read_from_path(&path_for_task)
-                    .map_err(|e| format!("Failed to read M4A: {e}"))?;
-                for (name, url) in &pairs_for_task {
-                    tag.set_data(
-                        FreeformIdent::new_borrowed(
-                            crate::services::metadata_tag_service::MEEDYADL_NAMESPACE,
-                            name,
-                        ),
-                        Data::Utf8(url.clone()),
-                    );
-                }
-                tag.write_to_path(&path_for_task)
-                    .map_err(|e| format!("Failed to write M4A: {e}"))?;
-                Ok(())
+            move || {
+                tag_save::edit_mp4(&path_for_task, SaveWhat::Links, |tag| {
+                    for (name, url) in &pairs_for_task {
+                        tag.set_data(
+                            FreeformIdent::new_borrowed(mm::names::MEEDYA_NAMESPACE, name),
+                            Data::Utf8(url.clone()),
+                        );
+                    }
+                })
+                .map(|_| ())
             },
         )
         .await;
 
         match outcome {
             Ok(Ok(())) => written += 1,
-            Ok(Err(e)) => log::debug!(
-                "Odesli: could not write cross-platform URLs to {}: {e}",
-                file_path.display()
-            ),
+            Ok(Err(e)) => {
+                log::debug!(
+                    "Odesli: could not write cross-platform URLs to {}: {e}",
+                    file_path.display()
+                );
+                if e.is_no_space() {
+                    break;
+                }
+            }
             Err(e) => log::debug!(
                 "Odesli: tag-write task panicked for {}: {e}",
                 file_path.display()
@@ -1117,32 +1090,22 @@ mod tests {
     }
 
     #[test]
-    fn atom_name_for_platform_capitalises_and_appends_url() {
-        assert_eq!(
-            atom_name_for_platform("spotify").as_deref(),
-            Some("SpotifyUrl")
-        );
-        assert_eq!(
-            atom_name_for_platform("youtubeMusic").as_deref(),
-            Some("YoutubeMusicUrl")
-        );
-        assert_eq!(
-            atom_name_for_platform("amazonMusic").as_deref(),
-            Some("AmazonMusicUrl")
-        );
-        assert_eq!(
-            atom_name_for_platform("appleMusic").as_deref(),
-            Some("AppleMusicUrl")
-        );
+    fn link_names_say_song_link_reported_them() {
+        for (key, name) in [
+            ("spotify", "SongLinkSpotifyUrl"),
+            ("youtubeMusic", "SongLinkYouTubeMusicUrl"),
+            ("amazonMusic", "SongLinkAmazonMusicUrl"),
+            ("appleMusic", "SongLinkAppleMusicUrl"),
+        ] {
+            assert_eq!(mm::service_link_name(key).as_deref(), Some(name));
+        }
     }
 
     #[test]
-    fn atom_name_for_platform_rejects_unsafe_keys() {
-        assert_eq!(atom_name_for_platform(""), None);
-        assert_eq!(atom_name_for_platform("bad-key"), None);
-        assert_eq!(atom_name_for_platform("with space"), None);
-        assert_eq!(atom_name_for_platform("ünïcode"), None);
-        assert_eq!(atom_name_for_platform("a/b"), None);
+    fn unsafe_service_keys_get_no_name() {
+        for key in ["", "bad-key", "with space", "ünïcode", "a/b"] {
+            assert_eq!(mm::service_link_name(key), None, "{key}");
+        }
     }
 
     #[test]

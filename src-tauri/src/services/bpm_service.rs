@@ -6,9 +6,9 @@
 //
 // Analyses audio files to detect BPM using FFmpeg's audio onset detection.
 // Results are embedded as metadata tags:
-//   - M4A: `tmpo` atom (integer BPM)
-//   - FLAC: `BPM` Vorbis comment
-//   - MP3: `TBPM` ID3v2 frame
+//   - M4A/MP4: `tmpo` atom (integer BPM), saved through `utils::tag_save`
+//   - other formats: not written (there is no shared safe save for the tempo
+//     outside the MP4 family)
 //
 // When this is wired into the pipeline (#1160), every tag write here must
 // run under the app-wide per-file write lock, `utils::file_locks::global()`,
@@ -29,6 +29,8 @@
 // Opt-in via `bpm_analysis_enabled` setting.
 
 use std::path::Path;
+
+use crate::utils::tag_save::{self, SaveWhat};
 
 /// Detect BPM of a single audio file using FFmpeg's audio analysis.
 ///
@@ -249,31 +251,15 @@ pub async fn process_bpm_for_directory(
     Ok(tagged)
 }
 
-/// Write BPM to an M4A file using mp4ameta's `tmpo` atom.
+/// Write BPM to an M4A file's `tmpo` atom.
 fn write_bpm_m4a(path: &Path, bpm: u16) -> Result<(), String> {
-    let mut tag =
-        mp4ameta::Tag::read_from_path(path).map_err(|e| format!("Failed to read M4A tags: {e}"))?;
-    tag.set_bpm(bpm);
-    tag.write_to_path(path)
-        .map_err(|e| format!("Failed to write M4A tags: {e}"))?;
-    Ok(())
+    tag_save::edit_mp4(path, SaveWhat::Tempo, |tag| tag.set_bpm(bpm))
+        .map(|_| ())
+        .map_err(|e| format!("Failed to write M4A tags: {e}"))
 }
 
-/// Write BPM to FLAC/OGG/MP3 files using lofty.
-fn write_bpm_lofty(path: &Path, bpm: u16) -> Result<(), String> {
-    use lofty::prelude::*;
-    use lofty::probe::Probe;
-
-    let mut tagged_file = Probe::open(path)
-        .map_err(|e| format!("Failed to open: {e}"))?
-        .read()
-        .map_err(|e| format!("Failed to read tags: {e}"))?;
-
-    if let Some(tag) = tagged_file.primary_tag_mut() {
-        tag.insert_text(lofty::tag::ItemKey::Bpm, bpm.to_string());
-        tag.save_to_path(path, lofty::config::WriteOptions::default())
-            .map_err(|e| format!("Failed to save tags: {e}"))?;
-    }
-
-    Ok(())
+/// Other formats: refused, nothing written. There is no shared safe save for
+/// the tempo outside the MP4 family.
+fn write_bpm_lofty(_path: &Path, _bpm: u16) -> Result<(), String> {
+    Err("BPM is saved only into M4A/MP4 files".to_string())
 }

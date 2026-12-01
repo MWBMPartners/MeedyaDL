@@ -25,8 +25,8 @@
 // Tauri derives `app_data_dir()` from that identifier, this moved every
 // existing user's app-data root to a brand new OS path. `services::
 // bundle_migration` runs once at startup (before anything else touches the
-// new directory) to copy the old directory's contents across and migrate
-// OS-keychain entries. The two constants below are the single source of
+// new directory) to copy the old directory's contents across, and
+// `services::key_store` then copies the saved keys. The two constants below are the single source of
 // truth for "old" vs "new" identifier strings, reused by that migration
 // module AND by the handful of call sites (`setup_tracing`,
 // `load_settings_from_default_path`) that must resolve an app-data path
@@ -60,10 +60,8 @@ use tauri::{AppHandle, Manager};
 /// The bundle identifier `MeedyaDL` used **before** the 2026-07-24 rename.
 ///
 /// Kept around permanently as the source path for the first-launch
-/// migration in `services::bundle_migration`, and for the keychain
-/// `SERVICE_NAME` constants in `apple_music_api.rs` / `commands::
-/// credentials` (which read the OLD service name once to migrate secrets,
-/// then never touch it again).
+/// migration in `services::bundle_migration`, and as the service name under
+/// which `services::key_store` looks once for keys saved before the rename.
 pub const OLD_BUNDLE_IDENTIFIER: &str = "io.github.meedyadl";
 
 /// The current bundle identifier. **Must be kept in sync with the

@@ -9,6 +9,113 @@
 
 use super::*;
 
+/// One thing that happened while fetching the extra lyrics formats; see
+/// [`run_extra_lyrics_downloads`].
+pub(crate) enum ExtraLyricsStep {
+    /// The command for this format could not be built.
+    BuildFailed(String),
+    /// GAMDL could not be started.
+    SpawnFailed(std::io::Error),
+    /// GAMDL was started, with this process number.
+    Starting { pid: Option<u32> },
+    /// GAMDL ended; the output says whether it worked.
+    Finished(std::process::Output),
+    /// Waiting for GAMDL failed.
+    WaitFailed(std::io::Error),
+    /// The item was cancelled, retried or removed, so nothing more is
+    /// fetched, and a program that was running has been ended.
+    Stopped,
+}
+
+/// A time limit long enough never to be reached: the extra lyrics downloads
+/// have none of their own.
+const NO_LYRICS_TIME_LIMIT: std::time::Duration =
+    std::time::Duration::from_secs(60 * 60 * 24 * 365);
+
+/// Fetches the extra lyrics formats one after another, one GAMDL run each.
+///
+/// Stops between formats when the app is shutting down. Stops, and ends the
+/// running program, when this attempt should no longer run (#1238): the item
+/// was cancelled, retried or removed. The program is ended by dropping the
+/// wait for it, with `kill_on_drop` set. Noticed within
+/// [`ATTEMPT_CHECK_INTERVAL`].
+///
+/// `build` makes the command for a format; `report` is told what happened.
+/// Both are passed in so this can be tested without the app.
+pub(crate) async fn run_extra_lyrics_downloads(
+    queue: &QueueHandle,
+    attempt: &Attempt,
+    shutdown: &ShutdownSignal,
+    formats: &[LyricsFormat],
+    build: impl Fn(&LyricsFormat) -> Result<tokio::process::Command, String>,
+    report: impl Fn(Option<&LyricsFormat>, ExtraLyricsStep),
+) {
+    queue.lock().await.begin_extra_lyrics(attempt);
+    extra_lyrics_formats(queue, attempt, shutdown, formats, build, report).await;
+    queue.lock().await.end_extra_lyrics(attempt);
+}
+
+/// The downloads themselves ([`run_extra_lyrics_downloads`]).
+async fn extra_lyrics_formats(
+    queue: &QueueHandle,
+    attempt: &Attempt,
+    shutdown: &ShutdownSignal,
+    formats: &[LyricsFormat],
+    build: impl Fn(&LyricsFormat) -> Result<tokio::process::Command, String>,
+    report: impl Fn(Option<&LyricsFormat>, ExtraLyricsStep),
+) {
+    for format in formats {
+        if shutdown.is_triggered() {
+            log::info!("Lyrics companion downloads stopping early (app shutting down)");
+            return;
+        }
+        if !queue.lock().await.extra_lyrics_may_run(attempt) {
+            report(None, ExtraLyricsStep::Stopped);
+            return;
+        }
+        let mut cmd = match build(format) {
+            Ok(c) => c,
+            Err(e) => {
+                report(Some(format), ExtraLyricsStep::BuildFailed(e));
+                continue;
+            }
+        };
+        cmd.stdout(std::process::Stdio::piped());
+        cmd.stderr(std::process::Stdio::piped());
+        // Ends the program when the wait below is dropped.
+        cmd.kill_on_drop(true);
+        let child = match cmd.spawn() {
+            Ok(child) => child,
+            Err(e) => {
+                report(Some(format), ExtraLyricsStep::SpawnFailed(e));
+                continue;
+            }
+        };
+        report(Some(format), ExtraLyricsStep::Starting { pid: child.id() });
+        let mut output = None;
+        let mut wait = Box::pin(async { output = Some(child.wait_with_output().await) });
+        let waited = wait_while(
+            queue,
+            attempt,
+            NO_LYRICS_TIME_LIMIT,
+            &mut wait,
+            DownloadQueue::extra_lyrics_may_run,
+        )
+        .await;
+        drop(wait);
+        match output {
+            Some(Ok(output)) => report(Some(format), ExtraLyricsStep::Finished(output)),
+            Some(Err(e)) => report(Some(format), ExtraLyricsStep::WaitFailed(e)),
+            None => {
+                if waited != AttemptWait::Done {
+                    report(None, ExtraLyricsStep::Stopped);
+                }
+                return;
+            }
+        }
+    }
+}
+
 /// A planned companion download tier. Each tier represents one additional
 /// GAMDL invocation to download the same content in a different codec.
 pub(crate) struct CompanionTier {
@@ -745,6 +852,56 @@ pub(crate) fn is_already_there_skip_line(line: &str) -> bool {
     lower.contains("skipping") && lower.contains("already exist")
 }
 
+/// Adds the copies the library check found in `codec` to the ones already
+/// seen in the folder, so those songs are not asked for again. Only when
+/// every one of them can be matched to a song in the album's details;
+/// otherwise nothing is added, as without the check.
+pub(crate) fn add_library_copies(
+    existing: &mut super::lyrics_pass::ExistingCopies,
+    codec: &SongCodec,
+    library_copies: &[(SongCodec, u32, u32)],
+    album_tracks: &[(u32, u32, String)],
+) {
+    let found: Vec<(u32, u32)> = library_copies
+        .iter()
+        .filter(|(c, _, _)| c == codec)
+        .map(|(_, d, t)| (*d, *t))
+        .collect();
+    let all_known = found.iter().all(|(d, t)| {
+        album_tracks
+            .iter()
+            .any(|(ad, at, id)| ad == d && at == t && !id.is_empty())
+    });
+    if found.is_empty() || !all_known {
+        return;
+    }
+    for place in found {
+        if !existing.tracks.contains(&place) {
+            existing.tracks.push(place);
+        }
+    }
+    // Not under the names GAMDL would write, so it must not be asked for the
+    // whole album.
+    existing.labelled = true;
+}
+
+/// The file named by a line [`is_already_there_skip_line`] accepts: after
+/// `→` (GAMDL 4.x) or after `already exists:` (GAMDL 3.x).
+pub(crate) fn already_there_path(line: &str) -> Option<&str> {
+    if !is_already_there_skip_line(line) {
+        return None;
+    }
+    let path = if let Some((_, path)) = line.split_once('→') {
+        path
+    } else {
+        // Found without regard to case; ASCII lower-casing keeps positions.
+        let marker = "already exists:";
+        let at = line.to_ascii_lowercase().find(marker)?;
+        &line[at + marker.len()..]
+    };
+    Some(path.trim()).filter(|p| !p.is_empty())
+}
+
 /// Whether a run that produced no new files is still done: some copies
 /// were already there, and the copies already there plus the songs GAMDL
 /// said are not offered in this format cover EVERY song asked for. Then a
@@ -948,6 +1105,7 @@ pub(crate) fn plain_codec_name(codec: &SongCodec) -> &str {
 /// - `settings.music_video_companion` must be `true`
 /// - MusicKit developer token required (user credentials or embedded build token)
 /// - `album_metadata` provides song IDs (reused from enrichment Step 1)
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn spawn_music_video_companion_inner(
     app: &tauri::AppHandle,
     dl_id: &str,
@@ -955,6 +1113,7 @@ pub(crate) async fn spawn_music_video_companion_inner(
     album_metadata: Option<&super::apple_music_api::AlbumMetadata>,
     settings: &crate::models::settings::AppSettings,
     shutdown: &ShutdownSignal,
+    folder: &RunFolder,
     parent_album_path: Option<&str>,
 ) {
     // Early exit if the original URL is already a music-video URL
@@ -972,7 +1131,7 @@ pub(crate) async fn spawn_music_video_companion_inner(
 
     let team_id = settings.musickit_team_id.as_deref();
     let key_id = settings.musickit_key_id.as_deref();
-    let private_key = match super::apple_music_api::get_private_key_from_keychain() {
+    let private_key = match super::apple_music_api::saved_private_key().await {
         Ok(Some(key)) => Some(key),
         _ => None,
     };
@@ -1014,11 +1173,13 @@ pub(crate) async fn spawn_music_video_companion_inner(
     );
 
     // Resolve MusicKit token for API call (premium feature resolver with web player fallback).
-    let (jwt, token_source) = match super::apple_music_api::resolve_premium_feature_token(
+    let (jwt, token_source) = match super::apple_music_api::premium_feature_token(
         team_id,
         key_id,
         private_key.as_deref(),
-    ) {
+    )
+    .await
+    {
         Ok(Some(pair)) => pair,
         Ok(None) => {
             // No token at all — usually means the user enabled MV
@@ -1100,15 +1261,14 @@ pub(crate) async fn spawn_music_video_companion_inner(
     // "{N} video(s)" when GAMDL silently failed every download (#774-class
     // false-positive that mirrors Phase 3.5h for audio companions).
     //
-    // Empty `output_path` ⇒ user is on the default (per-OS resolution
-    // happens inside GAMDL) — skip the snapshot in that case and fall
-    // back to the count-of-attempts message. Better than emitting a
-    // misleading "0 of N downloaded" when we just don't have visibility.
-    let video_count_tracking = (!settings.output_path.is_empty()).then(|| {
-        (
-            settings.output_path.clone(),
-            snapshot_video_files(&settings.output_path).len(),
-        )
+    // Nothing set anywhere with GAMDL 3 ⇒ where it saves is not known —
+    // skip the snapshot in that case and fall back to the count-of-attempts
+    // message. Better than emitting a misleading "0 of N downloaded" when we
+    // just don't have visibility.
+    let video_count_tracking = folder.folder_for_installed_gamdl().map(|root| {
+        let root = root.to_string_lossy().into_owned();
+        let count = snapshot_video_files(&root).len();
+        (root, count)
     });
 
     // Download each music video using the shared helper
@@ -1140,8 +1300,16 @@ pub(crate) async fn spawn_music_video_companion_inner(
 
         emit_download_log(app, dl_id, &format!("Downloading music video: {mv_name}"));
 
-        download_music_video_by_url(app, dl_id, &mv_url, mv_name, settings, parent_album_path)
-            .await;
+        download_music_video_by_url(
+            app,
+            dl_id,
+            &mv_url,
+            mv_name,
+            settings,
+            folder,
+            parent_album_path,
+        )
+        .await;
     }
 
     // Honest completion summary (#774-class false-positive fix). When
@@ -1747,7 +1915,7 @@ pub(crate) async fn try_resolve_mv_album_folder_via_catalog_api(
     // — Tier 4 still gives a correct result.
     let team_id = settings.musickit_team_id.as_deref();
     let key_id = settings.musickit_key_id.as_deref();
-    let private_key = match crate::services::apple_music_api::get_private_key_from_keychain() {
+    let private_key = match crate::services::apple_music_api::saved_private_key().await {
         Ok(Some(key)) => Some(key),
         Ok(None) => None,
         Err(e) => {
@@ -1755,11 +1923,13 @@ pub(crate) async fn try_resolve_mv_album_folder_via_catalog_api(
             return None;
         }
     };
-    let token_pair = match crate::services::apple_music_api::resolve_premium_feature_token(
+    let token_pair = match crate::services::apple_music_api::premium_feature_token(
         team_id,
         key_id,
         private_key.as_deref(),
-    ) {
+    )
+    .await
+    {
         Ok(Some(pair)) => pair,
         Ok(None) => {
             log::debug!("Tier 2 skipped — no MusicKit token available");
@@ -1842,6 +2012,7 @@ pub(crate) async fn download_music_video_by_url(
     video_url: &str,
     video_label: &str,
     settings: &crate::models::settings::AppSettings,
+    folder: &RunFolder,
     parent_album_path: Option<&str>,
 ) -> bool {
     // M9-7 belt-and-braces: this function is only called from Apple
@@ -1952,7 +2123,8 @@ pub(crate) async fn download_music_video_by_url(
     };
 
     let opts = crate::models::gamdl_options::GamdlOptions {
-        output_path: crate::services::config_service::usable_download_folder(&settings.output_path),
+        // The folder is set by the command builder, from the download's own
+        // run folder.
         // The overwrite setting, on the command line (config.ini no longer
         // carries it; this run used to inherit it from there).
         overwrite: Some(settings.overwrite),
@@ -2027,7 +2199,8 @@ pub(crate) async fn download_music_video_by_url(
     }
 
     let urls = vec![video_url.to_string()];
-    let mut cmd = match super::gamdl_service::build_gamdl_command_public(app, &urls, &opts) {
+    let mut cmd = match super::gamdl_service::build_gamdl_command_public(app, &urls, &opts, folder)
+    {
         Ok(c) => c,
         Err(e) => {
             log::debug!("Music video download command build failed for {dl_id}: {e}");
@@ -2049,30 +2222,28 @@ pub(crate) async fn download_music_video_by_url(
     // have always done this; this one was missed. Found by a full review
     // of the codebase.
     //
-    // When that actually happens here: this download runs inside the
-    // enrichment step (Step 6 / 6b), which has a deadline. When the
-    // deadline passes, the step is aborted, this task is dropped with
-    // it, and this setting stops the program. That is the only case.
+    // When that happens here: this download runs inside the enrichment
+    // step (Step 6 / 6b). The completion task aborts that step when its
+    // time limit passes, or when the item is cancelled, retried or removed
+    // (`wait_for_task_or_stop`, #1432 and #1238). This task is then dropped
+    // with it, and this setting stops the program.
     //
-    // What it does NOT do — an earlier version of this comment said it
-    // did, and it was wrong (checked 27 Sept 2026, #1215 finding 5):
-    //
-    // - Cancel does not stop it. Cancelling marks the item cancelled,
-    //   but nothing ends or aborts the enrichment step, and the loops
-    //   that call this look only at whether the app is shutting down,
-    //   and only between videos. A video already downloading carries on
-    //   to the end after Cancel. Making Cancel stop it is a change of
-    //   behaviour, raised as its own issue.
-    // - Quitting the app does not trigger it either. The app ends its
-    //   whole process at once without dropping running tasks, so this
-    //   setting never fires then. What becomes of a program still
-    //   running at that moment has not been checked.
+    // What it does NOT do: this function and the loops that call it do not
+    // look at the item's state themselves. Quitting the app does not
+    // trigger it either: the app ends its whole process at once without
+    // dropping running tasks. What becomes of a program still running at
+    // that moment, and of any program GAMDL itself started, has not been
+    // checked.
     cmd.kill_on_drop(true);
 
     // Snapshot the set of video files under the output directory BEFORE
     // GAMDL runs so we can identify exactly which files were freshly
     // produced for this music video (#483). Used for subtitle extraction.
-    let pre_existing_videos = snapshot_video_files(&settings.output_path);
+    let video_root = folder
+        .folder_for_installed_gamdl()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let pre_existing_videos = snapshot_video_files(&video_root);
 
     // Stream stdout/stderr line-by-line (with `\r` splitting) instead of
     // buffering the entire process output with `wait_with_output()`.
@@ -2145,7 +2316,7 @@ pub(crate) async fn download_music_video_by_url(
             // Checked by looking for a new file rather than by reading the
             // tool's message, because the message is worded identically for
             // songs and videos and only the format list inside it differs.
-            let new_videos = snapshot_video_files(&settings.output_path)
+            let new_videos = snapshot_video_files(&video_root)
                 .difference(&pre_existing_videos)
                 .count();
             if new_videos == 0 {
@@ -2175,7 +2346,7 @@ pub(crate) async fn download_music_video_by_url(
             extract_music_video_subtitles_for_new_files(
                 app,
                 dl_id,
-                &settings.output_path,
+                &video_root,
                 &pre_existing_videos,
             )
             .await;
@@ -2226,7 +2397,8 @@ pub(crate) async fn run_lyrics_fallback(
     targets: &[std::path::PathBuf],
     urls: &[String],
     settings: &crate::models::settings::AppSettings,
-    primary: Option<(&GamdlOptions, &str)>,
+    primary: &GamdlOptions,
+    folder: &RunFolder,
 ) {
     // M9-7 belt-and-braces: lyrics fallback uses GAMDL's
     // `synced_lyrics_only` flag which only accepts Apple Music URLs.
@@ -2308,15 +2480,12 @@ pub(crate) async fn run_lyrics_fallback(
         // The primary run's own options when they are known (#1436), so the
         // lyrics land beside the files exactly as the primary named them.
         // Otherwise, minimal options built from Settings, as before.
-        let opts = if let Some((primary_options, folder)) = primary {
-            super::lyrics_pass::plan_lyrics_recovery_run(primary_options, folder, format.clone())
+        let opts = if folder.dir_text().is_some() {
+            super::lyrics_pass::plan_lyrics_recovery_run(primary, folder, format.clone())
         } else {
             GamdlOptions {
                 synced_lyrics_format: Some(format.clone()),
                 synced_lyrics_only: Some(true),
-                output_path: crate::services::config_service::usable_download_folder(
-                    &settings.output_path,
-                ),
                 temp_path: Some(if settings.temp_path.is_empty() {
                     std::env::temp_dir()
                         .join("MeedyaDL")
@@ -2345,7 +2514,12 @@ pub(crate) async fn run_lyrics_fallback(
         };
 
         // Build and run GAMDL command
-        let mut cmd = match super::gamdl_service::build_gamdl_command_public(app, urls, &opts) {
+        let mut cmd = match super::gamdl_service::build_gamdl_command_public(
+            app,
+            urls,
+            &opts,
+            &folder.stated(),
+        ) {
             Ok(c) => c,
             Err(e) => {
                 log::debug!("Lyrics fallback command build failed for {dl_id}: {e}");
@@ -2362,26 +2536,18 @@ pub(crate) async fn run_lyrics_fallback(
         // companion runs have always done this; this one was missed.
         // Found by a full review of the codebase.
         //
-        // When that actually happens here: this lyrics fallback runs
-        // inside the enrichment step (Step 2b), which has a deadline.
-        // When the deadline passes, the step is aborted, this task is
-        // dropped with it, and this setting stops the program. That is
-        // the only case.
+        // When that happens here: this lyrics fallback runs inside the
+        // enrichment step (Step 2b). The completion task aborts that step
+        // when its time limit passes, or when the item is cancelled, retried
+        // or removed (`wait_for_task_or_stop`, #1432 and #1238). This task
+        // is then dropped with it, and this setting stops the program.
         //
-        // What it does NOT do — an earlier version of this comment said
-        // it did, and it was wrong (checked 27 Sept 2026, #1215 finding
-        // 5):
-        //
-        // - Cancel does not stop it. Cancelling marks the item cancelled,
-        //   but nothing ends or aborts the enrichment step, and this loop
-        //   does not look at the item's state at all — the app-shutdown
-        //   check is made once, by the caller, before the fallback
-        //   starts. Making Cancel stop it is a change of behaviour,
-        //   raised as its own issue.
-        // - Quitting the app does not trigger it either. The app ends its
-        //   whole process at once without dropping running tasks, so this
-        //   setting never fires then. What becomes of a program still
-        //   running at that moment has not been checked.
+        // What it does NOT do: this loop does not look at the item's state
+        // itself (the app-shutdown check is made once, by the caller, before
+        // the fallback starts). Quitting the app does not trigger it either:
+        // the app ends its whole process at once without dropping running
+        // tasks. What becomes of a program still running at that moment, and
+        // of any program GAMDL itself started, has not been checked.
         cmd.kill_on_drop(true);
 
         match cmd.spawn() {
@@ -3009,14 +3175,49 @@ pub(crate) fn force_suffixes_for_unrenamed_primary(
     skipped
 }
 
+/// A main download the library check narrowed to some songs.
+#[derive(Debug, Clone)]
+pub(crate) struct NarrowedRun {
+    /// The songs the main download asked for, one link each.
+    pub links: Vec<String>,
+    /// The fixed folder template of the existing album folder written into,
+    /// when there is one.
+    pub existing_folder_template: Option<String>,
+}
+
+/// The links and options of the extra lyrics-format runs. For a narrowed
+/// download they ask for the same songs, into the same folder, so they make no
+/// lyrics files for songs that were left out and no second, empty album
+/// folder. (As for any download, a lyrics file made after a song has been
+/// renamed keeps the plain name.)
+pub(crate) fn lyrics_run_request(
+    urls: &[String],
+    base: &GamdlOptions,
+    narrowed: Option<&NarrowedRun>,
+) -> (Vec<String>, GamdlOptions) {
+    let mut options = base.clone();
+    let Some(narrowed) = narrowed else {
+        return (urls.to_vec(), options);
+    };
+    if let Some(template) = &narrowed.existing_folder_template {
+        options.album_folder_template = Some(template.clone());
+        options.compilation_folder_template = Some(template.clone());
+    }
+    (narrowed.links.clone(), options)
+}
+
 /// Holds a companion task back until enrichment says it may start
 /// (`lyrics_pass::CompanionGate`), and gives it the download folder the
 /// primary run used, to turn the real album folder into a template.
 pub(crate) struct CompanionHold {
     /// The companion task's end of the gate.
     pub waiter: super::lyrics_pass::CompanionGateWaiter,
-    /// The primary run's resolved download folder.
-    pub download_root: Option<String>,
+    /// The folder the primary run wrote into.
+    pub run_folder: RunFolder,
+    /// Songs the library check found already there under names GAMDL would
+    /// not recognise (format, disc, track), so the extra-format downloads
+    /// leave them out too (#1448). Empty unless the check is being used.
+    pub library_copies: Vec<(SongCodec, u32, u32)>,
     /// What the final advisory pass may touch, filled by enrichment right
     /// before it opens the gate. The companion task reads it afterwards to
     /// find this download's new copies and give them their lyrics
@@ -3079,6 +3280,7 @@ pub(crate) fn spawn_companion_downloads(
     available_audio_traits: &[String],
     held_until: Option<CompanionHold>,
     primary: PrimaryNaming,
+    narrowed: Option<&NarrowedRun>,
 ) -> Option<CompanionTaskHandle> {
     // The copies belong to one attempt of the item (#1432): they stop at
     // their next check once that item is cancelled, retried or removed.
@@ -3238,7 +3440,9 @@ pub(crate) fn spawn_companion_downloads(
                 None;
             let mut in_flight_handle: Option<super::lyrics_steps::InFlightWrites> = None;
             let mut gate_opened_at: Option<std::time::SystemTime> = None;
+            let mut library_copies: Vec<(SongCodec, u32, u32)> = Vec::new();
             if let Some(hold) = held_until {
+                library_copies.clone_from(&hold.library_copies);
                 lyrics_scope_handle = Some(hold.advisory_scope.clone());
                 pending_main_handle = Some(hold.pending_main_lyrics.clone());
                 in_flight_handle = Some(hold.in_flight_writes.clone());
@@ -3294,7 +3498,7 @@ pub(crate) fn spawn_companion_downloads(
                 // Only when the companion saves under the same download
                 // folder the primary run used.
                 if let (Some(dir), Some(root)) =
-                    (state.album_dir.as_deref(), hold.download_root.as_deref())
+                    (state.album_dir.as_deref(), hold.run_folder.dir_text())
                 {
                     let own_root = comp_base_opts
                         .output_path
@@ -3522,7 +3726,7 @@ pub(crate) fn spawn_companion_downloads(
                     // GAMDL's own name check does not know about. Only for a
                     // suffixed attempt; a plain one (standard AAC) relies on
                     // GAMDL's check.
-                    let existing_copies: super::lyrics_pass::ExistingCopies = match (
+                    let mut existing_copies: super::lyrics_pass::ExistingCopies = match (
                         companion_album_dir.as_deref(),
                         codec_suffix(codec).filter(|s| plan.apply_suffix && !s.is_empty()),
                     ) {
@@ -3535,6 +3739,7 @@ pub(crate) fn spawn_companion_downloads(
                         ),
                         _ => super::lyrics_pass::ExistingCopies::default(),
                     };
+                    add_library_copies(&mut existing_copies, codec, &library_copies, &album_tracks);
                     // Songs with a copy in an EARLIER format of this tier
                     // (found before that attempt): not asked for again in
                     // this one, so a fallback format never adds a second
@@ -3631,11 +3836,14 @@ pub(crate) fn spawn_companion_downloads(
                     // have clean (unsuffixed) templates.
 
                     // Build the GAMDL CLI command for the companion
-                    let mut cmd = match gamdl_service::build_gamdl_command_public(
-                        &comp_app,
-                        &attempt_urls,
-                        &opts,
-                    ) {
+                    let mut cmd = match RunFolder::resolve(&comp_app, &opts).and_then(|folder| {
+                        gamdl_service::build_gamdl_command_public(
+                            &comp_app,
+                            &attempt_urls,
+                            &opts,
+                            &folder,
+                        )
+                    }) {
                         Ok(c) => c,
                         Err(e) => {
                             log::debug!(
@@ -4329,8 +4537,8 @@ pub(crate) fn spawn_companion_downloads(
         && (!lyrics_settings.no_synced_lyrics || lyrics_settings.embed_lyrics_and_sidecar)
     {
         let lyrics_app = app.clone();
-        let lyrics_urls = urls.to_vec();
-        let lyrics_base_opts = companion_base_options.clone();
+        let (lyrics_urls, lyrics_base_opts) =
+            lyrics_run_request(urls, companion_base_options, narrowed);
         let lyrics_dl_id = dl_id.to_string();
         let lyrics_formats = lyrics_settings.companion_lyrics_formats.clone();
         let lyrics_shutdown = shutdown.clone();
@@ -4348,131 +4556,74 @@ pub(crate) fn spawn_companion_downloads(
             ),
         );
 
+        let lyrics_queue = queue.clone();
+        let lyrics_attempt = attempt.clone();
         tokio::spawn(async move {
-            for format in &lyrics_formats {
-                // Check for app shutdown between lyrics format iterations
-                if lyrics_shutdown.is_triggered() {
-                    log::info!("Lyrics companion downloads stopping early (app shutting down)");
-                    return;
-                }
+            let build = |format: &LyricsFormat| {
                 let mut opts = lyrics_base_opts.clone();
                 opts.synced_lyrics_format = Some(format.clone());
                 opts.synced_lyrics_only = Some(true);
-
-                let mut cmd = match gamdl_service::build_gamdl_command_public(
-                    &lyrics_app,
-                    &lyrics_urls,
-                    &opts,
-                ) {
-                    Ok(c) => c,
-                    Err(e) => {
+                RunFolder::resolve(&lyrics_app, &opts).and_then(|folder| {
+                    gamdl_service::build_gamdl_command_public(
+                        &lyrics_app,
+                        &lyrics_urls,
+                        &opts,
+                        &folder,
+                    )
+                })
+            };
+            let report = |format: Option<&LyricsFormat>, step: ExtraLyricsStep| {
+                let name = format.map(LyricsFormat::to_cli_string).unwrap_or_default();
+                match step {
+                    ExtraLyricsStep::Starting { pid } => {
                         log::debug!(
-                            "Lyrics companion ({}) command error: {e}",
-                            format.to_cli_string()
+                            "Lyrics companion ({name}) for {lyrics_dl_id}: process {pid:?}"
                         );
-                        continue;
+                        emit_download_log(
+                            &lyrics_app,
+                            &lyrics_dl_id,
+                            &format!("Lyrics companion: downloading {name}..."),
+                        );
                     }
-                };
-
-                cmd.stdout(std::process::Stdio::piped());
-                cmd.stderr(std::process::Stdio::piped());
-
-                // Stop the program if the task waiting for it is dropped.
-                // The supervised companion runs have always done this;
-                // this one was missed. Found by a full review of the
-                // codebase.
-                //
-                // Today this never actually fires here, and an earlier
-                // version of this comment claimed it did — "when the item
-                // is cancelled, a deadline fires, or the app quits". None
-                // of those is true (checked 27 Sept 2026, #1215 finding 5):
-                //
-                // - This task is started and let go of (the `tokio::spawn`
-                //   above keeps no handle), so nothing can ever abort it.
-                //   Not Cancel, which does not reach it; not the companion
-                //   deadline, which aborts the separate supervised run,
-                //   not this task.
-                // - Between formats it looks only at whether the app is
-                //   shutting down. A format already downloading always
-                //   runs to the end.
-                // - Quitting the app ends its whole process at once
-                //   without dropping running tasks, so this setting does
-                //   not fire then either. What becomes of a program still
-                //   running at that moment has not been checked.
-                //
-                // It stays because it costs nothing and is the right
-                // setting the day this task is given a handle something
-                // can abort. Making Cancel stop these downloads is a
-                // change of behaviour, raised as its own issue.
-                cmd.kill_on_drop(true);
-
-                emit_download_log(
-                    &lyrics_app,
-                    &lyrics_dl_id,
-                    &format!(
-                        "Lyrics companion: downloading {}...",
-                        format.to_cli_string()
-                    ),
-                );
-
-                match cmd.spawn() {
-                    Ok(child) => match child.wait_with_output().await {
-                        Ok(output) if output.status.success() => {
-                            log::info!(
-                                "Lyrics companion ({}) \
-                                     downloaded for {}",
-                                format.to_cli_string(),
-                                lyrics_dl_id
-                            );
-                            emit_download_log(
-                                &lyrics_app,
-                                &lyrics_dl_id,
-                                &format!(
-                                    "Lyrics companion ({}) downloaded",
-                                    format.to_cli_string(),
-                                ),
-                            );
-                            let _ = lyrics_app.emit(
-                                "lyrics-companion-downloaded",
-                                serde_json::json!({
-                                    "download_id": lyrics_dl_id,
-                                    "format": format.to_cli_string(),
-                                }),
-                            );
-                        }
-                        Ok(output) => {
-                            let stderr = String::from_utf8_lossy(&output.stderr);
-                            let last_line = stderr.lines().last().unwrap_or("");
-                            log::debug!(
-                                "Lyrics companion ({}) \
-                                     failed for {}: {}",
-                                format.to_cli_string(),
-                                lyrics_dl_id,
-                                last_line
-                            );
-                            emit_download_log(
-                                &lyrics_app,
-                                &lyrics_dl_id,
-                                &format!(
-                                    "Lyrics companion ({}) failed: {}",
-                                    format.to_cli_string(),
-                                    last_line,
-                                ),
-                            );
-                        }
-                        Err(e) => {
-                            log::debug!(
-                                "Lyrics companion process \
-                                     error: {e}"
-                            );
-                            emit_download_log(
-                                &lyrics_app,
-                                &lyrics_dl_id,
-                                &format!("Lyrics companion process error: {e}"),
-                            );
-                        }
-                    },
-                    Err(e) => {
+                    ExtraLyricsStep::Finished(output) if output.status.success() => {
+                        log::info!("Lyrics companion ({name}) downloaded for {lyrics_dl_id}");
+                        emit_download_log(
+                            &lyrics_app,
+                            &lyrics_dl_id,
+                            &format!("Lyrics companion ({name}) downloaded"),
+                        );
+                        let _ = lyrics_app.emit(
+                            "lyrics-companion-downloaded",
+                            serde_json::json!({
+                                "download_id": lyrics_dl_id,
+                                "format": name,
+                            }),
+                        );
+                    }
+                    ExtraLyricsStep::Finished(output) => {
+                        let stderr = String::from_utf8_lossy(&output.stderr);
+                        let last_line = stderr.lines().last().unwrap_or("");
+                        log::debug!(
+                            "Lyrics companion ({name}) failed for {lyrics_dl_id}: {last_line}"
+                        );
+                        emit_download_log(
+                            &lyrics_app,
+                            &lyrics_dl_id,
+                            &format!("Lyrics companion ({name}) failed: {last_line}"),
+                        );
+                    }
+                    ExtraLyricsStep::BuildFailed(e) => {
+                        log::debug!("Lyrics companion ({name}) command error: {e}");
+                    }
+                    ExtraLyricsStep::WaitFailed(e) => {
+                        log::debug!("Lyrics companion process error: {e}");
+                        emit_download_log(
+                            &lyrics_app,
+                            &lyrics_dl_id,
+                            &format!("Lyrics companion process error: {e}"),
+                        );
+                    }
+                    ExtraLyricsStep::SpawnFailed(e) => {
                         log::debug!("Failed to spawn lyrics companion: {e}");
                         emit_download_log(
                             &lyrics_app,
@@ -4480,12 +4631,29 @@ pub(crate) fn spawn_companion_downloads(
                             &format!("Failed to spawn lyrics companion: {e}"),
                         );
                     }
+                    ExtraLyricsStep::Stopped => emit_download_log(
+                        &lyrics_app,
+                        &lyrics_dl_id,
+                        "Extra lyrics formats stopped — the download was cancelled, retried, added \
+                         again or removed before it finished",
+                    ),
                 }
-            }
+            };
+            run_extra_lyrics_downloads(
+                &lyrics_queue,
+                &lyrics_attempt,
+                &lyrics_shutdown,
+                &lyrics_formats,
+                build,
+                report,
+            )
+            .await;
         });
     }
 
     // Return the codec companion handle if it exists.
-    // (Lyrics companions are fire-and-forget — they're fast and non-critical.)
+    // (Nothing waits for the lyrics companions; they stop by themselves when the item
+    // is cancelled or retried, or removed before it finished. Removing a finished
+    // item lets them finish, #1238.)
     codec_handle
 }

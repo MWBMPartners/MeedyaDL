@@ -4,8 +4,8 @@
 //! Per-file write-coordination locks (#779 Option 2).
 //!
 //! When two enrichment stages (e.g. AcoustID + ReplayGain) write
-//! freeform atoms to the same audio file via `mp4ameta::Tag::write_to_path`,
-//! they conflict at the byte level: each call reads the existing
+//! freeform atoms to the same audio file (`utils::tag_save`),
+//! they conflict: each call reads the existing
 //! tag set, mutates a clone in memory, and rewrites the whole tag
 //! atom back to disk. Two concurrent calls race — last write wins,
 //! losing the other stage's atoms.
@@ -20,8 +20,8 @@
 //! concurrently — by adding a per-file lock map. Both
 //! file-writing stages acquire the lock for the file they're
 //! about to touch; collisions serialise at the granularity of a
-//! single file's write, which is fast (mp4ameta `write_to_path`
-//! is millisecond-scale; the slow part is the ffmpeg / chromaprint
+//! single file's save, which is short next to the analysis (a save
+//! copies the file and reads the copy back; the slow part is the ffmpeg / chromaprint
 //! analysis BEFORE the write).
 //!
 //! ## One lock map for the whole app (#1442)

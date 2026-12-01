@@ -3780,6 +3780,7 @@ mod tests {
             ("4.1.0", exact("1.0.0")),
             ("4.1.1", exact("1.0.0")),
             ("4.1.2", Some(StableOneX)),
+            ("4.1.3", Some(StableOneX)),
             ("4.2.0", Some(StableOneX)),
             ("4.1.2rc1", None),
             ("not a version", None),

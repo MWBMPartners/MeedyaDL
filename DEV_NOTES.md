@@ -44,7 +44,7 @@ Defines all Rust crates used by the Tauri backend. These are compiled into the n
 - **Async runtime** (tokio) — concurrent I/O for downloads and subprocess management
 - **HTTP client** (reqwest) — downloading tools, querying APIs
 - **Cryptography** (sha2, jsonwebtoken) — checksum verification, MusicKit JWT signing
-- **Audio** (mp4ameta, lofty, meedya-fingerprint) — metadata tagging, fingerprinting
+- **Audio** (mp4ameta, meedya-core, meedya-fingerprint) — metadata tagging, safe saving, file checks, fingerprinting
 - **Logging** (tracing, sentry) — structured diagnostics, optional error tracking
 
 Version bumped automatically by release-please. Do not edit the version manually.
@@ -105,7 +105,7 @@ below, which covers the same "latest work-in-progress" need.)
 | **Release** (`release.yml`) | Tag push (`v*`) or manual `workflow_dispatch` | Builds the app on all 6 platforms | **Yes** — this is the only workflow that produces installable binaries |
 | **Changelog** (`changelog.yml`) | Push to `main`, or manual `workflow_dispatch` | Regenerates `CHANGELOG.md` via git-cliff | **No** — just updates the changelog file |
 | **Alpha / Beta / RC Release** (`alpha-release.yml`, `beta-release.yml`, `release-candidate-release.yml`) | Every push to the matching long-lived branch | Bumps the version to `X.Y.Z-{channel}.N` and pushes a tag to trigger `release.yml` | **Yes** — via the tag they push |
-| **Apply Branch Rulesets** (`apply-branch-rulesets.yml`) | Push to `main` touching `.github/rulesets/*.json` (or the workflow itself), or manual `workflow_dispatch` | Idempotently applies every ruleset in `.github/rulesets/` via the GitHub API, and deletes any branch ruleset on the repository that has no file there | **No** — repo-config only |
+| **Apply Branch Rulesets** (`apply-branch-rulesets.yml`) | Push to `main` touching `.github/rulesets/*.json` (or the workflow itself), or manual `workflow_dispatch` | Creates or updates every ruleset in `.github/rulesets/` via the GitHub API. Never deletes one; a ruleset with no file is left alone and reported as a warning | **No** — repo-config only |
 | **Auto-Delete Merged Branches** (`auto-delete-merged-branches.yml`) | `pull_request` closed (merged) | Deletes merged PR head branches except the protected channels | **No** — repo-config only |
 
 **Key insight**: When you push code to `main`, you'll see CI and Release Please run. These are fast and lightweight — they do NOT build binaries. The Release workflow only runs after the full release pipeline completes (see below).
@@ -675,6 +675,7 @@ The old `check_pre_releases: bool` setting (the "Include Pre-Release Versions" s
 
 - `.github/rulesets/protected-stable-branches.json` blocks deletion and non-fast-forward pushes on `main`, `release-candidate`, `beta`, and `alpha`. Apply (or re-apply) with `gh workflow run "Apply Branch Rulesets" --ref main`, or through **Actions → Apply Branch Rulesets → Run workflow** in the GitHub UI.
 - `auto-delete-merged-branches.yml` deletes merged PR head branches (so `feat/*` and `fix/*` don't accumulate), while the four channel names are exempted as a soft guardrail. The ruleset is the hard guarantee — the workflow is just quieter.
+- The apply workflow only creates and updates. Removing a ruleset file, or changing the `name` inside it, leaves the old ruleset on GitHub (the run warns about it); delete it by hand if it should go.
 - Requires a `RELEASE_PAT` with `administration:write` to apply rulesets.
 
 ---
@@ -856,7 +857,7 @@ The four long-lived branches — `main`, `release-candidate`, `beta` and `alpha`
 
 **Bypass actors:** none. Note what this ruleset does *not* do: it does not require pull requests or passing checks, so a plain push to one of these branches is still possible. The project rule "never push directly to a release branch without an explicit instruction" is a working rule, not something GitHub enforces.
 
-**The file is the source of truth.** `apply-branch-rulesets.yml` applies every file in `.github/rulesets/` and then **deletes any other branch ruleset set directly on this repository** that has no matching file, failing the run if a deletion does not go through. So a ruleset added by hand in the GitHub web page will be removed the next time the workflow runs — add it as a file instead. (This section used to describe a hand-made `main-protection` ruleset with required checks and an admin bypass. That ruleset no longer exists; checked against the live repository on 24 September 2026.)
+**What the apply workflow does.** `apply-branch-rulesets.yml` creates or updates a ruleset for every file in `.github/rulesets/`. It **never deletes one** (maintainer decision, 30 November 2026, D-041, #1510). A ruleset on this repository that no file names — one made by hand in the GitHub web page, or one left behind when a file is removed or the `name` inside it changes — is left as it is, and the run reports it as a warning; delete it by hand (Settings > Rules > Rulesets) if it should go. (This section used to describe a hand-made `main-protection` ruleset with required checks and an admin bypass. That ruleset no longer exists; checked against the live repository on 24 September 2026.)
 
 **Managing the ruleset:**
 
@@ -1148,7 +1149,7 @@ MeedyaDL/
 
 │       │   ├── codec_registry.rs#   Universal codec definitions (codecs.toml)
 
-│       │   ├── tag_registry.rs #    Metadata tag definitions (tags.toml)
+│       │   ├── tag_registry.rs #    Metadata tag definitions (shared list)
 
 │       │   ├── manifest.rs     #    .meedyadl manifest schema
 
@@ -1164,7 +1165,7 @@ MeedyaDL/
 
 │       │   └── get_iplayer_options.rs# BBC iPlayer CLI options stub
 
-│       ├── services/           #    Business logic (67 modules: 63 files + 4 directory submodules)
+│       ├── services/           #    Business logic (72 modules: 66 files + 6 directory submodules)
 
 │       │   ├── python_manager.rs    # Portable Python download/install
 
@@ -1174,7 +1175,7 @@ MeedyaDL/
 
 │       │   ├── config_service.rs    # JSON settings + INI sync
 
-│       │   ├── download_queue/      # Queue manager module (companions.rs, companion_lyrics.rs, helpers.rs, lyrics_pass.rs, lyrics_steps.rs, notifications.rs, options.rs, persistence.rs, processing.rs, tests.rs)
+│       │   ├── download_queue/      # Queue manager module (companions.rs, companion_lyrics.rs, helpers.rs, lyrics_pass.rs, lyrics_steps.rs, notifications.rs, options.rs, persistence.rs, processing.rs, tests.rs, run_folder.rs, checking.rs, repair.rs, repair_app.rs and their tests)
 
 │       │   ├── update_checker.rs    # Version update checker
 
@@ -1211,6 +1212,14 @@ MeedyaDL/
 │       │   │   ├── relations.rs    # Shape-tolerant relation parser (2026-11-30 upgrade)
 
 │       │   │   └── search.rs       # Guarded search fallback (S1/S2) + advisory era probe
+
+│       │   ├── download_check.rs    # Checks downloaded files (#1508; download_check_tests.rs)
+
+│       │   ├── check_records.rs     # Check results for files with no manifest (#1508)
+
+│       │   ├── key_store/           # Saved keys: system keyring, or the Linux key file (#1506)
+
+│       │   ├── library_check/       # Compares an album with the library before downloading (#1448)
 
 │       │   ├── history_service.rs   # Download history persistence
 
@@ -1306,7 +1315,7 @@ MeedyaDL/
 
 │       │   └── youtube_service.rs   # yt-dlp version checks (M10 stub)
 
-│       └── utils/              #    Utility modules (21 files)
+│       └── utils/              #    Utility modules (25 files)
 
 │           ├── platform.rs     #    OS detection & paths
 
@@ -1327,6 +1336,12 @@ MeedyaDL/
 │           ├── error_context.rs#    `context_err!` macro for consistent error wrapping
 
 │           ├── file_locks.rs   #    The one app-wide per-file write lock (`file_locks::global()`) every tag write takes (#1442)
+
+│           ├── tag_save.rs     #    The only module that saves changes into music and video files (#1444)
+
+│           ├── working_folders.rs #  Names of MeedyaDL's working folders, skipped by searches (#1448)
+
+│           ├── secure_store.rs #    Plain wording for failures of the secure store
 
 │           ├── fs_safe.rs      #    Safe filesystem helpers (path-traversal guards, etc.)
 
@@ -1565,7 +1580,7 @@ Actual errors (API failures, network issues) are logged at `warn!` level.
 | `hide_animated_artwork` | `bool` | `true` | Settings > Cover Art (conditional) |
 | `musickit_team_id` | `Option<String>` | `None` | Settings > Advanced > API Credentials |
 | `musickit_key_id` | `Option<String>` | `None` | Settings > Advanced > API Credentials |
-| Private key | OS keychain | — | Settings > Advanced > "Save to Keychain" |
+| Private key | OS keychain, or the key file on Linux (`services/key_store/`) | — | Settings > Advanced > "Save key" |
 
 ### Key Files
 
@@ -1633,6 +1648,8 @@ if let Some(ref priority) = self.song_codec_priority {
 The post-download enrichment pipeline runs inside `tokio::spawn(async move {...})`. Four services (`metadata_tag_service`, `enhanced_lyrics_service`, `acoustid_service`, `replaygain_service`) called `mp4ameta` Tag::read_from_path / Tag::write_to_path — blocking synchronous file I/O that starved the tokio async runtime on slow FUSE mounts (CloudMounter, NFS), freezing the UI.
 
 **Fix (two layers):**
+
+(Since #1444 these services save through `utils/tag_save.rs`; no service writes a file's tags itself.)
 
 1. Tag I/O wrapped in `tokio::task::spawn_blocking()` in all 4 services
 2. `tokio::task::yield_now().await` added between all enrichment steps
@@ -1780,112 +1797,73 @@ The only exceptions that need code changes:
 
 ---
 
-## Metadata Tag Registry (`tags.toml`)
+## Checking and Repairing Downloaded Files (#1508)
 
-**File location:** `src-tauri/tags.toml`
+The music and video files an Apple Music download wrote are checked, and a file that fails a full check is repaired. The checking and the swap are the shared library's (`meedya_core::metadata::check`, `replace_with_checked`); the standard is "MeedyaDL automatic repair" in the shared safe file writing standard.
 
-The tag registry defines which Apple Music API JSON fields are extracted and embedded as MP4 freeform atoms in downloaded files. It is compiled into the binary at build time via `include_str!` — no runtime file I/O. **Adding new tags requires only editing `tags.toml` — zero Rust code changes.**
+| File | Role |
+|------|------|
+| `src-tauri/src/services/download_check.rs` | The only builder of a checker; runs two checks at once |
+| `src-tauri/src/services/download_queue/checking.rs` | Lists a run's new files, notes their facts, checks them, hands them to repair |
+| `src-tauri/src/services/download_queue/repair.rs` | The repair rules, the record `pending-repairs.json`, and every message |
+| `src-tauri/src/services/download_queue/repair_app.rs` | The real downloader (private folder), FFmpeg, and the start-up run |
+| `src-tauri/src/utils/tag_save.rs` | The only caller of the library's swap and tag copy |
+| `src-tauri/src/services/download_queue/helpers.rs` | `record_checks`, `forget_checks` and the lock every manifest writer holds |
 
-### File Structure
+Rules, each held by a test: a file is replaced only if it is as it was when checked ("changed" is final; new facts are never taken in answer); the new copy is confirmed from itself, before any tags are copied onto it, as the same song or video, the same Clean/Explicit mark and the same format; the private copy is not touched between its check and the swap; cloud-only files are refused; the "stopped?" and "is the private copy unchanged?" looks are made while the file's write lock is held, just before the swap; a run whose private folder cannot be named to GAMDL is refused. **AAC (D-104):** the kind cannot be read from a file and MeedyaDL's own label can be wrong, so the recorded kind is asked for first, then the others of the same profile (low-complexity or high-efficiency), at most four downloads for one file over all runs (offline and cancel use none). A copy is accepted only if, besides every check above, its encoded packets match the damaged file's (`ffmpeg -map 0:a:0 -c copy -f framemd5 -`, D-105): every packet from the start up to the damaged file's 200th packet of real sound identical at the same place (real sound: over 16 bytes and occurring once in that file, because silence encodes alike in different kinds), and 95 in 100 of those both files have. A mismatch or "not offered" is a different format, not a bad copy; packets that cannot be read, or fewer than 200 of real sound in the damaged file or in the shared range, mean "cannot confirm". **Whether Apple sends the same packets for the same song and kind twice has not been measured.** To check with two downloads: `MEEDYADL_PACKETS_A=/path/one.m4a MEEDYADL_PACKETS_B=/path/two.m4a cargo test --lib compare_two_files_sound_packets -- --ignored --nocapture`. Take a file's facts only after MeedyaDL's own last change to it: on macOS a rename moves the change time. A new writer of `manifest.meedyadl` must hold `lock_manifest_writes()` and keep `checks`.
 
-The TOML file has two top-level scopes:
+---
 
-| Section | Description | Count |
-|---------|-------------|-------|
-| `[album.<tag_id>]` | Per-album tags (same value on every track in the album) | 17 |
-| `[track.<tag_id>]` | Per-track tags (matched to each file by track/disc number) | 14 |
+## Helpers for the Real-Machine Checks (#1521)
 
-### Tag Entry Format
+For the checks in #1522. None of them is part of MeedyaDL.
 
-Each tag entry defines three things:
+| Helper | Where | What it does |
+|--------|-------|--------------|
+| Damage helper | `tools/real-machine/damage_watch.py` (tests: `test_damage_watch.py` beside it) | Damages newly downloaded `.m4a`, `.mp4` and `.m4v` files on purpose. Python 3.8 or newer, standard library only |
+| File-details recorder | ignored test `record_file_facts` in `src-tauri/src/services/download_queue/facts_record/tests.rs` | Records what repair compares (size, last-changed time, file number, change time) with the same `file_facts` function, then lists what differs. Never writes to the files; never opens a cloud-only one |
+| Test builds | `.github/workflows/test-build.yml` | Unsigned installers from any branch: `git push origin <branch>:test-build/<name>` |
 
-```toml
-[album.record_label]
-json_path = "attributes.recordLabel"     # Dot-separated path into raw API JSON
+**Damage helper rules, each held by a test:** it works only in a folder named on the command line that is empty at the start; it refuses the home folder and anything containing it, the top of a drive, and MeedyaDL's default or chosen download folder when that holds files; it skips names starting with a dot, shortcuts and files with a second hard link; it saves and verifies an untouched copy outside the folder before changing anything, and never deletes one; it damages one file per song name. **When it acts:** by default only once some song exists as two files in one folder, which is when the extra formats have started, so the main download and its tagging are over and the check has not begun (`--wait none` drops that rule). It cannot see whether a check has already started: if it damages a file after MeedyaDL noted the file's details, MeedyaDL reports it as changed or not at all, and the check must be repeated with more extra formats.
 
-value_type = "string"                     # How to convert the value
+**Recorder:** `MEEDYADL_FACTS_DIR=<folder> MEEDYADL_FACTS_FILE=<record.json> cargo test --lib record_file_facts -- --ignored --nocapture`. The first run writes the record; later runs compare with it and never rewrite it. The record must be outside the folder. Compiling needs the built interface (`npm ci && npm run build`).
 
-atoms = [                                 # Which freeform atoms to write
-    { namespace = "itunes", name = "LABEL" },
-    { namespace = "meedya", name = "AppleRecordLabel" },
-]
-```
+**Test builds:** four installers (macOS Apple Silicon, Windows x64 and ARM64, Linux x64), kept 14 days on the run page; a GitHub sign-in is needed to download them. No secrets are passed, so the features switched on at build time are off. Updater files are off. The Mac app is signed ad hoc (`APPLE_SIGNING_IDENTITY=-`): macOS blocks it on first open until allowed in System Settings, and may ask again for access to saved keys because its signature differs from a released build. `workflow_dispatch` only appears once the file is on the default branch; delete old `test-build/**` branches when finished with them.
 
-### JSON Path Syntax
+---
 
-| Pattern | Example | Meaning |
-|---------|---------|---------|
-| Simple | `attributes.name` | `json["attributes"]["name"]` |
-| Nested | `attributes.editorialNotes.short` | Deep object traversal |
-| Array index | `attributes.previews[0].url` | First element of array |
-| Relationship | `relationships.artists.data[0].id` | Across relationships |
-| Top-level | `id` | Direct field on the JSON root |
+## Metadata Tag Registry
 
-Album tags use paths relative to `data[0]` (the album object).
-Track tags use paths relative to each track in `data[0].relationships.tracks.data[*]`.
+The tag registry defines which Apple Music API JSON fields are extracted and embedded as MP4 freeform atoms in downloaded files.
 
-### Value Types
+**The list is the one compiled into the shared `meedya-metadata` crate** (MWBMPartners/MeedyaSuite-core, file `crates/meedya-metadata/tags.toml`, at the revision pinned in `src-tauri/Cargo.toml`). This repository has no tag list of its own. The names, old names and the rules for moving old names are described in core's `docs/tags.md`; `help/metadata-mapping.md` is the user-facing list, and a test in `src-tauri/src/utils/tag_save.rs` checks every name it gives.
 
-| Type | JSON Input | String Output | Example |
-|------|-----------|---------------|---------|
-| `string` | `"Republic Records"` | `"Republic Records"` | Record label |
-| `bool` | `true` | `"true"` | Digital Master flag |
-| `u32` | `13` | `"13"` | Track count |
-| `u64` | `202395` | `"202395"` | Duration in ms |
-| `array` | `["Pop", "Music"]` | `"Pop, Music"` | Genre names |
-| `first_of_array` | `["Pop", "Music"]` | `"Pop"` | Primary genre |
+Entries the shared list marks `auto_write = false` (the last-updated date and Apple Music's own numbers) are written by MeedyaDL itself, only into files the current download wrote. Tags from a platform are written only for an item that platform itself returned (`PlatformItem`).
 
-### Namespace Shortcuts
+### Saving changes into files
 
-| TOML Value | Full Namespace | Use Case |
-|------------|---------------|----------|
-| `"itunes"` | `com.apple.iTunes` | Player-compatible, industry standard |
-| `"meedya"` | `MeedyaMeta` | MeedyaDL-branded, Apple-sourced |
+Every change to a file's tags goes through `src-tauri/src/utils/tag_save.rs`, the only caller of the shared library's save functions: the change is made on a checked copy that replaces the file. Records of saves of hard-linked files and the files to try again are kept in the app data folder under `saving/`. A guard test refuses any other writer.
 
-### Naming Conventions
+### Adding a new tag
 
-- **Album scope:** `Album*` prefix in iTunes namespace (e.g., `AlbumReleaseDate`, `AlbumMasteredForItunes`)
-- **Track scope:** No prefix — track is the assumed default (e.g., `ReleaseDate`, `Composer`)
-- **Industry standard:** Established names where recognised (e.g., `LABEL`, `COPYRIGHT`, `COMPILATION`, `TOTALTRACKS`)
-- **MeedyaMeta:** `Apple*` prefix (e.g., `AppleRecordLabel`, `AppleReleaseDate`)
-
-### Adding a New Tag
-
-1. Edit `src-tauri/tags.toml`
-2. Add a new `[album.<id>]` or `[track.<id>]` section
-3. Set `json_path` to the API JSON path
-4. Set `value_type` to the appropriate conversion
-5. Add `atoms` with namespace and name for each atom to write
-6. Rebuild the app — no Rust code changes needed
-
-Example — adding a hypothetical `audioLocale` field:
-
-```toml
-[track.audio_locale]
-json_path = "attributes.audioLocale"
-value_type = "string"
-atoms = [
-    { namespace = "itunes", name = "AudioLocale" },
-    { namespace = "meedya", name = "AppleAudioLocale" },
-]
-```
+Add it to the shared list in MeedyaSuite-core, then move the pinned revision in `src-tauri/Cargo.toml` here.
 
 ### Key Files
 
 | File | Purpose |
 |------|---------|
-| `src-tauri/tags.toml` | Tag definitions (edit this to add new tags) |
-| `src-tauri/src/models/tag_registry.rs` | TOML parsing, JSON path extraction, value conversion |
-| `src-tauri/src/services/metadata_tag_service.rs` | `write_tags_from_registry()` — the generic tag-writing loop |
-| `src-tauri/src/services/apple_music_api.rs` | `raw_json` fields on `AlbumMetadata`/`TrackMetadata` |
+| `src-tauri/src/models/tag_registry.rs` | Re-exports the shared list and names |
+| `src-tauri/src/services/metadata_tag_service.rs` | Puts each file's layers of tags together in one save |
+| `src-tauri/src/utils/tag_save.rs` | Saves changes into files |
+| `src-tauri/src/services/apple_music_api.rs` | `raw_json` fields on `AlbumMetadata`/`TrackMetadata`/`ItunesTrackResult` |
 
 ### API Field Audit Tool
 
-A developer diagnostic tool is available in **Settings > Metadata > API Field Audit**. It fetches a real album from the Apple Music API and compares all JSON attribute paths against the known tag definitions in `tags.toml`. Reports:
+A developer diagnostic tool is available in **Settings > Metadata > API Field Audit**. It fetches a real album from the Apple Music API and compares all JSON attribute paths against the tag registry. Reports:
 
-- **Known** (green): Fields mapped in tags.toml
-- **Unknown** (amber): Fields in the API but not in tags.toml — candidates for new tag entries
-- **Missing** (grey): Fields defined in tags.toml but absent from this particular album
+- **Known** (green): Fields in the registry
+- **Unknown** (amber): Fields in the API but not in the registry — candidates for new tag entries
+- **Missing** (grey): Fields in the registry but absent from this particular album
 
 Requires MusicKit credentials (Team ID, Key ID, private key in keychain).
 
@@ -1913,7 +1891,7 @@ Things a person working here should know:
 - **Do not split a tag on hyphens or underscores.** Read it with the helpers in `utils/language.rs`, which parse it properly. Three bugs came from splitting: a Taiwan system (`zh-Hant-TW`) fell back to the US storefront, a bare `en` became the storefront `en`, and `en_US` was sent to Apple as `enUS`.
 - **A language read from a file or a tool** (ffprobe, TTML, a tag) goes through the three-letter reader (`known_file_language`, or `from_legacy_three_letter` inside `utils/language.rs`) so `eng` becomes `en`. A value that cannot be read is `und` or is left out — never guessed.
 - **Music-video subtitle files** are named `{video}.{tag}[.{role}…][.{n}].{ext}` (`Song.en.sdh.srt`). Files named the old way (`Song.cc.2.eng.srt`) are never renamed; the extractor and the lyrics pairing step recognise both.
-- **How a subtitle is saved, and its limits** (`music_video_subtitle_service.rs`). ffmpeg writes to a short temporary file in the video's folder (`.meedyadl-partial-<pid>-<random>.srt`: the process id, then 64 bits from the system's random source; created exclusively), so a run that fails part way never leaves a half file under the real name. The random part means a name is never handed out twice: it used to be a counter starting at 0, so the next extraction took the very name a run had just removed (Codex's review of rounds 6–7, finding 2). Only after ffmpeg succeeds is the file put in place, never over an existing file, by the first of three steps the drive allows. (1) A hard link, which the system refuses if the name is taken. (2) Only on a drive that cannot make hard links (FAT and exFAT drives, many network shares): the system's own "rename only if the name is free" as one step (`utils::fs_safe::rename_no_replace`: `renamex_np` with `RENAME_EXCL` on macOS, `renameat2` with `RENAME_NOREPLACE` on Linux, `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` on Windows, given both names in the extended-length form Rust's own Windows file code uses, `\\?\C:\…` or `\\?\UNC\server\share\…`, so a path over Windows' old 260-character limit still works (Codex's review of rounds 6–7, finding 5). Both come from one function, `utils::fs_safe::rename_arguments_for_windows`, which the tests call directly: a short ordinary absolute path is passed on as it is, and any other path is first made absolute by Windows itself (`std::path::absolute`, which calls `GetFullPathNameW`), so a drive-relative path such as `D:Music\V.srt` uses drive D's remembered folder, as Windows means it, not the drive's root (Codex's review of round 8, finding 2). Its Windows-only tests have not been run here; they first run in CI's Windows job). A FAT32 drive on a Mac takes this step. (3) Only where the drive cannot do that either: a copy into a NEW file under the real name, created only if no file has that name, flushed to the drive, and on any failure deleted again, but only a file proved to be the one it made (`utils::fs_safe::copy_to_new_file`). Creating a file only if new proves it was ours at that moment, not later: another program could move or delete it and put its own file at the name, which the clean-up used to delete (Codex's review of rounds 6–7, finding 1). The clean-up is the shared removal described below; anything it cannot prove is ours is left where it is, and the activity-log message says a file is at that name and to check what it is before deleting it. An exFAT drive on a Mac needs this step: it refuses step 2 with "not supported" whenever the name is free (checked on macOS 27). Version 1.10.8 saved subtitles on such a drive, and without step 3 this branch saved none there (stand-in review of round 6, finding 1). Never a plain rename, which would replace. If step 3 fails too, the subtitle is not saved, and the activity log says why and what the person can do. Limits: step 3 is not one operation, so a FORCED stop (the app killed, power lost) part-way through its copy can leave a partly written subtitle under the real name, which later runs then keep as though it were finished; steps 1 and 2 can never leave one. Its clean-up is not one operation either: the check and the deletion are two steps, so a file put at the name in the instant between them would still be deleted. macOS 13 to 15 (older FAT and exFAT drivers) and network shares were not tested. **Deleting only what is provably ours** (`utils::fs_safe::remove_if_still_ours`, used for the run's own temporary file and for the failed copy above). A name is never deleted directly: checking a name and then deleting that name are two steps, and a file another program puts there in between would be deleted (Codex's review of round 8, finding 1). On macOS and Linux the file is first moved to a private name in the same folder (`.meedyadl-partial-<pid>-<random>.discard`) with the rename that refuses to replace — or, where that rename is "not supported" (an exFAT drive on a Mac refuses it whenever the new name is free), through an exclusive placeholder: the private name is created only if new, so it is ours, then closed, and the file is renamed onto it with an ordinary rename, which can only replace that placeholder; the file now there is compared with the file the creating handle (held open) is on, both read at that moment; if they are the same, the private name is deleted; if not (or it cannot be checked), the file is put back with the one-step rename, only if its name is free; if that fails, or the drive has no one-step rename (exFAT on a Mac), it is KEPT under the private name, and the activity log gives both names and says it can be renamed back — nothing is lost. Round 9 put it back on such a drive through a placeholder at its own name and an ordinary rename onto it, but a subtitle another program saved at that name in that instant would have been overwritten (Codex's review of round 9, first finding), so a file is never put back that way. A file put at the original name at any moment is therefore never deleted. On Windows the name is opened for deletion, that handle's file is compared with the creating handle's, and only then is it deleted through that handle (`SetFileInformationByHandle`, with POSIX semantics where the drive offers them) — no name step between check and deletion; compiled for Windows, not run there. **A limit of the design, accepted on purpose:** a program that watches the folder could replace the file at the random private name (or, on a drive without the one-step rename, the placeholder) in the instant between our check and our deletion, or between our placeholder and our rename, and then lose its own file. This is not guarded, for two reasons: any program that can write to that folder can delete or overwrite the person's subtitles directly, so guarding this instant would protect nothing; and no ordinary program can know the random name in advance (raised in Codex's review of round 9 and judged not a real problem). The names that matter — the subtitle's own name, and the name a file is put back to — are never deleted, and nothing is ever renamed over them. Also: a drive that cannot move a file aside at all, not even through a placeholder, gets nothing deleted: the file is left in place and reported, never deleted by name instead. Measured on disk images (macOS 27): with the placeholder an exFAT drive leaves nothing behind in normal saving (subtitles saved, nothing replaced, 40 two-writer races with one winner each), and a file that is not ours is kept aside, never put back; before it, every temporary file there was left behind and reported. Not a number stored at creation: a Mac's FAT32 and exFAT drives give a file a new number once data is written into it, and when it is renamed (checked on macOS 27), so a stored number stopped matching the run's own file on those drives, and with an earlier commit on this branch every extraction there left its temporary file behind (found by the real-drive test on disk images); the comparison read at that moment also works after the move aside on FAT32, which renumbers a file when it is renamed (checked on macOS 27). A failed run removes its temporary file, and a removal that fails is reported (log and activity log), but a FORCED stop (the app killed, power lost) can leave one behind. **No run ever deletes a temporary file it did not make itself.** The next extraction in that folder counts any it finds, leaves them alone, and writes one activity-log line saying how many there are and where, and that they are safe to delete once no copy of MeedyaDL is saving subtitles in that folder (`report_leftover_temporaries`). Nothing takes such a file for a finished subtitle or for lyrics: the extractor looks only for the exact names it planned, and every place that lists subtitle or lyrics files in a folder (the lyrics pairing step, the lyrics count that decides the lyrics fallback, and the leftover report itself) recognises them by one check, `utils::fs_safe::is_temporary_subtitle_file` (any name starting with `.meedyadl-partial-`). Before that check, the pairing step could copy a leftover next to a video called "1" or "Art" as its lyrics, and the lyrics count could count one as a track's lyrics (round 8 follow-up). This reverses the clean-up of round 7, which removed such a file when its process was not running on this computer and nobody had changed it for an hour, or, whatever its process and age, when it was a second name of a finished subtitle. Neither a name nor a clock proves who owns a file, and those rules deleted another computer's live work on a shared folder whose clock was behind this computer's, the work of a run suspended for over an hour, an unrelated file that happened to have the same shape of name, and, in a race, a new extraction's file that had just taken a reused name (Codex's review of rounds 6–7, findings 2 to 4). The Windows and Linux branches were type-checked for those systems but, when written, had only been run on macOS.
+- **How a subtitle is saved, and its limits** (`music_video_subtitle_service.rs`). ffmpeg writes to a short temporary file in the video's folder (`.meedyadl-partial-<pid>-<random>.srt`: the process id, then 64 bits from the system's random source; created exclusively), so a run that fails part way never leaves a half file under the real name. The random part means a name is never handed out twice: it used to be a counter starting at 0, so the next extraction took the very name a run had just removed (Codex's review of rounds 6–7, finding 2). Only after ffmpeg succeeds is the file put in place, never over an existing file, by the first of three steps the drive allows. (1) A hard link, which the system refuses if the name is taken. (2) Only on a drive that cannot make hard links (FAT and exFAT drives, many network shares): the system's own "rename only if the name is free" as one step (`utils::fs_safe::rename_no_replace`: `renamex_np` with `RENAME_EXCL` on macOS, `renameat2` with `RENAME_NOREPLACE` on Linux, `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` on Windows, given both names in the extended-length form Rust's own Windows file code uses, `\\?\C:\…` or `\\?\UNC\server\share\…`, so a path over Windows' old 260-character limit still works (Codex's review of rounds 6–7, finding 5). Both come from one function, `utils::fs_safe::rename_arguments_for_windows`, which the tests call directly: a short ordinary absolute path is passed on as it is, and any other path is first made absolute by Windows itself (`std::path::absolute`, which calls `GetFullPathNameW`), so a drive-relative path such as `D:Music\V.srt` uses drive D's remembered folder, as Windows means it, not the drive's root (Codex's review of round 8, finding 2). Its Windows-only tests have not been run here; they first run in CI's Windows job). A FAT32 drive on a Mac takes this step. (3) Only where the drive cannot do that either: a copy into a NEW file under the real name, created only if no file has that name, flushed to the drive, and on any failure deleted again, but only a file proved to be the one it made (`utils::fs_safe::copy_to_new_file`). Creating a file only if new proves it was ours at that moment, not later: another program could move or delete it and put its own file at the name, which the clean-up used to delete (Codex's review of rounds 6–7, finding 1). The clean-up is the shared removal described below; anything it cannot prove is ours is left where it is, and the activity-log message says a file is at that name and to check what it is before deleting it. An exFAT drive on a Mac needs this step: it refuses step 2 with "not supported" whenever the name is free (checked on macOS 27). Version 1.10.8 saved subtitles on such a drive, and without step 3 this branch saved none there (stand-in review of round 6, finding 1). Never a plain rename, which would replace. If step 3 fails too, the subtitle is not saved, and the activity log says why and what the person can do. Limits: step 3 is not one operation, so a FORCED stop (the app killed, power lost) part-way through its copy can leave a partly written subtitle under the real name, which later runs then keep as though it were finished; steps 1 and 2 can never leave one. Its clean-up is not one operation either: the check and the deletion are two steps, so a file put at the name in the instant between them would still be deleted. macOS 13 to 15 (older FAT and exFAT drivers) and network shares were not tested. **Deleting only what is provably ours** (`utils::fs_safe::remove_if_still_ours`, used for the run's own temporary file and for the failed copy above). A name is never deleted directly: checking a name and then deleting that name are two steps, and a file another program puts there in between would be deleted (Codex's review of round 8, finding 1). On macOS and Linux the file is first moved to a private name in the same folder (`.meedyadl-partial-<pid>-<random>.discard`) with the rename that refuses to replace — or, where that rename is "not supported" (an exFAT drive on a Mac refuses it whenever the new name is free), through an exclusive placeholder: the private name is created only if new, so it is ours, then closed, and the file is renamed onto it with an ordinary rename, which can only replace that placeholder; the file now there is compared with the file the creating handle (held open) is on, both read at that moment; if they are the same, the private name is deleted; if not (or it cannot be checked), the file is put back with the one-step rename, only if its name is free; if that fails, or the drive has no one-step rename (exFAT on a Mac), it is KEPT under the private name, and the activity log gives both names and says it can be renamed back — nothing is lost. Round 9 put it back on such a drive through a placeholder at its own name and an ordinary rename onto it, but a subtitle another program saved at that name in that instant would have been overwritten (Codex's review of round 9, first finding), so a file is never put back that way. A file put at the original name at any moment is therefore never deleted. On Windows the name is opened for deletion, that handle's file is compared with the creating handle's, and only then is it deleted through that handle (`SetFileInformationByHandle`, with POSIX semantics where the drive offers them) — no name step between check and deletion; compiled for Windows, not run there. **A limit of the design, accepted on purpose:** a program that watches the folder could replace the file at the random private name (or, on a drive without the one-step rename, the placeholder) in the instant between our check and our deletion, or between our placeholder and our rename, and then lose its own file. This is not guarded, for two reasons: any program that can write to that folder can delete or overwrite the person's subtitles directly, so guarding this instant would protect nothing; and no ordinary program can know the random name in advance (raised in Codex's review of round 9 and judged not a real problem). The names that matter — the subtitle's own name, and the name a file is put back to — are never deleted, and nothing is ever renamed over them. Also: a drive that cannot move a file aside at all, not even through a placeholder, gets nothing deleted: the file is left in place and reported, never deleted by name instead. Measured on disk images (macOS 27): with the placeholder an exFAT drive leaves nothing behind in normal saving (subtitles saved, nothing replaced, 40 two-writer races with one winner each), and a file that is not ours is kept aside, never put back; before it, every temporary file there was left behind and reported. Not a number stored at creation: a Mac's FAT32 and exFAT drives give a file a new number once data is written into it, and when it is renamed (checked on macOS 27), so a stored number stopped matching the run's own file on those drives, and with an earlier commit on this branch every extraction there left its temporary file behind (found by the real-drive test on disk images); the comparison read at that moment also works after the move aside on FAT32, which renumbers a file when it is renamed (checked on macOS 27). A failed run removes its temporary file, and a removal that fails is reported (log and activity log), but a FORCED stop (the app killed, power lost) can leave one behind. **No run ever deletes a temporary file it did not make itself.** The next extraction in that folder counts any it finds, leaves them alone, and writes one activity-log line saying how many there are and where, and that they are safe to delete once no copy of MeedyaDL is saving subtitles in that folder (`report_leftover_temporaries`). Nothing takes such a file for a finished subtitle or for lyrics: the extractor looks only for the exact names it planned, and every place that lists subtitle or lyrics files in a folder (the lyrics pairing step, the lyrics count that decides the lyrics fallback, and the leftover report itself) recognises them by one check, `utils::fs_safe::is_temporary_subtitle_file` (any name starting with `.meedyadl-partial-`). An older form, `.{video name}.meedyadl-partial-…`, made only by unreleased developer builds from before round 6 of that work, does not start with the prefix and is deliberately not recognised: such a leftover gets no message, and the lyrics pairing step can take it for the video's lyrics, because its name contains the video's name. Delete one by hand if you find it (#1298). The legacy-folder merge (`legacy_folder_merge.rs`) never moves a file the check recognises: it stays in the old folder, which is then kept, and the activity log says so (#1298). Before that check, the pairing step could copy a leftover next to a video called "1" or "Art" as its lyrics, and the lyrics count could count one as a track's lyrics (round 8 follow-up). This reverses the clean-up of round 7, which removed such a file when its process was not running on this computer and nobody had changed it for an hour, or, whatever its process and age, when it was a second name of a finished subtitle. Neither a name nor a clock proves who owns a file, and those rules deleted another computer's live work on a shared folder whose clock was behind this computer's, the work of a run suspended for over an hour, an unrelated file that happened to have the same shape of name, and, in a race, a new extraction's file that had just taken a reused name (Codex's review of rounds 6–7, findings 2 to 4). The Windows and Linux branches were type-checked for those systems but, when written, had only been run on macOS.
 - **Lyric sidecars are deliberately not language-named** (`Song.lrc`, `Song.vtt`), because that exact name is what players look for. WebVTT made from TTML records the language in a `NOTE language: <tag>` comment block instead.
 - **The metadata language setting is put into standard form again right before it reaches GAMDL** (`utils::language::language_arg_for_gamdl`), on top of already being put into standard form when it is saved or imported — a value written before that existed, or edited by hand, could otherwise carry a stray newline, leading space, or (a well-formed tag longer than the 35-character storage limit) mixed case onto the command line. This runs regardless of length: only a value that cannot be read as a tag at all is sent on unchanged, not merely one too long to store. It reaches GAMDL through two separate routes that both get this treatment — the `--language` CLI argument, and config.ini's `language = ` line, which the lyrics-fallback retry path reads instead of being passed `--language` directly. The stored setting itself is never rewritten by this. The interface language setting (`ui_language`) is checked on import the same way the metadata language is — standard form, refused and this machine's value kept if it is not a tag — except an empty value is always kept, since it means "follow the system". An imported value (either field) longer than 256 bytes is refused before it is even handed to the tag parser, and any refusal is logged by length alone, never the value itself (the decision is `decide_imported_language`, the log text `refusal_log_line`). A stored value that is not a tag reaches the command line with a NUL, carriage return and line feed removed, exactly what the INI line removes.
 - **Moving to a new policy version or crate commit:** `python3 scripts/media-lang/check_copies.py --update <commit>` for the copies, the same commit as the crate's `rev` (`cargo update -p meedya-lang` only), then `cargo test --test media_language_conformance` and the whole backend suite. The two pins are on core's feature branch until core merges it — see #1255. The conformance test itself now fails outright if the two pins (the crate's commit from `src-tauri/Cargo.lock`, the copies' commit from `docs/standards/MWBM-MEDIA-LANG.lock`) do not match, rather than silently checking the crate against test cases worked out for a different revision of the policy.
@@ -1984,6 +1962,7 @@ One queue item runs this sequence. The code lives in `src-tauri/src/services/dow
    - Step 3 onward: animated artwork, AcoustID, ReplayGain, music videos, song.link.
 3. **Extra-format ("companion") downloads** run after the renames. They never overwrite anything. On a mixed album they ask only for the songs that need a copy, as per-song links. Only this download's files are renamed or tagged. After the tiers finish, each new copy gets the same lyrics files as the main download (`companion_lyrics.rs`), and a better lyrics file from a copy can upgrade the main download's lyrics. A final pass adds `[Explicit]`/`[Clean]` labels to the new copies.
 4. The completion task waits for enrichment and the extra-format task, with timeouts from `compute_total_timeout`. Any lyrics work enrichment did not finish is caught up here.
+5. Last, the files an Apple Music run wrote are checked and any damaged ones repaired (see "Checking and Repairing Downloaded Files"); then the item is marked finished, finished with warnings, or failed.
 
 ### Rules that keep this safe
 
@@ -2187,7 +2166,7 @@ When a user re-downloads an album they have previously downloaded, MeedyaDL can 
 
 4. **Written into the music files (#1444)**: The date is also written as the service-neutral tag `MeedyaMeta:LastModified` (name in `SOURCE_LAST_MODIFIED_TAG`, `models/tag_registry.rs`) and, with the same value, as `com.apple.iTunes:AlbumLastModified` (`ITUNES_LAST_MODIFIED_TAG`; maintainer's decision, MeedyaSuite-core#115), normalised to UTC `YYYY-MM-DDTHH:MM:SSZ` by `normalise_last_modified()` (an unreadable date writes nothing). It goes on every `.m4a` this download wrote that passes the album check (Step 1, files judged fresh at the snapshot, never older files left in the folder; library and other non-album links get no date) and on its extra-format copies (through the companion gate). **Per album, not first-album-only (#1446):** a download can span several albums (an artist item or playlist turned into song links), so enrichment fetches the details of every album link (`lyrics_pass::other_albums_to_fetch`, one lookup per distinct album, at most 25; `metadata_tag_service::try_fetch_other_albums`, one at a time, stopping at the first failed request) next to the primary album's and keeps them as `DownloadAlbums`. Each file is tagged from the album it belongs to (`pick_album_for_file`: the file's own song number (`cnID`, now or as an earlier ID from `meta.formerIds`) names the album, and the album and artist name guard (#452, `file_matches_album`) must still agree; with no song number the names decide and a tie is refused, never guessed). The date follows the same certainty rule: a one-album download stamps every fresh file, a several-album download stamps a file only when its song number named the album. The extra-format copies use `DownloadStamps::pick` the same way (song number first; a one-album download gives every copy its album's date; several albums with no song number give no date). The renames' `[Explicit]`/`[Clean]` label is likewise read from each file's own album (this also fixes a second album's file in the same folder getting the first album's disc 1 track 1 label). Consumers that work on the first album only (folder rename, cover art, lyrics steps, manifest) are unchanged; songs in other album folders are tagged too, see the next paragraph. The update check still reads the manifest.
 
-   **Apple Music current and former IDs (#1447).** Written in the SAME single tag write as the date (`write_album_stamp` -> `write_apple_music_ids`), to the same files under the same conditions (Step 1 fresh files with a certain album, copies via `DownloadStamps::pick`, other album folders' files written this run; never older files). Tags (`models/tag_registry.rs`, `MeedyaMeta`): `AppleMusicAlbumId` (the album answer's own `id`, not the requested one, via `AlbumStamp::from_metadata`), `AppleMusicFormerAlbumIds` (`meta.formerIds`, one freeform atom with several values through mp4ameta `set_all_data`), `AppleMusicSongId` (written only when the song is known; normally the same value as the shared `AppleSongID`, which stays; the two can differ in rare cases, because `AppleSongID` is matched by disc and track while `AppleMusicSongId` is matched by the file's song number) and `AppleMusicFormerSongIds` (when Apple sends `meta.formerIds` on the track, or the song's number changed: the merge moves the file's old song number into the list). Merge rule (`merge_former_ids`, never loses an ID): the file's existing former IDs, then its old current ID if it differs from the new one, then the newly sent former IDs; trimmed, empties dropped, repeats removed keeping the first, the new current ID never listed as former; an atom is never removed. The write helpers take no lock (the per-file loops hold `file_locks::global()`). A test keeps the shared registry from writing any of the four names. Whether Apple really sends `meta.formerIds` on albums and songs is still to be confirmed against a real dump. **Old link IDs (maintainer's decision, 17 Nov 2026):** when the link used an older album ID and Apple answers with a new `id`, the link's ID is NOT added to the former list by MeedyaDL itself; only the IDs Apple lists in `meta.formerIds` are recorded, because it is not confirmed that Apple always answers an old link with the same album rather than an equivalent one.
+   **Apple Music current and former IDs (#1447).** Written in the SAME single tag write as the date (`write_album_stamp` -> `write_apple_music_ids`), to the same files under the same conditions (Step 1 fresh files with a certain album, copies via `DownloadStamps::pick`, other album folders' files written this run; never older files). Tags (`models/tag_registry.rs`, `MeedyaMeta`): `AppleMusicAlbumId` (the album answer's own `id`, not the requested one, via `AlbumStamp::from_metadata`), `AppleMusicFormerAlbumIds` (`meta.formerIds`, one freeform atom with several values through mp4ameta `set_all_data`), `AppleMusicSongId` (written only when the song is known, matched by the file's song number; an older `AppleSongID` tag in the file is moved to it) and `AppleMusicFormerSongIds` (when Apple sends `meta.formerIds` on the track, or the song's number changed: the merge moves the file's old song number into the list). Merge rule (`merge_former_ids`, never loses an ID): the file's existing former IDs, then its old current ID if it differs from the new one, then the newly sent former IDs; trimmed, empties dropped, repeats removed keeping the first, the new current ID never listed as former; an atom is never removed. The write helpers take no lock (the per-file loops hold `file_locks::global()`). A test keeps the shared registry from writing any of the four names. Whether Apple really sends `meta.formerIds` on albums and songs is still to be confirmed against a real dump. **Old link IDs (maintainer's decision, 17 Nov 2026):** when the link used an older album ID and Apple answers with a new `id`, the link's ID is NOT added to the former list by MeedyaDL itself; only the IDs Apple lists in `meta.formerIds` are recorded, because it is not confirmed that Apple always answers an old link with the same album rather than an equivalent one.
 
    **Other album folders (#1446).** A download can write songs into several album folders. Enrichment tags only files THIS RUN WROTE in the folders other than the main one: a file counts when it is not in the list of `.m4a` files taken before the run (`lyrics_pass::files_before_run`, one walk shared with the audio count and the video list; PLAIN paths under the download folder, held in an `Arc`, and `None` when any folder could not be read, via `fs_walk::walk_dir_depth_reporting`, because a list that may be missing files would make every older file look new), or, when the run had overwrite on (the only time GAMDL can rewrite an existing file), was modified since the start (`written_this_run`; without the list the file-time rule alone decides). A file GAMDL skipped as already there is in that list and has an old time, so it is never touched (GAMDL 3.x's "Media file already exists" line is deliberately not read for paths, since it can only name older files). Candidates come from (1) every file path the main runs reported (`QueueItem::reported_paths`, from `Complete` events: GAMDL 4.x `✓`/`↷ … → path` lines, so skipped files are reported but dropped by the rule above; cleared by `DownloadQueue::begin_run` where a primary attempt starts and not before the gap-fill run; in memory only, capped at 5000; taken, so freed, when enrichment reads it), and (2) because GAMDL 3.x prints no saved path at its normal log level, one look through the download folder for a several-album download on GAMDL 3.x or an unknown version (`needs_fresh_walk`, `walk_fresh_m4a_stoppable`: `.m4a` files this run wrote, up to ten levels; skipped when already cancelled, stopped inside every folder on cancel or shutdown, and stopped by a drop guard (`StopOnDrop`) if the enrichment task is aborted). Folder names are never guessed. Every candidate must pass `lyrics_pass::other_album_files`: each is RESOLVED only to judge where the file really is (`..`, letter case, links) and is then mapped back under the plain download folder, and the folders and files returned (and stored in the gate, and given to Step 1) are always those plain paths, because the extra-format tagging compares them with plain listings (resolved paths, `\\?\C:\…` on Windows or a link's target, would never match), an existing `.m4a` under the download folder and not under the main album folder, written this run, whose own song number (`cnID`) is one of `download_song_ids` (only albums whose details were actually looked up, now and earlier numbers; albums past the 25-lookup cap or whose lookup failed add nothing); at most 2000 files, and the "Only the first 2000…" line is written only when files were actually left out. Only Step 1 runs on them (the same `apply_enriched_metadata_tags` with a file list, so no renames, and `quiet_album_skips = true`, so a file matching no album gets no per-file line, only one summary line); their results never reach the main folder's lists (`this_download_paths`, lyrics targets, renames, advisory scope). The folders are handed to the companion gate (`CompanionGate::set_other_album_dirs`), so extra-format copies landing there get their format tags and their own album's stamps through `tag_tier_additions` (`tier_tag_folders` takes them as known folders); they get no lyrics, renames or advisory pass. Lock rule unchanged: per-file locks are taken at the existing Step 1 and tier-tagging sites, and the new helpers only read.
 
@@ -2222,7 +2201,7 @@ When disabled, the pre-download history check is skipped entirely.
 | `src-tauri/src/models/manifest.rs` | `ManifestSource.last_modified_date` field |
 | `src-tauri/src/models/settings.rs` | `smart_redownload_detection` setting |
 | `src-tauri/src/services/metadata_tag_service.rs` | `normalise_last_modified()`, `write_source_last_modified()` |
-| `src-tauri/src/models/tag_registry.rs` | `SOURCE_LAST_MODIFIED_TAG`; the shared entry set aside |
+| `src-tauri/src/models/tag_registry.rs` | Re-exports the shared names, including `SOURCE_LAST_MODIFIED_TAG`; the shared entry for the date is one the app writes itself |
 | `src/components/download/DownloadForm.tsx` | Frontend integration (history check + info toast) |
 | `src/lib/tauri-commands.ts` | `checkRedownloadStatus()` IPC wrapper |
 | `src/components/settings/tabs/GeneralTab.tsx` | Settings toggle UI |
@@ -2254,7 +2233,7 @@ The `meedyadl-v2` branch (24 commits, Feb 20–25 2026) was an early prototype f
 
 1. **Don't cherry-pick from `meedyadl-v2`** — the code targets a different architecture (bundled deps, different settings schema, different type definitions). Create fresh feature branches from current `main`.
 2. **The v2 URL parser pattern is useful reference** — `9bcf848` has the multi-service detection logic (Apple Music, YouTube, BBC iPlayer, Spotify) with content type classification. Adapt the pattern, don't copy the code.
-3. **The v2 `bundled-deps` approach is obsolete** — main uses mirror-based tool management via MeedyaDL-Tools repo. New service engines (yt-dlp, votify) should be installed via pip (like GAMDL) or downloaded from mirrors, not bundled in the installer.
+3. **The v2 approach of packaging engines with the app is obsolete** — main uses mirror-based tool management via MeedyaDL-Tools repo. New service engines (yt-dlp, votify) should be installed via pip (like GAMDL) or downloaded from mirrors, not bundled in the installer.
 4. **The `DownloadOptions` refactor in v2** (commit `96266e3`) has a useful `service_id` field pattern for routing downloads to the correct engine. Worth adapting when implementing #107.
 5. **Start each service milestone on a fresh branch** — `feat/bbc-iplayer` from `main` for M8, `feat/spotify` for M9, `feat/youtube` for M10. Keep PRs focused and mergeable.
 
@@ -2262,7 +2241,7 @@ The `meedyadl-v2` branch (24 commits, Feb 20–25 2026) was an early prototype f
 
 ## Engine Registry (`engines.toml`) — #268, #270
 
-Defines available download engines (external tools) and their per-platform priority ordering. Located at `src-tauri/engines.toml`, compiled into the binary via `include_str!` — same pattern as `codecs.toml` and `tags.toml`.
+Defines available download engines (external tools) and their per-platform priority ordering. Located at `src-tauri/engines.toml`, compiled into the binary via `include_str!` — same pattern as `codecs.toml`.
 
 ### File Structure
 
@@ -2307,7 +2286,6 @@ Each engine has a `bundled` field that determines how it's distributed:
 
 **Bundled engines (`bundled = true`):**
 - Installed via `pip install` into the managed Python environment during setup
-- Read by the optional offline-installer step in `release.yml` (see below; its files do not currently reach the installer)
 - No custom path setting in Settings > Tools — always uses the managed version
 - Updated via the in-app update checker (PyPI version comparison)
 - Must not be installed separately by the user
@@ -2329,27 +2307,13 @@ The columns below are what `engines.toml` declares. "Bundled" is a distribution 
 | yt-dlp | Yes (planned) | pip | YouTube, YouTube Music, BBC iPlayer (fallback) | No | No — `enabled = false`, M10 not yet implemented |
 | get_iplayer | Yes (planned) | binary (mirror) | BBC iPlayer (primary) | No | No — `enabled = false`, M8 not yet implemented |
 
-### CI Packaging — Tiny vs Offline Installers
+### CI Packaging
 
-`release.yml` has a `workflow_dispatch` input for choosing between two kinds of installer. Only the first currently works as described:
+There is one kind of installer. It contains MeedyaDL itself (about 30MB); the setup wizard downloads the download engines and helper tools on first launch, so a newly enabled engine in `engines.toml` needs no workflow change.
 
-**Tiny installer (default):**
-- App binary only (~30MB)
-- Engines and tools downloaded on first launch via setup wizard
-- Produced by every tag-push release and the default manual trigger
+`release.yml` used to offer a second "offline installer" through a `bundle_engines` input. It was removed in [#1503](https://github.com/MWBMPartners/MeedyaDL/issues/1503): the files it gathered never reached the installer (`tauri.conf.json` lists only `../help/*` as resources, and the app never read them), and several packages it would have needed cannot be redistributed by the project. See `docs/decisions/` for the record.
 
-**Offline installer (manual trigger) — not working as described by its name:**
-- Triggered manually: `gh workflow run "Release" -f tag=vX.X.X -f bundle_engines=true`
-- It gathers pip engines and binary tools into `src-tauri/bundled-deps/` (no Python runtime is gathered; the pip packages are installed with the build machine's own Python)
-- As checked on 30 November 2026, the files do not reach the installer: `tauri.conf.json` lists only `../help/*` as resources, no build step passes another configuration, and the app never reads `bundled-deps` or `manifest.json`. On macOS a signed `bundled-deps.tar.gz` is also made and is not uploaded or packaged
-- Step 8.5 in `release.yml` reads `engines.toml` to determine what to install:
-  - `bundled=true, enabled=true, install_method=pip` → `pip install` into bundled-deps
-  - `bundled=true, enabled=true, install_method=binary` → download from MeedyaDL-Tools mirror
-- Binary tools (FFmpeg, mp4decrypt, etc.) also downloaded from mirror
-- Every file taken from the mirror is checked against the checksum the mirror publishes for it (a `<asset>.sha256` file, `checksums.txt`, or the `SHA256SUMS` file the mirror actually uses today). A missing checksum or a mismatch stops the build rather than bundling an unchecked file (#984). Before this, the build only looked for the first two names, so no bundled tool had ever really been checked
-- Writes `manifest.json` with `offline_installer: true`; nothing in the app reads it, so the setup wizard behaves as usual
-
-When a new engine is enabled in `engines.toml`, the offline-installer step picks it up automatically — no workflow YAML changes needed.
+---
 
 ### Editing Guide
 
@@ -2672,7 +2636,7 @@ GAMDL 4.x is a rewrite (no `python -m gamdl`, a `rip` command, renamed options, 
 
 ## Settings File Version
 
-`CURRENT_SETTINGS_VERSION` in `src-tauri/src/models/settings.rs` is **14**. `migrate_settings()` in `config_service.rs` runs the steps in order on load. Version 14 made an empty `wrapper_url` mean automatic (`utils::wrapper_address::effective_wrapper_url`: `http://127.0.0.1` up to GAMDL 4.0.x, `http://127.0.0.1:8080` from 4.1) and empties the old untouched default; the maintainer decided this (`docs/decisions/D-003-wrapper-url-automatic-when-empty.md`, #1459). Version 13 made a blank `wrapper_decrypt_ip` mean "work it out from the wrapper address" (`utils/wrapper_address.rs`). Version 12 added the notification settings (`native_notification_when`, `native_notification_scope`, per-event switches). Keep this number in step with the constant.
+`CURRENT_SETTINGS_VERSION` in `src-tauri/src/models/settings.rs` is **18**. `migrate_settings()` in `config_service.rs` runs the steps in order on load. Version 18 added `repair_damaged_downloads` (on), version 17 `download_check_depths` (the recommended depths; this replaced the older sample check), version 16 the five "saving changes to files" settings, and version 15 `library_check_mode` (compare only); each of these is filled with its default. Version 14 made an empty `wrapper_url` mean automatic (`utils::wrapper_address::effective_wrapper_url`: `http://127.0.0.1` up to GAMDL 4.0.x, `http://127.0.0.1:8080` from 4.1) and empties the old untouched default; the maintainer decided this (`docs/decisions/D-003-wrapper-url-automatic-when-empty.md`, #1459). Version 13 made a blank `wrapper_decrypt_ip` mean "work it out from the wrapper address" (`utils/wrapper_address.rs`). Version 12 added the notification settings (`native_notification_when`, `native_notification_scope`, per-event switches). Keep this number in step with the constant.
 
 ---
 

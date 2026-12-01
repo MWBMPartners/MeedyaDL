@@ -68,6 +68,9 @@ vi.mock('@/lib/tauri-commands', () => ({
   testWrapperConnection: vi.fn().mockResolvedValue({ reachable: false }),
   storeCredential: vi.fn().mockResolvedValue(undefined),
   getCredential: vi.fn().mockResolvedValue(null),
+  getKeyStoreStatus: vi.fn().mockResolvedValue(null),
+  switchKeyStore: vi.fn(),
+  resolveKeyConflict: vi.fn(),
   validateMusicKitCredentialsWithInput: vi.fn().mockResolvedValue('OK'),
   hasEmbeddedMusicKitToken: vi.fn().mockResolvedValue(false),
   hasEmbeddedAcoustidKey: vi.fn().mockResolvedValue(false),
@@ -212,5 +215,46 @@ describe('Wrapper section layout by GAMDL wrapper era', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Test Connection' }));
     });
     expect(testWrapperConnection).toHaveBeenCalledWith('http://192.168.1.9:80');
+  });
+});
+
+describe('Test Connection says whether the wrapper suits GAMDL (#1468)', () => {
+  async function pressTest(
+    compatibility: 'compatible' | 'incompatible' | 'unchecked',
+    message: string | null
+  ) {
+    vi.mocked(testWrapperConnection).mockResolvedValueOnce({
+      reachable: true,
+      status_code: 404,
+      response_time_ms: 42,
+      error: null,
+      compatibility,
+      compatibility_message: message,
+    });
+    await openWrapperSection(ERAS.v2_session);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Test Connection' }));
+    });
+  }
+
+  it('shows Connected only for a wrapper that suits', async () => {
+    await pressTest('compatible', null);
+    expect(screen.getByText('Connected (42ms)')).toBeInTheDocument();
+  });
+
+  it('shows a failure, with the reason, for a wrapper that does not suit', async () => {
+    await pressTest('incompatible', 'The wrapper is too old.');
+    expect(screen.getByText(/this wrapper will not work/).textContent).toBe(
+      'Answered, but this wrapper will not work. The wrapper is too old.'
+    );
+    expect(screen.queryByText(/Connected \(/)).toBeNull();
+  });
+
+  it('does not claim success when it could not check', async () => {
+    await pressTest('unchecked', 'No version was reported.');
+    expect(screen.getByText(/Answered \(42ms\), but not checked/)).toHaveTextContent(
+      'No version was reported.'
+    );
+    expect(screen.queryByText(/Connected \(/)).toBeNull();
   });
 });
