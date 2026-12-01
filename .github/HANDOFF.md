@@ -17,6 +17,8 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 **Landed on `work/checking` (pushed, not reviewed):** `78bf607a` core pinned to `1b7eded`; `678e367e` automatic repair, start-up checks and repairs, setting v18, "Check Again" removed.
 
+**Checked:** on one Mac, fmt, clippy (warnings refused), `cargo test` (2,945 and 14 more passed), `cargo deny check`, type check, lint, format check, 1,201 frontend tests, build, licence checks, language-policy copies, audit checks with `--strict` and their tests. CI run 46584050757 on `59e32f5b` passed every job.
+
 **Measured:** on this Mac, size, times and file number of three new audio and video files in the Music folder (indexed by Spotlight) were unchanged 14 minutes later. These were made with FFmpeg, not downloaded.
 
 **Known limits:** AAC downloads are never repaired; no real download, real repair run, Windows or Linux run; the shared standard still mentions steps by hand.
