@@ -1582,16 +1582,18 @@ pub async fn retry_download(
     // is already on disk" outcome surfaces as a friendly Err message
     // instead of the generic `cannot be retried`. The peek is read-only
     // and doesn't change item state.
-    let (smart_preview, finished) = {
+    let (smart_preview, finished, has_checked_files) = {
         let q = queue.lock().await;
-        let finished = q.get_status().iter().any(|s| {
-            s.id == download_id && s.state == crate::models::download::DownloadState::Complete
-        });
+        let status = q.get_status().into_iter().find(|s| s.id == download_id);
+        let finished = status
+            .as_ref()
+            .is_some_and(|s| s.state == crate::models::download::DownloadState::Complete);
+        let has_checked_files = status.is_some_and(|s| s.check_retry);
         // A retry for checked files does not use the planner.
         let preview = (!finished && !q.failed_by_check(&download_id))
             .then(|| q.peek_smart_retry_outcome(&download_id))
             .flatten();
-        (preview, finished)
+        (preview, finished, has_checked_files)
     };
     if let Some(crate::services::smart_retry_planner::PlanOutcome::AllPresent { total_tracks }) =
         smart_preview
@@ -1647,7 +1649,7 @@ pub async fn retry_download(
             download_queue::process_queue(app, queue_handle).await;
         }
         Ok(true)
-    } else if finished {
+    } else if finished && has_checked_files {
         Err(
             "MeedyaDL cannot ask for the damaged file(s) one at a time. Delete them, then add \
              the link again."
