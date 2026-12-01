@@ -326,24 +326,29 @@ def damage(root, path, kind, keep_folder):
         if (now.st_size != before.st_size or state(os.lstat(path)) != state(before)
                 or digest(f) != fingerprint):
             raise TryLater("it changed while its copy was being made")
-        if kind == "cut":
-            f.truncate(position)
-        else:
-            f.seek(position)
-            if kind == "zeros":
-                new = bytes(count)
-                if f.read(count) == new:
-                    raise Unsuitable("that part of it is already all zeros")
-                f.seek(position)
-                f.write(new)
+        try:
+            if kind == "cut":
+                f.truncate(position)
             else:
-                for step in range(count):
-                    f.seek(position + step * 256)
-                    old = f.read(1)
-                    f.seek(position + step * 256)
-                    f.write(bytes([old[0] ^ 0xFF]))
-        f.flush()
-        os.fsync(f.fileno())
+                f.seek(position)
+                if kind == "zeros":
+                    new = bytes(count)
+                    if f.read(count) == new:
+                        raise Unsuitable("that part of it is already all zeros")
+                    f.seek(position)
+                    f.write(new)
+                else:
+                    for step in range(count):
+                        f.seek(position + step * 256)
+                        old = f.read(1)
+                        f.seek(position + step * 256)
+                        f.write(bytes([old[0] ^ 0xFF]))
+            f.flush()
+            os.fsync(f.fileno())
+        except OSError as e:
+            raise Unsuitable(
+                "writing the damage failed part-way (%s); the file may be partly changed, "
+                "and its untouched copy is at %s" % (e, copy))
     return description, copy
 
 

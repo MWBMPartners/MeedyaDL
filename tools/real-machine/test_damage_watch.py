@@ -333,6 +333,26 @@ class Damage(Base):
         self.assertEqual(read(path), fake_mp4(data=700_000))
         self.assertEqual(watcher.done, [])
 
+    def test_a_write_that_fails_names_the_untouched_copy(self):
+        path = self.song("01 Song.m4a")
+        watcher = self.watcher()
+        real = os.fsync
+        calls = []
+
+        def fail_second(handle):  # the first call saves the copy
+            calls.append(handle)
+            if len(calls) > 1:
+                raise OSError("drive removed")
+            real(handle)
+
+        with mock.patch.object(dw.os, "fsync", side_effect=fail_second):
+            self.run_to_settled(watcher)
+        said = "\n".join(self.said)
+        self.assertIn("partly changed", said)
+        self.assertIn(os.path.join(self.keep, "Artist", "Album", "01 Song.m4a"), said)
+        self.assertEqual(read(os.path.join(self.keep, "Artist", "Album", "01 Song.m4a")), fake_mp4())
+        self.assertTrue(self.changed(path))
+
     def test_an_earlier_untouched_copy_is_never_overwritten(self):
         path = self.song("01 Song.m4a")
         first, _ = dw.keep_copy(path, "01 Song.m4a", self.keep)
