@@ -103,9 +103,11 @@ tauri-build = { version = "2", features = [] }
 # maintained (RUSTSEC-2026-0543; MeedyaDL stopped using it in #1449).
 #
 # **Currently pinned to a commit on core's branch `feat/125-new-file-checks`**
-# (`1b7eded`), which holds the shared tag list and safe saving (core #123) and
-# the file checks (core #125, switched on by `check-ffmpeg`: it runs the
-# FFmpeg the app already installs, as a separate program, and links nothing).
+# (`351097f`, the head of core's pull request #135, not yet merged), which holds
+# the shared tag list and safe saving (core #123) and the file checks (core
+# #125, switched on by `check-ffmpeg`: it runs the FFmpeg the app already
+# installs, as a separate program, and links nothing). It includes the fixes
+# for FFmpeg 7 and 8 calling healthy files damaged.
 # `meedya-fingerprint` and `meedya-lyrics` below carry the same revision, so
 # all the shared crates come from one commit. Re-pin all three to the merge
 # commit on core `main` once that work merges, before this reaches `alpha`.
@@ -117,7 +119,7 @@ tauri-build = { version = "2", features = [] }
 #   3. `cargo update -p meedya-core -p meedya-fingerprint -p meedya-lyrics`
 #      to refresh Cargo.lock.
 #   4. Run the full test suite — upstream may have changed APIs.
-meedya-core = { git = "https://github.com/MWBMPartners/MeedyaSuite-core", rev = "1b7eded52809872081354e0c1256b53416e5d7e1", default-features = false, features = ["metadata", "check-ffmpeg"] }
+meedya-core = { git = "https://github.com/MWBMPartners/MeedyaSuite-core", rev = "351097f7fd06f5a53280851b4c064d936607330a", default-features = false, features = ["metadata", "check-ffmpeg"] }
 
 # meedya-lang -- The shared implementation of the Media Language & BCP 47
 # Policy (MWBM-MEDIA-LANG 1.0.0): reading, putting into standard form,
@@ -482,11 +484,11 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 # swap and `52983b35`/`<this commit>` for the dep retargets.
 #
 # Both are pinned to the same `rev` as `meedya-core` above (the head of
-# core's pull request #123), so `cargo update` cannot move them on its own.
+# core's pull request #135), so `cargo update` cannot move them on its own.
 # Re-pin them with `meedya-core`, to the merge commit on core `main`, once
-# #123 merges. Release builds still honour `Cargo.lock`.
-meedya-fingerprint = { git = "https://github.com/MWBMPartners/MeedyaSuite-core", rev = "1b7eded52809872081354e0c1256b53416e5d7e1", features = ["chromaprint"] }
-meedya-lyrics      = { git = "https://github.com/MWBMPartners/MeedyaSuite-core", rev = "1b7eded52809872081354e0c1256b53416e5d7e1" }
+# that work merges. Release builds still honour `Cargo.lock`.
+meedya-fingerprint = { git = "https://github.com/MWBMPartners/MeedyaSuite-core", rev = "351097f7fd06f5a53280851b4c064d936607330a", features = ["chromaprint"] }
+meedya-lyrics      = { git = "https://github.com/MWBMPartners/MeedyaSuite-core", rev = "351097f7fd06f5a53280851b4c064d936607330a" }
 
 # ---- Credential encryption for .meedyabundle (#876 P4) ----
 

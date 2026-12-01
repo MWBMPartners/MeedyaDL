@@ -11,7 +11,25 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ---
 
-## ★★★★★★★★★★★★★★★★★★★★★★★ LATEST — 2026-12-01: testing helpers for the real-machine checks built — START HERE
+## ★★★★★★★★★★★★★★★★★★★★★★★★ LATEST — 2026-12-01: shared library re-pinned for the FFmpeg 7 and 8 fixes — START HERE
+
+**Where the work is:** `next-alpha`, pushed. No pull request.
+
+**Landed (not yet reviewed):** the commit holding this section moves `meedya-core`, `meedya-fingerprint` and `meedya-lyrics` from core `1b7eded` to `351097f7` (head of MeedyaSuite-core pull request #135, not merged). The old pin calls healthy files damaged with FFmpeg 7 and 8, and MeedyaDL then repairs them. `meedya-lang` is pinned separately and did not move. No MeedyaDL code changed. This replaces the older "core pinned to `1b7eded`" notes below.
+
+**The new core change:** only private code in the checker, plus tests and documents. It can now answer "could not check" with "the picture's own end could not be measured exactly" (kind `ToolFailed`). MeedyaDL treats it like any other such answer: tried again at once (setting, default 2), then in later runs (default 3), then no longer tried; the record in the manifest stays. Behaviour was not changed.
+
+**Test installers:** a new Test Build was requested from this commit (`test-build/next-alpha`); #1522 links to it.
+
+**Checked:** on one Mac, `cargo fmt --check`, clippy (warnings refused), `cargo test` (2,965, 8 and 6 passed; 5 ignored), `cargo deny check`, every audit check with `--strict` and their tests, format check. All exit 0.
+
+**Not verified:** no installer opened, no real download or repair, FFmpeg 7 and 8 not run on this Mac against MeedyaDL (core's own tests cover them, per its notes).
+
+**Next:** independent review; merge core #135, then re-pin the three crates to the merge commit on core `main`; the maintainer works through #1522.
+
+---
+
+## ★★★★★★★★★★★★★★★★★★★★★★★ Previous — 2026-12-01: testing helpers for the real-machine checks built
 
 **Where the work is:** `next-alpha`, pushed. No pull request. #1521 is built (D-107) and stays open until merged. The checklist #1522 now uses it.
 
