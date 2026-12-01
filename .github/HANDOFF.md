@@ -1,9 +1,9 @@
 # MeedyaDL — Session Handoff
 
 **Last updated:** 2026-12-01 — see the LATEST section below
-**Working branch:** `work/checking` (from `next-alpha` at `64019440`; pushed; no pull request). `next-alpha` itself has not moved. **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
+**Working branch:** `next-alpha` (pushed; no pull request). `work/checking` was at the same commit (`dac0e599`) before the documentation sweep. **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
 
-**Channel versions:** `main` **1.10.14** · `alpha` **1.13.0-alpha.93** · `beta` **1.9.4-beta.26** · `release-candidate` **1.0.0-rc.53** — read from each branch's `package.json` on 30 Nov.
+**Channel versions:** `main` **1.10.14** · `alpha` **1.13.0-alpha.93** · `beta` **1.9.4-beta.26** · `release-candidate` **1.0.0-rc.53** — read from each branch's `package.json` on 1 Dec.
 
 (This line goes stale faster than it looks, and nothing checks it. A push to `alpha` cuts the next version by itself, so the commit that updates this line will often tag the next version moments later — leaving it wrong the instant it was written. It has been wrong twice already: once saying alpha.65 when the writing commit had just produced .66, and once carrying a beta number a release behind. **Re-read each number from that branch's own `package.json` rather than trusting what is written here.**)
 
@@ -11,7 +11,25 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ---
 
-## ★★★★★★★★★★★★★★★★★★★★★ LATEST — 2026-12-01: AAC repair confirms only on real sound — START HERE
+## ★★★★★★★★★★★★★★★★★★★★★★ LATEST — 2026-12-01: documentation sweep on next-alpha before the alpha pull request — START HERE
+
+**Where the work is:** `next-alpha`, pushed. No pull request is open and nothing is merged into `alpha`.
+
+**Landed (documents only, not reviewed):** `3b600c5b` help and terms; `5b221b08` README, plan, developer notes, acknowledgements; `354664ff` project instructions, shared memory, `.OpenAI` mirror, `AGENTS.md`; then this handoff.
+
+**Since the section below:** the review of `dac0e599` came back clean (comment on #1520).
+
+**Checked:** audit checks with `--strict` and their tests, language-policy copies, licence checks, format check, type check, 1,201 frontend tests. Rust was not rebuilt (no code changed).
+
+**Not verified:** no real download or repair; the app has not been launched; Codex has reviewed none of the work on this branch since the tags work.
+
+**Open:** the 30 November "stop rules" have no record in `docs/decisions/` (nothing in this repository or its issues gives their wording); D-102 to D-105 replace earlier records that carry no back-note (the index shows it).
+
+**Next:** merge core and re-pin the three shared crates to its merge commits; the real-download gate and the AAC packet measurement; then open the pull request into `alpha` when the maintainer says so.
+
+---
+
+## ★★★★★★★★★★★★★★★★★★★★★ Previous — 2026-12-01: AAC repair confirms only on real sound
 
 **Why:** the review of `2ce7c733` found one must-fix: a damaged AAC file cut off inside a silent start could "match" the wrong AAC kind, because encodings share their silent packets.
 
