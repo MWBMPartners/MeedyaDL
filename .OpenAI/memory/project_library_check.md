@@ -4,7 +4,7 @@ description: #1448 steps S0-S3 and #1437 (30 Nov 2026): working folders, run fol
 type: project
 ---
 
-Built on `next-alpha` (commits `2bf1c8e8`, `4de754ac`, `f83212d6`, `19761b0a`), not independently reviewed, never run against a real download. Decisions D-047 to D-051. Plan steps S4 onwards (moving files) are not built.
+Built on `next-alpha` (commits `2bf1c8e8`, `4de754ac`, `f83212d6`, `19761b0a`), reviewed by fresh Claude Opus agents (not by Codex), never run against a real download. Decisions D-047 to D-051. Plan steps S4 onwards (moving files) are not built.
 
 The full description is the "Library check, working folders and the run folder" bullet in `.claude/CLAUDE.md`.
 

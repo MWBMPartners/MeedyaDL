@@ -304,7 +304,7 @@ what it looked like halfway through.
 
 **After each real body of work, before its pull request is opened**, do a thorough update of
 every document. Not being run now (2026-09-21) — the documents were fully checked on
-2026-09-11 — but it is a standing task from here on. **Update 17 Nov 2026:** a full sweep of every document was run on 17 Nov 2026 (after the lyrics, extra-format, notification and GAMDL 4 work); the next one is due after the next real body of work.
+2026-09-11 — but it is a standing task from here on. **Update 17 Nov 2026:** a full sweep of every document was run on 17 Nov 2026 (after the lyrics, extra-format, notification and GAMDL 4 work); the next one is due after the next real body of work. **Update 1 Dec 2026:** a sweep was run before the `next-alpha` pull request (tags, safe saving, checking and repair, library check).
 
 What it covers for MeedyaDL:
 
@@ -343,6 +343,9 @@ from the maintainer. When it is:
 - Word each question as simply as possible.
 - Then **continue with everything that is not blocked**. A question never stops the queue.
 - A decision the maintainer has already taken is final — do not reopen it.
+- How questions are asked, and how edge cases are settled without asking, is recorded in
+  `docs/decisions/D-095` and `D-098`. MeedyaDL itself asks no manual step of the person:
+  `docs/decisions/D-103`. Read the records; they are not restated here.
 
 ---
 

@@ -90,6 +90,9 @@ through `.claude/`; both tools are meant to work by the same rules.
   branch or the combining branch.
 - **Work autonomously; ask every question up front** in one numbered block, then continue
   with everything not blocked. A decision the maintainer has taken is final.
+- **Ask well, and put problems right without the person.** How questions are asked and what is
+  settled without asking: `docs/decisions/D-095` and `D-098`. MeedyaDL repairs what it can by
+  itself and asks no manual step of the person: `D-103`. Read the records.
 - **Reorder and bundle tasks** where that is more efficient, as long as nothing is dropped.
 - **Progress tables:** give frequent updates as a table — `# | Task | Issue | Status | Notes`
   — with each task Queued, In progress, In review, Blocked (on what), Done (commit ID) or
