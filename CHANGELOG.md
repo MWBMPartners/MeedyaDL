@@ -6,9 +6,22 @@ This changelog is automatically generated from [conventional commits](https://ww
 
 ## [Unreleased]
 
+### 🐛 Bug Fixes
+
+- **(security)** Raise minimatch to 11.0.10 (+ audit fixes) on main (#1532)
+
+Fixes the high-severity Dependabot alert #68 (minimatch,
+  GHSA-cf2h-pxjq-68xw). The override pin moves from 11.0.3 to 11.0.10, and
+  `npm audit fix` raises cross-spawn, eslint and typescript-eslint to
+  their fixed versions. Only `package.json` and `package-lock.json`
+  change; all of it is development tooling, nothing in the shipped app.
+  `npm audit` reports 0 vulnerabilities on this branch.
+
+
 ### 📚 Documentation
 
 - **(security)** Update supported versions to 1.10.14 [skip ci]
+- Update CHANGELOG.md [skip ci]
 - Update CHANGELOG.md [skip ci]
 - Update CHANGELOG.md [skip ci]
 - Update CHANGELOG.md [skip ci]
