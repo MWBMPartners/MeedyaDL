@@ -34,7 +34,7 @@ pub mod platform;
 /// Provides an async `download_file()` that streams HTTP responses to disk
 /// with progress logging, plus format-specific extractors (`extract_zip`,
 /// `extract_tar_gz`) that run synchronous I/O on Tokio's blocking thread
-/// pool. The high-level `download_and_extract()` combines both steps.
+/// pool. The high-level `download_and_extract_verified()` combines both steps.
 ///
 /// Used by: `services::python_manager`, `services::dependency_manager`
 pub mod archive;
