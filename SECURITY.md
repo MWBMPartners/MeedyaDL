@@ -9,8 +9,8 @@
        - At 1.0.0+: support only the current full (stable) release. -->
 | Version       | Supported          |
 | ------------- | ------------------ |
-| 1.10.14       | :white_check_mark: |
-| != 1.10.14    | :x:                |
+| 1.10.15       | :white_check_mark: |
+| != 1.10.15    | :x:                |
 <!-- END supported-versions -->
 
 ## Supported Components
