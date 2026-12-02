@@ -1,6 +1,6 @@
 # MeedyaDL — Session Handoff
 
-**Last updated:** 2026-12-02 (evening) — see the LATEST section below
+**Last updated:** 2026-12-02 (night) — see the LATEST section below
 **Working branch:** `next-alpha` (pushed; pull request #1526 into `alpha` open, not merged). `work/checking` was at the same commit (`dac0e599`) before the documentation sweep. **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
 
 **Channel versions:** `main` **1.10.14** · `alpha` **1.13.0-alpha.93** · `beta` **1.9.4-beta.26** · `release-candidate` **1.0.0-rc.53** — read from each branch's `package.json` on 1 Dec.
@@ -11,22 +11,25 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ---
 
-## ★★★★★★★★★★★★★★★★★★★★★★★★★ LATEST — 2026-12-02: security work done on all four channels (issues #1529, #1536) — START HERE
+## ★★★★★★★★★★★★★★★★★★★★★★★★★ LATEST — 2026-12-02 (night): security round finished on alpha; waiting on real-machine checks — START HERE
 
-**Done and deployed (checked on GitHub, not assumed):**
-- minimatch alert #68 (#1529): PRs #1530 beta, #1531 release-candidate, #1532 main, #1533 alpha, all merged green. Override now 11.0.10; `npm audit` = 0 on every branch. Beta published `v1.9.4-beta.27`, release-candidate `v1.0.0-rc.54`, alpha `v1.13.0-alpha.95` (22 files, `latest.json` present). Main's CI, CodeQL and Channel Security Audit passed.
-- Full security review by an Opus agent (tracker #1536): code is well hardened. Fixed in PR #1540 (merged to `alpha` only, published as `v1.13.0-alpha.96`, 22 files, all checks passed): profile-bundle import restores only `manifest.meedyadl`; login window checks the real host over https; stale `deny.toml` entries removed (the three zvariant/zbus ones were put back: they are needed on Linux, my Mac check could not see them). These three fixes are on **alpha only**; beta, release-candidate and main still have the old code until alpha is promoted or they are forward-ported.
+**Deployed (checked on GitHub):** `main` stable **1.10.15** published (20 files, `latest.json`; it only carried the minimatch tooling bump). `beta` 1.9.4-beta.27, `release-candidate` 1.0.0-rc.54. `alpha` **1.13.0-alpha.100** (22 files), built from all of this:
+- #1529 minimatch alert closed (all four channels).
+- #1540 profile-bundle manifests only, login host check, stale deny entries (alpha.96).
+- #1542 bundle entry size cap, safe admin-move quoting, `PYTHONSAFEPATH=1` on Python launches (alpha.97/98).
+- #1546 two macOS entitlements removed (alpha.99). **Unverified on a signed build.**
+- #1548 every helper-tool and Python download checked against a published SHA-256; Mac FFmpeg/ffprobe/ffplay from the mirror only; Windows ARM gets a plain message; private download folder; old Python kept until the new one is verified (alpha.100). Independent Opus review done; no serious fault.
+- Plugin PR #63 merged by the maintainer.
 
-**Waiting on the maintainer:** stable-release PR #1534 (1.10.15, Release Please, main) is blocked by design until a curated `.github/release-notes/v1.10.15.md` exists; releasing is the maintainer's decision. Plugin PR #63 needs the maintainer to merge (or allow it).
+**Only on alpha, NOT on beta / release-candidate / main:** everything from #1540 onward. They get it when alpha is promoted, or by forward-port (nothing is forced; the exposure on those channels is the old code, no known exploit).
 
-**Still open, in order of importance:**
-1. #1537: helper programs and Python downloaded with no checksum (needs real-machine tests on every platform).
-2. #1538: macOS entitlements probably broader than needed (needs a signed build to verify).
-3. #1536 point C: Python child processes run from the current folder (set the working folder to app data; test real downloads).
-4. #1539: smaller points.
-5. Earlier work, paused for credits and now resumed: #1522 real-machine checks on the published alpha, #1528 ARM build fix (review, then include in next alpha PR), #1527 core pins, branch clean-up list (nothing deleted by Claude).
+**Waiting on the maintainer / real machines (issues stay open until then):** #1537 (checksums: first install + Update of FFmpeg, N_m3u8DL-RE, Python on macOS, Windows x64/ARM, Linux x64/ARM; a wrong fingerprint refused with the working copy kept; offline midway), #1543 (Mac mirror ffprobe/ffplay layout), #1544 (Windows ARM Python: needs a newer Python release), #1538 + #1522 (signed macOS alpha: starts, setup, one download, Safari cookies; restore entitlements one at a time if it fails), #1547 (small follow-ups: GitHub rate limit fallback, mismatch test, GPAC case, Mac companion staging), #1539 (`npm ci --ignore-scripts` left).
 
-**Lessons:** `cargo deny` results differ by operating system; a Mac run cannot prove an ignore entry is stale. An auto-mode block stopped a force-push (not needed; do not retry). Codex was unavailable: nothing here had an independent review beyond CI.
+**Decisions waiting (maintainer):** release cadence and a no-release rule for dev-only changes (Opus analysis, 2 Dec: do A "dev-only changes never labelled `fix`, CI blocks a release PR with no user-visible change" and C "release when there is user-visible content; security fixes in shipped code at once"; B signed remote data file only if wanted; D and E rejected). Nothing built, nothing recorded in `docs/decisions/` yet.
+
+**Next, in order:** (1) maintainer runs #1522 on alpha.100 and reports; (2) decide the release-cadence items above, then record in `docs/decisions/` with issues; (3) review and include #1528 (ARM build fix, branch `fix/armv7-phased-updates`) in the next alpha PR; (4) promote or forward-port the security fixes to beta, release-candidate, main; (5) #1527 core pins; (6) branch clean-up list (nothing deleted by Claude).
+
+**Lessons:** `cargo deny` and clippy results differ by operating system (Mac cannot see Linux-only entries or Windows-only unused code): always wait for all three CI systems. A stable release PR with a gate that failed before its notes file existed does not re-run by itself: re-run the failed check. An auto-mode block stopped two merges and one force-push; none were worked around. Codex unavailable throughout: only the Opus reviews and CI checked this work.
 
 ---
 
