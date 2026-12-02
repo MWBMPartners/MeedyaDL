@@ -192,7 +192,43 @@ pub async fn install_python(app: &AppHandle) -> Result<String, String> {
     let python_dir = platform::get_python_dir(app);
     let app_data_dir = platform::get_app_data_dir(app);
 
-    // Step 3: Clean up any existing Python installation
+    // Step 3: Download and check the new Python into a staging folder FIRST.
+    // The old installation (and the GAMDL environment inside it) is removed
+    // only once the new one has been downloaded and its fingerprint matched,
+    // so a failed or refused download never leaves the person with no Python.
+    std::fs::create_dir_all(&app_data_dir).map_err(|e| {
+        format!(
+            "Failed to create app data directory {}: {}",
+            app_data_dir.display(),
+            e
+        )
+    })?;
+    let staging_dir = app_data_dir.join(".python-staging");
+    if staging_dir.exists() {
+        std::fs::remove_dir_all(&staging_dir)
+            .map_err(|e| format!("Failed to clear {}: {e}", staging_dir.display()))?;
+    }
+    std::fs::create_dir_all(&staging_dir)
+        .map_err(|e| format!("Failed to create {}: {e}", staging_dir.display()))?;
+
+    // The archive contains a `python/` directory at the top level.
+    log::info!(
+        "Downloading and extracting Python to {}",
+        staging_dir.display()
+    );
+    if let Err(e) = archive::download_and_extract_verified(
+        &pin.url,
+        &staging_dir,
+        archive::ArchiveFormat::TarGz,
+        pin.sha256,
+    )
+    .await
+    {
+        let _ = std::fs::remove_dir_all(&staging_dir);
+        return Err(e);
+    }
+
+    // Step 4: The new copy is good: replace the old one.
     if python_dir.exists() {
         log::info!(
             "Removing existing Python installation at {}",
@@ -206,33 +242,13 @@ pub async fn install_python(app: &AppHandle) -> Result<String, String> {
             )
         })?;
     }
-
-    // Ensure the app data directory exists (archive extracts into it)
-    std::fs::create_dir_all(&app_data_dir).map_err(|e| {
+    std::fs::rename(staging_dir.join("python"), &python_dir).map_err(|e| {
         format!(
-            "Failed to create app data directory {}: {}",
-            app_data_dir.display(),
-            e
+            "Failed to move the new Python into place at {}: {e}",
+            python_dir.display()
         )
     })?;
-
-    // Step 4: Download and extract the Python archive.
-    // The archive contains a `python/` directory at the top level, which
-    // extracts to `app_data_dir/python/` — exactly our python_dir path.
-    // The download_and_extract utility uses reqwest to stream the download
-    // and flate2/tar to extract the tar.gz archive.
-    // Ref: https://docs.rs/reqwest/latest/reqwest/ (HTTP streaming download)
-    log::info!(
-        "Downloading and extracting Python to {}",
-        app_data_dir.display()
-    );
-    archive::download_and_extract_verified(
-        &pin.url,
-        &app_data_dir,
-        archive::ArchiveFormat::TarGz,
-        pin.sha256,
-    )
-    .await?;
+    let _ = std::fs::remove_dir_all(&staging_dir);
 
     // Step 5: Verify the installation by checking the binary exists
     let python_bin = platform::get_python_binary_path(&python_dir);

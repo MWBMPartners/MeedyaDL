@@ -760,10 +760,12 @@ pub async fn download_and_extract_verified(
     // has no path segments (unlikely for real download URLs).
     let file_name = url.rsplit('/').next().unwrap_or("download.tmp");
 
-    // Use a MeedyaDL-specific temp directory to avoid conflicts
-    let temp_dir = std::env::temp_dir().join("meedyadl-downloads");
-    std::fs::create_dir_all(&temp_dir)
-        .map_err(|e| format!("Failed to create temp directory: {e}"))?;
+    // A fresh, private folder for this one download. A fixed, shared name in
+    // the system temp folder (which every user can write to on Linux) would
+    // let another local user plant the folder first, or swap the file between
+    // the check and the unpack. `create_dir` refuses a folder that already
+    // exists, and on Unix the folder is owner-only (0700).
+    let temp_dir = private_download_dir()?;
     let temp_file = temp_dir.join(file_name);
 
     // Step 1: Download the archive to the temp file.
@@ -772,14 +774,14 @@ pub async fn download_and_extract_verified(
     let (_bytes, sha256) = match download_file(url, &temp_file).await {
         Ok(result) => result,
         Err(e) => {
-            let _ = tokio::fs::remove_file(&temp_file).await;
+            let _ = std::fs::remove_dir_all(&temp_dir);
             return Err(e);
         }
     };
 
     // Step 1b: Verify the fingerprint before anything is extracted.
     if let Err(e) = check_sha256(&expected_sha256, &sha256, url) {
-        let _ = tokio::fs::remove_file(&temp_file).await;
+        let _ = std::fs::remove_dir_all(&temp_dir);
         return Err(e);
     }
     log::info!("SHA-256 checksum verified for {url}");
@@ -791,7 +793,7 @@ pub async fn download_and_extract_verified(
         ArchiveFormat::TarXz => extract_tar_xz(&temp_file, dest).await,
     };
 
-    // Step 3: Clean up the temporary file (best-effort)
+    // Step 3: Clean up the temporary file (best-effort), then its private folder
     if let Err(e) = tokio::fs::remove_file(&temp_file).await {
         log::warn!(
             "Failed to clean up temp file {}: {}",
@@ -799,8 +801,30 @@ pub async fn download_and_extract_verified(
             e
         );
     }
+    let _ = std::fs::remove_dir_all(&temp_dir);
 
     result
+}
+
+/// Makes a brand-new, private folder for one download (see the comment where
+/// it is used). Refuses a folder that already exists; owner-only on Unix.
+fn private_download_dir() -> Result<std::path::PathBuf, String> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dir =
+        std::env::temp_dir().join(format!("meedyadl-download-{}-{nanos}", std::process::id()));
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder
+        .create(&dir)
+        .map_err(|e| format!("Failed to create a private temp directory: {e}"))?;
+    Ok(dir)
 }
 
 /// Sets executable permissions on a file (Unix only).
@@ -856,6 +880,21 @@ pub fn set_executable(path: &Path) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn each_download_gets_its_own_private_folder() {
+        let a = super::private_download_dir().unwrap();
+        let b = super::private_download_dir().unwrap();
+        assert_ne!(a, b);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&a).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700);
+        }
+        let _ = std::fs::remove_dir_all(&a);
+        let _ = std::fs::remove_dir_all(&b);
+    }
+
     use super::*;
 
     #[test]
