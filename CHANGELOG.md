@@ -39,6 +39,8 @@ Adds the curated notes file the Release Note Gate requires before
   for users. Merging this does not release anything; #1534 is still the
   maintainer's call.
 
+- Update CHANGELOG.md [skip ci]
+- **(security)** Update supported versions to 1.10.15 [skip ci]
 
 ### 🔄 CI/CD
 
