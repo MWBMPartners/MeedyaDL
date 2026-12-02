@@ -9,7 +9,8 @@
         "refs/heads/main",
         "refs/heads/release-candidate",
         "refs/heads/beta",
-        "refs/heads/alpha"
+        "refs/heads/alpha",
+        "refs/heads/work-in-progress"
       ],
       "exclude": []
     }
