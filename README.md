@@ -590,7 +590,7 @@ The verbatim upstream copyright notices and licence text for the third-party eng
 | [**yt-dlp**](https://github.com/yt-dlp/yt-dlp) | YouTube / general-purpose download engine (planned) |
 | [**get_iplayer**](https://github.com/get-iplayer/get_iplayer) | BBC iPlayer specialist engine (planned) |
 | [**Tauri**](https://tauri.app/) | Lightweight, secure framework for building native apps with web tech |
-| [**python-build-standalone**](https://github.com/indygreg/python-build-standalone) | Portable, self-contained Python builds, downloaded on first run |
+| [**python-build-standalone**](https://github.com/astral-sh/python-build-standalone) | Portable, self-contained Python builds, downloaded on first run |
 | [**MediaInfo**](https://mediaarea.net/en/MediaInfo) | Accurate codec detection for enrichment pipeline |
 | [**React**](https://react.dev/) | Frontend UI library |
 | [**Zustand**](https://github.com/pmndrs/zustand) | Lightweight state management |

@@ -1,9 +1,9 @@
 # MeedyaDL — Session Handoff
 
 **Last updated:** 2026-12-02 (night) — see the LATEST section below
-**Working branch:** `next-alpha` (pushed; pull request #1526 into `alpha` open, not merged). `work/checking` was at the same commit (`dac0e599`) before the documentation sweep. **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
+**Working branch:** none in flight. Everything below is merged to `alpha`; the work branch for the latest change is `docs/sweep-and-arm-fix-2026-12-02`. **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
 
-**Channel versions:** `main` **1.10.14** · `alpha` **1.13.0-alpha.93** · `beta` **1.9.4-beta.26** · `release-candidate` **1.0.0-rc.53** — read from each branch's `package.json` on 1 Dec.
+**Channel versions:** `main` **1.10.15** · `alpha` **1.13.0-alpha.101** (the number moves with every push) · `beta` **1.9.4-beta.27** · `release-candidate` **1.0.0-rc.54** — read from the published releases on 2 Dec.
 
 (This line goes stale faster than it looks, and nothing checks it. A push to `alpha` cuts the next version by itself, so the commit that updates this line will often tag the next version moments later — leaving it wrong the instant it was written. It has been wrong twice already: once saying alpha.65 when the writing commit had just produced .66, and once carrying a beta number a release behind. **Re-read each number from that branch's own `package.json` rather than trusting what is written here.**)
 
@@ -26,6 +26,8 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 **Waiting on the maintainer / real machines (issues stay open until then):** #1537 (checksums: first install + Update of FFmpeg, N_m3u8DL-RE, Python on macOS, Windows x64/ARM, Linux x64/ARM; a wrong fingerprint refused with the working copy kept; offline midway), #1543 (Mac mirror ffprobe/ffplay layout), #1544 (Windows ARM Python: needs a newer Python release), #1538 + #1522 (signed macOS alpha: starts, setup, one download, Safari cookies; restore entitlements one at a time if it fails), #1547 (small follow-ups: GitHub rate limit fallback, mismatch test, GPAC case, Mac companion staging), #1539 (`npm ci --ignore-scripts` left).
 
 **Decisions waiting (maintainer):** release cadence and a no-release rule for dev-only changes (Opus analysis, 2 Dec: do A "dev-only changes never labelled `fix`, CI blocks a release PR with no user-visible change" and C "release when there is user-visible content; security fixes in shipped code at once"; B signed remote data file only if wanted; D and E rejected). Nothing built, nothing recorded in `docs/decisions/` yet.
+
+**Branch review, 2 Dec night (content compared, not just commit titles):** `docs/gamdl-413-and-records` is fully contained in `alpha` (decision files and audit byte-identical; its three differing lines are older wordings alpha has since updated), so it was safe to delete. `fix/armv7-phased-updates` held one real change, the 17-line apt snapshot retry in `release.yml`; Opus reviewed it (SAFE TO MERGE: mechanism fits the runners, snapshot serves arm64/armhf, "now" is not too new) and it is carried into `alpha` by the sweep PR. **Still unproven by a real CI run:** the full ARMv7 and ARM64 build after that step. `main` has the same step and still needs this fix; `beta`/`release-candidate` have an older version (#1528).
 
 **Next, in order:** (1) maintainer runs #1522 on alpha.100 and reports; (2) decide the release-cadence items above, then record in `docs/decisions/` with issues; (3) review and include #1528 (ARM build fix, branch `fix/armv7-phased-updates`) in the next alpha PR; (4) promote or forward-port the security fixes to beta, release-candidate, main; (5) #1527 core pins; (6) branch clean-up list (nothing deleted by Claude).
 
