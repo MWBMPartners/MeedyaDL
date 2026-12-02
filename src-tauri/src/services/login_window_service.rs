@@ -83,6 +83,13 @@ const LOGIN_WINDOW_LABEL: &str = "apple-login";
 /// navigated to.
 const APPLE_MUSIC_URL: &str = "https://music.apple.com";
 
+/// True only when the page really is on Apple Music (the address's host is
+/// `music.apple.com`, or one of its subdomains). A plain text search for the
+/// name would also match another site that merely mentions it in its address.
+fn is_apple_music_host(host: Option<&str>) -> bool {
+    matches!(host, Some(h) if h == "music.apple.com" || h.ends_with(".music.apple.com"))
+}
+
 /// The cookie name that indicates a successful Apple Music login.
 /// Reuses the shared constant from `apple_music_api` to avoid duplication.
 const AUTH_COOKIE_NAME: &str = super::apple_music_api::MEDIA_USER_TOKEN_COOKIE_NAME;
@@ -194,7 +201,9 @@ pub fn open_login_window(app: &AppHandle) -> Result<(), String> {
                 // Only check for cookies when we're on Apple Music's main site.
                 // During login, Apple redirects through idmsa.apple.com and other
                 // auth domains -- we only want to check on the final destination.
-                if url_str.contains("music.apple.com") {
+                if payload.url().scheme() == "https"
+                    && is_apple_music_host(payload.url().host_str())
+                {
                     // Clone the app handle for the async task.
                     // IMPORTANT: All cookie extraction MUST happen in an async task
                     // to avoid deadlocking on Windows (WebView2 limitation).
@@ -847,6 +856,17 @@ fn extract_webplayer_token(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_the_real_apple_music_host_counts() {
+        use super::is_apple_music_host;
+        assert!(is_apple_music_host(Some("music.apple.com")));
+        assert!(is_apple_music_host(Some("classical.music.apple.com")));
+        assert!(!is_apple_music_host(Some("evil.example")));
+        assert!(!is_apple_music_host(Some("music.apple.com.evil.example")));
+        assert!(!is_apple_music_host(Some("notmusic.apple.com")));
+        assert!(!is_apple_music_host(None));
+    }
+
     use super::*;
 
     // ----------------------------------------------------------

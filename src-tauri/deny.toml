@@ -92,13 +92,6 @@ ignore = [
     "RUSTSEC-2024-0384", # instant — unmaintained (used by parking_lot via Tauri)
     "RUSTSEC-2024-0388", # derivative — unmaintained (used by zbus via Tauri D-Bus)
 
-    # unic-* crates — unmaintained (used by html5ever/markup5ever via Tauri)
-    "RUSTSEC-2025-0075", # unic-char-range — unmaintained
-    "RUSTSEC-2025-0080", # unic-common — unmaintained
-    "RUSTSEC-2025-0081", # unic-char-property — unmaintained
-    "RUSTSEC-2025-0098", # unic-ucd-version — unmaintained
-    "RUSTSEC-2025-0100", # unic-ucd-ident — unmaintained
-
     # paste — unmaintained (transitive dependency from lofty, used for ReplayGain tagging)
     "RUSTSEC-2024-0436", # paste — unmaintained (archived by dtolnay, no security issue)
 
@@ -169,16 +162,6 @@ ignore = [
     # https://github.com/tafia/quick-xml/issues/978
     "RUSTSEC-2026-0194", # quick-xml 0.36.2 via meedya-lyrics — O(N²) attributes() on untrusted TTML, opt-in feature, DoS only
     "RUSTSEC-2026-0195", # quick-xml 0.36.2 via meedya-lyrics — NsReader unbounded push; not reachable (meedya-lyrics never uses NsReader), kept ignored because cargo-deny flags the crate version regardless
-    # --- Added 19 Oct 2026 (combined dependency updates, all four channels) ---
-    #
-    # zvariant, zbus_names and zvariant_derive are no longer published as
-    # separate crates (merged into zbus 6). They arrive through zbus 3 (via
-    # rookie, the browser-cookie import) and zbus 5 (via Tauri's notification
-    # and file-opening plugins). Unmaintained, not vulnerable, and no release of either
-    # parent uses zbus 6 yet. Revisit when rookie and Tauri move to zbus 6.
-    "RUSTSEC-2026-0370", # zvariant — unmaintained (merged into zbus 6); via zbus 3 (rookie) and zbus 5 (Tauri notification/opener plugins)
-    "RUSTSEC-2026-0371", # zbus_names — unmaintained (merged into zbus 6); same parents
-    "RUSTSEC-2026-0372", # zvariant_derive — unmaintained (merged into zbus 6); same parents
 ]
 
 # ============================================================
