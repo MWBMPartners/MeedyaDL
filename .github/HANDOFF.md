@@ -1,6 +1,6 @@
 # MeedyaDL — Session Handoff
 
-**Last updated:** 2026-12-01 — see the LATEST section below
+**Last updated:** 2026-12-02 — see the LATEST section below
 **Working branch:** `next-alpha` (pushed; pull request #1526 into `alpha` open, not merged). `work/checking` was at the same commit (`dac0e599`) before the documentation sweep. **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
 
 **Channel versions:** `main` **1.10.14** · `alpha` **1.13.0-alpha.93** · `beta` **1.9.4-beta.26** · `release-candidate` **1.0.0-rc.53** — read from each branch's `package.json` on 1 Dec.
@@ -11,7 +11,19 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ---
 
-## ★★★★★★★★★★★★★★★★★★★★★★★★★ LATEST — 2026-12-01: shared library pinned to core `main`; pull request #1526 into `alpha` open — START HERE
+## ★★★★★★★★★★★★★★★★★★★★★★★★★ LATEST — 2026-12-02: minimatch security fix on all four channels (issue #1529) — START HERE
+
+**What:** GitHub alert #68 (high, CVE-2026-140008, minimatch slow on long wildcard patterns; the advisory range later grew to 11.0.7 and two more minimatch advisories). Development tools only, not in the shipped app. Fix: `package.json` override `minimatch` 11.0.3 → 11.0.10, plus `npm audit fix --package-lock-only` (also cross-spawn, eslint, typescript-eslint). `npm audit` = 0 vulnerabilities on every branch.
+
+**Where:** one pull request per channel, branches `fix/minimatch-11.0.7-<channel>`: `beta` #1530, `release-candidate` #1531, `main` #1532, `alpha` = the pull request carrying this note (find it from #1529). Not merged yet: merging is the maintainer's say. CI result is the only check (Codex unavailable, no independent review).
+
+**Next:** when CI is green on each, merge (squash, `Release-Note: none`); confirm alert #68 closes; tick the boxes in #1529; delete the four `fix/minimatch-11.0.7-*` branches only after merge. If CI fails, the likeliest cause is the eslint / typescript-eslint step up (8.73 → 8.74): re-run lint and fix or pin back that one package.
+
+**Other work:** paused to save credits. Open items are listed in the section below (#1522 real-machine checks, #1528 ARM build fix, plugin PR #63).
+
+---
+
+## Previous — 2026-12-01: shared library pinned to core `main`; pull request #1526 into `alpha` open
 
 **Where the work is:** `next-alpha`, pull request #1526 into `alpha`, open, **not to be merged without the maintainer's say** (approval covered opening it). `alpha` had not moved when it was opened.
 
