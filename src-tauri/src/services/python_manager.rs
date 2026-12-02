@@ -3,7 +3,7 @@
 //
 // Python runtime manager service.
 // Downloads, installs, and manages a portable Python runtime from the
-// python-build-standalone project (https://github.com/indygreg/python-build-standalone).
+// python-build-standalone project (https://github.com/astral-sh/python-build-standalone).
 // The portable Python is installed into the app data directory and is
 // completely self-contained, avoiding conflicts with any system Python.
 //
@@ -24,7 +24,7 @@
 //
 // ## References
 //
-// - python-build-standalone releases: https://github.com/indygreg/python-build-standalone/releases
+// - python-build-standalone releases: https://github.com/astral-sh/python-build-standalone/releases
 // - Reqwest HTTP client (used by archive utilities): https://docs.rs/reqwest/latest/reqwest/
 // - Tokio async runtime and process spawning: https://docs.rs/tokio/latest/tokio/
 // - Tauri app handle and path resolution: https://v2.tauri.app/develop/calling-rust/
@@ -36,7 +36,7 @@ use tauri::AppHandle;
 
 use serde::{Deserialize, Serialize};
 
-// `archive` provides download_and_extract() and set_executable() helpers.
+// `archive` provides download_and_extract_verified() and set_executable() helpers.
 // `platform` provides cross-platform path resolution for Python directories and binaries.
 use crate::utils::{archive, platform};
 
@@ -49,22 +49,59 @@ use crate::utils::{archive, platform};
 /// The Python version to install (used in the download URL and version checks).
 /// This must correspond to a `CPython` version available in the python-build-standalone
 /// release specified by `RELEASE_TAG`. Check the release assets at:
-/// <https://github.com/indygreg/python-build-standalone/releases/tag/{RELEASE_TAG>}
+/// <https://github.com/astral-sh/python-build-standalone/releases/tag/{RELEASE_TAG>}
 const PYTHON_VERSION: &str = "3.12.8";
 
 /// The python-build-standalone release tag on GitHub (date-based, format: YYYYMMDD).
 /// Each release bundles multiple Python versions as pre-compiled archives.
-/// Browse available releases: <https://github.com/indygreg/python-build-standalone/releases>
+/// Browse available releases: <https://github.com/astral-sh/python-build-standalone/releases>
 const RELEASE_TAG: &str = "20250106";
 
 /// The base URL for python-build-standalone release downloads on GitHub.
 /// The full URL is constructed as: {base}/{tag}/cpython-{version}+{tag}-{triple}-install_only.tar.gz
-/// See: <https://github.com/indygreg/python-build-standalone#available-distributions>
+/// See: <https://github.com/astral-sh/python-build-standalone#available-distributions>
 const DOWNLOAD_BASE_URL: &str =
-    "https://github.com/indygreg/python-build-standalone/releases/download";
+    "https://github.com/astral-sh/python-build-standalone/releases/download";
 
-/// Constructs the download URL for the portable Python archive matching
-/// the current platform and architecture.
+/// The download address and the published SHA-256 fingerprint of the portable
+/// Python archive for one platform.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PythonPin {
+    url: String,
+    sha256: &'static str,
+}
+
+/// The fingerprints of release `20250106`, CPython 3.12.8, `install_only`
+/// builds, copied from the release's own `SHA256SUMS` file
+/// (<https://github.com/astral-sh/python-build-standalone/releases/download/20250106/SHA256SUMS>).
+/// That release's GitHub `digest` field is empty, so these are pinned here.
+/// When `PYTHON_VERSION` or `RELEASE_TAG` changes, ALL of them must be
+/// replaced from the new release's `SHA256SUMS`.
+const PYTHON_HASHES: &[(&str, &str)] = &[
+    (
+        "aarch64-apple-darwin",
+        "5dfd4d81ad8ea0407e6153ed998a5fba332275c60ece81c6db2b58e443de60b9",
+    ),
+    (
+        "x86_64-apple-darwin",
+        "ea29fd1b174daf71ff0b3d14e7a36f8afc3ded2a2b086d1d39b8a4ee95dada24",
+    ),
+    (
+        "x86_64-unknown-linux-gnu",
+        "c8032747c8e44ce0164236fa70a6b767a43ef778dc51b99bd18f25984f8cba3b",
+    ),
+    (
+        "aarch64-unknown-linux-gnu",
+        "f4a41c067231fc15732c648fc2ecd5e81894a2f4166899f62520a538e91011a4",
+    ),
+    (
+        "x86_64-pc-windows-msvc",
+        "088964802ba013b6e4d727a0841b0c8328108e629d52b2f5a6ba8813074d3694",
+    ),
+];
+
+/// Works out the download address and pinned fingerprint of the portable
+/// Python archive for `os`/`arch` (pure, so it can be tested everywhere).
 ///
 /// Uses the python-build-standalone project's `install_only` variant, which
 /// provides a minimal Python installation suitable for running pip and
@@ -73,41 +110,51 @@ const DOWNLOAD_BASE_URL: &str =
 /// # URL format
 /// `{base}/{tag}/cpython-{version}+{tag}-{triple}-install_only.tar.gz`
 ///
-/// # Returns
-/// * `Ok(url)` - The download URL for the current platform
-/// * `Err(message)` - If the current platform is unsupported
-fn get_python_download_url() -> Result<String, String> {
-    // Determine the platform triple for python-build-standalone.
-    // These triples match the naming convention used in python-build-standalone releases.
-    // The "install_only" variant is a minimal distribution containing just the Python
-    // interpreter, standard library, and pip — ideal for running GAMDL as a pip package.
-    // Ref: https://gregoryszorc.com/docs/python-build-standalone/main/running.html
-    let triple = match (std::env::consts::OS, std::env::consts::ARCH) {
+/// # Errors
+/// * Windows on ARM: the pinned release has no build for it; the message
+///   points to the "Use this Python" route for a Python already installed.
+/// * Any other platform without a pinned fingerprint.
+fn python_pin(os: &str, arch: &str) -> Result<PythonPin, String> {
+    let triple = match (os, arch) {
         // macOS: Apple Silicon (M1/M2/M3) and Intel
         ("macos", "aarch64") => "aarch64-apple-darwin",
         ("macos", "x86_64") => "x86_64-apple-darwin",
         // Linux: x86_64 and ARM64 with glibc (musl not supported)
         ("linux", "x86_64") => "x86_64-unknown-linux-gnu",
         ("linux", "aarch64") => "aarch64-unknown-linux-gnu",
-        // Windows: x86_64 and ARM64 built with MSVC toolchain
         ("windows", "x86_64") => "x86_64-pc-windows-msvc",
-        ("windows", "aarch64") => "aarch64-pc-windows-msvc",
+        ("windows", "aarch64") => {
+            return Err(
+                "MeedyaDL cannot download its own copy of Python for Windows on ARM. \
+                 Install Python 3.10 or newer yourself, then choose \"Use this Python\" \
+                 in this step to use it."
+                    .to_string(),
+            )
+        }
         (os, arch) => {
             return Err(format!(
                 "Unsupported platform for portable Python: {os}/{arch}"
             ))
         }
     };
-
-    // Build the full download URL following python-build-standalone naming convention:
-    // Example: https://github.com/indygreg/python-build-standalone/releases/download/
+    let sha256 = PYTHON_HASHES
+        .iter()
+        .find(|(t, _)| *t == triple)
+        .map(|(_, h)| *h)
+        .ok_or_else(|| format!("No published fingerprint is pinned for Python on {triple}"))?;
+    // Example: https://github.com/astral-sh/python-build-standalone/releases/download/
     //          20250106/cpython-3.12.8+20250106-aarch64-apple-darwin-install_only.tar.gz
     let url = format!(
         "{DOWNLOAD_BASE_URL}/{RELEASE_TAG}/cpython-{PYTHON_VERSION}+{RELEASE_TAG}-{triple}-install_only.tar.gz"
     );
+    Ok(PythonPin { url, sha256 })
+}
 
-    log::info!("Python download URL: {url}");
-    Ok(url)
+/// [`python_pin`] for the platform MeedyaDL is running on.
+fn get_python_download() -> Result<PythonPin, String> {
+    let pin = python_pin(std::env::consts::OS, std::env::consts::ARCH)?;
+    log::info!("Python download URL: {}", pin.url);
+    Ok(pin)
 }
 
 /// Downloads and installs the portable Python runtime.
@@ -139,13 +186,49 @@ pub async fn install_python(app: &AppHandle) -> Result<String, String> {
     log::info!("Starting Python installation...");
 
     // Step 1: Determine the download URL for this platform
-    let url = get_python_download_url()?;
+    let pin = get_python_download()?;
 
     // Step 2: Resolve installation paths
     let python_dir = platform::get_python_dir(app);
     let app_data_dir = platform::get_app_data_dir(app);
 
-    // Step 3: Clean up any existing Python installation
+    // Step 3: Download and check the new Python into a staging folder FIRST.
+    // The old installation (and the GAMDL environment inside it) is removed
+    // only once the new one has been downloaded and its fingerprint matched,
+    // so a failed or refused download never leaves the person with no Python.
+    std::fs::create_dir_all(&app_data_dir).map_err(|e| {
+        format!(
+            "Failed to create app data directory {}: {}",
+            app_data_dir.display(),
+            e
+        )
+    })?;
+    let staging_dir = app_data_dir.join(".python-staging");
+    if staging_dir.exists() {
+        std::fs::remove_dir_all(&staging_dir)
+            .map_err(|e| format!("Failed to clear {}: {e}", staging_dir.display()))?;
+    }
+    std::fs::create_dir_all(&staging_dir)
+        .map_err(|e| format!("Failed to create {}: {e}", staging_dir.display()))?;
+
+    // The archive contains a `python/` directory at the top level.
+    log::info!(
+        "Downloading and extracting Python to {}",
+        staging_dir.display()
+    );
+    if let Err(e) = archive::download_and_extract_verified(
+        &pin.url,
+        &staging_dir,
+        archive::ArchiveFormat::TarGz,
+        pin.sha256,
+    )
+    .await
+    {
+        let _ = std::fs::remove_dir_all(&staging_dir);
+        return Err(e);
+    }
+
+    // Step 4: The new copy is good: replace the old one.
     if python_dir.exists() {
         log::info!(
             "Removing existing Python installation at {}",
@@ -159,27 +242,13 @@ pub async fn install_python(app: &AppHandle) -> Result<String, String> {
             )
         })?;
     }
-
-    // Ensure the app data directory exists (archive extracts into it)
-    std::fs::create_dir_all(&app_data_dir).map_err(|e| {
+    std::fs::rename(staging_dir.join("python"), &python_dir).map_err(|e| {
         format!(
-            "Failed to create app data directory {}: {}",
-            app_data_dir.display(),
-            e
+            "Failed to move the new Python into place at {}: {e}",
+            python_dir.display()
         )
     })?;
-
-    // Step 4: Download and extract the Python archive.
-    // The archive contains a `python/` directory at the top level, which
-    // extracts to `app_data_dir/python/` — exactly our python_dir path.
-    // The download_and_extract utility uses reqwest to stream the download
-    // and flate2/tar to extract the tar.gz archive.
-    // Ref: https://docs.rs/reqwest/latest/reqwest/ (HTTP streaming download)
-    log::info!(
-        "Downloading and extracting Python to {}",
-        app_data_dir.display()
-    );
-    archive::download_and_extract(&url, &app_data_dir, archive::ArchiveFormat::TarGz).await?;
+    let _ = std::fs::remove_dir_all(&staging_dir);
 
     // Step 5: Verify the installation by checking the binary exists
     let python_bin = platform::get_python_binary_path(&python_dir);
@@ -961,6 +1030,29 @@ async fn diagnose_python_venv_at(python_dir: &Path) -> PythonVenvHealth {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn python_pin_covers_every_supported_platform() {
+        for (os, arch, triple) in [
+            ("macos", "aarch64", "aarch64-apple-darwin"),
+            ("macos", "x86_64", "x86_64-apple-darwin"),
+            ("linux", "x86_64", "x86_64-unknown-linux-gnu"),
+            ("linux", "aarch64", "aarch64-unknown-linux-gnu"),
+            ("windows", "x86_64", "x86_64-pc-windows-msvc"),
+        ] {
+            let pin = python_pin(os, arch).unwrap();
+            assert!(pin.url.contains("astral-sh/python-build-standalone"));
+            assert!(pin.url.contains(triple));
+            assert!(crate::utils::archive::normalise_sha256(pin.sha256).is_ok());
+        }
+    }
+
+    #[test]
+    fn python_pin_windows_arm_gives_plain_english_pointer() {
+        let e = python_pin("windows", "aarch64").unwrap_err();
+        assert!(e.contains("Use this Python"));
+        assert!(python_pin("freebsd", "x86_64").is_err());
+    }
+
     use super::*;
 
     #[test]

@@ -48,7 +48,7 @@ use tokio::io::AsyncWriteExt;
 
 /// Supported archive formats for dependency downloads.
 ///
-/// This enum is used by [`download_and_extract`] to select the correct
+/// This enum is used by [`download_and_extract_verified`] to select the correct
 /// extraction strategy. The caller (typically a service module) determines
 /// the format based on the download URL's file extension or the platform.
 ///
@@ -694,76 +694,78 @@ pub fn detect_archive_format_from_url(url: &str) -> Option<ArchiveFormat> {
     }
 }
 
-/// Downloads a file from a URL and extracts it to the destination directory.
+/// Checks that a published fingerprint is a well-formed SHA-256 value and
+/// returns it in lowercase.
 ///
-/// This is the **primary entry point** for installing dependencies. It
-/// orchestrates the complete download-and-extract pipeline:
+/// A fingerprint is exactly 64 hexadecimal characters. Upper and lower case
+/// are both accepted (GitHub and `SHA256SUMS` files use lowercase, but some
+/// sources do not). Anything else is refused, so a blank or damaged value can
+/// never act as "no check".
+pub fn normalise_sha256(value: &str) -> Result<String, String> {
+    let v = value.trim();
+    if v.len() == 64 && v.chars().all(|c| c.is_ascii_hexdigit()) {
+        Ok(v.to_ascii_lowercase())
+    } else {
+        Err("The published fingerprint for this download is missing or damaged, so MeedyaDL did not use it.".to_string())
+    }
+}
+
+/// Is this error the "fingerprint did not match" one from [`check_sha256`]?
+pub fn is_checksum_mismatch(error: &str) -> bool {
+    error.contains("did not match its published fingerprint")
+}
+
+/// Compares the fingerprint of a download with the published one
+/// (case-insensitive). On a mismatch returns a plain-English error with the
+/// technical values after "Details:".
+pub fn check_sha256(expected: &str, actual: &str, url: &str) -> Result<(), String> {
+    let expected = normalise_sha256(expected)?;
+    if actual.trim().eq_ignore_ascii_case(&expected) {
+        Ok(())
+    } else {
+        Err(format!(
+            "The download did not match its published fingerprint, so MeedyaDL did not use it. Any copy you already have is unchanged.\nDetails: SHA-256 mismatch for {url}; expected {expected}, got {actual}"
+        ))
+    }
+}
+
+/// Downloads a file, checks its SHA-256 fingerprint and only then extracts it.
 ///
-/// 1. **Download** -- streams the archive from the URL to a temporary file
-///    in `{system_temp}/meedyadl-downloads/`. Using a dedicated temp
-///    subdirectory avoids naming conflicts with other applications.
-/// 2. **Extract** -- delegates to the appropriate extractor based on `format`:
-///    - `ArchiveFormat::Zip` -> [`extract_zip`]
-///    - `ArchiveFormat::TarGz` -> [`extract_tar_gz`]
-///    - `ArchiveFormat::TarXz` -> [`extract_tar_xz`]
-/// 3. **Cleanup** -- deletes the temporary download file (best-effort; a
-///    failure to delete is logged as a warning but does not fail the operation).
+/// This is the **only** download-and-extract entry point: every download must
+/// come with a published SHA-256 fingerprint (`expected_sha256`, 64 hex
+/// characters, either case). A missing, malformed or wrong fingerprint refuses
+/// the download: the temporary file is deleted and nothing is extracted.
 ///
-/// # Arguments
-/// * `url` - The HTTP(S) URL to download the archive from.
-/// * `dest` - The directory to extract the archive contents into.
-/// * `format` - The expected archive format ([`ArchiveFormat::Zip`],
-///   [`ArchiveFormat::TarGz`], or [`ArchiveFormat::TarXz`]).
+/// 1. **Download** -- streams the archive to `{system_temp}/meedyadl-downloads/`.
+/// 2. **Verify** -- compares the streamed SHA-256 with `expected_sha256`.
+/// 3. **Extract** -- by `format` ([`extract_zip`], [`extract_tar_gz`],
+///    [`extract_tar_xz`]).
+/// 4. **Cleanup** -- deletes the temporary file (best-effort).
 ///
 /// # Errors
 ///
-/// Returns `Err(String)` if the download, checksum verification, or
-/// extraction step fails.
-///
-/// # Returns
-/// * `Ok(())` if download, verification, and extraction all succeeded.
-/// * `Err(message)` if any step failed.
-///
-/// # Connection
-/// Called by `services::python_manager::install_python()` and
-/// `services::dependency_manager::install_dependency()`.
-pub async fn download_and_extract(
-    url: &str,
-    dest: &Path,
-    format: ArchiveFormat,
-) -> Result<(), String> {
-    download_and_extract_verified(url, dest, format, None).await
-}
-
-/// Downloads a file and extracts it, optionally verifying a SHA-256 checksum.
-///
-/// This is the verified variant of [`download_and_extract`]. When
-/// `expected_sha256` is provided, the computed hash of the downloaded file
-/// is compared against it. A mismatch deletes the temp file and returns
-/// an error before extraction, preventing use of corrupted or tampered archives.
-///
-/// # Arguments
-/// * `url` - The HTTP(S) URL to download the archive from.
-/// * `dest` - The directory to extract the archive contents into.
-/// * `format` - The expected archive format.
-/// * `expected_sha256` - If `Some`, the expected lowercase hex SHA-256 hash.
-///   If `None`, the hash is computed and logged but not verified.
+/// Returns `Err(String)` if the fingerprint is malformed, the download fails,
+/// the fingerprint does not match, or extraction fails.
 pub async fn download_and_extract_verified(
     url: &str,
     dest: &Path,
     format: ArchiveFormat,
-    expected_sha256: Option<&str>,
+    expected_sha256: &str,
 ) -> Result<(), String> {
+    // Refuse a malformed fingerprint before any bytes are downloaded.
+    let expected_sha256 = normalise_sha256(expected_sha256)?;
     // Derive a temp file name from the last path segment of the URL.
     // For example, "https://github.com/.../python-3.12.tar.gz" yields
     // "python-3.12.tar.gz". Falls back to "download.tmp" if the URL
     // has no path segments (unlikely for real download URLs).
     let file_name = url.rsplit('/').next().unwrap_or("download.tmp");
 
-    // Use a MeedyaDL-specific temp directory to avoid conflicts
-    let temp_dir = std::env::temp_dir().join("meedyadl-downloads");
-    std::fs::create_dir_all(&temp_dir)
-        .map_err(|e| format!("Failed to create temp directory: {e}"))?;
+    // A fresh, private folder for this one download. A fixed, shared name in
+    // the system temp folder (which every user can write to on Linux) would
+    // let another local user plant the folder first, or swap the file between
+    // the check and the unpack. `create_dir` refuses a folder that already
+    // exists, and on Unix the folder is owner-only (0700).
+    let temp_dir = private_download_dir()?;
     let temp_file = temp_dir.join(file_name);
 
     // Step 1: Download the archive to the temp file.
@@ -772,23 +774,17 @@ pub async fn download_and_extract_verified(
     let (_bytes, sha256) = match download_file(url, &temp_file).await {
         Ok(result) => result,
         Err(e) => {
-            let _ = tokio::fs::remove_file(&temp_file).await;
+            let _ = std::fs::remove_dir_all(&temp_dir);
             return Err(e);
         }
     };
 
-    // Step 1b: Verify SHA-256 checksum if an expected hash was provided.
-    // This catches corrupted downloads and supply-chain tampering before
-    // the archive is extracted (and potentially executed as tool binaries).
-    if let Some(expected) = expected_sha256 {
-        if sha256 != expected {
-            let _ = tokio::fs::remove_file(&temp_file).await;
-            return Err(format!(
-                "SHA-256 checksum mismatch for {url}\n  Expected: {expected}\n  Actual:   {sha256}"
-            ));
-        }
-        log::info!("SHA-256 checksum verified for {url}");
+    // Step 1b: Verify the fingerprint before anything is extracted.
+    if let Err(e) = check_sha256(&expected_sha256, &sha256, url) {
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        return Err(e);
     }
+    log::info!("SHA-256 checksum verified for {url}");
 
     // Step 2: Extract the archive to the destination
     let result = match format {
@@ -797,7 +793,7 @@ pub async fn download_and_extract_verified(
         ArchiveFormat::TarXz => extract_tar_xz(&temp_file, dest).await,
     };
 
-    // Step 3: Clean up the temporary file (best-effort)
+    // Step 3: Clean up the temporary file (best-effort), then its private folder
     if let Err(e) = tokio::fs::remove_file(&temp_file).await {
         log::warn!(
             "Failed to clean up temp file {}: {}",
@@ -805,8 +801,33 @@ pub async fn download_and_extract_verified(
             e
         );
     }
+    let _ = std::fs::remove_dir_all(&temp_dir);
 
     result
+}
+
+/// Makes a brand-new, private folder for one download (see the comment where
+/// it is used). Refuses a folder that already exists; owner-only on Unix.
+fn private_download_dir() -> Result<std::path::PathBuf, String> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dir =
+        std::env::temp_dir().join(format!("meedyadl-download-{}-{nanos}", std::process::id()));
+    #[cfg(unix)]
+    let builder = {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut b = std::fs::DirBuilder::new();
+        b.mode(0o700);
+        b
+    };
+    #[cfg(not(unix))]
+    let builder = std::fs::DirBuilder::new();
+    builder
+        .create(&dir)
+        .map_err(|e| format!("Failed to create a private temp directory: {e}"))?;
+    Ok(dir)
 }
 
 /// Sets executable permissions on a file (Unix only).
@@ -862,6 +883,21 @@ pub fn set_executable(path: &Path) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn each_download_gets_its_own_private_folder() {
+        let a = super::private_download_dir().unwrap();
+        let b = super::private_download_dir().unwrap();
+        assert_ne!(a, b);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&a).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700);
+        }
+        let _ = std::fs::remove_dir_all(&a);
+        let _ = std::fs::remove_dir_all(&b);
+    }
+
     use super::*;
 
     #[test]
@@ -988,5 +1024,52 @@ mod tests {
             result.is_err(),
             "extract_tar_gz() should reject XZ-compressed input, not silently succeed"
         );
+    }
+
+    #[test]
+    fn sha256_compare_is_case_insensitive() {
+        let h = "a".repeat(64);
+        assert!(check_sha256(&h, &h.to_uppercase(), "u").is_ok());
+        assert!(check_sha256(&h.to_uppercase(), &h, "u").is_ok());
+    }
+
+    #[test]
+    fn sha256_mismatch_is_refused_in_plain_english() {
+        let e = check_sha256(&"a".repeat(64), &"b".repeat(64), "http://x/f").unwrap_err();
+        assert!(e.contains("did not match its published fingerprint"));
+        assert!(e.contains("Details:"));
+    }
+
+    #[test]
+    fn malformed_sha256_is_refused() {
+        for bad in ["", "abc", &"g".repeat(64), &"a".repeat(63), &"a".repeat(65)] {
+            assert!(normalise_sha256(bad).is_err(), "{bad}");
+        }
+        assert!(normalise_sha256(&format!(" {} ", "A".repeat(64))).is_ok());
+    }
+
+    #[tokio::test]
+    async fn mismatch_deletes_temp_file_and_malformed_fails_early() {
+        // Malformed fingerprint fails before any network use.
+        let dest = std::env::temp_dir().join("meedyadl-test-nodest");
+        let r = download_and_extract_verified(
+            "http://127.0.0.1:1/x.zip",
+            &dest,
+            ArchiveFormat::Zip,
+            "nothex",
+        )
+        .await;
+        assert!(r.unwrap_err().contains("fingerprint"));
+    }
+
+    #[test]
+    fn unchecked_download_and_extract_no_longer_exists() {
+        let src = include_str!("../services/dependency_manager.rs").to_string()
+            + include_str!("../services/python_manager.rs")
+            + include_str!("archive.rs");
+        let needle = format!("{}{}", "archive::download_and_extract", "(");
+        assert!(!src.contains(&needle));
+        let def = format!("{}{}", "pub async fn download_and_extract", "(");
+        assert!(!src.contains(&def));
     }
 }

@@ -42,32 +42,27 @@
 github_repo = "MeedyaSuite/MeedyaDL-Tools"
 release_tag = "latest"
 
-# Optional per-asset SHA-256 pins (#987). Wires `expected_sha256` through
-# `archive::download_and_extract_verified()` for mirror-sourced downloads
-# so a corrupted or tampered mirror asset is rejected BEFORE extraction
-# instead of being silently unpacked and executed.
+# Every download is checked against a published SHA-256 fingerprint before
+# anything is unpacked (#1537, #1543, #1544); a missing or wrong fingerprint
+# refuses the download. For the mirror, BtbN FFmpeg, N_m3u8DL-RE and rclone
+# the fingerprint is the `digest` GitHub itself reports for the asset, read in
+# the same request that finds the asset. Python is pinned in
+# `python_manager.rs` (its release has no GitHub `digest`). macOS FFmpeg and
+# ffprobe come only from the mirror.
 #
-# Uncomment and populate to pin specific mirror assets:
+# Optional per-asset pins (#987), which must AGREE with GitHub's digest
+# (a pin that differs refuses the download):
 #
 # [mirror.asset_hashes]
 # "ffmpeg-linux-x86_64.tar.gz" = "0000000000000000000000000000000000000000000000000000000000000000"
-# "mp4box-windows-x86_64.zip"  = "0000000000000000000000000000000000000000000000000000000000000000"
 #
 # Keys are the FULL mirror asset filename (matched case-insensitively by
-# `load_mirror_asset_hash()`), not a tool ID or prefix — the mirror can
-# publish multiple assets per tool (per-platform, per-arch), each needing
-# its own pin. An asset with no entry here downloads unverified (back-
-# compat default; matches pre-#987 behaviour for every asset that isn't
-# explicitly pinned).
-#
-# IMPORTANT: the mirror repository (MeedyaSuite/MeedyaDL-Tools) republishes
-# its `latest` release tag's assets periodically (tracking upstream tool
-# updates), so a static hash pinned against a moving `release_tag` will
-# eventually go stale and start rejecting legitimate downloads. Pins here
-# only make sense paired with pinning `release_tag` above to a specific,
-# immutable release rather than "latest" — otherwise prefer leaving this
-# table absent/empty and relying on the primary upstream source's own
-# integrity guarantees (HTTPS + GitHub Releases immutability).
+# `load_mirror_asset_hash()`). The mirror republishes its `latest` release
+# periodically, so a static pin against `latest` goes stale and starts
+# refusing legitimate downloads; prefer leaving this table absent and relying
+# on GitHub's digest, unless `release_tag` is pinned to an immutable release.
+# This protects against corruption or tampering in transit, NOT against a
+# compromised publisher account.
 
 [ffmpeg]
 minimum_version = "5.0"

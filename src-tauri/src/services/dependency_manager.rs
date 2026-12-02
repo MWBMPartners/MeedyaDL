@@ -17,7 +17,7 @@
 //                        |
 //                     get_tool_download_url() --> platform-specific URL
 //                        |
-//                     archive::download_and_extract() --> {app_data}/tools/ffmpeg/
+//                     archive::download_and_extract_verified() --> {app_data}/tools/ffmpeg/
 //                        |
 //                     find_binary_recursive() --> locate binary in extracted dir
 //                        |
@@ -54,7 +54,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use tauri::AppHandle;
 
-// `archive` provides download_and_extract() for streaming HTTP download + archive extraction,
+// `archive` provides download_and_extract_verified() for streaming HTTP download + archive extraction,
 // and set_executable() for chmod +x on Unix systems.
 // `platform` provides get_tools_dir() for resolving the {app_data}/tools/ directory.
 use crate::utils::{archive, platform};
@@ -1115,26 +1115,91 @@ pub async fn adopt_system_tool_if_available(
 // GitHub API resolution + mirror fallback infrastructure
 // ============================================================
 
-/// Queries a GitHub repository's release for an asset matching a name pattern.
+/// How to pick one asset out of a GitHub release.
+#[derive(Debug, Clone, Copy)]
+enum AssetMatch<'a> {
+    /// The asset's file name contains this text (first match wins).
+    Contains(&'a str),
+    /// The asset's file name is exactly this text.
+    Exact(&'a str),
+}
+
+/// One asset of a GitHub release: where to get it, what it is called, and
+/// the SHA-256 fingerprint GitHub itself computed for it (`digest`), if any.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct GithubAsset {
+    url: String,
+    name: String,
+    /// Lowercase 64-character hex, or `None` when GitHub gave none (older
+    /// uploads have `"digest": null`).
+    sha256: Option<String>,
+}
+
+/// Reads the SHA-256 fingerprint GitHub attaches to a release asset.
 ///
-/// This is a generic function used by both upstream GitHub API resolution
-/// (e.g., N_m3u8DL-RE from nilaoda's repo) and the fallback mirror repo.
-/// It queries the GitHub Releases API and searches the assets array for
-/// a filename containing the specified substring.
+/// GitHub reports it as `"digest": "sha256:<64 hex>"`. A missing field, a
+/// `null`, another algorithm or a malformed value all give `None`, so a
+/// caller can never mistake "no fingerprint" for "fingerprint not needed".
+fn parse_github_digest(asset: &serde_json::Value) -> Option<String> {
+    let raw = asset.get("digest")?.as_str()?;
+    let hex = raw.strip_prefix("sha256:")?;
+    archive::normalise_sha256(hex).ok()
+}
+
+/// Picks one asset from a release's `assets` array (pure, so it can be
+/// tested against saved JSON).
+fn pick_asset(
+    assets: &[serde_json::Value],
+    wanted: AssetMatch<'_>,
+    context: &str,
+) -> Result<GithubAsset, String> {
+    for asset in assets {
+        let name = asset["name"].as_str().unwrap_or("");
+        let hit = match wanted {
+            AssetMatch::Contains(text) => name.contains(text),
+            AssetMatch::Exact(text) => name == text,
+        };
+        if hit {
+            let url = asset["browser_download_url"]
+                .as_str()
+                .ok_or("Missing download URL in GitHub release asset")?
+                .to_string();
+            return Ok(GithubAsset {
+                url,
+                name: name.to_string(),
+                sha256: parse_github_digest(asset),
+            });
+        }
+    }
+    Err(format!(
+        "No asset matching '{:?}' in {}. Available: {:?}",
+        wanted,
+        context,
+        assets
+            .iter()
+            .filter_map(|a| a["name"].as_str())
+            .collect::<Vec<_>>()
+    ))
+}
+
+/// Queries a GitHub repository's release for an asset, in ONE request that
+/// also yields the asset's published SHA-256 fingerprint.
+///
+/// Used by every download whose source is a GitHub release (BtbN FFmpeg,
+/// N_m3u8DL-RE, rclone and the MeedyaDL-Tools mirror).
 ///
 /// # Arguments
 /// * `repo` - GitHub repo in "owner/name" format (e.g., "nilaoda/N_m3u8DL-RE")
 /// * `tag` - Release tag ("latest" uses the /releases/latest endpoint)
-/// * `asset_name_contains` - Substring to match in asset filenames
+/// * `wanted` - Which asset to pick
 ///
-/// # Returns
-/// * `Ok((download_url, filename))` - The matching asset's URL and name
-/// * `Err(message)` - If the API call fails or no matching asset is found
+/// # Errors
+/// If the API call fails or no matching asset is found.
 async fn resolve_github_release_asset(
     repo: &str,
     tag: &str,
-    asset_name_contains: &str,
-) -> Result<(String, String), String> {
+    wanted: AssetMatch<'_>,
+) -> Result<GithubAsset, String> {
     // Use /releases/tags/{tag} for deterministic resolution. The /releases/latest
     // endpoint returns the "most recently created" release, which may differ from
     // the release explicitly tagged "latest" when a repo has multiple releases.
@@ -1197,28 +1262,7 @@ async fn resolve_github_release_asset(
         .as_array()
         .ok_or_else(|| format!("No assets in {repo}/releases/{tag}"))?;
 
-    // Search for an asset whose filename contains the specified pattern
-    for asset in assets {
-        let name = asset["name"].as_str().unwrap_or("");
-        if name.contains(asset_name_contains) {
-            let url = asset["browser_download_url"]
-                .as_str()
-                .ok_or("Missing download URL in GitHub release asset")?
-                .to_string();
-            return Ok((url, name.to_string()));
-        }
-    }
-
-    Err(format!(
-        "No asset matching '{}' in {}/releases/{}. Available: {:?}",
-        asset_name_contains,
-        repo,
-        tag,
-        assets
-            .iter()
-            .filter_map(|a| a["name"].as_str())
-            .collect::<Vec<_>>()
-    ))
+    pick_asset(assets, wanted, &format!("{repo}/releases/{tag}"))
 }
 
 /// Returns the standardized mirror asset name prefix for a tool
@@ -1247,9 +1291,7 @@ fn get_mirror_asset_prefix(tool_id: &str) -> Result<String, String> {
 /// This is used as a fallback when the primary upstream download source
 /// fails (e.g., due to URL changes, server downtime, or naming convention
 /// changes in upstream projects).
-async fn get_mirror_download_url(
-    tool_id: &str,
-) -> Result<(String, archive::ArchiveFormat, Option<String>), String> {
+async fn get_mirror_download_url(tool_id: &str) -> Result<ToolDownload, String> {
     let mirror = load_mirror_config().ok_or(
         "Mirror not configured in tool-versions.toml. \
          Cannot fall back to mirror downloads.",
@@ -1264,27 +1306,75 @@ async fn get_mirror_download_url(
         asset_prefix
     );
 
-    // Query the mirror repo's release for our platform-specific asset
-    let (url, filename) =
-        resolve_github_release_asset(&mirror.github_repo, &mirror.release_tag, &asset_prefix)
-            .await?;
+    // Query the mirror repo's release for our platform-specific asset. The
+    // same answer carries the asset's SHA-256 fingerprint.
+    let asset = resolve_github_release_asset(
+        &mirror.github_repo,
+        &mirror.release_tag,
+        AssetMatch::Contains(&asset_prefix),
+    )
+    .await?;
 
     // Determine archive format from the matched filename extension.
     // Uses the honest `detect_archive_format_from_url()` (#981) instead of
     // the old "anything non-.zip is .tar.gz" guess, which silently
     // mislabeled `.tar.xz` assets (e.g. BtbN's Linux FFmpeg build) and fed
     // XZ bytes into the gzip decoder.
-    let format = archive::detect_archive_format_from_url(&filename).unwrap_or_else(|| {
-        log::warn!("Unrecognised archive extension on mirror asset '{filename}' — assuming tar.gz");
+    let format = archive::detect_archive_format_from_url(&asset.name).unwrap_or_else(|| {
+        log::warn!(
+            "Unrecognised archive extension on mirror asset '{}' — assuming tar.gz",
+            asset.name
+        );
         archive::ArchiveFormat::TarGz
     });
 
-    // Optional per-asset SHA-256 pin (#987). `None` when unconfigured —
-    // the download proceeds unverified, matching pre-#987 behaviour.
-    let expected_sha256 = load_mirror_asset_hash(&filename);
+    // The fingerprint: GitHub's own, and the optional pin in
+    // tool-versions.toml (#987). If both exist they must agree.
+    let pin = load_mirror_asset_hash(&asset.name);
+    let sha256 = combine_fingerprints(asset.sha256.as_deref(), pin.as_deref(), &asset.name)?;
 
-    log::info!("Mirror resolved: {asset_prefix} → {url}");
-    Ok((url, format, expected_sha256))
+    log::info!("Mirror resolved: {asset_prefix} → {}", asset.url);
+    Ok(ToolDownload {
+        url: asset.url,
+        format,
+        sha256,
+    })
+}
+
+/// A download that is allowed to proceed: where it is, what it is, and the
+/// SHA-256 fingerprint it must match. There is no way to build one without
+/// a fingerprint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ToolDownload {
+    url: String,
+    format: archive::ArchiveFormat,
+    sha256: String,
+}
+
+/// Settles which fingerprint to use when there may be two (GitHub's and a
+/// pin in `tool-versions.toml`). Both present and different, or neither
+/// present, is refused.
+fn combine_fingerprints(
+    github: Option<&str>,
+    pin: Option<&str>,
+    asset_name: &str,
+) -> Result<String, String> {
+    let github = github.and_then(|h| archive::normalise_sha256(h).ok());
+    let pin = match pin {
+        Some(p) => Some(archive::normalise_sha256(p).map_err(|_| {
+            format!("The pinned fingerprint for {asset_name} is damaged, so MeedyaDL did not use that download.")
+        })?),
+        None => None,
+    };
+    match (github, pin) {
+        (Some(g), Some(p)) if g != p => Err(format!(
+            "The download {asset_name} does not match the fingerprint MeedyaDL has pinned for it, so MeedyaDL did not use it.\nDetails: GitHub says {g}, pin says {p}"
+        )),
+        (Some(h), _) | (None, Some(h)) => Ok(h),
+        (None, None) => Err(format!(
+            "No published fingerprint was available for {asset_name}, so MeedyaDL did not use that download."
+        )),
+    }
 }
 
 /// Why a helper programme is being installed. The Updates page says
@@ -1445,25 +1535,44 @@ async fn download_tool_with_fallback(
         .map_err(|e| format!("Failed to create staging directory: {e}"))?;
 
     // Try primary upstream source, extracting into staging (not tool_dir).
-    let primary_error = match get_tool_download_url(tool_id).await {
-        Ok((url, format)) => {
-            log::info!("Downloading {tool_id} from primary source: {url}");
-            match archive::download_and_extract(&url, &staging, format).await {
-                Ok(()) => {
-                    return promote_staged_install(&staging, tool_dir, keep_old_at)
-                        .map(|()| ToolInstallSource::Primary);
-                }
-                Err(e) => {
-                    log::warn!("Primary download failed for {tool_id}: {e}");
-                    e
+    // A daily-rebuilt source (BtbN's `latest`) can change between looking
+    // up its fingerprint and downloading, so a fingerprint mismatch is
+    // retried ONCE with a fresh look-up before giving up.
+    let mut primary_error = String::new();
+    for attempt in 1..=2 {
+        match get_tool_download_url(tool_id).await {
+            Ok(dl) => {
+                log::info!("Downloading {tool_id} from primary source: {}", dl.url);
+                match archive::download_and_extract_verified(
+                    &dl.url, &staging, dl.format, &dl.sha256,
+                )
+                .await
+                {
+                    Ok(()) => {
+                        return promote_staged_install(&staging, tool_dir, keep_old_at)
+                            .map(|()| ToolInstallSource::Primary);
+                    }
+                    Err(e) => {
+                        log::warn!("Primary download failed for {tool_id}: {e}");
+                        let retry = attempt == 1 && archive::is_checksum_mismatch(&e);
+                        primary_error = e;
+                        if retry {
+                            std::fs::remove_dir_all(&staging).ok();
+                            std::fs::create_dir_all(&staging).map_err(|e| {
+                                format!("Failed to recreate staging directory: {e}")
+                            })?;
+                            continue;
+                        }
+                    }
                 }
             }
+            Err(e) => {
+                log::warn!("Primary URL resolution failed for {tool_id}: {e}");
+                primary_error = e;
+            }
         }
-        Err(e) => {
-            log::warn!("Primary URL resolution failed for {tool_id}: {e}");
-            e
-        }
-    };
+        break;
+    }
 
     // Primary failed. If this is an update the mirror cannot honestly
     // serve, stop here — see may_fall_back_to_mirror. tool_dir is
@@ -1480,13 +1589,13 @@ async fn download_tool_with_fallback(
 
     log::info!("Trying mirror fallback for {tool_id}...");
     match get_mirror_download_url(tool_id).await {
-        Ok((mirror_url, mirror_format, mirror_sha256)) => {
-            log::info!("Downloading {tool_id} from mirror: {mirror_url}");
+        Ok(mirror) => {
+            log::info!("Downloading {tool_id} from mirror: {}", mirror.url);
             match archive::download_and_extract_verified(
-                &mirror_url,
+                &mirror.url,
                 &staging,
-                mirror_format,
-                mirror_sha256.as_deref(),
+                mirror.format,
+                &mirror.sha256,
             )
             .await
             {
@@ -2251,9 +2360,10 @@ const TOOLS: &[ToolInfo] = &[
 /// * `tool_id` - The tool identifier (e.g., "ffmpeg", "mp4decrypt")
 ///
 /// # Returns
-/// * `Ok((url, format))` - The download URL and archive format
+/// * `Ok(download)` - The download URL, archive format and SHA-256 fingerprint
 /// * `Err(message)` - If no pre-built binary is available for this platform
-async fn get_tool_download_url(tool_id: &str) -> Result<(String, archive::ArchiveFormat), String> {
+///   or no published fingerprint could be found for it
+async fn get_tool_download_url(tool_id: &str) -> Result<ToolDownload, String> {
     // Detect the current OS and architecture at compile time via std::env::consts.
     // OS values: "macos", "windows", "linux"
     // ARCH values: "x86_64", "aarch64"
@@ -2263,7 +2373,7 @@ async fn get_tool_download_url(tool_id: &str) -> Result<(String, archive::Archiv
     // Dispatch to the tool-specific URL resolver.
     // Each resolver handles platform-specific URL construction and format selection.
     match tool_id {
-        "ffmpeg" => get_ffmpeg_url(os, arch),
+        "ffmpeg" => get_ffmpeg_url(os, arch).await,
         "mp4decrypt" => get_mp4decrypt_url(os, arch),
         "nm3u8dlre" => get_nm3u8dlre_url(os, arch).await,
         "mp4box" => get_mp4box_url(os, arch),
@@ -2273,58 +2383,48 @@ async fn get_tool_download_url(tool_id: &str) -> Result<(String, archive::Archiv
     }
 }
 
-/// Returns the `FFmpeg` download URL for the given platform.
+/// Returns the `FFmpeg` download for the given platform.
 ///
 /// Sources:
-/// - Linux/Windows: BtbN/FFmpeg-Builds GitHub releases (latest master build)
-/// - macOS: evermeet.cx static builds (`x86_64`) or osxcross builds (aarch64)
-fn get_ffmpeg_url(os: &str, arch: &str) -> Result<(String, archive::ArchiveFormat), String> {
-    match (os, arch) {
-        // Linux x86_64: BtbN/FFmpeg-Builds provides GPL-licensed static builds.
-        // These are self-contained binaries with no external dependencies.
-        // The "latest" tag always points to the most recent master build.
-        // Ref: https://github.com/BtbN/FFmpeg-Builds
-        ("linux", "x86_64") => Ok((
-            "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz"
-                .to_string(),
-            // BtbN only publishes this asset as `.tar.xz` -- no `.tar.gz`
-            // variant exists. The pre-#981 mislabel (`ArchiveFormat::TarGz`
-            // here) fed a real XZ stream into `flate2::GzDecoder`, which
-            // cannot parse it, causing 100% primary-extract failure on
-            // Linux x86_64 (silently falling through to the mirror on
-            // every install). `ArchiveFormat::TarXz` routes this through
-            // `extract_tar_xz()` (lzma-rs), matching the actual bytes.
+/// - Linux/Windows: BtbN/FFmpeg-Builds GitHub releases (latest master
+///   build). The asset is looked up BY EXACT NAME through the GitHub API so
+///   the same answer gives its SHA-256 fingerprint.
+/// - macOS: the MeedyaSuite mirror only (evermeet.cx stopped serving the
+///   old download address and publishes no fingerprint, so it is not used).
+async fn get_ffmpeg_url(os: &str, arch: &str) -> Result<ToolDownload, String> {
+    // BtbN publishes Linux x86_64 only as `.tar.xz` (#981), Windows as `.zip`.
+    // Windows aarch64 uses the x64 build (runs under emulation).
+    let (asset_name, format) = match (os, arch) {
+        ("linux", "x86_64") => (
+            "ffmpeg-master-latest-linux64-gpl.tar.xz",
             archive::ArchiveFormat::TarXz,
-        )),
-        // Windows x86_64 and aarch64: BtbN builds (x64 binary, runs on ARM64 via emulation).
-        // The ZIP archive contains ffmpeg.exe, ffprobe.exe, and ffplay.exe.
-        ("windows", "x86_64" | "aarch64") => Ok((
-            "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"
-                .to_string(),
+        ),
+        ("windows", "x86_64" | "aarch64") => (
+            "ffmpeg-master-latest-win64-gpl.zip",
             archive::ArchiveFormat::Zip,
-        )),
-        // macOS (both architectures): evermeet.cx provides x86_64 static builds.
-        // On Apple Silicon (aarch64), these require Rosetta 2 translation.
-        // System PATH detection (checked before this function) will prefer a
-        // native ARM64 FFmpeg if installed (e.g., via `brew install ffmpeg`).
-        // Ref: https://evermeet.cx/ffmpeg/
+        ),
         ("macos", _) => {
-            if arch == "aarch64" && !is_rosetta2_available() {
-                return Err(
-                    "FFmpeg download requires Rosetta 2, which is not installed on this Mac. \
-                     Install FFmpeg natively via Homebrew: brew install ffmpeg"
-                        .to_string(),
-                );
-            }
-            Ok((
-                "https://evermeet.cx/ffmpeg/getrelease/zip".to_string(),
-                archive::ArchiveFormat::Zip,
+            // Falls through to the mirror in download_tool_with_fallback().
+            return Err("FFmpeg for macOS is installed from the MeedyaDL-Tools mirror".to_string());
+        }
+        _ => {
+            return Err(format!(
+                "No pre-built FFmpeg available for {os}/{arch}. Install FFmpeg manually and set the path in Settings."
             ))
         }
-        _ => Err(format!(
-            "No pre-built FFmpeg available for {os}/{arch}. Install FFmpeg manually and set the path in Settings."
-        )),
-    }
+    };
+    let asset = resolve_github_release_asset(
+        "BtbN/FFmpeg-Builds",
+        "latest",
+        AssetMatch::Exact(asset_name),
+    )
+    .await?;
+    let sha256 = combine_fingerprints(asset.sha256.as_deref(), None, &asset.name)?;
+    Ok(ToolDownload {
+        url: asset.url,
+        format,
+        sha256,
+    })
 }
 
 /// Returns the mp4decrypt (Bento4) download URL for the given platform.
@@ -2335,7 +2435,7 @@ fn get_ffmpeg_url(os: &str, arch: &str) -> Result<(String, archive::ArchiveForma
 /// Bento4 provides pre-built binaries hosted at bok.net (the Bento4 author's site).
 /// The SDK ZIP contains multiple tools; we only need the mp4decrypt binary.
 /// Ref: <https://www.bento4.com>/
-fn get_mp4decrypt_url(_os: &str, _arch: &str) -> Result<(String, archive::ArchiveFormat), String> {
+fn get_mp4decrypt_url(_os: &str, _arch: &str) -> Result<ToolDownload, String> {
     // mp4decrypt (Bento4) is distributed exclusively via the MeedyaDL-Tools mirror.
     // The upstream source (bok.net) uses hardcoded version-specific URLs with no
     // "latest" tag or GitHub Releases API, so the URL would go stale on updates.
@@ -2357,10 +2457,7 @@ fn get_mp4decrypt_url(_os: &str, _arch: &str) -> Result<(String, archive::Archiv
 /// predicted with a static URL pattern.
 ///
 /// Ref: <https://github.com/nilaoda/N_m3u8DL-RE>
-async fn get_nm3u8dlre_url(
-    os: &str,
-    arch: &str,
-) -> Result<(String, archive::ArchiveFormat), String> {
+async fn get_nm3u8dlre_url(os: &str, arch: &str) -> Result<ToolDownload, String> {
     // N_m3u8DL-RE uses .NET Runtime Identifiers (RIDs) in their release asset names.
     // RID format: {os}-{arch} (e.g., "osx-arm64", "linux-x64", "win-x64").
     // Ref: https://learn.microsoft.com/en-us/dotnet/core/rid-catalog
@@ -2380,14 +2477,16 @@ async fn get_nm3u8dlre_url(
 
     // Query the upstream GitHub Releases API to find the correct platform asset.
     // Example asset name: "N_m3u8DL-RE_v0.5.1-beta_osx-arm64_20251029.tar.gz"
-    let (url, filename) =
-        resolve_github_release_asset("nilaoda/N_m3u8DL-RE", "latest", rid).await?;
+    let asset =
+        resolve_github_release_asset("nilaoda/N_m3u8DL-RE", "latest", AssetMatch::Contains(rid))
+            .await?;
+    let filename = asset.name.as_str();
 
     // Determine archive format from the matched filename extension.
     // Uses the honest `detect_archive_format_from_url()` (#981) instead of
     // the old "anything non-.zip is .tar.gz" guess, which silently
     // mislabeled `.tar.xz` assets and fed XZ bytes into the gzip decoder.
-    let format = archive::detect_archive_format_from_url(&filename).unwrap_or_else(|| {
+    let format = archive::detect_archive_format_from_url(filename).unwrap_or_else(|| {
         log::warn!(
             "Unrecognised archive extension on N_m3u8DL-RE asset '{filename}' — assuming tar.gz"
         );
@@ -2395,7 +2494,12 @@ async fn get_nm3u8dlre_url(
     });
 
     log::info!("Resolved N_m3u8DL-RE asset: {filename}");
-    Ok((url, format))
+    let sha256 = combine_fingerprints(asset.sha256.as_deref(), None, filename)?;
+    Ok(ToolDownload {
+        url: asset.url.clone(),
+        format,
+        sha256,
+    })
 }
 
 /// Returns the `MP4Box` (GPAC) download URL for the given platform.
@@ -2407,7 +2511,7 @@ async fn get_nm3u8dlre_url(
 /// GPAC provides nightly builds from their CI server at Telecom Paris.
 /// Ref: <https://gpac.io>/
 /// Ref: <https://github.com/gpac/gpac>
-fn get_mp4box_url(_os: &str, _arch: &str) -> Result<(String, archive::ArchiveFormat), String> {
+fn get_mp4box_url(_os: &str, _arch: &str) -> Result<ToolDownload, String> {
     // MP4Box installation is handled entirely by platform-specific functions
     // (install_mp4box_macos, install_mp4box_windows, install_mp4box_linux)
     // that are intercepted in install_tool() before get_tool_download_url()
@@ -2423,7 +2527,7 @@ fn get_mp4box_url(_os: &str, _arch: &str) -> Result<(String, archive::ArchiveFor
 /// - Linux: .deb packages via apt-get or mirror
 ///
 /// All platforms fall through to the mirror fallback in `download_tool_with_fallback()`.
-fn get_mediainfo_url(_os: &str, _arch: &str) -> Result<(String, archive::ArchiveFormat), String> {
+fn get_mediainfo_url(_os: &str, _arch: &str) -> Result<ToolDownload, String> {
     // MediaInfo is distributed exclusively via the MeedyaDL-Tools mirror.
     // The upstream .dmg (macOS) format isn't extractable by our archive module.
     // Returning Err here causes download_tool_with_fallback() to fall through
@@ -2451,7 +2555,7 @@ fn get_mediainfo_url(_os: &str, _arch: &str) -> Result<(String, archive::Archive
 /// The version (`vX.YY.Z`) changes per release, so we use
 /// `resolve_github_release_asset()` to find the platform-matching asset
 /// against the `latest` tag dynamically.
-async fn get_rclone_url(os: &str, arch: &str) -> Result<(String, archive::ArchiveFormat), String> {
+async fn get_rclone_url(os: &str, arch: &str) -> Result<ToolDownload, String> {
     // rclone uses its own asset-name suffix scheme distinct from .NET RIDs.
     // Map (os, arch) → rclone's platform-arch suffix.
     let platform_arch = match (os, arch) {
@@ -2470,12 +2574,21 @@ async fn get_rclone_url(os: &str, arch: &str) -> Result<(String, archive::Archiv
     };
 
     // Query upstream's GitHub Releases API for the matching asset.
-    let (url, filename) =
-        resolve_github_release_asset("rclone/rclone", "latest", platform_arch).await?;
+    let asset = resolve_github_release_asset(
+        "rclone/rclone",
+        "latest",
+        AssetMatch::Contains(platform_arch),
+    )
+    .await?;
 
-    log::info!("Resolved rclone asset: {filename}");
+    log::info!("Resolved rclone asset: {}", asset.name);
     // All rclone releases ship as .zip across every platform.
-    Ok((url, archive::ArchiveFormat::Zip))
+    let sha256 = combine_fingerprints(asset.sha256.as_deref(), None, &asset.name)?;
+    Ok(ToolDownload {
+        url: asset.url,
+        format: archive::ArchiveFormat::Zip,
+        sha256,
+    })
 }
 
 /// Returns the path to a tool's installation directory.
@@ -2851,7 +2964,6 @@ async fn install_new_copy(
         // `check_ffmpeg_update()` says plainly rather than guessing.
         let ffmpeg_source = match install_source {
             ToolInstallSource::Mirror => "mirror",
-            ToolInstallSource::Primary if cfg!(target_os = "macos") => "evermeet",
             ToolInstallSource::Primary => "btbn",
         };
         // Fresh, never the stored copy: this date becomes the installed
@@ -4278,17 +4390,16 @@ async fn install_mp4box_from_mirror(
         .map_err(|e| format!("Failed to create staging directory: {e}"))?;
 
     let result = async {
-        let (mirror_url, mirror_format, mirror_sha256) =
-            get_mirror_download_url("mp4box").await.map_err(|e| {
+        let mirror = get_mirror_download_url("mp4box").await.map_err(|e| {
                 format!("All sources failed for MP4Box.\n  Platform: {earlier_error}\n  Mirror: {e}")
             })?;
 
-        log::info!("Downloading MP4Box from mirror: {mirror_url}");
+        log::info!("Downloading MP4Box from mirror: {}", mirror.url);
         archive::download_and_extract_verified(
-            &mirror_url,
+            &mirror.url,
             &staging,
-            mirror_format,
-            mirror_sha256.as_deref(),
+            mirror.format,
+            &mirror.sha256,
         )
         .await
         .map_err(|e| {
@@ -4429,19 +4540,14 @@ fn find_binary_recursive(dir: &std::path::Path, tool_id: &str) -> Option<PathBuf
 
 /// Installs all companion FFmpeg binaries (ffprobe, ffplay) alongside ffmpeg.
 ///
-/// The BtbN archives (Linux/Windows) bundle all three tools. On macOS,
-/// evermeet.cx provides each tool as a separate download. This function:
+/// The BtbN archives (Linux/Windows) bundle all three tools. On macOS the
+/// FFmpeg comes from the MeedyaSuite mirror, which publishes ffprobe and
+/// ffplay as separate downloads. This function:
 /// 1. Searches the extracted archive for each companion (covers BtbN)
-/// 2. If not found, downloads each separately (covers macOS evermeet.cx)
+/// 2. If not found on a Mac, downloads it from the mirror, checked against
+///    the mirror's published SHA-256 fingerprint
 async fn install_companion_ffprobe(tool_dir: &std::path::Path) {
-    // All FFmpeg companion binaries to extract/download alongside ffmpeg.
-    // evermeet.cx URLs follow the pattern: https://evermeet.cx/{tool}/getrelease/zip
-    let companions: &[(&str, &str)] = &[
-        ("ffprobe", "https://evermeet.cx/ffprobe/getrelease/zip"),
-        ("ffplay", "https://evermeet.cx/ffplay/getrelease/zip"),
-    ];
-
-    for &(base_name, macos_url) in companions {
+    for base_name in ["ffprobe", "ffplay"] {
         let binary_name = if cfg!(target_os = "windows") {
             format!("{base_name}.exe")
         } else {
@@ -4471,15 +4577,26 @@ async fn install_companion_ffprobe(tool_dir: &std::path::Path) {
             }
         }
 
-        // Not in the archive — download separately (macOS evermeet.cx case)
+        // Not in the archive — on a Mac, get it from the mirror.
         if cfg!(target_os = "macos") {
             log::info!(
-                "{base_name} not in ffmpeg archive — downloading separately from evermeet.cx"
+                "{base_name} not in ffmpeg archive — downloading separately from the mirror"
             );
-            match archive::download_and_extract(macos_url, tool_dir, archive::ArchiveFormat::Zip)
-                .await
-            {
+            let result = match get_mirror_download_url(base_name).await {
+                Ok(dl) => {
+                    archive::download_and_extract_verified(&dl.url, tool_dir, dl.format, &dl.sha256)
+                        .await
+                }
+                Err(e) => Err(e),
+            };
+            match result {
                 Ok(()) => {
+                    // The mirror's archive may nest the binary in a folder.
+                    if !dest.exists() {
+                        if let Some(found) = find_file_recursive(tool_dir, &binary_name) {
+                            let _ = std::fs::copy(&found, &dest);
+                        }
+                    }
                     if dest.exists() {
                         archive::set_executable(&dest).ok();
                         log::info!("Downloaded companion {base_name} to {}", dest.display());
@@ -4676,6 +4793,51 @@ pub async fn uninstall_tool(app: &AppHandle, tool_id: &str) -> Result<(), String
 
 #[cfg(test)]
 mod tests {
+    fn sample_assets() -> Vec<serde_json::Value> {
+        serde_json::from_str(
+            r#"[
+              {"name":"a-linux64.tar.xz","browser_download_url":"https://x/a","digest":"sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+              {"name":"b-win64.zip","browser_download_url":"https://x/b","digest":null},
+              {"name":"c.zip","browser_download_url":"https://x/c"},
+              {"name":"d.zip","browser_download_url":"https://x/d","digest":"md5:abc"}
+            ]"#,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn github_digest_is_parsed_lowercase_and_null_is_none() {
+        let a = sample_assets();
+        assert_eq!(parse_github_digest(&a[0]), Some("a".repeat(64)));
+        assert_eq!(parse_github_digest(&a[1]), None);
+        assert_eq!(parse_github_digest(&a[2]), None);
+        assert_eq!(parse_github_digest(&a[3]), None);
+    }
+
+    #[test]
+    fn pick_asset_exact_and_contains() {
+        let a = sample_assets();
+        let hit = pick_asset(&a, AssetMatch::Exact("a-linux64.tar.xz"), "t").unwrap();
+        assert_eq!(hit.url, "https://x/a");
+        assert!(hit.sha256.is_some());
+        assert!(pick_asset(&a, AssetMatch::Exact("linux64"), "t").is_err());
+        let hit = pick_asset(&a, AssetMatch::Contains("win64"), "t").unwrap();
+        assert_eq!(hit.sha256, None);
+    }
+
+    #[test]
+    fn missing_fingerprint_is_refused_and_pin_must_agree() {
+        assert!(combine_fingerprints(None, None, "x").is_err());
+        let h = "a".repeat(64);
+        assert_eq!(combine_fingerprints(Some(&h), None, "x").unwrap(), h);
+        assert_eq!(
+            combine_fingerprints(None, Some(&h.to_uppercase()), "x").unwrap(),
+            h
+        );
+        assert!(combine_fingerprints(Some(&h), Some(&"b".repeat(64)), "x").is_err());
+        assert!(combine_fingerprints(Some(&h), Some("zz"), "x").is_err());
+    }
+
     use super::*;
 
     /// rclone is not offered to anyone until direct-to-cloud upload exists
