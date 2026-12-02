@@ -95,6 +95,7 @@ pub async fn install_votify(
     log::info!("Installing votify with version spec: {pip_spec}");
 
     let output = Command::new(&python_bin)
+        .env("PYTHONSAFEPATH", "1")
         .args(["-m", "pip", "install", "--upgrade", &pip_spec])
         .output()
         .await
@@ -150,6 +151,7 @@ pub async fn get_votify_version(app: &AppHandle) -> Result<Option<String>, Strin
     let output = tokio::time::timeout(
         std::time::Duration::from_secs(10),
         Command::new(&python_bin)
+            .env("PYTHONSAFEPATH", "1")
             .args(["-m", "pip", "show", "votify"])
             .output(),
     )
@@ -258,6 +260,7 @@ fn build_votify_command(
     }
 
     let mut cmd = Command::new(&python_bin);
+    cmd.env("PYTHONSAFEPATH", "1");
     cmd.args(["-m", "votify"]);
 
     // URLs are positional arguments. Validate the `https?://` prefix —

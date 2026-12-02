@@ -370,16 +370,23 @@ fn move_with_admin_privileges(src: &Path, dst: &Path) -> Result<(), String> {
     let Some(dst_parent) = dst.parent() else {
         return Err("destination has no parent directory".to_string());
     };
-    let script = format!(
-        "do shell script \"mkdir -p '{parent}' && mv -f '{src}' '{dst}'\" with administrator privileges",
-        parent = dst_parent.display(),
-        src = src.display(),
-        dst = dst.display(),
-    );
-
+    // The three paths are handed to AppleScript as separate arguments and
+    // quoted by AppleScript itself (`quoted form of`), so a quote or other
+    // special character in a path can never end up as part of the command.
     let status = std::process::Command::new("osascript")
         .arg("-e")
-        .arg(&script)
+        .arg("on run argv")
+        .arg("-e")
+        .arg(
+            "do shell script \"mkdir -p \" & quoted form of (item 1 of argv) & \" && mv -f \" \
+             & quoted form of (item 2 of argv) & \" \" & quoted form of (item 3 of argv) \
+             with administrator privileges",
+        )
+        .arg("-e")
+        .arg("end run")
+        .arg(dst_parent)
+        .arg(src)
+        .arg(dst)
         .status()
         .map_err(|e| format!("failed to invoke osascript: {e}"))?;
 

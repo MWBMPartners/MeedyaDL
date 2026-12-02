@@ -1223,6 +1223,7 @@ async fn probe_votify_version(app: &AppHandle) -> Option<String> {
     let output = tokio::time::timeout(
         std::time::Duration::from_secs(10),
         tokio::process::Command::new(&python_bin)
+            .env("PYTHONSAFEPATH", "1")
             .args(["-m", "pip", "show", "votify"])
             .output(),
     )
