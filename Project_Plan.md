@@ -9,14 +9,14 @@
 
 ## 📌 Current Version
 
-**v1.13.0-alpha.91** (Alpha channel, read from `alpha`'s `package.json` on 24 Nov 2026) — all 6 phases complete, plus the post-release work listed below <!-- x-release-please-version -->
+**v1.13.0-alpha.101** (Alpha channel, read from `alpha`'s published releases on 2 Dec 2026) — all 6 phases complete, plus the post-release work listed below <!-- x-release-please-version -->
 
 | Channel | Branch | Latest version |
 |---------|--------|----------------|
-| Stable | `main` | 1.10.14 |
-| Release candidate | `release-candidate` | 1.0.0-rc.51 |
-| Beta | `beta` | 1.9.4-beta.24 |
-| Alpha | `alpha` | 1.13.0-alpha.91 |
+| Stable | `main` | 1.10.15 |
+| Release candidate | `release-candidate` | 1.0.0-rc.54 |
+| Beta | `beta` | 1.9.4-beta.27 |
+| Alpha | `alpha` | 1.13.0-alpha.101 |
 
 The big combined pull request (#1420) was merged into `alpha` on 17 Nov and shipped as v1.13.0-alpha.91. On 23 Nov the dependency updates for `beta`, `release-candidate` and `main` were each combined into one pull request (#1478, #1479, #1480) and merged; beta.24 and rc.51 came from those. Current work happens on the `work-in-progress` branch (see the handoff). Version numbers go stale quickly, because every push to a channel branch cuts the next one. Re-read them from each branch's `package.json`.
 
@@ -81,7 +81,7 @@ Build the Rust services that power the application: Python management, GAMDL ins
 
 #### 2.1 Python Runtime Manager
 
-- ✅ Download portable Python from [python-build-standalone](https://github.com/indygreg/python-build-standalone)
+- ✅ Download portable Python from [python-build-standalone](https://github.com/astral-sh/python-build-standalone)
 - ✅ Platform-specific builds (macOS ARM, Windows x64, Linux x64, etc.)
 - ✅ Install to self-contained app data directory
 - ✅ Version tracking and upgrade support
@@ -377,6 +377,7 @@ Picture size is a separate setting and is not part of any chain. It sets a ceili
 - ✅ **GAMDL 4.1 and Wrapper v2 1.0.0 support** (#1456, in the combined `alpha` pull request #1495, merged 30 Nov; not yet run against a real wrapper) - stops sending the decryption options 4.1 removed, new pre-download wrapper check and Settings sign-in for 1.0.0, wrapper problems no longer reported as removed content, update warning when a GAMDL update needs a different wrapper, empty Wrapper URL means automatic (settings version 14), audit `.github/audits/gamdl-v4.1.0-v4.1.1-audit.md`. Decision list items D1 to D7 of #1459 are answered in `docs/decisions/` (D-002 onwards; file numbers differ from item numbers). Open: real-machine test (#1460).
 - ✅ **GAMDL 4.1.2 and newer 1.x wrappers** (#1483, in the combined `alpha` pull request #1495, merged 30 Nov; reviewed by Opus, with the second assistant's check of the later changes still outstanding; not run against a real wrapper) - GAMDL 4.1.2 takes any finished Wrapper v2 1.x release; the advice, the check before a download, the update warning, Settings and the smoke-test script follow the installed GAMDL. 4.1.0 and 4.1.1 stay allowed (D-012). Audit `.github/audits/gamdl-v4.1.2-audit.md`. Open: real-machine test (#1460), Docker build kit (D-010, D-011).
 - ✅ **GAMDL 4.1.3 looked at** (#1418, 30 Nov; a reading of the source, nothing run) - fixes a rare hang during wrapper downloads in 4.1.0 to 4.1.2; no MeedyaDL code change needed. Earlier 4.1 releases stay allowed (D-029). Audit `.github/audits/gamdl-v4.1.3-audit.md`. The tested limit stays at 3.9.1; open: real-machine test on 4.1.3 (#1460).
+- ✅ **Security round, 2 Dec 2026** (#1529, #1536; **alpha only except the first item**) - the `minimatch` alert is fixed on all four channels; the review's fixes are on `alpha` (alpha.96 to .101): a shared settings bundle can only restore download records, the Apple Music login check looks at the real address, Python helpers no longer search the current folder, two macOS permissions were removed (#1538, not yet tried on a signed Mac build), and every helper-program and Python download is checked against a published fingerprint before use (#1537, #1543, #1544; needs real-machine checks on every platform, see #1522). Details in `.github/HANDOFF.md`.
 - ✅ **Quick fixes** (#1433, #1267, #1237, #1235) - History retry, the wrapper decryption address worked out automatically (settings version 13), regional interface languages, and Settings can no longer be saved before they have loaded.
 - ✅ **Old SQLite with a security notice removed** (#1413) - The database library is updated, and a patched copy of the browser-cookie reader lives in `src-tauri/vendor/rookie` until the original catches up. Not yet tested with a real browser cookie import on each system.
 - ✅ **Polish pass (Oct 2026), help rewrite and code reformat (Nov 2026)** - Shared controls, one type scale, pages that load on demand, and an automatic check for anything that looks unfinished. All 20 in-app help pages rewritten. All code formatted with `cargo fmt` and Prettier, now checked in CI, and detailed comments added across the code. PR #1348's subtitle design note was folded in as `docs/media-preservation-integration.md`.

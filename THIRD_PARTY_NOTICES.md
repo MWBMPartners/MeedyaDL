@@ -175,7 +175,8 @@ pre-built FFmpeg from the BtbN/FFmpeg-Builds project's own "gpl" release
 assets — the filenames say so directly (`ffmpeg-master-latest-linux64-
 gpl.tar.xz`, `ffmpeg-master-latest-win64-gpl.zip`; see `get_ffmpeg_url()`
 in `src-tauri/src/services/dependency_manager.rs`). On macOS, it comes
-from evermeet.cx. Nothing in this project builds FFmpeg itself or
+from MeedyaDL's own tools mirror (earlier versions used evermeet.cx,
+which has since closed that download). Nothing in this project builds FFmpeg itself or
 verifies which flags a given build was compiled with, so there is no
 "LGPL-only, `--enable-gpl` never used" build in this pipeline to point
 to — the honest position is to treat every copy MeedyaDL provides as
