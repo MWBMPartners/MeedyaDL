@@ -92,13 +92,6 @@ ignore = [
     "RUSTSEC-2024-0384", # instant — unmaintained (used by parking_lot via Tauri)
     "RUSTSEC-2024-0388", # derivative — unmaintained (used by zbus via Tauri D-Bus)
 
-    # unic-* crates — unmaintained (used by html5ever/markup5ever via Tauri)
-    "RUSTSEC-2025-0075", # unic-char-range — unmaintained
-    "RUSTSEC-2025-0080", # unic-common — unmaintained
-    "RUSTSEC-2025-0081", # unic-char-property — unmaintained
-    "RUSTSEC-2025-0098", # unic-ucd-version — unmaintained
-    "RUSTSEC-2025-0100", # unic-ucd-ident — unmaintained
-
     # paste — unmaintained (transitive dependency from lofty, used for ReplayGain tagging)
     "RUSTSEC-2024-0436", # paste — unmaintained (archived by dtolnay, no security issue)
 
@@ -169,6 +162,7 @@ ignore = [
     # https://github.com/tafia/quick-xml/issues/978
     "RUSTSEC-2026-0194", # quick-xml 0.36.2 via meedya-lyrics — O(N²) attributes() on untrusted TTML, opt-in feature, DoS only
     "RUSTSEC-2026-0195", # quick-xml 0.36.2 via meedya-lyrics — NsReader unbounded push; not reachable (meedya-lyrics never uses NsReader), kept ignored because cargo-deny flags the crate version regardless
+
     # --- Added 19 Oct 2026 (combined dependency updates, all four channels) ---
     #
     # zvariant, zbus_names and zvariant_derive are no longer published as

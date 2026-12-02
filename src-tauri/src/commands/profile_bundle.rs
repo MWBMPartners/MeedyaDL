@@ -1009,6 +1009,21 @@ pub async fn import_profile(
                     log::warn!("Skipping profile-bundle manifest entry with unsafe path: {rel}");
                     continue;
                 };
+                // Only download records may be restored here. A crafted
+                // bundle must never be able to replace a music file, and a
+                // link (shortcut) already on disk must never be written
+                // through.
+                if !is_manifest_file_name(rel) {
+                    log::warn!("Skipping profile-bundle entry that is not a manifest: {rel}");
+                    continue;
+                }
+                if std::fs::symlink_metadata(&dest)
+                    .map(|m| m.file_type().is_symlink())
+                    .unwrap_or(false)
+                {
+                    log::warn!("Skipping profile-bundle manifest over a link: {rel}");
+                    continue;
+                }
                 if let Some(parent) = dest.parent() {
                     std::fs::create_dir_all(parent).ok();
                 }
@@ -1115,6 +1130,20 @@ fn safe_bundle_dest(base: &std::path::Path, rel: &str) -> Option<std::path::Path
     Some(base.join(rel_path))
 }
 
+/// True only when the last part of `rel` is a MeedyaDL download record
+/// (`manifest.meedyadl`, or the older hidden `.meedyadl`). The manifests
+/// section of a bundle may hold nothing else.
+fn is_manifest_file_name(rel: &str) -> bool {
+    if rel.ends_with('/') || rel.ends_with('\\') {
+        return false;
+    }
+    std::path::Path::new(rel)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|n| n == "manifest.meedyadl" || n == ".meedyadl")
+        .unwrap_or(false)
+}
+
 /// Helper: enumerate every entry name in the open archive that
 /// starts with `prefix`. Used by the activity-log + manifests
 /// restore loops which deal with N files under a single section
@@ -1125,6 +1154,17 @@ fn collect_archive_entries_with_prefix(reader: &mut BundleReader, prefix: &str) 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_manifest_files_may_be_restored_from_a_bundle() {
+        use super::is_manifest_file_name;
+        assert!(is_manifest_file_name("Artist/Album/manifest.meedyadl"));
+        assert!(is_manifest_file_name("manifest.meedyadl"));
+        assert!(is_manifest_file_name("Artist/Album/.meedyadl"));
+        assert!(!is_manifest_file_name("Artist/Album/01 Song.m4a"));
+        assert!(!is_manifest_file_name("Artist/Album/manifest.meedyadl.m4a"));
+        assert!(!is_manifest_file_name("Artist/manifest.meedyadl/"));
+        assert!(!is_manifest_file_name(""));
+    }
 
     #[test]
     fn a_restored_profile_keeps_its_apple_music_identifiers_with_its_key() {
