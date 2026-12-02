@@ -7,30 +7,28 @@
   Entitlements.plist — macOS Hardened Runtime Entitlements
   ========================================================
 
-  These entitlements are required for the macOS code-signed, notarised build.
-  MeedyaDL spawns Python subprocesses (GAMDL, votify) and loads unsigned
-  Python C-extension modules (.so), which the hardened runtime would normally
-  block.
+  These entitlements apply to the MeedyaDL app itself, under the macOS
+  code-signed, notarised build (Hardened Runtime).
+
+  MeedyaDL starts Python helpers (GAMDL, votify) as SEPARATE processes.
+  A child process does not inherit the app's Hardened Runtime rules, so the
+  helpers load their own unsigned Python modules (.so) without any special
+  permission from the app. Two broader entitlements that used to be here
+  (allow-unsigned-executable-memory, disable-library-validation) were
+  removed on 2 Dec 2026 (#1538): the app itself never needed them, and with
+  them on, unsigned code loaded into the app could inherit any permission
+  the user had given it (for example Full Disk Access).
+
+  If a signed build ever fails to start, or a helper fails to load a module,
+  check here first; the entitlements can be put back one at a time.
 
   Entitlements:
-    1. allow-unsigned-executable-memory
-       Permits Python's JIT-like memory operations and ctypes usage.
-
-    2. disable-library-validation
-       Allows loading unsigned .so modules (e.g., pip-installed packages
-       compiled from C sources) without requiring them to be signed by
-       the same team identity.
-
-    3. network.client
+    1. network.client
        Permits outbound network connections for downloading media,
        checking for updates, and communicating with Apple Music APIs.
 -->
 <plist version="1.0">
 <dict>
-    <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
-    <true/>
-    <key>com.apple.security.cs.disable-library-validation</key>
-    <true/>
     <key>com.apple.security.network.client</key>
     <true/>
 </dict>
