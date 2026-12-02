@@ -930,6 +930,23 @@ jobs:
               exit 1
             fi
             echo "::warning::ARM cross-compile apt setup failed (attempt $attempt of $max_attempts) -- retrying"
+
+            # The amd64 and ARM copies of a library must be the same
+            # version, but they come from different servers (the runner's
+            # amd64 mirror and ports.ubuntu.com), and one can be behind
+            # the other for a while after Ubuntu publishes an update. apt
+            # then finds the ARM copy "not installable", and trying again
+            # against the same servers does not help: this broke the ARMv7
+            # build of v1.13.0-alpha.94 (libssl3t64). So after a failure,
+            # take BOTH from Ubuntu's snapshot service as of the same
+            # moment. It serves amd64 and ARM from one address.
+            if [ "$attempt" -eq 1 ]; then
+              snapshot="https://snapshot.ubuntu.com/ubuntu/$(date -u +%Y%m%dT%H%M%SZ)/"
+              echo "::warning::Switching apt to $snapshot"
+              echo "$snapshot" | sudo tee /etc/apt/apt-mirrors.txt
+              sudo sed -i "s|http://ports.ubuntu.com/ubuntu-ports/|$snapshot|" \
+                /etc/apt/sources.list.d/arm-cross.list
+            fi
             attempt=$((attempt + 1))
             sleep 5
           done
