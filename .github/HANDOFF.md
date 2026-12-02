@@ -1,6 +1,6 @@
 # MeedyaDL — Session Handoff
 
-**Last updated:** 2026-12-02 — see the LATEST section below
+**Last updated:** 2026-12-02 (evening) — see the LATEST section below
 **Working branch:** `next-alpha` (pushed; pull request #1526 into `alpha` open, not merged). `work/checking` was at the same commit (`dac0e599`) before the documentation sweep. **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
 
 **Channel versions:** `main` **1.10.14** · `alpha` **1.13.0-alpha.93** · `beta` **1.9.4-beta.26** · `release-candidate` **1.0.0-rc.53** — read from each branch's `package.json` on 1 Dec.
@@ -11,15 +11,22 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ---
 
-## ★★★★★★★★★★★★★★★★★★★★★★★★★ LATEST — 2026-12-02: minimatch security fix on all four channels (issue #1529) — START HERE
+## ★★★★★★★★★★★★★★★★★★★★★★★★★ LATEST — 2026-12-02: security work done on all four channels (issues #1529, #1536) — START HERE
 
-**What:** GitHub alert #68 (high, CVE-2026-140008, minimatch slow on long wildcard patterns; the advisory range later grew to 11.0.7 and two more minimatch advisories). Development tools only, not in the shipped app. Fix: `package.json` override `minimatch` 11.0.3 → 11.0.10, plus `npm audit fix --package-lock-only` (also cross-spawn, eslint, typescript-eslint). `npm audit` = 0 vulnerabilities on every branch.
+**Done and deployed (checked on GitHub, not assumed):**
+- minimatch alert #68 (#1529): PRs #1530 beta, #1531 release-candidate, #1532 main, #1533 alpha, all merged green. Override now 11.0.10; `npm audit` = 0 on every branch. Beta published `v1.9.4-beta.27`, release-candidate `v1.0.0-rc.54`, alpha `v1.13.0-alpha.95` (22 files, `latest.json` present). Main's CI, CodeQL and Channel Security Audit passed.
+- Full security review by an Opus agent (tracker #1536): code is well hardened. Fixed in PR #1540 (merged to `alpha` only): profile-bundle import restores only `manifest.meedyadl`; login window checks the real host over https; stale `deny.toml` entries removed (the three zvariant/zbus ones were put back: they are needed on Linux, my Mac check could not see them). These three fixes are on **alpha only**; beta, release-candidate and main still have the old code until alpha is promoted or they are forward-ported.
 
-**Where:** one pull request per channel, branches `fix/minimatch-11.0.7-<channel>`: `beta` #1530, `release-candidate` #1531, `main` #1532, `alpha` = the pull request carrying this note (find it from #1529). Not merged yet: merging is the maintainer's say. CI result is the only check (Codex unavailable, no independent review).
+**Waiting on the maintainer:** stable-release PR #1534 (1.10.15, Release Please, main) is blocked by design until a curated `.github/release-notes/v1.10.15.md` exists; releasing is the maintainer's decision. Plugin PR #63 needs the maintainer to merge (or allow it).
 
-**Next:** when CI is green on each, merge (squash, `Release-Note: none`); confirm alert #68 closes; tick the boxes in #1529; delete the four `fix/minimatch-11.0.7-*` branches only after merge. If CI fails, the likeliest cause is the eslint / typescript-eslint step up (8.73 → 8.74): re-run lint and fix or pin back that one package.
+**Still open, in order of importance:**
+1. #1537: helper programs and Python downloaded with no checksum (needs real-machine tests on every platform).
+2. #1538: macOS entitlements probably broader than needed (needs a signed build to verify).
+3. #1536 point C: Python child processes run from the current folder (set the working folder to app data; test real downloads).
+4. #1539: smaller points.
+5. Earlier work, paused for credits and now resumed: #1522 real-machine checks on the published alpha, #1528 ARM build fix (review, then include in next alpha PR), #1527 core pins, branch clean-up list (nothing deleted by Claude).
 
-**Other work:** paused to save credits. Open items are listed in the section below (#1522 real-machine checks, #1528 ARM build fix, plugin PR #63).
+**Lessons:** `cargo deny` results differ by operating system; a Mac run cannot prove an ignore entry is stale. An auto-mode block stopped a force-push (not needed; do not retry). Codex was unavailable: nothing here had an independent review beyond CI.
 
 ---
 
