@@ -815,12 +815,15 @@ fn private_download_dir() -> Result<std::path::PathBuf, String> {
         .unwrap_or(0);
     let dir =
         std::env::temp_dir().join(format!("meedyadl-download-{}-{nanos}", std::process::id()));
-    let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
-    {
+    let builder = {
         use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
+        let mut b = std::fs::DirBuilder::new();
+        b.mode(0o700);
+        b
+    };
+    #[cfg(not(unix))]
+    let builder = std::fs::DirBuilder::new();
     builder
         .create(&dir)
         .map_err(|e| format!("Failed to create a private temp directory: {e}"))?;
