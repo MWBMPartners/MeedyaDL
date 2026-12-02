@@ -30,6 +30,15 @@ Fixes the high-severity Dependabot alert #68 (minimatch,
 - Update CHANGELOG.md [skip ci]
 - Update CHANGELOG.md [skip ci]
 - Update CHANGELOG.md [skip ci]
+- Update CHANGELOG.md [skip ci]
+- **(release)** Curated notes for 1.10.15 (#1545)
+
+Adds the curated notes file the Release Note Gate requires before
+  stable-release PR #1534 (1.10.15) can merge. The release holds only the
+  minimatch tooling update, so the notes say plainly that nothing changes
+  for users. Merging this does not release anything; #1534 is still the
+  maintainer's call.
+
 
 ### 🔄 CI/CD
 
