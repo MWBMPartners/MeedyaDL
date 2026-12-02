@@ -429,7 +429,17 @@ impl BundleReader {
             )));
         }
         let mut buf = Vec::with_capacity(entry.size().min(MAX_PREALLOC) as usize);
-        entry.read_to_end(&mut buf)?;
+        // The size an entry DECLARES can be a lie, so the read itself is
+        // capped: one byte more than the limit is enough to tell it is too big.
+        (&mut entry)
+            .take(MAX_ENTRY_SIZE + 1)
+            .read_to_end(&mut buf)?;
+        if buf.len() as u64 > MAX_ENTRY_SIZE {
+            return Err(BundleError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("bundle entry '{name}' is larger than the allowed {MAX_ENTRY_SIZE} bytes"),
+            )));
+        }
         Ok(Some(buf))
     }
 

@@ -100,6 +100,7 @@ pub async fn install_pip_engine(app: &AppHandle, package: &str) -> Result<String
     }
 
     let output = Command::new(&python_bin)
+        .env("PYTHONSAFEPATH", "1")
         .args(["-m", "pip", "install", "--upgrade", package])
         .output()
         .await
@@ -121,6 +122,7 @@ pub async fn install_pip_engine(app: &AppHandle, package: &str) -> Result<String
     // integrity check: no checksum is computed or compared, so it cannot detect
     // a tampered package. Installs checked against known file fingerprints are tracked in #397.
     if let Ok(show_output) = Command::new(&python_bin)
+        .env("PYTHONSAFEPATH", "1")
         .args(["-m", "pip", "show", package, "--verbose"])
         .output()
         .await
@@ -163,6 +165,7 @@ pub async fn get_pip_engine_version(
     let output = tokio::time::timeout(
         std::time::Duration::from_secs(10),
         Command::new(&python_bin)
+            .env("PYTHONSAFEPATH", "1")
             .args(["-m", "pip", "show", package])
             .output(),
     )
@@ -213,6 +216,7 @@ pub async fn uninstall_pip_engine(app: &AppHandle, package: &str) -> Result<(), 
     }
 
     let output = Command::new(&python_bin)
+        .env("PYTHONSAFEPATH", "1")
         .args(["-m", "pip", "uninstall", "-y", package])
         .output()
         .await

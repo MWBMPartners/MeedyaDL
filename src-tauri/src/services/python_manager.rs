@@ -236,6 +236,7 @@ async fn get_python_version_from_binary(python_bin: &PathBuf) -> Result<String, 
     // The .output() method captures both stdout and stderr and waits for completion.
     // Ref: https://docs.rs/tokio/latest/tokio/process/struct.Command.html#method.output
     let output = tokio::process::Command::new(python_bin)
+        .env("PYTHONSAFEPATH", "1")
         .arg("--version")
         .output()
         .await

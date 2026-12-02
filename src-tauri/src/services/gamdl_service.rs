@@ -422,6 +422,7 @@ pub async fn install_gamdl(
     // cannot detect a tampered package. Installs checked against known file
     // fingerprints are tracked in #397.
     if let Ok(location_output) = Command::new(&python_bin)
+        .env("PYTHONSAFEPATH", "1")
         .args(["-m", "pip", "show", "gamdl", "--verbose"])
         .output()
         .await
@@ -593,6 +594,7 @@ pub async fn get_gamdl_version(app: &AppHandle) -> Result<Option<String>, String
     let output = tokio::time::timeout(
         std::time::Duration::from_secs(10),
         Command::new(&python_bin)
+            .env("PYTHONSAFEPATH", "1")
             .args(["-m", "pip", "show", "gamdl"])
             .output(),
     )
@@ -747,6 +749,7 @@ fn build_gamdl_command(
     // the `gamdl` command-line entry point but ensuring we use our managed Python.
     // Ref: https://github.com/glomatico/gamdl#usage
     let mut cmd = Command::new(&python_bin);
+    cmd.env("PYTHONSAFEPATH", "1");
     cmd.args(["-m", "gamdl"]);
 
     // Add the Apple Music URLs as positional arguments.
@@ -949,6 +952,7 @@ fn build_gamdl_v4_command(
 ) -> Result<Command, String> {
     let args = gamdl_v4_args(urls, options)?;
     let mut cmd = Command::new(python_bin);
+    cmd.env("PYTHONSAFEPATH", "1");
     cmd.args(&args);
     cmd.stdin(std::process::Stdio::null());
     cmd.env("COLUMNS", "4096");
