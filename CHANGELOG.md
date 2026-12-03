@@ -6,6 +6,25 @@ This changelog is automatically generated from [conventional commits](https://ww
 
 ## [Unreleased]
 
+### 📚 Documentation
+
+- **(security)** Update supported versions to 1.10.15 [skip ci]
+- Update CHANGELOG.md [skip ci]
+
+### 🔄 CI/CD
+
+- **(rulesets)** Protect work-in-progress like the channel branches (#1552)
+
+Adds `refs/heads/work-in-progress` to the `protected-stable-branches`
+  ruleset file: no deletion, no force-push, no bypass, exactly what
+  `alpha` has. The live ruleset was already updated by hand (a new
+  `work-in-progress` branch was created from `alpha`); this keeps the file
+  in step, because `apply-branch-rulesets.yml` re-applies it from `main`
+  and would otherwise remove the new entry.
+
+
+## [1.10.15] - 2026-12-02
+
 ### 🐛 Bug Fixes
 
 - **(security)** Raise minimatch to 11.0.10 (+ audit fixes) on main (#1532)
@@ -40,7 +59,6 @@ Adds the curated notes file the Release Note Gate requires before
   maintainer's call.
 
 - Update CHANGELOG.md [skip ci]
-- **(security)** Update supported versions to 1.10.15 [skip ci]
 
 ### 🔄 CI/CD
 
