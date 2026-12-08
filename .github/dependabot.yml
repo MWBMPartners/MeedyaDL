@@ -87,6 +87,11 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      # @tauri-apps/api must stay on the same major.minor as the Rust `tauri`
+      # crate, or `tauri build` refuses to run (Dec 2026: 2.13 vs 2.12.7
+      # broke every build). Move both together by hand.
+      - dependency-name: "@tauri-apps/api"
+        update-types: ["version-update:semver-minor"]
       # @tauri-apps/cli 2.12.3 and 2.12.4 cannot package a pre-release version
       # (e.g. 1.13.0-alpha.86) as an .rpm: the RPM library they use rejects
       # the hyphen, so every alpha/beta/rc Linux build fails. Stable
@@ -122,6 +127,11 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      # @tauri-apps/api must stay on the same major.minor as the Rust `tauri`
+      # crate, or `tauri build` refuses to run (Dec 2026: 2.13 vs 2.12.7
+      # broke every build). Move both together by hand.
+      - dependency-name: "@tauri-apps/api"
+        update-types: ["version-update:semver-minor"]
       # @tauri-apps/cli 2.12.3 and 2.12.4 cannot package a pre-release version
       # (e.g. 1.13.0-alpha.86) as an .rpm: the RPM library they use rejects
       # the hyphen, so every alpha/beta/rc Linux build fails. Stable
@@ -152,6 +162,11 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      # @tauri-apps/api must stay on the same major.minor as the Rust `tauri`
+      # crate, or `tauri build` refuses to run (Dec 2026: 2.13 vs 2.12.7
+      # broke every build). Move both together by hand.
+      - dependency-name: "@tauri-apps/api"
+        update-types: ["version-update:semver-minor"]
       # @tauri-apps/cli 2.12.3 and 2.12.4 cannot package a pre-release version
       # (e.g. 1.13.0-alpha.86) as an .rpm: the RPM library they use rejects
       # the hyphen, so every alpha/beta/rc Linux build fails. Stable
@@ -182,6 +197,11 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      # @tauri-apps/api must stay on the same major.minor as the Rust `tauri`
+      # crate, or `tauri build` refuses to run (Dec 2026: 2.13 vs 2.12.7
+      # broke every build). Move both together by hand.
+      - dependency-name: "@tauri-apps/api"
+        update-types: ["version-update:semver-minor"]
     open-pull-requests-limit: 5
     cooldown:
       default-days: 7
