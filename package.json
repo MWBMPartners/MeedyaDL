@@ -31,7 +31,7 @@
     "@dnd-kit/utilities": "^3.2.2",
     "@sentry/browser": "^10.78.0",
     "@tanstack/react-virtual": "^3.14.31",
-    "@tauri-apps/api": "~2.12.5",
+    "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-fs": "^2.8.0",
     "@tauri-apps/plugin-notification": "^2.8.0",
