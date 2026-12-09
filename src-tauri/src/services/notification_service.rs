@@ -683,6 +683,7 @@ pub fn short_failure_reason(category: &str) -> &'static str {
         "damaged" => "Its files failed their check. They were kept.",
         "wrapper_version_mismatch" => "GAMDL and the wrapper versions do not match.",
         "wrapper_session_failed" => "The wrapper did not answer as expected.",
+        "wrapper_unreachable" => "MeedyaDL could not connect to the wrapper.",
         "wrapper_sign_in_needed" => "The wrapper needs you to sign in to Apple Music again.",
         "wrapper_decrypt_unavailable" => "The wrapper is not ready for this format. Restart it.",
         _ => DEFAULT_FAILURE_REASON,
@@ -1278,6 +1279,7 @@ mod tests {
         for category in [
             "wrapper_version_mismatch",
             "wrapper_session_failed",
+            "wrapper_unreachable",
             "wrapper_sign_in_needed",
             "wrapper_decrypt_unavailable",
         ] {

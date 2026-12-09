@@ -8350,6 +8350,7 @@ fn extra_copies_are_skipped_after_wrapper_failures_that_would_stop_them() {
     for category in [
         "wrapper_version_mismatch",
         "wrapper_session_failed",
+        "wrapper_unreachable",
         "wrapper_sign_in_needed",
     ] {
         assert!(wrapper_copies_skip_line(category).is_some(), "{category}");

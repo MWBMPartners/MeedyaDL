@@ -1112,6 +1112,13 @@ pub fn process_queue(
             // the extra-format copies are pointed at that folder too.
             let primary_gamdl_version = gamdl_capabilities::detected_version();
             let run_folder = RunFolder::resolve(&app_clone, &download_options);
+            if let Ok(folder) = &run_folder {
+                if let Some(line) =
+                    folder.old_default_folder_note(gamdl_capabilities::detected_cli_generation())
+                {
+                    emit_download_log(&app_clone, &dl_id, &line);
+                }
+            }
             let primary_download_folder: Option<String> = run_folder
                 .as_ref()
                 .ok()
@@ -6618,7 +6625,10 @@ pub(super) fn recover_clean_exit_output(
 /// downloads without it), so a copy in another format may still succeed.
 pub(super) fn wrapper_copies_skip_line(category: &str) -> Option<&'static str> {
     match category {
-        "wrapper_version_mismatch" | "wrapper_session_failed" | "wrapper_sign_in_needed" => {
+        "wrapper_version_mismatch"
+        | "wrapper_session_failed"
+        | "wrapper_unreachable"
+        | "wrapper_sign_in_needed" => {
             Some("Companion downloads skipped — the same wrapper problem would stop them")
         }
         _ => None,
@@ -6881,14 +6891,29 @@ pub(crate) async fn run_spotify_dispatch_arm(
     // running votify. Mirrors the GAMDL primary-path snapshot
     // (#831) — used to detect partial / total failure via the
     // post-run count delta.
-    let output_path = super::run_folder::spotify_count_folder(&settings);
+    // The destination comes from the same place as every other run
+    // (#1512): the saved folder, else the usual Music folder. votify is told
+    // it as well, so it never decides for itself.
+    let spotify_folder = match super::run_folder::RunFolder::resolve(
+        &app,
+        &crate::models::gamdl_options::GamdlOptions::default(),
+    ) {
+        Ok(f) => f,
+        Err(e) => {
+            emit_download_log(&app, &download_id, &e);
+            spotify_arm_terminate_error(&app, &queue, &attempt, guard, &e).await;
+            return;
+        }
+    };
+    let output_path = spotify_folder.dir_text().unwrap_or_default().to_string();
     let pre_run_audio_count = count_audio_files_in_directory(std::path::Path::new(&output_path));
 
     // Build VotifyOptions from settings (per-download overrides are
     // M9-9 work — today's queue items dispatch with global settings).
-    let votify_options = crate::models::votify_options::VotifyOptions::from_settings(
+    let mut votify_options = crate::models::votify_options::VotifyOptions::from_settings(
         &settings.service_settings.spotify,
     );
+    votify_options.output_path = spotify_folder.dir_text().map(str::to_string);
 
     // Build the actual command. Spawn failures (Python missing, etc.)
     // are surfaced inline rather than wrapped in the spawned task —

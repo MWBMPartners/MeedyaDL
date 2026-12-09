@@ -11,6 +11,8 @@
 // a download together in a folder of its own first; only this file will have
 // to know.
 //
+// GAMDL 3 and 4 are both always named the folder (#1512).
+//
 // Today every run writes straight into the library (`Route::InPlace`).
 
 use std::path::{Path, PathBuf};
@@ -21,6 +23,9 @@ use crate::models::gamdl_options::GamdlOptions;
 use crate::models::settings::AppSettings;
 use crate::services::config_service;
 use crate::services::gamdl_capabilities::GamdlCliGeneration;
+
+/// Set once the old-default-folder line has been shown in this app run.
+static NOTE_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The library folder the person's music belongs in.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,16 +154,49 @@ impl RunFolder {
     }
 
     /// The folder GAMDL is told to use, which is also where its files can be
-    /// looked for. `None` leaves GAMDL to its own choice: when nothing is set
-    /// anywhere, GAMDL 3 has always been started without a folder (it then
-    /// saves under `Apple Music` in the folder the app was started from), and
-    /// this step changes nothing for anyone. GAMDL 4 stops and asks instead,
-    /// so it is always given one.
-    pub(crate) fn folder_for_gamdl(&self, generation: GamdlCliGeneration) -> Option<&str> {
-        if self.source == Source::Usual && generation != GamdlCliGeneration::V4 {
+    /// looked for. Every GAMDL, version 3 and 4 alike, is always named the
+    /// folder (maintainer's decision of 9 Dec 2026, #1512): MeedyaDL decides
+    /// where files go, never the downloader's own default. `None` only when
+    /// no folder at all could be worked out.
+    pub(crate) fn folder_for_gamdl(&self, _generation: GamdlCliGeneration) -> Option<&str> {
+        self.dir_text()
+    }
+
+    /// One plain line, at most once per app run, for a GAMDL 3 download whose
+    /// folder was not set anywhere (so it is the usual Music folder) while
+    /// GAMDL 3's own old default, a folder called `Apple Music` beside where
+    /// the app was started, exists (#1512). Earlier downloads may sit there.
+    /// `None` at any other time.
+    pub(crate) fn old_default_folder_note(&self, generation: GamdlCliGeneration) -> Option<String> {
+        let old = std::env::current_dir().ok()?.join("Apple Music");
+        self.old_default_folder_note_for(generation, &old, &NOTE_SHOWN)
+    }
+
+    /// [`Self::old_default_folder_note`] with the old folder and the
+    /// "already said" flag passed in.
+    fn old_default_folder_note_for(
+        &self,
+        generation: GamdlCliGeneration,
+        old_default: &Path,
+        shown: &std::sync::atomic::AtomicBool,
+    ) -> Option<String> {
+        use std::sync::atomic::Ordering;
+        if generation == GamdlCliGeneration::V4
+            || self.source != Source::Usual
+            || !old_default.is_dir()
+            || old_default == self.dir
+        {
             return None;
         }
-        self.dir_text()
+        if shown.swap(true, Ordering::SeqCst) {
+            return None;
+        }
+        Some(format!(
+            "Downloads now go to {}. Earlier downloads may be in the folder \"{}\"; \
+             nothing there was moved or changed.",
+            self.dir.display(),
+            old_default.display()
+        ))
     }
 
     /// [`Self::folder_for_gamdl`] for the installed GAMDL.
@@ -198,13 +236,6 @@ pub(crate) fn folder_for_write_check(settings: &AppSettings) -> Option<String> {
     }
 }
 
-/// The folder a Spotify (votify) download's files are counted in. Not a
-/// GAMDL run, so it has no [`RunFolder`]; kept here so that this file stays
-/// the only place the queue reads the saved setting for a download.
-pub(crate) fn spotify_count_folder(settings: &AppSettings) -> String {
-    settings.output_path.clone()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,16 +264,54 @@ mod tests {
     }
 
     #[test]
-    fn with_nothing_set_gamdl_3_is_not_given_a_folder_and_gamdl_4_is() {
+    fn with_nothing_set_both_gamdl_generations_are_given_the_usual_folder() {
         let f = RunFolder::choose(None, Some("  "), usual).unwrap();
         assert_eq!(f.dir_text(), Some("/Users/x/Music/Apple Music"));
-        assert_eq!(f.folder_for_gamdl(V3), None);
+        assert_eq!(f.folder_for_gamdl(V3), Some("/Users/x/Music/Apple Music"));
         assert_eq!(f.folder_for_gamdl(V4), Some("/Users/x/Music/Apple Music"));
-        // A follow-up run that names the recorded folder does so for both.
-        assert_eq!(
-            f.stated().folder_for_gamdl(V3),
-            Some("/Users/x/Music/Apple Music")
-        );
+    }
+
+    #[test]
+    fn gamdl_3_always_gets_the_folder_through_its_own_flag() {
+        let f = RunFolder::choose(None, None, usual).unwrap();
+        let args = f.apply(&GamdlOptions::default(), V3).to_cli_args();
+        let at = args
+            .iter()
+            .position(|a| a == "--output-path")
+            .expect("flag");
+        assert_eq!(args[at + 1], "/Users/x/Music/Apple Music");
+        assert_eq!(args.iter().filter(|a| *a == "--output-path").count(), 1);
+    }
+
+    #[test]
+    fn old_default_folder_line_is_said_once_and_only_when_it_applies() {
+        use std::sync::atomic::AtomicBool;
+        let dir = std::env::temp_dir().join(format!("meedya-old-default-{}", std::process::id()));
+        let old = dir.join("Apple Music");
+        std::fs::create_dir_all(&old).unwrap();
+        let usual_folder = RunFolder::choose(None, None, usual).unwrap();
+        let saved = RunFolder::choose(None, Some("/saved"), usual).unwrap();
+
+        let shown = AtomicBool::new(false);
+        // Not for a saved folder, not for GAMDL 4, not for a missing folder.
+        assert!(saved
+            .old_default_folder_note_for(V3, &old, &shown)
+            .is_none());
+        assert!(usual_folder
+            .old_default_folder_note_for(V4, &old, &shown)
+            .is_none());
+        assert!(usual_folder
+            .old_default_folder_note_for(V3, &dir.join("nope"), &shown)
+            .is_none());
+        let line = usual_folder
+            .old_default_folder_note_for(V3, &old, &shown)
+            .unwrap();
+        assert!(line.contains("Earlier downloads"), "{line}");
+        // Only once.
+        assert!(usual_folder
+            .old_default_folder_note_for(V3, &old, &shown)
+            .is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

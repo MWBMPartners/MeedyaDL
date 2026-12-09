@@ -1432,6 +1432,11 @@ pub fn classify_error(error_message: &str) -> &'static str {
     // first message contains "not found", which would read as removed content.
     } else if is_gamdl_url_file_error(error_message) {
         "unknown"
+    // The wrapper could not be reached at all (not running, wrong address).
+    // Matched before the sign-in, network and session wording below, so the
+    // person is told to check the wrapper itself (#1466).
+    } else if is_wrapper_unreachable_error(error_message) {
+        "wrapper_unreachable"
     // The wrapper wants a sign-in or a two-factor code. Matched before the
     // general sign-in arm below, which would send it to the cookie advice.
     } else if is_wrapper_sign_in_error(error_message) {
@@ -1615,6 +1620,7 @@ pub fn error_guidance(category: &str) -> &'static str {
         "media_not_streamable" => "Apple Music says this content isn't streamable — it may have been removed, isn't licensed in your storefront, or is a personal-library upload that catalog tooling can't fetch. Try the catalog URL for the same album in a different storefront, or pick a release that's still available.",
         "wrapper_version_mismatch" => WRAPPER_PAIRING_ADVICE,
         "wrapper_session_failed" => "The wrapper did not answer the way GAMDL expected. Check that it is running, that the Wrapper URL in Settings > Advanced is right, and that the wrapper is the version this GAMDL needs. GAMDL 4.1.2 and newer needs Wrapper v2 1.0.0 or a newer 1.x release; GAMDL 4.1.0 and 4.1.1 need exactly 1.0.0; GAMDL 3.8.2 to 4.0.2 needs 0.0.2; GAMDL 3.6 to 3.8.1 needs 0.0.1.",
+        "wrapper_unreachable" => "MeedyaDL could not connect to the wrapper. Check that the wrapper is running, that the Wrapper URL in Settings > Advanced is right, and that nothing (a firewall, a different network) is blocking it. Then try again.",
         "wrapper_sign_in_needed" => "The wrapper is not signed in to Apple Music, or it wants a two-factor code. Sign in again (Settings > Advanced > Wrapper, or in the wrapper itself) and try again.",
         "wrapper_decrypt_unavailable" => "The wrapper-v2 daemon is signed in but its FairPlay decryptor isn't ready, so ALAC/Atmos/AC3 (non-web codecs) can't be decrypted. Restart the wrapper-v2 daemon and check its logs for Apple-library initialisation, then retry. AAC (aac-web) downloads without the decryptor and is unaffected.",
         _ => "Check the Activity Log for more details. If this persists, report it via Settings > Advanced > Error Reporting.",
@@ -1773,6 +1779,36 @@ pub fn is_wrapper_version_mismatch_error(error_message: &str) -> bool {
         || lower.contains("wrapper returned an incompatible")
         // Old removed decryption address answering "not found".
         || (lower.contains("/decrypt") && lower.contains("404"))
+}
+
+/// GAMDL could not connect to the wrapper at all (#1466).
+///
+/// Read from GAMDL's own source at the tagged release v4.1.3: a failed
+/// connection to the wrapper is raised as a transport error, and the sign-in
+/// step (`cli/session.py`, `_auth_error`) turns it into the fixed sentence
+/// "Unable to connect. Check the wrapper address and your connection."
+/// That sentence is what this matches for 4.x. GAMDL 4 prints no other
+/// distinguishable text; the plain "Network request failed" it prints in
+/// other places is left as an ordinary network fault on purpose (it cannot
+/// be told from a fault with Apple Music, and network faults are retried).
+/// For GAMDL 3 there is no fixed sentence,
+/// so a refused or failed connection that names the wrapper is used
+/// (`connection refused`, `all connection attempts failed`, `connecterror`,
+/// `unable to connect`, `cannot connect`). Not seen against a real wrapper.
+#[must_use]
+pub fn is_wrapper_unreachable_error(error_message: &str) -> bool {
+    let lower = error_message.to_lowercase();
+    lower.contains("unable to connect. check the wrapper address")
+        || (lower.contains("wrapper")
+            && [
+                "connection refused",
+                "all connection attempts failed",
+                "connecterror",
+                "unable to connect",
+                "cannot connect",
+            ]
+            .iter()
+            .any(|w| lower.contains(w)))
 }
 
 /// The wrapper wants the person to sign in again, or to give a two-factor
@@ -3116,6 +3152,29 @@ mod tests {
                 "{labelled}"
             );
         }
+    }
+
+    #[test]
+    fn an_unreachable_wrapper_has_its_own_category_before_the_session_wording() {
+        // GAMDL 4.1.3's own sentence (`cli/session.py`, `_auth_error`).
+        let real = "Unable to connect. Check the wrapper address and your connection.";
+        assert_eq!(classify_error(real), "wrapper_unreachable");
+        assert_eq!(
+            classify_error(&format!("Session: {real}")),
+            "wrapper_unreachable"
+        );
+        // GAMDL 3 has no fixed sentence: a refused connection naming the wrapper.
+        assert_eq!(
+            classify_error("httpx.ConnectError: wrapper at 127.0.0.1: connection refused"),
+            "wrapper_unreachable"
+        );
+        // Not the neighbours.
+        assert_eq!(
+            classify_error("Wrapper login failed"),
+            "wrapper_sign_in_needed"
+        );
+        assert_eq!(classify_error("connection refused"), "network");
+        assert!(error_guidance("wrapper_unreachable").contains("Wrapper URL"));
     }
 
     #[test]
