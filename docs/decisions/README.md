@@ -105,7 +105,7 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-097](D-097-first-alpha-still-waits.md) | 2026-11-30 | The first `alpha` release still waits for tag changes, safe saving and warn-only checking | In force |
 | [D-098](D-098-ask-well-and-design-for-real-users.md) | 2026-11-30 | Ask well, and design for real users, on every AI tool | In force |
 | [D-099](D-099-status-notes-of-d047-d060-d062-d066.md) | 2026-11-30 | How the status notes of D-047, D-060, D-062 and D-066 are to be read | In force |
-| [D-100](D-100-tag-adoption-applied-from-principles.md) | 2026-11-30 | The points settled from principles while adopting the shared tag list and safe saving | Carried out on a work branch (not merged) |
+| [D-100](D-100-tag-adoption-applied-from-principles.md) | 2026-11-30 | The points settled from principles while adopting the shared tag list and safe saving | Point 3 superseded by D-110; the rest carried out on a work branch (not merged) |
 | [D-101](D-101-download-checking-applied-from-principles.md) | 2026-12-01 | The points settled from principles while building warn-only checking of downloads | Partly superseded by D-102, D-103; the rest carried out on a work branch (not merged) |
 | [D-102](D-102-check-again-only-for-damaged-files.md) | 2026-12-01 | What Retry does for a damaged file in the first release | Superseded by D-103 |
 | [D-103](D-103-automatic-repair-of-damaged-downloads.md) | 2026-12-01 | MeedyaDL repairs a damaged download by itself (no manual steps for the person), and the first `alpha` release waits for it | Partly superseded by D-104; the rest carried out on a work branch (not merged) |
@@ -114,3 +114,4 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-106](D-106-stop-rules.md) | 2026-11-30 | When work stops: a review is clean when no serious problem remains; no endless rounds | In force |
 | [D-107](D-107-build-the-three-testing-helpers.md) | 2026-12-01 | Build the three helpers for the real-machine checks | Carried out on a work branch (not merged) |
 | [D-108](D-108-real-machine-checks-after-the-alpha-is-published.md) | 2026-12-01 | The real-machine checks run on the published alpha build; the alpha pull request may be opened (not merged) | In force |
+| [D-110](D-110-failed-saves-are-redone-from-a-stored-change.md) | 2026-12-09 | A failed save is redone from a stored change, on later runs and when the folders change | Carried out on a work branch (not merged) |

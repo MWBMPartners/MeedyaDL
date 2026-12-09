@@ -1870,12 +1870,17 @@ pub fn apply_advisory_suffixes_to_files(m4a_files: &[PathBuf]) {
         // target path (e.g. a previous session's differently-tagged
         // track), `safe_rename` auto-disambiguates with `.1`, `.2`
         // suffix so nothing is overwritten.
+        let facts_before = crate::utils::tag_save::file_facts(file_path).ok();
         match crate::utils::fs_safe::safe_rename(file_path, &new_path) {
-            Ok(final_path) => log::debug!(
-                "Post-companion advisory suffix: {} → {}",
-                file_path.display(),
-                final_path.display()
-            ),
+            Ok(final_path) => {
+                // A save that failed earlier follows the file to its new name.
+                crate::utils::tag_save::moved(file_path, &final_path, facts_before.as_ref());
+                log::debug!(
+                    "Post-companion advisory suffix: {} → {}",
+                    file_path.display(),
+                    final_path.display()
+                );
+            }
             Err(e) => {
                 log::warn!(
                     "Post-companion advisory rename failed for {}: {e}",
@@ -2003,8 +2008,10 @@ fn apply_codec_rename_suffix(file_path: &Path, suffix: &str) -> PathBuf {
     // `safe_rename` auto-disambiguates if `new_path` is already
     // occupied by an unrelated file (e.g. a previous session left the
     // suffixed version on disk with different content).
+    let facts_before = crate::utils::tag_save::file_facts(file_path).ok();
     let landed = match crate::utils::fs_safe::safe_rename(file_path, &new_path) {
         Ok(final_path) => {
+            crate::utils::tag_save::moved(file_path, &final_path, facts_before.as_ref());
             log::debug!(
                 "Codec suffix: {} → {}",
                 file_path.display(),
@@ -2124,8 +2131,10 @@ fn rename_file_with_advisory(file_path: &Path, suffix: &str) -> PathBuf {
     // because collision disambiguation changes it, and subsequent
     // enrichment steps must operate on the real path, not the ideal
     // one we asked for.
+    let facts_before = crate::utils::tag_save::file_facts(file_path).ok();
     match crate::utils::fs_safe::safe_rename(file_path, &new_path) {
         Ok(final_path) => {
+            crate::utils::tag_save::moved(file_path, &final_path, facts_before.as_ref());
             log::debug!(
                 "Advisory suffix: {} → {}",
                 file_path.display(),
@@ -2232,6 +2241,7 @@ fn rename_folder_with_advisory(
     // the original path.
     match crate::utils::fs_safe::rename_if_dest_free(path, &new_path) {
         Ok(true) => {
+            crate::utils::tag_save::moved_folder(path, &new_path);
             log::info!(
                 "Advisory suffix: folder {} → {}",
                 folder_name,

@@ -331,6 +331,19 @@ pub async fn save_settings(app: AppHandle, settings: AppSettings) -> Result<(), 
     // Always emit the basic "Settings saved" message
     emit_app_log(&app, "Settings saved");
 
+    // A file that could not be saved because other names of it were not found
+    // can be saved now that the folders searched have changed (#1524).
+    if let Some(prev) = &previous {
+        if prev.save_link_folders != settings.save_link_folders
+            || prev.output_path != settings.output_path
+        {
+            tauri::async_runtime::spawn(crate::utils::tag_save::run_pending_saves(
+                app.clone(),
+                crate::utils::tag_save::RedoWhen::FoldersChanged,
+            ));
+        }
+    }
+
     // In verbose mode, emit a diff of what changed
     if let Some(ref prev) = previous {
         let changes = diff_settings(prev, &settings);
