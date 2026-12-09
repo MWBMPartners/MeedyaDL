@@ -84,7 +84,7 @@ fn sha256_hex(content: &str) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     hasher.update(content.as_bytes());
-    format!("{:x}", hasher.finalize())
+    crate::utils::archive::hex_lower(&hasher.finalize())
 }
 
 /// Write a checksum companion file alongside the settings file.

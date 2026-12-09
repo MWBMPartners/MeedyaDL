@@ -934,7 +934,7 @@ mod tests {
         // A record in the old single-SHA-256 form must never unlock anything,
         // so a fast hash cannot quietly stay in use after this change.
         use sha2::{Digest, Sha256};
-        let old_form = format!("{:x}", Sha256::digest(b"a-real-passphrase"));
+        let old_form = crate::utils::archive::hex_lower(&Sha256::digest(b"a-real-passphrase"));
         assert!(!passphrase_is_accepted(
             "a-real-passphrase",
             Some(&old_form)

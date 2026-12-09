@@ -33,7 +33,6 @@ use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
 use base64::Engine;
 use pbkdf2::pbkdf2_hmac_array;
-use rand::Rng;
 use sha2::Sha256;
 
 /// OWASP 2026 minimum for PBKDF2-HMAC-SHA256. Bump on a future
@@ -148,14 +147,16 @@ pub fn encrypt_credentials(
     // afterwards), so no fixed value can ever reach the cipher, and CodeQL's
     // "hard-coded cryptographic value" check has nothing to flag.
     // See: https://docs.rs/aes-gcm/latest/aes_gcm/
-    let salt: [u8; SALT_LEN] = rand::rngs::OsRng.gen();
-    let nonce_bytes: [u8; NONCE_LEN] = rand::rngs::OsRng.gen();
+    let salt: [u8; SALT_LEN] = crate::utils::fs_safe::os_random_bytes()
+        .map_err(|e| CredentialError::Cipher(e.to_string()))?;
+    let nonce_bytes: [u8; NONCE_LEN] = crate::utils::fs_safe::os_random_bytes()
+        .map_err(|e| CredentialError::Cipher(e.to_string()))?;
 
     let key = derive_key(password, &salt, PBKDF2_ITERATIONS);
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key));
-    let nonce = Nonce::from_slice(&nonce_bytes);
+    let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(key));
+    let nonce = Nonce::from(nonce_bytes);
     let ciphertext = cipher
-        .encrypt(nonce, plaintext)
+        .encrypt(&nonce, plaintext)
         .map_err(|e| CredentialError::Cipher(e.to_string()))?;
 
     Ok(EncryptedCredentials {
@@ -201,12 +202,13 @@ pub fn decrypt_credentials(
         )));
     }
     let key = derive_key(password, &salt, params.iterations);
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key));
-    let nonce = Nonce::from_slice(&nonce_bytes);
+    let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(key));
+    let nonce = Nonce::try_from(nonce_bytes.as_slice())
+        .map_err(|_| CredentialError::KdfParams("nonce has the wrong length".to_string()))?;
     cipher
         // AES-GCM checks its authentication tag here. A wrong password and a damaged
         // file both fail the same way, so both become `AuthenticationFailed`.
-        .decrypt(nonce, ciphertext)
+        .decrypt(&nonce, ciphertext)
         .map_err(|_| CredentialError::AuthenticationFailed)
 }
 
@@ -393,12 +395,12 @@ mod tests {
     #[test]
     fn salt_and_nonce_come_from_the_operating_system_random_source() {
         // A source check: the two security-relevant random values must be drawn
-        // from the OS source (`OsRng`), never a seeded or thread-local generator.
+        // from the OS source (`os_random_bytes`, which reads `SysRng`), never a seeded or thread-local generator.
         let src = include_str!("credentials.rs");
         let body = &src[src.find("pub fn encrypt_credentials").unwrap()
             ..src.find("pub fn decrypt_credentials").unwrap()];
         assert!(
-            body.contains("OsRng"),
+            body.contains("os_random_bytes"),
             "salt/nonce must use the OS random source"
         );
         assert!(
