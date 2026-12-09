@@ -6628,7 +6628,10 @@ pub(super) fn recover_clean_exit_output(
 /// downloads without it), so a copy in another format may still succeed.
 pub(super) fn wrapper_copies_skip_line(category: &str) -> Option<&'static str> {
     match category {
-        "wrapper_version_mismatch" | "wrapper_session_failed" | "wrapper_sign_in_needed" => {
+        "wrapper_version_mismatch"
+        | "wrapper_session_failed"
+        | "wrapper_unreachable"
+        | "wrapper_sign_in_needed" => {
             Some("Companion downloads skipped — the same wrapper problem would stop them")
         }
         _ => None,
