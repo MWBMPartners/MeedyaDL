@@ -50,12 +50,12 @@ use crate::utils::{archive, platform};
 /// This must correspond to a `CPython` version available in the python-build-standalone
 /// release specified by `RELEASE_TAG`. Check the release assets at:
 /// <https://github.com/astral-sh/python-build-standalone/releases/tag/{RELEASE_TAG>}
-const PYTHON_VERSION: &str = "3.12.8";
+const PYTHON_VERSION: &str = "3.12.16";
 
 /// The python-build-standalone release tag on GitHub (date-based, format: YYYYMMDD).
 /// Each release bundles multiple Python versions as pre-compiled archives.
 /// Browse available releases: <https://github.com/astral-sh/python-build-standalone/releases>
-const RELEASE_TAG: &str = "20250106";
+const RELEASE_TAG: &str = "20261110";
 
 /// The base URL for python-build-standalone release downloads on GitHub.
 /// The full URL is constructed as: {base}/{tag}/cpython-{version}+{tag}-{triple}-install_only.tar.gz
@@ -71,32 +71,36 @@ struct PythonPin {
     sha256: &'static str,
 }
 
-/// The fingerprints of release `20250106`, CPython 3.12.8, `install_only`
+/// The fingerprints of release `20261110`, CPython 3.12.16, `install_only`
 /// builds, copied from the release's own `SHA256SUMS` file
-/// (<https://github.com/astral-sh/python-build-standalone/releases/download/20250106/SHA256SUMS>).
-/// That release's GitHub `digest` field is empty, so these are pinned here.
+/// (<https://github.com/astral-sh/python-build-standalone/releases/download/20261110/SHA256SUMS>).
+/// All six platforms (including Windows on ARM) are in that release.
 /// When `PYTHON_VERSION` or `RELEASE_TAG` changes, ALL of them must be
 /// replaced from the new release's `SHA256SUMS`.
 const PYTHON_HASHES: &[(&str, &str)] = &[
     (
         "aarch64-apple-darwin",
-        "5dfd4d81ad8ea0407e6153ed998a5fba332275c60ece81c6db2b58e443de60b9",
+        "e956e60bc9465d577ef8062059aa05cd3a2665b4b8678a2ed24e432368330b8f",
     ),
     (
         "x86_64-apple-darwin",
-        "ea29fd1b174daf71ff0b3d14e7a36f8afc3ded2a2b086d1d39b8a4ee95dada24",
+        "83f2922437e6d546d0fcdb8c11f150a8e52787e8d9ea8651b1974e20908eb1bc",
     ),
     (
         "x86_64-unknown-linux-gnu",
-        "c8032747c8e44ce0164236fa70a6b767a43ef778dc51b99bd18f25984f8cba3b",
+        "c2f87d4b4e8db3abddb0f116c6ccfc503d0cbdbb9ee8faacddad1b679ec12e99",
     ),
     (
         "aarch64-unknown-linux-gnu",
-        "f4a41c067231fc15732c648fc2ecd5e81894a2f4166899f62520a538e91011a4",
+        "4792f81750282597fb2a3389fe18b945ed2ba6aad5e45ad406d122c58cb33081",
     ),
     (
         "x86_64-pc-windows-msvc",
-        "088964802ba013b6e4d727a0841b0c8328108e629d52b2f5a6ba8813074d3694",
+        "e23fe5b16926de1d81661b1a97352e89fb167549c55a6825796ccd0f32ec7f1b",
+    ),
+    (
+        "aarch64-pc-windows-msvc",
+        "7122bf62a0cf601527ba62e19ca715d64db86b269765da23937e9ac7f968f39c",
     ),
 ];
 
@@ -111,8 +115,8 @@ const PYTHON_HASHES: &[(&str, &str)] = &[
 /// `{base}/{tag}/cpython-{version}+{tag}-{triple}-install_only.tar.gz`
 ///
 /// # Errors
-/// * Windows on ARM: the pinned release has no build for it; the message
-///   points to the "Use this Python" route for a Python already installed.
+/// * 32-bit ARM Linux: no build was ever published; the message points to
+///   the "Use this Python" route for a Python already installed.
 /// * Any other platform without a pinned fingerprint.
 fn python_pin(os: &str, arch: &str) -> Result<PythonPin, String> {
     let triple = match (os, arch) {
@@ -123,9 +127,12 @@ fn python_pin(os: &str, arch: &str) -> Result<PythonPin, String> {
         ("linux", "x86_64") => "x86_64-unknown-linux-gnu",
         ("linux", "aarch64") => "aarch64-unknown-linux-gnu",
         ("windows", "x86_64") => "x86_64-pc-windows-msvc",
-        ("windows", "aarch64") => {
+        ("windows", "aarch64") => "aarch64-pc-windows-msvc",
+        // 32-bit ARM Linux (for example an older Raspberry Pi): the project
+        // has never published a build for it.
+        ("linux", "arm") => {
             return Err(
-                "MeedyaDL cannot download its own copy of Python for Windows on ARM. \
+                "MeedyaDL cannot download its own copy of Python for 32-bit ARM Linux. \
                  Install Python 3.10 or newer yourself, then choose \"Use this Python\" \
                  in this step to use it."
                     .to_string(),
@@ -143,7 +150,7 @@ fn python_pin(os: &str, arch: &str) -> Result<PythonPin, String> {
         .map(|(_, h)| *h)
         .ok_or_else(|| format!("No published fingerprint is pinned for Python on {triple}"))?;
     // Example: https://github.com/astral-sh/python-build-standalone/releases/download/
-    //          20250106/cpython-3.12.8+20250106-aarch64-apple-darwin-install_only.tar.gz
+    //          20261110/cpython-3.12.16+20261110-aarch64-apple-darwin-install_only.tar.gz
     let url = format!(
         "{DOWNLOAD_BASE_URL}/{RELEASE_TAG}/cpython-{PYTHON_VERSION}+{RELEASE_TAG}-{triple}-install_only.tar.gz"
     );
@@ -1038,8 +1045,13 @@ mod tests {
             ("linux", "x86_64", "x86_64-unknown-linux-gnu"),
             ("linux", "aarch64", "aarch64-unknown-linux-gnu"),
             ("windows", "x86_64", "x86_64-pc-windows-msvc"),
+            ("windows", "aarch64", "aarch64-pc-windows-msvc"),
         ] {
             let pin = python_pin(os, arch).unwrap();
+            assert!(pin.url.contains(&format!("{PYTHON_VERSION}+{RELEASE_TAG}")));
+            assert!(pin.url.contains(&format!("/{RELEASE_TAG}/")));
+            assert_eq!(pin.sha256.len(), 64);
+            assert!(pin.sha256.chars().all(|c| c.is_ascii_hexdigit()));
             assert!(pin.url.contains("astral-sh/python-build-standalone"));
             assert!(pin.url.contains(triple));
             assert!(crate::utils::archive::normalise_sha256(pin.sha256).is_ok());
@@ -1047,9 +1059,12 @@ mod tests {
     }
 
     #[test]
-    fn python_pin_windows_arm_gives_plain_english_pointer() {
-        let e = python_pin("windows", "aarch64").unwrap_err();
+    fn python_pin_windows_arm_is_pinned_and_armv7_gets_plain_pointer() {
+        assert!(python_pin("windows", "aarch64").is_ok());
+        let e = python_pin("linux", "arm").unwrap_err();
         assert!(e.contains("Use this Python"));
+        // Every pinned fingerprint belongs to a platform python_pin knows.
+        assert_eq!(PYTHON_HASHES.len(), 6);
         assert!(python_pin("freebsd", "x86_64").is_err());
     }
 
