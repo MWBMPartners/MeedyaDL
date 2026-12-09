@@ -337,4 +337,79 @@ mod tests {
         let enc = encrypt_credentials(&password, b"payload").unwrap();
         assert!(decrypt_credentials(&password, &enc.ciphertext, &enc.kdf_params).is_ok());
     }
+
+    // Known-answer tests (#1505): fixed values made with the OLD crates (and the
+    // key checked against Python's hashlib). They prove that bundles written
+    // before the crypto packages were upgraded still open, and that the saved
+    // format (32-byte salt, 12-byte nonce, 16-byte tag, base64 text) is unchanged.
+    // The password is a made-up test value, not a real credential.
+    const KAT_PASSWORD: &str = "kat-bundle-password";
+    const KAT_KEY_HEX: &str = "a9298209812668ee752b2b24409d96a3a8f84ebb5101dbffdea0bd6f734d0c59";
+    const KAT_CIPHERTEXT_HEX: &str =
+        "fb23018f8483cd23ee96a8d0b35edec451f90015eabc5d0f50bd37c0137a95edab82dfc203";
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    fn kat_params() -> KdfParams {
+        let salt: Vec<u8> = (16u8..48).collect();
+        let nonce: Vec<u8> = (100u8..112).collect();
+        KdfParams::new(10_000, &salt, &nonce)
+    }
+
+    #[test]
+    fn known_answer_key_derivation_is_unchanged() {
+        let salt: Vec<u8> = (16u8..48).collect();
+        assert_eq!(hex(&derive_key(KAT_PASSWORD, &salt, 10_000)), KAT_KEY_HEX);
+    }
+
+    #[test]
+    fn known_answer_old_bundle_still_decrypts() {
+        let ct: Vec<u8> = (0..KAT_CIPHERTEXT_HEX.len() / 2)
+            .map(|i| u8::from_str_radix(&KAT_CIPHERTEXT_HEX[2 * i..2 * i + 2], 16).unwrap())
+            .collect();
+        let plain = decrypt_credentials(KAT_PASSWORD, &ct, &kat_params()).unwrap();
+        assert_eq!(plain, b"{\"kat\":\"credentials\"}");
+    }
+
+    #[test]
+    fn known_answer_stored_format_is_unchanged() {
+        let params = kat_params();
+        assert_eq!(params.algorithm, "pbkdf2-hmac-sha256+aes-256-gcm");
+        assert_eq!(
+            params.salt_b64,
+            "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8="
+        );
+        assert_eq!(params.nonce_b64, "ZGVmZ2hpamtsbW5v");
+        let enc = encrypt_credentials(&a_password(), b"abc").unwrap();
+        // 3 bytes of data plus the 16-byte GCM tag.
+        assert_eq!(enc.ciphertext.len(), 3 + 16);
+        assert_eq!(enc.kdf_params.salt().unwrap().len(), SALT_LEN);
+        assert_eq!(enc.kdf_params.nonce().unwrap().len(), NONCE_LEN);
+        assert_eq!(enc.kdf_params.iterations, 600_000);
+    }
+
+    #[test]
+    fn salt_and_nonce_come_from_the_operating_system_random_source() {
+        // A source check: the two security-relevant random values must be drawn
+        // from the OS source (`OsRng`), never a seeded or thread-local generator.
+        let src = include_str!("credentials.rs");
+        let body = &src[src.find("pub fn encrypt_credentials").unwrap()
+            ..src.find("pub fn decrypt_credentials").unwrap()];
+        assert!(
+            body.contains("OsRng"),
+            "salt/nonce must use the OS random source"
+        );
+        assert!(
+            !body.contains("thread_rng"),
+            "salt/nonce must not use thread_rng"
+        );
+        // And two calls never give the same salt or nonce.
+        let pw = a_password();
+        let a = encrypt_credentials(&pw, b"x").unwrap();
+        let b = encrypt_credentials(&pw, b"x").unwrap();
+        assert_ne!(a.kdf_params.salt_b64, b.kdf_params.salt_b64);
+        assert_ne!(a.kdf_params.nonce_b64, b.kdf_params.nonce_b64);
+    }
 }

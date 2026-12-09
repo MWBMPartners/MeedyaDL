@@ -886,6 +886,22 @@ mod tests {
     }
 
     #[test]
+    fn a_second_known_answer_record_made_with_python_is_accepted() {
+        // #1505: a record made independently (Python hashlib.pbkdf2_hmac) so the
+        // check is proven unchanged across the crypto package upgrade.
+        let record = "pbkdf2-sha256$100000$0102030405060708090a0b0c0d0e0f10$676f01d259cffc956a15aed302ebd520ce9e5e9e1c8da1786d8014bde905e1e4";
+        assert!(passphrase_is_accepted(
+            "known-answer-passphrase",
+            Some(record)
+        ));
+        assert!(!passphrase_is_accepted(
+            "known-answer-passphrasf",
+            Some(record)
+        ));
+        assert!(!passphrase_is_accepted("known-answer-passphrase", Some("")));
+    }
+
+    #[test]
     fn the_configured_passphrase_is_accepted() {
         // The feature still works when it is set up properly, using a record
         // made by Node, so the script and the app are proven to agree.

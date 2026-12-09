@@ -4135,6 +4135,60 @@ FJPkH0mNKDTBHi2UUm8qku8mDfB7vmFMjIbzhMqurhYu6/mjzGKIADEv";
         assert!(!parts[2].is_empty());
     }
 
+    // Known-answer tests (#1505): a token made with the OLD jsonwebtoken must
+    // still verify, and a new one must carry the same header and claims.
+    const KAT_JWT_PUBLIC_KEY: &str = "-----BEGIN PUBLIC KEY-----\n\
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7ju4iPvhFi5akfGwY6Vt7RpzkJzV\n\
+4hST5B9JjSg0wR4tlFJvKpLvJg3we75hTIyG84TKrq4WLuv5o8xiiAAxLw==\n\
+-----END PUBLIC KEY-----\n";
+    const KAT_JWT: &str = "eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiIsImtpZCI6IktFWTEyMzQ1NjcifQ.eyJpc3MiOiJURUFNMTIzNDU2IiwiaWF0IjoxNzAwMDAwMDAwLCJleHAiOjE3MDAwMDM2MDAsImF1ZCI6Imh0dHBzOi8vbXVzaWMuYXBwbGUuY29tIn0.1spKM7oDGn13CiM0WU0lSGgcvbqKlYRF6nCzT92HBaca5dBKasfLCl_N0dAo9M0fQFCHmuao0mRlBqqn25BEpQ";
+
+    fn kat_verify(token: &str, check_expiry: bool) -> serde_json::Value {
+        use jsonwebtoken::{decode, Algorithm, DecodingKey, Validation};
+        let mut v = Validation::new(Algorithm::ES256);
+        v.set_audience(&["https://music.apple.com"]);
+        v.validate_exp = check_expiry;
+        v.required_spec_claims.clear();
+        let key = DecodingKey::from_ec_pem(KAT_JWT_PUBLIC_KEY.as_bytes()).unwrap();
+        decode::<serde_json::Value>(token, &key, &v).unwrap().claims
+    }
+
+    #[test]
+    fn known_answer_old_jwt_still_verifies() {
+        let claims = kat_verify(KAT_JWT, false);
+        assert_eq!(claims["iss"], "TEAM123456");
+        assert_eq!(claims["iat"], 1_700_000_000u64);
+        assert_eq!(claims["exp"], 1_700_003_600u64);
+    }
+
+    #[test]
+    fn known_answer_new_jwt_has_same_header_claims_and_verifies() {
+        use base64::Engine;
+        let pem_kind = "PRIVATE KEY";
+        let body = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgeh6KDqvJ79pjAOBV\n\
+aSqMvySOY7Z/xSeiIvUA6uSA0a2hRANCAATuO7iI++EWLlqR8bBjpW3tGnOQnNXi\n\
+FJPkH0mNKDTBHi2UUm8qku8mDfB7vmFMjIbzhMqurhYu6/mjzGKIADEv";
+        let key = format!("-----BEGIN {pem_kind}-----\n{body}\n-----END {pem_kind}-----");
+        let token = generate_musickit_jwt("TEAM123456", "KEY1234567", &key).unwrap();
+        let header_b64 = token.split('.').next().unwrap();
+        let header: serde_json::Value = serde_json::from_slice(
+            &base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(header_b64)
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(header["alg"], "ES256");
+        assert_eq!(header["typ"], "JWT");
+        assert_eq!(header["kid"], "KEY1234567");
+        let claims = kat_verify(&token, true);
+        assert_eq!(claims["iss"], "TEAM123456");
+        assert_eq!(claims["aud"], "https://music.apple.com");
+        assert_eq!(
+            claims["exp"].as_u64().unwrap() - claims["iat"].as_u64().unwrap(),
+            3600
+        );
+    }
+
     #[test]
     fn generate_jwt_rejects_invalid_key() {
         let result = generate_musickit_jwt("TEAM123456", "KEY1234567", "not a valid PEM key");

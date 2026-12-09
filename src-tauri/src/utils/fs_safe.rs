@@ -1672,6 +1672,20 @@ fn delete_through_handle(file: &std::fs::File) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn random_name_part_is_16_hex_digits_from_the_os_source() {
+        // #1505: shape is unchanged and the OS random source is still the one used.
+        let a = random_name_part().unwrap();
+        let b = random_name_part().unwrap();
+        assert_eq!(a.len(), 16);
+        assert!(a.bytes().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a, b);
+        let src = include_str!("fs_safe.rs");
+        let body = &src[src.find("pub fn random_name_part").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        assert!(body.contains("OsRng") && !body.contains("thread_rng"));
+    }
     use std::fs;
 
     #[test]
