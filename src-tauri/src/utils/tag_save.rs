@@ -118,6 +118,8 @@ pub enum ProblemKind {
 /// One thing to tell the person about a save.
 #[derive(Debug, Clone)]
 pub struct SaveProblem {
+    /// When it was recorded.
+    pub at: std::time::Instant,
     pub path: PathBuf,
     pub what: SaveWhat,
     pub kind: ProblemKind,
@@ -180,6 +182,35 @@ pub fn take_problems() -> Vec<SaveProblem> {
     std::mem::take(&mut *locked(&PROBLEMS))
 }
 
+/// How long a problem nobody claims waits before it is shown on its own.
+const UNCLAIMED_AFTER: Duration = Duration::from_secs(2 * 3600);
+
+/// Hands over the problems for files under `roots` (a download's own folders),
+/// and leaves the rest for whoever they belong to. A problem nobody has
+/// claimed in two hours (an abandoned save, or a stuck download that finished
+/// late) is shown in the activity log instead of waiting for ever.
+pub fn take_problems_under(roots: &[PathBuf]) -> Vec<SaveProblem> {
+    let mut list = locked(&PROBLEMS);
+    let all = std::mem::take(&mut *list);
+    let (mine, others): (Vec<_>, Vec<_>) = all
+        .into_iter()
+        .partition(|p| roots.iter().any(|root| p.path.starts_with(root)));
+    let (stale, keep): (Vec<_>, Vec<_>) = others
+        .into_iter()
+        .partition(|p| p.at.elapsed() >= UNCLAIMED_AFTER);
+    *list = keep;
+    drop(list);
+    if !stale.is_empty() {
+        for line in describe(&stale) {
+            log::warn!("{line}");
+            if let Some((app, _)) = APP.get() {
+                crate::utils::activity_log::emit_app_log(app, &line);
+            }
+        }
+    }
+    mine
+}
+
 /// The library's failure as the problem to report.
 fn not_saved(path: &Path, what: SaveWhat, failure: mm::SaveFailure) -> NotSaved {
     let kind = match &failure {
@@ -200,6 +231,7 @@ fn not_saved(path: &Path, what: SaveWhat, failure: mm::SaveFailure) -> NotSaved 
         },
     };
     let problem = SaveProblem {
+        at: std::time::Instant::now(),
         path: path.into(),
         what,
         kind,
@@ -1208,6 +1240,7 @@ fn save<T>(
 ) -> Result<T, NotSaved> {
     if crate::services::library_check::read::is_cloud_only(path) {
         let problem = SaveProblem {
+            at: std::time::Instant::now(),
             path: path.into(),
             what,
             kind: ProblemKind::CloudOnly,
@@ -1221,6 +1254,7 @@ fn save<T>(
     }
     let on_warning = |warning: &mm::SaveWarning| {
         record_problem(SaveProblem {
+            at: std::time::Instant::now(),
             path: warning.path().into(),
             what,
             kind: ProblemKind::DriveNote,
@@ -1460,6 +1494,7 @@ struct Ready {
 
 fn not_ready(path: &Path, what: SaveWhat) -> NotSaved {
     let problem = SaveProblem {
+        at: std::time::Instant::now(),
         path: path.into(),
         what,
         kind: ProblemKind::Failed,
@@ -2074,6 +2109,7 @@ mod tests {
 
     fn problem(kind: ProblemKind, name: &str) -> SaveProblem {
         SaveProblem {
+            at: std::time::Instant::now(),
             path: Path::new("/music").join(name),
             what: SaveWhat::Loudness,
             kind,

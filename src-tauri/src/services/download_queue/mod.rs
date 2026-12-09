@@ -1853,6 +1853,27 @@ impl DownloadQueue {
             .unwrap_or_default()
     }
 
+    /// The folders and files this download's results are in, to tell its save
+    /// problems from another download's. Empty when none is known yet.
+    pub(crate) fn output_roots_of(&self, download_id: &str) -> Vec<PathBuf> {
+        let Some(item) = self.items.iter().find(|i| i.status.id == download_id) else {
+            return Vec::new();
+        };
+        let mut roots: Vec<PathBuf> = item
+            .status
+            .output_path
+            .iter()
+            .chain(item.run_output.iter())
+            .map(PathBuf::from)
+            .collect();
+        roots.extend(
+            item.already_there
+                .iter()
+                .filter_map(|p| p.parent().map(PathBuf::from)),
+        );
+        roots
+    }
+
     /// The files this attempt's runs said were already there.
     pub(crate) fn already_there_of(&mut self, attempt: &Attempt) -> Vec<PathBuf> {
         find_owned(&mut self.items, attempt)

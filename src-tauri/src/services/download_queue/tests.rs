@@ -9002,6 +9002,7 @@ fn save_problems_finish_an_item_with_warnings() {
     use crate::services::notification_service::NotifyKind;
     use crate::utils::tag_save::{ProblemKind, SaveProblem, SaveWhat};
     let problem = SaveProblem {
+        at: std::time::Instant::now(),
         path: std::path::PathBuf::from("/music/01.m4a"),
         what: SaveWhat::Details,
         kind: ProblemKind::NoSpace,
