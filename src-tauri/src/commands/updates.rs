@@ -87,7 +87,7 @@ pub async fn check_all_updates(app: AppHandle) -> Result<UpdateCheckResult, Stri
     crate::utils::rate_limiter::check_rate_limit("check_all_updates", 1, 60)?;
 
     log::info!("Checking for updates...");
-    emit_app_log(&app, "Checking for updates...");
+    emit_app_log(&app, "Checking for updates…");
     // Load settings to check the user's pre-release preference and channel.
     // If settings cannot be read, fall back to finished releases only.
     let settings = config_service::load_settings(&app).unwrap_or_default();
@@ -172,10 +172,10 @@ pub async fn upgrade_gamdl(
 ) -> Result<String, String> {
     if let Some(target) = target_version.as_deref() {
         log::info!("Upgrading GAMDL to explicit target v{target}...");
-        emit_app_log(&app, &format!("Upgrading GAMDL to v{target}..."));
+        emit_app_log(&app, &format!("Upgrading GAMDL to v{target}…"));
     } else {
         log::info!("Upgrading GAMDL...");
-        emit_app_log(&app, "Upgrading GAMDL...");
+        emit_app_log(&app, "Upgrading GAMDL…");
     }
     match crate::services::gamdl_service::install_gamdl(&app, target_version.as_deref()).await {
         Ok(version) => {
@@ -220,10 +220,10 @@ pub async fn upgrade_votify(
 ) -> Result<String, String> {
     if let Some(target) = target_version.as_deref() {
         log::info!("Upgrading votify to explicit target v{target}...");
-        emit_app_log(&app, &format!("Upgrading votify to v{target}..."));
+        emit_app_log(&app, &format!("Upgrading votify to v{target}…"));
     } else {
         log::info!("Upgrading votify...");
-        emit_app_log(&app, "Upgrading votify...");
+        emit_app_log(&app, "Upgrading votify…");
     }
     match crate::services::spotify_service::install_votify(&app, target_version.as_deref()).await {
         Ok(version) => {
@@ -310,7 +310,7 @@ pub async fn upgrade_pip_engine(app: AppHandle, package: String) -> Result<Strin
     }
 
     log::info!("Upgrading {package}...");
-    emit_app_log(&app, &format!("Upgrading {package}..."));
+    emit_app_log(&app, &format!("Upgrading {package}…"));
     match crate::services::pip_engine_service::install_pip_engine(&app, &package).await {
         Ok(version) => {
             log::info!("{package} upgraded to {version}");
@@ -435,7 +435,7 @@ pub async fn download_and_install_app_update(
     use tauri_plugin_updater::UpdaterExt;
 
     log::info!("Downloading app update from tag: {tag}");
-    emit_app_log(&app, &format!("Downloading app update {tag}..."));
+    emit_app_log(&app, &format!("Downloading app update {tag}…"));
 
     // Channel guard: refuse to install a release whose channel is less
     // stable than the user's subscribed channel. This is the enforcement

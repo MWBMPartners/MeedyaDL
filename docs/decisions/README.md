@@ -7,7 +7,7 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | No. | Date | Decision | Status |
 |---|---|---|---|
 | [D-001](D-001-stage-model-tier-and-effort.md) | 2026-11-18 | Model tier and effort level per stage | In force |
-| [D-002](D-002-gamdl-4-1-0-not-refused.md) | 2026-11-24 | Should MeedyaDL refuse to install GAMDL 4.1.0 (put it on the refused list) | Allowed |
+| [D-002](D-002-gamdl-4-1-0-not-refused.md) | 2026-11-24 | Should MeedyaDL refuse to install GAMDL 4.1.0 (put it on the refused list) | In force |
 | [D-003](D-003-wrapper-url-automatic-when-empty.md) | 2026-11-24 | Should an empty 'Wrapper URL' setting mean automatic, and should the settings upgrade clea | In force |
 | [D-004](D-004-warn-and-ask-when-update-needs-another-wrapper.md) | 2026-11-24 | When a GAMDL update needs a different wrapper version from the one in use, what should Mee | In force |
 | [D-005](D-005-docker-build-kit-public-images-internal.md) | 2026-11-24 | For the Docker repo's Wrapper v2 1.0.0 line, may built images be published, given they con | In force |
@@ -114,3 +114,16 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-106](D-106-stop-rules.md) | 2026-11-30 | When work stops: a review is clean when no serious problem remains; no endless rounds | In force |
 | [D-107](D-107-build-the-three-testing-helpers.md) | 2026-12-01 | Build the three helpers for the real-machine checks | Carried out on a work branch (not merged) |
 | [D-108](D-108-real-machine-checks-after-the-alpha-is-published.md) | 2026-12-01 | The real-machine checks run on the published alpha build; the alpha pull request may be opened (not merged) | In force |
+| [D-109](D-109-settled-on-9-december-from-principles.md) | 2026-12-09 | The points settled on 9 December 2026 from the maintainer's principles (one is the maintainer's own: #1512) | In force |
+
+## Forward links
+
+Records are never edited, so where a later record replaces part of an earlier one, the link forward is kept here. `tools/audit-checks/check_decision_register.py` reads this section (#1523).
+
+- D-101 is replaced in part by D-102 (Retry, and points 3 to 6) and by D-103 (points 1 and 7).
+- D-102 is replaced by D-103 (point 2 of what was applied from principles).
+- D-103 is replaced in part by D-104 (the way an AAC copy is accepted).
+- D-104 is replaced in part by D-105 (how many packets must match).
+- D-067 is replaced in part by D-102 and D-103 (what Retry does for a damaged file).
+- D-100 is replaced in part by D-109 (point 3 of its answer: a failed save is tried again on its own, on a file unchanged since).
+- D-107 note: the approval it records was passed on by an assistant; the maintainer's own words in chat on 1 December 2026 were "Then build the testing helpers in 1521" (#1525).

@@ -798,7 +798,7 @@ pub async fn start_download(
                     );
                 emit_app_log(
                     &app,
-                    "Checking for duplicate tracks across selected artist modes...",
+                    "Checking for duplicate tracks across selected artist modes…",
                 );
                 crate::services::duplicate_detector::plan_artist_deduplication(
                     &app,
@@ -1027,7 +1027,7 @@ pub async fn start_download(
                     settings.duplicate_detection.key_strategy,
                     &app,
                 );
-            emit_app_log(&app, "Checking playlist for duplicate tracks...");
+            emit_app_log(&app, "Checking playlist for duplicate tracks…");
             let plan = crate::services::duplicate_detector::plan_playlist_deduplication(
                 &app,
                 &parsed,
@@ -1125,7 +1125,7 @@ pub async fn start_download(
             } else {
                 emit_app_log(
                     &app,
-                    "Checking album against already-queued and previously downloaded tracks...",
+                    "Checking album against already-queued and previously downloaded tracks…",
                 );
                 let plan = crate::services::duplicate_detector::plan_album_deduplication(
                     &app,

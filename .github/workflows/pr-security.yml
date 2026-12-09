@@ -622,6 +622,15 @@ jobs:
             add_section "Capability grants that open files or post notifications" "$(echo "$CAPABILITIES" | grep -A100 '###')"
           fi
 
+          # --- Decision register shape ------------------------------------
+          # docs/decisions/: record and index rows well formed, numbers never
+          # reused, supersessions point both ways, index complete. Shape
+          # only; whether a decision is still true needs a person.
+          DECISIONS=$(python3 tools/audit-checks/check_decision_register.py 2>&1 || true)
+          if echo "$DECISIONS" | grep -q '•'; then
+            add_section "Decision register shape (check_decision_register.py)" "$(echo "$DECISIONS" | grep -A100 '###')"
+          fi
+
           echo "hits=$HITS" >> "$GITHUB_OUTPUT"
           echo "Total finding sections: $HITS"
           if [[ -s "$REPORT" ]]; then

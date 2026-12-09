@@ -206,7 +206,7 @@ pub async fn install_python(app: AppHandle) -> Result<String, String> {
     //   3. Extracting to the app data directory
     //   4. Verifying the installation by running python --version
     log::info!("Installing Python...");
-    emit_app_log(&app, "Installing Python...");
+    emit_app_log(&app, "Installing Python…");
     let version = python_manager::install_python(&app).await?;
     log::info!("Python {version} installed");
     emit_app_log(&app, &format!("Python {version} installed"));
@@ -416,7 +416,7 @@ pub async fn check_gamdl_status(app: AppHandle) -> Result<DependencyStatus, Stri
 pub async fn install_gamdl(app: AppHandle) -> Result<String, String> {
     // Delegates to gamdl_service which runs pip and parses the output
     log::info!("Installing GAMDL...");
-    emit_app_log(&app, "Installing GAMDL...");
+    emit_app_log(&app, "Installing GAMDL…");
     // Routine setup-wizard install: no explicit version target, so the
     // bounded `[minimum, maximum_tested]` spec — or, if someone chose a
     // GAMDL 4, that version again (`routine_install_spec`).
@@ -456,7 +456,7 @@ pub async fn install_gamdl_version(app: AppHandle, version: String) -> Result<St
     log::info!("Installing specific GAMDL version: {version}");
     emit_app_log(
         &app,
-        &format!("Installing GAMDL v{version} (force-reinstall)..."),
+        &format!("Installing GAMDL v{version} (force-reinstall)…"),
     );
 
     // Classify against the support window so we can surface an
@@ -781,7 +781,7 @@ pub async fn check_votify_status(app: AppHandle) -> Result<DependencyStatus, Str
 #[tauri::command]
 pub async fn install_votify(app: AppHandle) -> Result<String, String> {
     log::info!("Installing votify...");
-    emit_app_log(&app, "Installing votify...");
+    emit_app_log(&app, "Installing votify…");
     let version = crate::services::spotify_service::install_votify(&app, None).await?;
     log::info!("votify v{version} installed");
     emit_app_log(&app, &format!("votify v{version} installed"));
@@ -821,7 +821,7 @@ pub async fn check_ofscraper_status(app: AppHandle) -> Result<DependencyStatus, 
 #[tauri::command]
 pub async fn install_ofscraper(app: AppHandle) -> Result<String, String> {
     log::info!("Installing OF-Scraper...");
-    emit_app_log(&app, "Installing OF-Scraper...");
+    emit_app_log(&app, "Installing OF-Scraper…");
     let version =
         crate::services::pip_engine_service::install_pip_engine(&app, "ofscraper").await?;
     log::info!("OF-Scraper v{version} installed");
@@ -1165,7 +1165,7 @@ pub async fn install_dependency(
         dependency_manager::InstallPurpose::InstallOrRepair
     };
     log::info!("Installing dependency: {name} ({purpose:?})");
-    emit_app_log(&app, &format!("Updating {name}..."));
+    emit_app_log(&app, &format!("Updating {name}…"));
     match dependency_manager::install_tool_for(&app, &name, purpose).await {
         Ok(result) => {
             emit_app_log(&app, &format!("{name} updated successfully"));

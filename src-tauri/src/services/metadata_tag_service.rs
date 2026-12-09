@@ -815,9 +815,8 @@ async fn enrich_single_file(
                 app_handle,
                 dl_id,
                 &format!(
-                    "⚠ Possible corrupt or empty file — no audio stream found in \"{filename}\" \
-                     (MediaInfo and ffprobe both detected none). It may be truncated or \
-                     still-encrypted; re-download with overwrite off to replace just this file."
+                    "⚠ Possible corrupt or empty file: no sound found in \"{filename}\". \
+                     MeedyaDL checks it and repairs it by itself where it can."
                 ),
             );
         }
@@ -2641,7 +2640,7 @@ pub(crate) async fn try_fetch_metadata_with_token(
         }
     };
 
-    log_event("Apple Music API: resolving MusicKit developer token...");
+    log_event("Apple Music API: resolving MusicKit developer token…");
 
     // Parse URL to find an album URL (API enrichment only works for albums)
     let parsed = match urls
@@ -2744,7 +2743,7 @@ pub(crate) async fn resolve_enrichment_jwt(
                 );
                 return None;
             };
-            log_event("Apple Music API: token ready, fetching album metadata...");
+            log_event("Apple Music API: token ready, fetching album metadata…");
             // Verbose: show the resolved token source (user credentials /
             // embedded build token / web player) for debugging auth issues.
             if let Some((app_handle, dl_id)) = event_context {

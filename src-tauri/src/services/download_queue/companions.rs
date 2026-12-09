@@ -1169,7 +1169,7 @@ pub(crate) async fn spawn_music_video_companion_inner(
     emit_download_log(
         app,
         dl_id,
-        &format!("Looking up music videos for {} track(s)...", song_ids.len()),
+        &format!("Looking up music videos for {} track(s)…", song_ids.len()),
     );
 
     // Resolve MusicKit token for API call (premium feature resolver with web player fallback).
@@ -2471,10 +2471,7 @@ pub(crate) async fn run_lyrics_fallback(
         emit_download_log(
             app,
             dl_id,
-            &format!(
-                "Lyrics fallback: trying {} format...",
-                format.to_cli_string()
-            ),
+            &format!("Lyrics fallback: trying {} format…", format.to_cli_string()),
         );
 
         // The primary run's own options when they are known (#1436), so the

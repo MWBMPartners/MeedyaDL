@@ -221,6 +221,11 @@ pub struct ComponentUpdate {
     /// Only a warning: the update is never blocked (`docs/decisions/D-004`).
     #[serde(default)]
     pub wrapper_note: Option<String>,
+    /// True when `wrapper_note` is set but the wrapper's own version could
+    /// not be read, so MeedyaDL does not know whether a change is needed.
+    /// The confirm box then says "may need" instead of "needs".
+    #[serde(default)]
+    pub wrapper_note_uncertain: bool,
 }
 
 /// Combined update status for all components.
@@ -1446,14 +1451,17 @@ async fn check_gamdl_update(app: &AppHandle) -> Result<ComponentUpdate, String> 
     );
 
     // Wrapper warning (`docs/decisions/D-004`), only when there is an update.
-    let wrapper_note = match (&current, &latest) {
+    let (wrapper_note, wrapper_note_uncertain) = match (&current, &latest) {
         (Some(c), Some(l)) if update_available => {
             match crate::services::config_service::load_settings(app) {
-                Ok(settings) => wrapper_note_for_change(&settings, c, l).await,
-                Err(_) => None,
+                Ok(settings) => match wrapper_note_with_certainty(&settings, c, l).await {
+                    Some((note, uncertain)) => (Some(note), uncertain),
+                    None => (None, false),
+                },
+                Err(_) => (None, false),
             }
         }
-        _ => None,
+        _ => (None, false),
     };
 
     Ok(ComponentUpdate {
@@ -1479,6 +1487,7 @@ async fn check_gamdl_update(app: &AppHandle) -> Result<ComponentUpdate, String> 
         managed_by: None,
         manual_update_command: None,
         wrapper_note,
+        wrapper_note_uncertain,
     })
 }
 
@@ -1494,6 +1503,19 @@ pub async fn wrapper_note_for_change(
     current: &str,
     target: &str,
 ) -> Option<String> {
+    wrapper_note_with_certainty(settings, current, target)
+        .await
+        .map(|(note, _)| note)
+}
+
+/// Same as [`wrapper_note_for_change`], and also says whether the warning is
+/// uncertain: `true` when the wrapper's version could not be read, so a
+/// change is only possible, not known.
+pub async fn wrapper_note_with_certainty(
+    settings: &crate::models::settings::AppSettings,
+    current: &str,
+    target: &str,
+) -> Option<(String, bool)> {
     if !settings.use_wrapper {
         return None;
     }
@@ -1515,6 +1537,7 @@ pub async fn wrapper_note_for_change(
         }
     }
     wrapper_note_for(Some(current), target, true, reported.as_deref())
+        .map(|note| (note, reported.is_none()))
 }
 
 /// The addresses to ask for the wrapper's version, in order (finding 1 of
@@ -1760,6 +1783,7 @@ async fn check_app_update(
                 managed_by: None,
                 manual_update_command: None,
                 wrapper_note: None,
+                wrapper_note_uncertain: false,
             });
         }
         return Err(format!("GitHub API returned HTTP {}", response.status()));
@@ -1808,6 +1832,7 @@ async fn check_app_update(
                 managed_by: None,
                 manual_update_command: None,
                 wrapper_note: None,
+                wrapper_note_uncertain: false,
             });
         };
         release
@@ -1953,6 +1978,7 @@ fn parse_release_from_response(
         managed_by: None,
         manual_update_command: None,
         wrapper_note: None,
+        wrapper_note_uncertain: false,
     }
 }
 
@@ -2196,6 +2222,7 @@ async fn check_github_tool_update(
         managed_by,
         manual_update_command,
         wrapper_note: None,
+        wrapper_note_uncertain: false,
     })
 }
 
@@ -2357,6 +2384,7 @@ fn pm_owned_update_skip(
         managed_by,
         manual_update_command,
         wrapper_note: None,
+        wrapper_note_uncertain: false,
     }
 }
 
@@ -2432,6 +2460,7 @@ fn not_checkable_update(
         managed_by,
         manual_update_command,
         wrapper_note: None,
+        wrapper_note_uncertain: false,
     }
 }
 
@@ -2594,6 +2623,7 @@ async fn check_mirror_only_tool_update(
         managed_by,
         manual_update_command,
         wrapper_note: None,
+        wrapper_note_uncertain: false,
     })
 }
 
@@ -2697,6 +2727,7 @@ async fn check_mp4box_update(app: &AppHandle) -> Result<ComponentUpdate, String>
                 managed_by,
                 manual_update_command,
                 wrapper_note: None,
+                wrapper_note_uncertain: false,
             })
         }
         Some(Mp4boxOrigin::Mirror) => {
@@ -2881,6 +2912,7 @@ async fn check_ffmpeg_update(app: &AppHandle) -> Result<ComponentUpdate, String>
         managed_by,
         manual_update_command,
         wrapper_note: None,
+        wrapper_note_uncertain: false,
     })
 }
 
@@ -2977,6 +3009,7 @@ async fn check_python_update(app: &AppHandle) -> Result<ComponentUpdate, String>
         managed_by: None,
         manual_update_command: None,
         wrapper_note: None,
+        wrapper_note_uncertain: false,
     })
 }
 
@@ -3109,6 +3142,7 @@ async fn check_votify_update(app: &AppHandle) -> Result<ComponentUpdate, String>
         managed_by: None,
         manual_update_command: None,
         wrapper_note: None,
+        wrapper_note_uncertain: false,
     })
 }
 
@@ -3171,6 +3205,7 @@ async fn check_pip_engine_update(
         managed_by: None,
         manual_update_command: None,
         wrapper_note: None,
+        wrapper_note_uncertain: false,
     })
 }
 
@@ -3303,6 +3338,29 @@ mod tests {
             wrapper_note_for_change(&settings, "4.1.1", "3.9.1").await,
             None
         );
+    }
+
+    /// The confirm box says "may need" only when the wrapper's version could
+    /// not be read (#1484).
+    #[tokio::test]
+    async fn wrapper_note_is_uncertain_only_when_the_version_was_not_read() {
+        // Bind then drop, so nothing is listening at this port.
+        let port = {
+            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let settings = crate::models::settings::AppSettings {
+            use_wrapper: true,
+            wrapper_url: format!("http://127.0.0.1:{port}"),
+            ..Default::default()
+        };
+        let (_, uncertain) = wrapper_note_with_certainty(&settings, "4.0.2", "4.1.1")
+            .await
+            .expect("an unreadable wrapper must still warn");
+        assert!(uncertain);
+        assert!(wrapper_note_with_certainty(&settings, "4.1.1", "4.1.1")
+            .await
+            .is_none());
     }
 
     /// GAMDL 4.1.2 takes any stable 1.x wrapper: moving to it from 4.1.1
