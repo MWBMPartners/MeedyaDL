@@ -815,9 +815,8 @@ async fn enrich_single_file(
                 app_handle,
                 dl_id,
                 &format!(
-                    "⚠ Possible corrupt or empty file — no audio stream found in \"{filename}\" \
-                     (MediaInfo and ffprobe both detected none). It may be truncated or \
-                     still-encrypted; re-download with overwrite off to replace just this file."
+                    "⚠ Possible corrupt or empty file: no sound found in \"{filename}\". \
+                     MeedyaDL checks it and repairs it by itself where it can."
                 ),
             );
         }
