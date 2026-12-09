@@ -2275,6 +2275,8 @@ export interface ComponentUpdate {
    * different wrapper version. The update is never blocked.
    */
   wrapper_note?: string | null;
+  /** True when `wrapper_note` is set but the wrapper's version could not be read ("may need"). */
+  wrapper_note_uncertain?: boolean;
   /** Release notes or description of the update, or null */
   description: string | null;
   /** URL to the release page (GitHub releases, PyPI, etc.), or null */

@@ -7,7 +7,7 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | No. | Date | Decision | Status |
 |---|---|---|---|
 | [D-001](D-001-stage-model-tier-and-effort.md) | 2026-11-18 | Model tier and effort level per stage | In force |
-| [D-002](D-002-gamdl-4-1-0-not-refused.md) | 2026-11-24 | Should MeedyaDL refuse to install GAMDL 4.1.0 (put it on the refused list) | Allowed |
+| [D-002](D-002-gamdl-4-1-0-not-refused.md) | 2026-11-24 | Should MeedyaDL refuse to install GAMDL 4.1.0 (put it on the refused list) | In force |
 | [D-003](D-003-wrapper-url-automatic-when-empty.md) | 2026-11-24 | Should an empty 'Wrapper URL' setting mean automatic, and should the settings upgrade clea | In force |
 | [D-004](D-004-warn-and-ask-when-update-needs-another-wrapper.md) | 2026-11-24 | When a GAMDL update needs a different wrapper version from the one in use, what should Mee | In force |
 | [D-005](D-005-docker-build-kit-public-images-internal.md) | 2026-11-24 | For the Docker repo's Wrapper v2 1.0.0 line, may built images be published, given they con | In force |

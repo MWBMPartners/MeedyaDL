@@ -42,7 +42,9 @@ export function WrapperChangeNote({ update }: { update: ComponentUpdate }) {
 export function GamdlUpgradeButton({ update, loading, onUpgrade }: GamdlUpgradeButtonProps) {
   const target = update.is_untested ? update.latest_version : null;
   const confirm = useConfirmation({
-    title: 'This update needs a different Wrapper',
+    title: update.wrapper_note_uncertain
+      ? 'This update may need a different Wrapper'
+      : 'This update needs a different Wrapper',
     description: <p>{update.wrapper_note}</p>,
     confirmLabel: 'Upgrade anyway',
     onConfirm: () => onUpgrade(target),
