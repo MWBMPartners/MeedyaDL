@@ -1219,6 +1219,11 @@ pub fn run() {
                     })),
                     sample_rate: 1.0,
                     traces_sample_rate: 0.2,
+                    // Clean personal details out of every event before it
+                    // leaves the machine, the same as GitHub reports (#1510).
+                    before_send: Some(std::sync::Arc::new(|event| {
+                        Some(services::crash_report_service::scrub_sentry_event(event))
+                    })),
                     ..Default::default()
                 },
             )))

@@ -263,7 +263,16 @@ jobs:
           # tools set. Apply it (footer-preserving + idempotent) and exit. This is
           # the mechanism that makes stable release notes user-friendly, and makes
           # committed backfill notes self-heal if a build re-runs.
-          if gh release view "$TAG" --repo "$REPO" &>/dev/null; then
+          #
+          # "Does it exist?" has three answers: yes, no, and could not tell.
+          # A failed `gh release view` used to count as "no".
+          EXISTS_RC=0
+          bash scripts/release/release-exists.sh "$TAG" "$REPO" || EXISTS_RC=$?
+          if [ "$EXISTS_RC" != "0" ] && [ "$EXISTS_RC" != "3" ]; then
+            echo "::error::Could not find out whether a release already exists for $TAG. Nothing was created or changed. Re-run this job once GitHub is answering again."
+            exit 1
+          fi
+          if [ "$EXISTS_RC" = "0" ]; then
             if [ -f "$NOTES_FILE" ]; then
               echo "::notice::Release $TAG exists; applying curated tier-1 notes (overwrite, footer-preserving)"
               bash scripts/release-notes/apply-notes.sh "$TAG" "$REPO"
@@ -969,8 +978,20 @@ jobs:
 
       # Step 8: Install npm dependencies.
       # 'npm ci' ensures a clean, reproducible install from package-lock.json.
+      #
+      # '--ignore-scripts' stops the install scripts of every package from
+      # running. This job holds the signing keys in its environment, so this
+      # narrows what a compromised package could do with them (#1539).
+      # Nothing the build needs relies on an install script: the only
+      # packages that have one are `fsevents` (an optional macOS file-watching
+      # helper used by the dev server, not by the build) and `puppeteer`
+      # (downloads a browser; only the icon-drawing script uses it, which
+      # release builds do not run). esbuild, rollup, lightningcss, sharp and
+      # the Tauri command-line tool ship their programs as separate
+      # per-platform packages and need no script. The next alpha build is the
+      # trial run of this change (maintainer decision, 9 Dec 2026).
       - name: Install npm dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       # Step 8.4: Resolve the current Chrome major version for the Group C
       # browser User-Agent (see http_client.rs's CHROME_MAJOR doc comment
@@ -1894,7 +1915,7 @@ jobs:
         run: |
           TAG="${{ steps.tag.outputs.name }}"
           REPO="${{ github.repository }}"
-          BODY=$(gh release view "$TAG" --repo "$REPO" --json body --jq '.body' 2>/dev/null || echo "")
+          BODY=$(bash scripts/release/fetch-release-body.sh "$TAG" "$REPO" 2>/dev/null || echo "")
           if [ -z "$BODY" ]; then
             echo "::warning::Could not fetch release body for $TAG — skipping placeholder check"
             exit 0
