@@ -1200,6 +1200,55 @@ async fn resolve_github_release_asset(
     tag: &str,
     wanted: AssetMatch<'_>,
 ) -> Result<GithubAsset, String> {
+    resolve_github_release_asset_inner(repo, tag, wanted)
+        .await
+        .map_err(ResolveFailure::into_message)
+}
+
+/// Why asking GitHub's release answer failed. A refusal because of the
+/// anonymous rate limit is told apart from every other failure, because only
+/// that one may be answered from the release's checksum file (#1547).
+#[derive(Debug)]
+enum ResolveFailure {
+    /// GitHub refused because too many anonymous requests came from this address.
+    RateLimited(String),
+    /// Anything else (no network, bad answer, no such asset).
+    Other(String),
+}
+
+impl ResolveFailure {
+    fn into_message(self) -> String {
+        match self {
+            ResolveFailure::RateLimited(m) | ResolveFailure::Other(m) => m,
+        }
+    }
+}
+
+/// Is a FAILED GitHub answer the rate-limit refusal? HTTP 429, HTTP 403, or
+/// the `x-ratelimit-remaining` header saying 0. Only ever asked about a
+/// response that was not a success (a success with 0 remaining is fine).
+fn is_rate_limited(status: u16, remaining_header: Option<&str>) -> bool {
+    status == 429 || status == 403 || remaining_header.is_some_and(|r| r.trim() == "0")
+}
+
+/// The failure for a non-success answer, rate-limit or not.
+fn failure_for_status(response: &reqwest::Response, what: String) -> ResolveFailure {
+    let remaining = response
+        .headers()
+        .get("x-ratelimit-remaining")
+        .and_then(|v| v.to_str().ok());
+    if is_rate_limited(response.status().as_u16(), remaining) {
+        ResolveFailure::RateLimited(what)
+    } else {
+        ResolveFailure::Other(what)
+    }
+}
+
+async fn resolve_github_release_asset_inner(
+    repo: &str,
+    tag: &str,
+    wanted: AssetMatch<'_>,
+) -> Result<GithubAsset, ResolveFailure> {
     // Use /releases/tags/{tag} for deterministic resolution. The /releases/latest
     // endpoint returns the "most recently created" release, which may differ from
     // the release explicitly tagged "latest" when a repo has multiple releases.
@@ -1210,7 +1259,7 @@ async fn resolve_github_release_asset(
     // endpoint. We detect this by trying /tags/ first and falling back.
     // A User-Agent header is required by the GitHub API (returns 403 without it).
     // 15-second timeout prevents indefinite stalls on unresponsive GitHub API.
-    let client = crate::utils::http_client::build_simple(15)?;
+    let client = crate::utils::http_client::build_simple(15).map_err(ResolveFailure::Other)?;
 
     // Try /releases/tags/{tag} first (deterministic, exact tag match).
     // Fall back to /releases/latest if the tag doesn't exist as an explicit tag
@@ -1221,7 +1270,7 @@ async fn resolve_github_release_asset(
         .header("User-Agent", crate::utils::http_client::APP_USER_AGENT)
         .send()
         .await
-        .map_err(|e| format!("GitHub API request failed for {repo}: {e}"))?;
+        .map_err(|e| ResolveFailure::Other(format!("GitHub API request failed for {repo}: {e}")))?;
 
     let release: serde_json::Value = if response.status().as_u16() == 404 && tag == "latest" {
         // Tag "latest" doesn't exist as a git tag — fall back to /releases/latest
@@ -1232,37 +1281,191 @@ async fn resolve_github_release_asset(
             .header("User-Agent", crate::utils::http_client::APP_USER_AGENT)
             .send()
             .await
-            .map_err(|e| format!("GitHub API fallback request failed for {repo}: {e}"))?;
+            .map_err(|e| {
+                ResolveFailure::Other(format!(
+                    "GitHub API fallback request failed for {repo}: {e}"
+                ))
+            })?;
         if !fallback_resp.status().is_success() {
-            return Err(format!(
-                "GitHub API returned HTTP {} for {}/releases/latest",
-                fallback_resp.status(),
-                repo
+            return Err(failure_for_status(
+                &fallback_resp,
+                format!(
+                    "GitHub API returned HTTP {} for {}/releases/latest",
+                    fallback_resp.status(),
+                    repo
+                ),
             ));
         }
-        fallback_resp
-            .json()
-            .await
-            .map_err(|e| format!("Failed to parse GitHub release JSON from {repo}: {e}"))?
+        fallback_resp.json().await.map_err(|e| {
+            ResolveFailure::Other(format!(
+                "Failed to parse GitHub release JSON from {repo}: {e}"
+            ))
+        })?
     } else if !response.status().is_success() {
-        return Err(format!(
-            "GitHub API returned HTTP {} for {}/releases/tags/{}",
-            response.status(),
-            repo,
-            tag
+        return Err(failure_for_status(
+            &response,
+            format!(
+                "GitHub API returned HTTP {} for {}/releases/tags/{}",
+                response.status(),
+                repo,
+                tag
+            ),
         ));
     } else {
-        response
-            .json()
-            .await
-            .map_err(|e| format!("Failed to parse GitHub release JSON from {repo}: {e}"))?
+        response.json().await.map_err(|e| {
+            ResolveFailure::Other(format!(
+                "Failed to parse GitHub release JSON from {repo}: {e}"
+            ))
+        })?
     };
 
     let assets = release["assets"]
         .as_array()
-        .ok_or_else(|| format!("No assets in {repo}/releases/{tag}"))?;
+        .ok_or_else(|| ResolveFailure::Other(format!("No assets in {repo}/releases/{tag}")))?;
 
-    pick_asset(assets, wanted, &format!("{repo}/releases/{tag}"))
+    pick_asset(assets, wanted, &format!("{repo}/releases/{tag}")).map_err(ResolveFailure::Other)
+}
+
+/// One line of a release's checksum file: the 64-character fingerprint
+/// (lowercase) and the exact file name it belongs to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ChecksumEntry {
+    sha256: String,
+    name: String,
+}
+
+/// Reads a checksum file (`<64 hex>  <file name>` per line, as BtbN's
+/// `checksums.sha256` and the mirror's `SHA256SUMS`) STRICTLY (#1547).
+///
+/// Blank lines are skipped. Any other line that is not a 64-character hex
+/// fingerprint, white space, an optional `*` and a plain file name (letters,
+/// digits, `.`, `_`, `-`, `+` only, so the name can never change the address
+/// it is put into) refuses the whole file: a file that cannot be read with
+/// certainty is not used for a safety check. Upper- or lowercase hex is
+/// accepted. A name that appears twice is refused too.
+fn parse_checksum_file(text: &str) -> Result<Vec<ChecksumEntry>, String> {
+    let mut entries: Vec<ChecksumEntry> = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let line = line.trim_end_matches('\r');
+        if line.trim().is_empty() {
+            continue;
+        }
+        let bad = || {
+            format!("The checksum list is not in the expected form (line {}), so MeedyaDL did not use it.", n + 1)
+        };
+        let (hex, rest) = line.split_at_checked(64).ok_or_else(bad)?;
+        let sha256 = archive::normalise_sha256(hex).map_err(|_| bad())?;
+        // Between the fingerprint and the name: one or more spaces, and an
+        // optional `*` (binary-mode marker).
+        let after = rest.trim_start_matches(' ');
+        if after.len() == rest.len() {
+            return Err(bad());
+        }
+        let name = after.strip_prefix('*').unwrap_or(after);
+        let plain = !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+'));
+        if !plain {
+            return Err(bad());
+        }
+        if entries.iter().any(|e| e.name == name) {
+            return Err(format!(
+                "The checksum list names {name} more than once, so MeedyaDL did not use it."
+            ));
+        }
+        entries.push(ChecksumEntry {
+            sha256,
+            name: name.to_string(),
+        });
+    }
+    Ok(entries)
+}
+
+/// Picks the ONE entry of a checksum file that matches `wanted`. None, or
+/// more than one, is refused: a fingerprint is never guessed.
+fn pick_checksum_entry(text: &str, wanted: AssetMatch<'_>) -> Result<ChecksumEntry, String> {
+    let entries = parse_checksum_file(text)?;
+    let mut hits = entries.into_iter().filter(|e| match wanted {
+        AssetMatch::Contains(t) => e.name.contains(t),
+        AssetMatch::Exact(t) => e.name == t,
+    });
+    match (hits.next(), hits.next()) {
+        (Some(one), None) => Ok(one),
+        (None, _) => Err(format!(
+            "The checksum list has no entry for {wanted:?}, so MeedyaDL did not use that download."
+        )),
+        (Some(_), Some(_)) => Err(format!(
+            "The checksum list has more than one entry for {wanted:?}, so MeedyaDL did not use that download."
+        )),
+    }
+}
+
+/// Like [`resolve_github_release_asset`], but when GitHub refuses because of
+/// its anonymous rate limit, reads the SAME release's checksum file
+/// (`sums_file`) through the plain release-download address (no API, no such
+/// limit) and builds the answer from that (#1547). The fingerprint is still
+/// an exact 64-hex value for the asset's exact file name, and is never taken
+/// from anywhere but the same release. Any other failure is returned as it
+/// was.
+async fn resolve_asset_with_checksum_fallback(
+    repo: &str,
+    tag: &str,
+    wanted: AssetMatch<'_>,
+    sums_file: &str,
+) -> Result<GithubAsset, String> {
+    match resolve_github_release_asset_inner(repo, tag, wanted).await {
+        Ok(asset) => Ok(asset),
+        Err(ResolveFailure::Other(m)) => Err(m),
+        Err(ResolveFailure::RateLimited(m)) => {
+            log::warn!(
+                "GitHub's request limit was reached for {repo}; reading the release's {sums_file} instead"
+            );
+            asset_from_checksum_file(repo, tag, wanted, sums_file)
+                .await
+                .map_err(|e| format!("{m}\nDetails: the checksum-list fallback also failed: {e}"))
+        }
+    }
+}
+
+/// The most a checksum file may be (a normal one is a few kilobytes).
+const MAX_CHECKSUM_FILE_BYTES: usize = 1024 * 1024;
+
+async fn asset_from_checksum_file(
+    repo: &str,
+    tag: &str,
+    wanted: AssetMatch<'_>,
+    sums_file: &str,
+) -> Result<GithubAsset, String> {
+    let base = format!("https://github.com/{repo}/releases/download/{tag}");
+    let client = crate::utils::http_client::build_simple(15)?;
+    let response = client
+        .get(format!("{base}/{sums_file}"))
+        .header("User-Agent", crate::utils::http_client::APP_USER_AGENT)
+        .send()
+        .await
+        .map_err(|e| format!("could not read {sums_file} from {repo}: {e}"))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "HTTP {} for {sums_file} from {repo}",
+            response.status()
+        ));
+    }
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|e| format!("could not read {sums_file} from {repo}: {e}"))?;
+    if bytes.len() > MAX_CHECKSUM_FILE_BYTES {
+        return Err(format!("{sums_file} from {repo} is unexpectedly large"));
+    }
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|_| format!("{sums_file} from {repo} is not plain text"))?;
+    let entry = pick_checksum_entry(text, wanted)?;
+    Ok(GithubAsset {
+        url: format!("{base}/{}", entry.name),
+        name: entry.name,
+        sha256: Some(entry.sha256),
+    })
 }
 
 /// Returns the standardized mirror asset name prefix for a tool
@@ -1308,10 +1511,11 @@ async fn get_mirror_download_url(tool_id: &str) -> Result<ToolDownload, String> 
 
     // Query the mirror repo's release for our platform-specific asset. The
     // same answer carries the asset's SHA-256 fingerprint.
-    let asset = resolve_github_release_asset(
+    let asset = resolve_asset_with_checksum_fallback(
         &mirror.github_repo,
         &mirror.release_tag,
         AssetMatch::Contains(&asset_prefix),
+        "SHA256SUMS",
     )
     .await?;
 
@@ -2413,10 +2617,11 @@ async fn get_ffmpeg_url(os: &str, arch: &str) -> Result<ToolDownload, String> {
             ))
         }
     };
-    let asset = resolve_github_release_asset(
+    let asset = resolve_asset_with_checksum_fallback(
         "BtbN/FFmpeg-Builds",
         "latest",
         AssetMatch::Exact(asset_name),
+        "checksums.sha256",
     )
     .await?;
     let sha256 = combine_fingerprints(asset.sha256.as_deref(), None, &asset.name)?;
@@ -3231,13 +3436,8 @@ async fn install_mp4box_from_pkg_inner(
     // A pin whose bytes do not match is refused, and the caller then
     // uses the mirror.
     let (_bytes, actual_sha256) = archive::download_file(pkg_url, &pkg_path).await?;
-    if actual_sha256 != pin.sha256 {
-        return Err(format!(
-            "The pinned GPAC installer did not match its checksum, so it was not used. \
-             Expected {}, got {}. Using the MeedyaSuite mirror instead.",
-            pin.sha256, actual_sha256
-        ));
-    }
+    // Case-insensitive, and the same refusal text as every other download.
+    archive::check_sha256(&pin.sha256, &actual_sha256, pkg_url)?;
 
     // Step 1: Expand the .pkg using pkgutil (standard macOS tool).
     // This unpacks the XAR archive into a directory structure containing
@@ -3699,12 +3899,9 @@ async fn install_mp4box_windows_inner(
     log::info!("Downloading pinned GPAC installer from {}", pin.url);
     let (_bytes, actual_sha256) = archive::download_file(&pin.url, &installer_path).await?;
 
-    if actual_sha256 != pin.sha256 {
+    if let Err(e) = archive::check_sha256(&pin.sha256, &actual_sha256, &pin.url) {
         let _ = std::fs::remove_file(&installer_path);
-        return Err(format!(
-            "SHA-256 checksum mismatch for pinned GPAC installer {}\n  Expected: {}\n  Actual:   {}",
-            pin.url, pin.sha256, actual_sha256
-        ));
+        return Err(e);
     }
     log::info!("SHA-256 checksum verified for pinned GPAC installer");
 
@@ -4076,13 +4273,7 @@ async fn install_mp4box_linux_inner(
     // A pin whose bytes do not match is refused, and the caller then
     // uses the mirror.
     let (_bytes, actual_sha256) = archive::download_file(deb_url, &deb_path).await?;
-    if actual_sha256 != pin.sha256 {
-        return Err(format!(
-            "The pinned GPAC package did not match its checksum, so it was not used. \
-             Expected {}, got {}. Using the MeedyaSuite mirror instead.",
-            pin.sha256, actual_sha256
-        ));
-    }
+    archive::check_sha256(&pin.sha256, &actual_sha256, deb_url)?;
 
     // Extract the .deb using `ar` (part of binutils, standard on Linux)
     let ar_status = tokio::process::Command::new("ar")
@@ -4538,6 +4729,42 @@ fn find_binary_recursive(dir: &std::path::Path, tool_id: &str) -> Option<PathBuf
     })
 }
 
+/// The staging folder for a companion download: beside the live tool
+/// folder, so moving the result in is a rename on the same drive.
+fn companion_staging_dir(tool_dir: &std::path::Path, base_name: &str) -> PathBuf {
+    let name = tool_dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "tool".to_string());
+    tool_dir.with_file_name(format!("{name}.companion-{base_name}.staging"))
+}
+
+/// Moves a checked companion program out of its staging folder into the live
+/// tool folder as `dest`: copied to a temporary name beside `dest` and renamed
+/// into place, so `dest` is either absent or complete. An existing `dest` is
+/// never replaced (the caller skips that case).
+fn move_staged_companion(
+    staging: &std::path::Path,
+    binary_name: &str,
+    dest: &std::path::Path,
+) -> Result<(), String> {
+    if dest.exists() {
+        return Err("a copy is already in place".to_string());
+    }
+    let found = find_file_recursive(staging, binary_name)
+        .ok_or_else(|| "the program was not in the download".to_string())?;
+    let tmp = dest.with_extension("moving");
+    std::fs::copy(&found, &tmp).map_err(|e| format!("could not copy it in: {e}"))?;
+    if let Err(e) = archive::set_executable(&tmp) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("could not make it runnable: {e}"));
+    }
+    std::fs::rename(&tmp, dest).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("could not put it in place: {e}")
+    })
+}
+
 /// Installs all companion FFmpeg binaries (ffprobe, ffplay) alongside ffmpeg.
 ///
 /// The BtbN archives (Linux/Windows) bundle all three tools. On macOS the
@@ -4578,35 +4805,50 @@ async fn install_companion_ffprobe(tool_dir: &std::path::Path) {
         }
 
         // Not in the archive — on a Mac, get it from the mirror.
+        //
+        // Unpacked into a staging folder BESIDE the live tool folder first
+        // and moved in only once it has been checked (its fingerprint, then
+        // that it starts), like the main tools (#1547, #1225): a failed
+        // download or a bad archive never leaves half a copy in the folder
+        // the app runs from.
         if cfg!(target_os = "macos") {
             log::info!(
                 "{base_name} not in ffmpeg archive — downloading separately from the mirror"
             );
-            let result = match get_mirror_download_url(base_name).await {
-                Ok(dl) => {
-                    archive::download_and_extract_verified(&dl.url, tool_dir, dl.format, &dl.sha256)
+            let staging = companion_staging_dir(tool_dir, base_name);
+            let _ = std::fs::remove_dir_all(&staging);
+            let result = match std::fs::create_dir_all(&staging) {
+                Err(e) => Err(format!("could not make a staging folder: {e}")),
+                Ok(()) => match get_mirror_download_url(base_name).await {
+                    Ok(dl) => {
+                        archive::download_and_extract_verified(
+                            &dl.url, &staging, dl.format, &dl.sha256,
+                        )
                         .await
+                    }
+                    Err(e) => Err(e),
+                },
+            };
+            let result = match result {
+                Ok(()) => {
+                    // The staged copy must start before it is moved in.
+                    match find_file_recursive(&staging, &binary_name) {
+                        Some(staged) => {
+                            archive::set_executable(&staged).ok();
+                            match get_tool_version(&staged, "ffprobe").await {
+                                Ok(_) => move_staged_companion(&staging, &binary_name, &dest),
+                                Err(e) => Err(format!("the downloaded copy did not start: {e}")),
+                            }
+                        }
+                        None => Err("the download succeeded but the program was not in it".into()),
+                    }
                 }
                 Err(e) => Err(e),
             };
+            let _ = std::fs::remove_dir_all(&staging);
             match result {
-                Ok(()) => {
-                    // The mirror's archive may nest the binary in a folder.
-                    if !dest.exists() {
-                        if let Some(found) = find_file_recursive(tool_dir, &binary_name) {
-                            let _ = std::fs::copy(&found, &dest);
-                        }
-                    }
-                    if dest.exists() {
-                        archive::set_executable(&dest).ok();
-                        log::info!("Downloaded companion {base_name} to {}", dest.display());
-                    } else {
-                        log::warn!("{base_name} download succeeded but binary not found at expected location");
-                    }
-                }
-                Err(e) => {
-                    log::warn!("Failed to download companion {base_name}: {e}");
-                }
+                Ok(()) => log::info!("Downloaded companion {base_name} to {}", dest.display()),
+                Err(e) => log::warn!("Failed to install companion {base_name}: {e}"),
             }
         } else {
             log::warn!("{base_name} not found in ffmpeg archive");
@@ -6092,4 +6334,158 @@ sha256 = "zzzz1234abcd1234abcd1234abcd1234abcd1234abcd1234abcd1234abcd1234"
     // that file, so a comparison test using it has to live there. See
     // `mirror_mp4decrypt_version_compares_correctly_once_normalized()`
     // and `is_newer_handles_mp4boxs_real_major_version_jump()` there.
+
+    // ---- #1547: checksum-list fallback, GPAC pin case, companion staging ----
+
+    const GOOD_SUMS: &str = "\
+477af0b52b8bf2cef3ecdb35fa8d1850255bd531caae84c058fbd633ec92019d  ffmpeg-master-latest-win64-gpl.zip\n\
+2666877aad24b9524b688ca990bbf9c9cb1d7cda1cbadc3344e6f3c4a6d90667  ffmpeg-master-latest-win64-gpl-shared.zip\n\
+\n\
+0bf84ad9c0be95c4a3c9110d141ad516d9551014c070980df7c8fbee7ca2f352 *ffmpeg-master-latest-linux64-gpl.tar.xz\r\n";
+
+    #[test]
+    fn checksum_file_exact_name_is_found() {
+        let e = pick_checksum_entry(
+            GOOD_SUMS,
+            AssetMatch::Exact("ffmpeg-master-latest-win64-gpl.zip"),
+        )
+        .unwrap();
+        assert_eq!(e.name, "ffmpeg-master-latest-win64-gpl.zip");
+        assert_eq!(
+            e.sha256,
+            "477af0b52b8bf2cef3ecdb35fa8d1850255bd531caae84c058fbd633ec92019d"
+        );
+        // Binary-mode marker and CRLF line ends are read.
+        let e = pick_checksum_entry(
+            GOOD_SUMS,
+            AssetMatch::Exact("ffmpeg-master-latest-linux64-gpl.tar.xz"),
+        )
+        .unwrap();
+        assert_eq!(e.sha256.len(), 64);
+    }
+
+    #[test]
+    fn checksum_file_exact_does_not_match_a_longer_name() {
+        // "...win64-gpl.zip" must never pick "...win64-gpl-shared.zip".
+        let e = pick_checksum_entry(
+            GOOD_SUMS,
+            AssetMatch::Exact("ffmpeg-master-latest-win64-gpl-shared.zip"),
+        )
+        .unwrap();
+        assert!(e.sha256.starts_with("2666877"));
+    }
+
+    #[test]
+    fn checksum_file_uppercase_hex_is_accepted_and_lowercased() {
+        let text = format!("{}  a.zip\n", "AB".repeat(32));
+        let e = pick_checksum_entry(&text, AssetMatch::Exact("a.zip")).unwrap();
+        assert_eq!(e.sha256, "ab".repeat(32));
+    }
+
+    #[test]
+    fn checksum_file_missing_name_is_refused() {
+        assert!(pick_checksum_entry(GOOD_SUMS, AssetMatch::Exact("nope.zip")).is_err());
+        assert!(pick_checksum_entry("", AssetMatch::Exact("a.zip")).is_err());
+    }
+
+    #[test]
+    fn checksum_file_duplicate_name_is_refused() {
+        let h = "ab".repeat(32);
+        let text = format!("{h}  a.zip\n{h}  a.zip\n");
+        assert!(pick_checksum_entry(&text, AssetMatch::Exact("a.zip")).is_err());
+        let other = "cd".repeat(32);
+        let text = format!("{h}  a.zip\n{other}  a.zip\n");
+        assert!(pick_checksum_entry(&text, AssetMatch::Exact("a.zip")).is_err());
+    }
+
+    #[test]
+    fn checksum_file_malformed_lines_refuse_the_whole_file() {
+        let h = "ab".repeat(32);
+        for bad in [
+            format!("{} a.zip\n", "ab".repeat(31)), // hex too short
+            format!("{}g  a.zip\n", "ab".repeat(31) + "a"), // not hex
+            format!("{h}a.zip\n"),                  // no gap
+            format!("{h}  \n"),                     // no name
+            format!("{h}  dir/a.zip\n"),            // path in the name
+            format!("{h}  a.zip?x=1\n"),            // address characters
+            "just some words\n".to_string(),
+        ] {
+            assert!(parse_checksum_file(&bad).is_err(), "accepted: {bad:?}");
+        }
+        // One bad line spoils a file whose other lines are fine.
+        let mixed = format!("{h}  a.zip\nnot a checksum line\n");
+        assert!(pick_checksum_entry(&mixed, AssetMatch::Exact("a.zip")).is_err());
+    }
+
+    #[test]
+    fn checksum_file_contains_needs_exactly_one_match() {
+        let h = "ab".repeat(32);
+        let c = "cd".repeat(32);
+        let text = format!("{h}  ffmpeg-macos-aarch64.tar.gz\n{c}  ffprobe-macos-aarch64.tar.gz\n");
+        let e = pick_checksum_entry(&text, AssetMatch::Contains("ffprobe-macos-aarch64")).unwrap();
+        assert_eq!(e.sha256, c);
+        let twice = format!("{h}  x-linux.tar.gz\n{c}  x-linux.zip\n");
+        assert!(pick_checksum_entry(&twice, AssetMatch::Contains("x-linux")).is_err());
+    }
+
+    #[test]
+    fn rate_limit_is_recognised() {
+        assert!(is_rate_limited(429, None));
+        assert!(is_rate_limited(403, None));
+        assert!(is_rate_limited(500, Some("0")));
+        assert!(is_rate_limited(502, Some(" 0 ")));
+        assert!(!is_rate_limited(500, None));
+        assert!(!is_rate_limited(502, Some("12")));
+        assert!(!is_rate_limited(404, Some("59")));
+    }
+
+    #[test]
+    fn gpac_pins_are_compared_through_the_shared_check() {
+        // Written in pieces so this test does not match itself.
+        let old = ["!= ", "pin.sha256"].concat();
+        let src = include_str!("dependency_manager.rs");
+        let in_code = src.split("#[cfg(test)]").next().unwrap();
+        assert!(
+            !in_code.contains(&old),
+            "a GPAC pin is compared with `!=`; use archive::check_sha256"
+        );
+        // Upper- and lowercase compare equal; a different value is refused.
+        let h = "ab".repeat(32);
+        assert!(archive::check_sha256(&h.to_uppercase(), &h, "u").is_ok());
+        assert!(archive::check_sha256(&h, &"cd".repeat(32), "u").is_err());
+    }
+
+    #[test]
+    fn staged_companion_moves_in_only_when_present() {
+        let root = tempfile::tempdir().unwrap();
+        let live = root.path().join("ffmpeg");
+        let staging = root.path().join("ffmpeg.companion-ffprobe.staging");
+        std::fs::create_dir_all(live.join("")).unwrap();
+        std::fs::create_dir_all(staging.join("nested")).unwrap();
+        let dest = live.join("ffprobe");
+
+        // Nothing staged: the live folder is untouched.
+        assert!(move_staged_companion(&staging, "ffprobe", &dest).is_err());
+        assert!(std::fs::read_dir(&live).unwrap().next().is_none());
+
+        // Staged (nested, as archives often are): moved in whole.
+        std::fs::write(staging.join("nested").join("ffprobe"), b"program").unwrap();
+        move_staged_companion(&staging, "ffprobe", &dest).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"program");
+        assert!(!dest.with_extension("moving").exists());
+
+        // A copy already in place is never replaced.
+        std::fs::write(staging.join("nested").join("ffprobe"), b"other").unwrap();
+        assert!(move_staged_companion(&staging, "ffprobe", &dest).is_err());
+        assert_eq!(std::fs::read(&dest).unwrap(), b"program");
+    }
+
+    #[test]
+    fn companion_staging_is_beside_the_tool_folder() {
+        let d = companion_staging_dir(std::path::Path::new("/a/tools/ffmpeg"), "ffplay");
+        assert_eq!(d.parent().unwrap(), std::path::Path::new("/a/tools"));
+        assert!(d
+            .to_string_lossy()
+            .ends_with("ffmpeg.companion-ffplay.staging"));
+    }
 }
