@@ -2640,7 +2640,7 @@ pub(crate) async fn try_fetch_metadata_with_token(
         }
     };
 
-    log_event("Apple Music API: resolving MusicKit developer token...");
+    log_event("Apple Music API: resolving MusicKit developer token…");
 
     // Parse URL to find an album URL (API enrichment only works for albums)
     let parsed = match urls
@@ -2743,7 +2743,7 @@ pub(crate) async fn resolve_enrichment_jwt(
                 );
                 return None;
             };
-            log_event("Apple Music API: token ready, fetching album metadata...");
+            log_event("Apple Music API: token ready, fetching album metadata…");
             // Verbose: show the resolved token source (user credentials /
             // embedded build token / web player) for debugging auth issues.
             if let Some((app_handle, dl_id)) = event_context {

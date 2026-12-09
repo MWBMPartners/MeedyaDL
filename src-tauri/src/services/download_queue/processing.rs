@@ -187,7 +187,7 @@ pub fn process_queue(
                 // the activity log a clear question-and-answer shape.
                 emit_app_log(
                     &app,
-                    "Checking internet connection, output folder, and account...",
+                    "Checking internet connection, output folder, and account…",
                 );
 
                 // The wrapper checks below pick the newer or older wrapper
@@ -1491,7 +1491,7 @@ pub fn process_queue(
                                                  downloaded, {skip_count} skipped \
                                                  (experimental codec without wrapper). \
                                                  Re-downloading skipped tracks in a \
-                                                 format that does not need the wrapper..."
+                                                 format that does not need the wrapper…"
                                             ),
                                         );
 
@@ -2433,10 +2433,7 @@ pub fn process_queue(
                             ),
                         );
 
-                            set_label(
-                                "Enriching metadata tags...",
-                                ProgressStage::Metadata.weight(),
-                            );
+                            set_label("Enriching metadata tags…", ProgressStage::Metadata.weight());
                             emit_download_log(
                                 &enrich_app,
                                 &enrich_dl_id,
@@ -2667,7 +2664,7 @@ pub fn process_queue(
                                     emit_download_log(
                                         &enrich_app,
                                         &enrich_dl_id,
-                                        "iTunes API: fetching supplementary metadata...",
+                                        "iTunes API: fetching supplementary metadata…",
                                     );
                                     // Always the link's own country store; the
                                     // library check's song list is used when it
@@ -2835,7 +2832,7 @@ pub fn process_queue(
                             emit_download_log(
                             &enrich_app,
                             &enrich_dl_id,
-                            "Enriching metadata (codec tags, source tags, channel detection, Apple Music API)...",
+                            "Enriching metadata (codec tags, source tags, channel detection, Apple Music API)…",
                         );
                             // Each album's last-updated date goes on this
                             // download's own files only. With one album that is
@@ -3448,7 +3445,7 @@ pub fn process_queue(
                             // they were known (above); it is cleared after
                             // Step 2g, before the renames.
                             set_label(
-                                "Converting lyrics (Enhanced LRC)...",
+                                "Converting lyrics (Enhanced LRC)…",
                                 ProgressStage::LyricsConversion.weight(),
                             );
                             emit_download_log(
@@ -3470,7 +3467,7 @@ pub fn process_queue(
                                 emit_download_log(
                                     &enrich_app,
                                     &enrich_dl_id,
-                                    "Converting TTML lyrics to Enhanced LRC (word-by-word sync)...",
+                                    "Converting TTML lyrics to Enhanced LRC (word-by-word sync)…",
                                 );
                                 // Offload Enhanced LRC processing to a blocking thread.
                                 // The function is pure sync I/O (std::fs + mp4ameta Tag)
@@ -3558,7 +3555,7 @@ pub fn process_queue(
                                 emit_download_log(
                                     &enrich_app,
                                     &enrich_dl_id,
-                                    "Generating WebVTT subtitles...",
+                                    "Generating WebVTT subtitles…",
                                 );
                                 let vtt_files = lyrics_targets.clone();
                                 match super::lyrics_steps::run_blocking_held(
@@ -3615,7 +3612,7 @@ pub fn process_queue(
                                 emit_download_log(
                                     &enrich_app,
                                     &enrich_dl_id,
-                                    "Generating rich SRT subtitles from TTML...",
+                                    "Generating rich SRT subtitles from TTML…",
                                 );
                                 let srt_files = lyrics_targets.clone();
                                 match super::lyrics_steps::run_blocking_held(
@@ -3667,7 +3664,7 @@ pub fn process_queue(
                                 emit_download_log(
                                     &enrich_app,
                                     &enrich_dl_id,
-                                    "Embedding subtitles in media files...",
+                                    "Embedding subtitles in media files…",
                                 );
                                 let embed_files = lyrics_targets.clone();
                                 match super::lyrics_steps::run_blocking_held(
@@ -3715,7 +3712,7 @@ pub fn process_queue(
                                 emit_download_log(
                                     &enrich_app,
                                     &enrich_dl_id,
-                                    "Generating ASS subtitles...",
+                                    "Generating ASS subtitles…",
                                 );
                                 let ass_files = lyrics_targets.clone();
                                 match super::lyrics_steps::run_blocking_held(
@@ -3776,7 +3773,7 @@ pub fn process_queue(
                                 emit_download_log(
                                     &enrich_app,
                                     &enrich_dl_id,
-                                    "Generating Lyricsfile (.lyrics) sidecars...",
+                                    "Generating Lyricsfile (.lyrics) sidecars…",
                                 );
                                 let lf_files = lyrics_targets.clone();
                                 let lf_default_title = album_metadata
@@ -4032,7 +4029,7 @@ pub fn process_queue(
                             );
 
                             set_label(
-                                "Downloading animated artwork...",
+                                "Downloading animated artwork…",
                                 ProgressStage::AnimatedArtwork.weight(),
                             );
                             emit_download_log(
@@ -4048,7 +4045,7 @@ pub fn process_queue(
                                 emit_download_log(
                                     &enrich_app,
                                     &enrich_dl_id,
-                                    "Downloading animated artwork...",
+                                    "Downloading animated artwork…",
                                 );
                                 let artwork_result = if let Some(ref metadata) = album_metadata {
                                     super::animated_artwork_service::process_album_artwork_from_metadata(
@@ -4250,7 +4247,7 @@ pub fn process_queue(
                                         emit_download_log(
                                             &enrich_app,
                                             &enrich_dl_id,
-                                            "Downloading artist promo video...",
+                                            "Downloading artist promo video…",
                                         );
                                         match super::animated_artwork_service::download_artist_promo_video(
                                             &enrich_app,
@@ -4463,7 +4460,7 @@ pub fn process_queue(
                                 emit_download_log(
                                     &enrich_app,
                                     &enrich_dl_id,
-                                    "Running AcoustID fingerprinting...",
+                                    "Running AcoustID fingerprinting…",
                                 );
                                 match super::acoustid_service::process_acoustid_for_directory(
                                     &album_dir,
@@ -4531,7 +4528,7 @@ pub fn process_queue(
                                     &enrich_app,
                                     &enrich_dl_id,
                                     &format!(
-                                        "MusicBrainz: looking up {} track(s) via ISRC...",
+                                        "MusicBrainz: looking up {} track(s) via ISRC…",
                                         lookup_tracks.len()
                                     ),
                                 );
@@ -4621,7 +4618,7 @@ pub fn process_queue(
                                     &enrich_app,
                                     &enrich_dl_id,
                                     &format!(
-                                        "Analysing loudness (ReplayGain, ref={:.1} LUFS, clipping prevention={}, album gain={})...",
+                                        "Analysing loudness (ReplayGain, ref={:.1} LUFS, clipping prevention={}, album gain={})…",
                                         enrich_settings.replaygain_reference_level,
                                         if enrich_settings.replaygain_prevent_clipping { "on" } else { "off" },
                                         if enrich_settings.replaygain_album_gain { "on" } else { "off" }
@@ -4695,7 +4692,7 @@ pub fn process_queue(
                             );
 
                             set_label(
-                                "Music video discovery...",
+                                "Music video discovery…",
                                 ProgressStage::MusicVideoDiscovery.weight(),
                             );
 
@@ -4775,7 +4772,7 @@ pub fn process_queue(
                                         &enrich_app,
                                         &enrich_dl_id,
                                         &format!(
-                                            "MusicBrainz: downloading {} Apple Music video(s)...",
+                                            "MusicBrainz: downloading {} Apple Music video(s)…",
                                             am_videos.len(),
                                         ),
                                     );
