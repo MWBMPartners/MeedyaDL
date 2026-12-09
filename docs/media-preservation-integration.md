@@ -14,6 +14,18 @@ Treat engine/backend/version capabilities as evidence, not guarantees from a fil
 
 Keep intentional codec companion tiers/compatibility alternatives even if their programme content matches. Configurable deduplication is disabled/recommend-only/opt-in proven consolidation, with separate quality policy and protected options; similarity/fingerprints alone cannot discard companions or caption services. No acquisition policy should implicitly authorize conversion losses.
 
+### Configurable content-aware duplicate policies
+
+If MeedyaDL ever removes or merges duplicates, the policy must be configurable (off, recommend only, or act only on proven duplicates), must look at content and not only names, and must keep intentional companions (other codecs or compatibility copies) and every caption service. Today MeedyaDL only skips same-quality duplicates when queueing, and never deletes a file on its own. This is a requirement note, not a claim of support.
+
+### Measured capability evidence
+
+What a tool or engine can do is decided by measuring the installed version, not by a file extension, a codec label or a version number. When a feature depends on a tool's ability, record what was measured (tool, version, what was tried) so a later change can be compared with it. This is a requirement note; no such report exists yet.
+
+### Picture shape and speaker layout (#1550, #1554)
+
+MeedyaDL copies and converts nothing about picture shape (aspect ratio, active format description) or speaker layout today. GAMDL and the other engines package the files; MeedyaDL only probes them. So there is no work now. Reopen both issues if a feature that converts or re-packages audio or video is ever planned. The shared place for this is MeedyaSuite-core: issue #137 (a reader for picture shape and active format description) and issue #138 (a table of what each encoder can do).
+
 ## Discovery and acceptance
 
 Exercise caption-bearing acquisitions through all post-processing stages, deliberately malformed codec configuration, missing services, metadata-only enrichment, cancellation during companions, fallback/codec tiers and multiple editions. Verify full native preservation independently of progress signals and sample-only scans. Record exact engine versions/effective commands without cookies or credentials.
