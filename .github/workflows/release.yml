@@ -978,8 +978,20 @@ jobs:
 
       # Step 8: Install npm dependencies.
       # 'npm ci' ensures a clean, reproducible install from package-lock.json.
+      #
+      # '--ignore-scripts' stops the install scripts of every package from
+      # running. This job holds the signing keys in its environment, so this
+      # narrows what a compromised package could do with them (#1539).
+      # Nothing the build needs relies on an install script: the only
+      # packages that have one are `fsevents` (an optional macOS file-watching
+      # helper used by the dev server, not by the build) and `puppeteer`
+      # (downloads a browser; only the icon-drawing script uses it, which
+      # release builds do not run). esbuild, rollup, lightningcss, sharp and
+      # the Tauri command-line tool ship their programs as separate
+      # per-platform packages and need no script. The next alpha build is the
+      # trial run of this change (maintainer decision, 9 Dec 2026).
       - name: Install npm dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       # Step 8.4: Resolve the current Chrome major version for the Group C
       # browser User-Agent (see http_client.rs's CHROME_MAJOR doc comment
