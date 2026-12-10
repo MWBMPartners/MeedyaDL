@@ -1550,6 +1550,13 @@ pub fn v4_exclude_tag_name(name: &str) -> Option<&'static str> {
         .find(|known| *known == translated)
 }
 
+/// Adds a GAMDL 4/5 flag and its value as two separate arguments, in that
+/// order.
+fn push_rip_arg(args: &mut Vec<String>, flag: &str, value: String) {
+    args.push(flag.to_string());
+    args.push(value);
+}
+
 /// Rewrites a comma-separated codec list into names 4.0 accepts: the 3.x
 /// spellings `aac-legacy` / `aac-he-legacy` become `aac-web` /
 /// `aac-he-web` (the rename 3.6 made), and anything 4.0 does not know —
@@ -1661,20 +1668,34 @@ impl GamdlOptions {
     /// tag names are translated and filtered, not forwarded.
     #[must_use]
     pub fn to_cli_args_v4(&self) -> Vec<String> {
+        let mut args = self.sign_in_args_v4();
+        args.extend(self.rip_shared_args());
+        args
+    }
+
+    /// The `rip` options for GAMDL 5: its own sign-in options, then
+    /// everything it shares with 4.x. `apple_auth_path` is the file GAMDL
+    /// keeps the Apple Account sign-in in.
+    ///
+    /// Nothing in the app reaches this while GAMDL 5 is refused (D-114).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn to_cli_args_v5(&self, apple_auth_path: &str) -> Vec<String> {
+        let mut args = self.sign_in_args_v5(apple_auth_path);
+        args.extend(self.rip_shared_args());
+        args
+    }
+
+    /// GAMDL 4.x's sign-in and unlocking options.
+    fn sign_in_args_v4(&self) -> Vec<String> {
         use crate::services::gamdl_capabilities::{supports, GamdlFeature};
         let mut args: Vec<String> = Vec::new();
-        /// Adds a flag and its value as two separate arguments, in that order.
-        fn push(args: &mut Vec<String>, flag: &str, value: String) {
-            args.push(flag.to_string());
-            args.push(value);
-        }
 
         // --- Sign-in ---
         // Always say which method, so 4.0 never opens its wizard.
         if self.use_wrapper == Some(true) {
-            push(&mut args, "--auth-mode", "wrapper".to_string());
+            push_rip_arg(&mut args, "--auth-mode", "wrapper".to_string());
             if let Some(url) = self.effective_wrapper_url() {
-                push(&mut args, "--wrapper-url", url);
+                push_rip_arg(&mut args, "--wrapper-url", url);
             }
             // GAMDL 4.1 and newer (Wrapper v2 1.0.0) has no separate
             // decryption address: its options were removed, and sending
@@ -1693,19 +1714,19 @@ impl GamdlOptions {
                     // refuses the run otherwise; leave its default in
                     // place rather than send one it would refuse.
                     if port.parse::<u16>().is_ok_and(|p| p > 0) && !host.is_empty() {
-                        push(&mut args, "--wrapper-decrypt-host", host);
-                        push(&mut args, "--wrapper-decrypt-port", port);
+                        push_rip_arg(&mut args, "--wrapper-decrypt-host", host);
+                        push_rip_arg(&mut args, "--wrapper-decrypt-port", port);
                     }
                 }
             }
         } else {
-            push(&mut args, "--auth-mode", "cookies".to_string());
+            push_rip_arg(&mut args, "--auth-mode", "cookies".to_string());
         }
         if let Some(ref path) = self.cookies_path {
-            push(&mut args, "--cookies-path", path.clone());
+            push_rip_arg(&mut args, "--cookies-path", path.clone());
         }
         if let Some(ref lang) = self.language {
-            push(&mut args, "--language", lang.clone());
+            push_rip_arg(&mut args, "--language", lang.clone());
         }
 
         // --- Unlocking protected tracks ---
@@ -1721,8 +1742,32 @@ impl GamdlOptions {
         // what 3.x users had before PlayReady existed. Revisit together
         // with the install extra — follow-up 2 in the 4.0 audit.
         if let Some(ref path) = self.wvd_path {
-            push(&mut args, "--device-path", path.clone());
+            push_rip_arg(&mut args, "--device-path", path.clone());
         }
+
+        args
+    }
+
+    /// GAMDL 5's sign-in and unlocking options. It has one way of signing
+    /// in, so no `--auth-mode`, cookies or wrapper option is ever sent (5.x
+    /// stops on them). `--drm-fallback` and `--disable-kotone` are left at
+    /// GAMDL's own defaults.
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn sign_in_args_v5(&self, apple_auth_path: &str) -> Vec<String> {
+        let mut args: Vec<String> = Vec::new();
+        push_rip_arg(&mut args, "--apple-auth-path", apple_auth_path.to_string());
+        if let Some(ref lang) = self.language {
+            push_rip_arg(&mut args, "--language", lang.clone());
+        }
+        if let Some(ref path) = self.wvd_path {
+            push_rip_arg(&mut args, "--widevine-device-path", path.clone());
+        }
+        args
+    }
+
+    /// The `rip` options GAMDL 4.x and 5.x spell the same way.
+    fn rip_shared_args(&self) -> Vec<String> {
+        let mut args: Vec<String> = Vec::new();
 
         // --- Audio and video ---
         let song_priority = self.song_codec_priority.clone().or_else(|| {
@@ -1731,17 +1776,17 @@ impl GamdlOptions {
                 .map(|c| c.to_cli_string().to_string())
         });
         if let Some(list) = song_priority.as_deref().and_then(v4_song_codec_priority) {
-            push(&mut args, "--song-codec-priority", list);
+            push_rip_arg(&mut args, "--song-codec-priority", list);
         }
         if let Some(list) = self
             .music_video_codec_priority
             .as_deref()
             .and_then(v4_music_video_codec_priority)
         {
-            push(&mut args, "--music-video-codec-priority", list);
+            push_rip_arg(&mut args, "--music-video-codec-priority", list);
         }
         if let Some(ref resolution) = self.music_video_resolution {
-            push(&mut args, "--max-height", resolution.height().to_string());
+            push_rip_arg(&mut args, "--max-height", resolution.height().to_string());
         }
         if let Some(container) = self
             .music_video_remux_format
@@ -1749,7 +1794,7 @@ impl GamdlOptions {
             .map(str::trim)
             .filter(|c| *c == "m4v" || *c == "mp4")
         {
-            push(&mut args, "--music-video-container", container.to_string());
+            push_rip_arg(&mut args, "--music-video-container", container.to_string());
         }
         // The 3.x values `best` and `ask` do not exist in 4.0 (it names
         // Apple's own quality variants instead, best first by default), so
@@ -1760,8 +1805,8 @@ impl GamdlOptions {
         // `raw` (the original file) is not offered by 4.x; leaving the
         // format out gets its default, JPEG.
         match self.cover_format {
-            Some(CoverFormat::Jpg) => push(&mut args, "--cover-format", "jpg".to_string()),
-            Some(CoverFormat::Png) => push(&mut args, "--cover-format", "png".to_string()),
+            Some(CoverFormat::Jpg) => push_rip_arg(&mut args, "--cover-format", "jpg".to_string()),
+            Some(CoverFormat::Png) => push_rip_arg(&mut args, "--cover-format", "png".to_string()),
             Some(CoverFormat::Raw) | None => {}
         }
         // Size of the picture inside each file (4.0.1 and later; 4.0.0 has
@@ -1779,7 +1824,7 @@ impl GamdlOptions {
         );
         if restored_in_4_0_1 {
             if let Some(size) = self.cover_size.filter(|s| *s > 0) {
-                push(&mut args, "--embedded-cover-size", size.to_string());
+                push_rip_arg(&mut args, "--embedded-cover-size", size.to_string());
             }
             // The album's release date instead of the song's, and the form
             // the date is written in (both 4.0.1 and later, same as 3.x).
@@ -1792,7 +1837,7 @@ impl GamdlOptions {
                 .as_deref()
                 .filter(|t| !t.trim().is_empty())
             {
-                push(&mut args, "--date-tag-template", template.to_string());
+                push_rip_arg(&mut args, "--date-tag-template", template.to_string());
             }
         }
         // Saved cover picture (4.0.2 and later, where it is one shared
@@ -1807,7 +1852,7 @@ impl GamdlOptions {
             args.push("--save-cover".to_string());
             if restored_in_4_0_1 {
                 if let Some(size) = self.cover_size.filter(|s| *s > 0) {
-                    push(&mut args, "--file-cover-size", size.to_string());
+                    push_rip_arg(&mut args, "--file-cover-size", size.to_string());
                 }
             }
         }
@@ -1828,7 +1873,7 @@ impl GamdlOptions {
                 }
             }
             if !names.is_empty() {
-                push(&mut args, "--exclude-tags", names.join(","));
+                push_rip_arg(&mut args, "--exclude-tags", names.join(","));
             }
         }
         // Lyrics files (released 4.0.0): `--no-lyrics-file` turns the
@@ -1849,13 +1894,13 @@ impl GamdlOptions {
         if self.no_synced_lyrics == Some(true) {
             args.push("--no-lyrics-file".to_string());
         } else if word_timed {
-            push(
+            push_rip_arg(
                 &mut args,
                 "--lyrics-file-format",
                 "enhanced-ttml".to_string(),
             );
         } else if let Some(ref format) = self.synced_lyrics_format {
-            push(
+            push_rip_arg(
                 &mut args,
                 "--lyrics-file-format",
                 format.to_cli_string().to_string(),
@@ -1864,10 +1909,10 @@ impl GamdlOptions {
 
         // --- Where files go ---
         if let Some(ref path) = self.output_path {
-            push(&mut args, "--output-dir", path.clone());
+            push_rip_arg(&mut args, "--output-dir", path.clone());
         }
         if let Some(ref path) = self.temp_path {
-            push(&mut args, "--temp-path", path.clone());
+            push_rip_arg(&mut args, "--temp-path", path.clone());
         }
         // An on/off switch in the released 4.0.0 (the branch had
         // `--overwrite skip|replace|error`).
@@ -1875,7 +1920,7 @@ impl GamdlOptions {
             args.push("--overwrite".to_string());
         }
         if let Some(truncate) = self.truncate.filter(|t| *t > 0) {
-            push(&mut args, "--truncate", truncate.to_string());
+            push_rip_arg(&mut args, "--truncate", truncate.to_string());
         }
         for (flag, value) in [
             ("--album-folder-template", &self.album_folder_template),
@@ -1894,7 +1939,7 @@ impl GamdlOptions {
             ("--playlist-file-template", &self.playlist_file_template),
         ] {
             if let Some(template) = value {
-                push(&mut args, flag, template.clone());
+                push_rip_arg(&mut args, flag, template.clone());
             }
         }
         if self.save_playlist == Some(true) {
@@ -1904,7 +1949,7 @@ impl GamdlOptions {
         // --- Which items an artist link means ---
         // Without this, 4.0 needs a person to pick from a menu and stops.
         if let Some(ref mode) = self.artist_auto_select {
-            push(
+            push_rip_arg(
                 &mut args,
                 "--artist-auto-select",
                 mode.to_cli_string().to_string(),

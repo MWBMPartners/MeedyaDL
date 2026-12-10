@@ -888,18 +888,43 @@ pub(crate) fn gamdl_v4_args(
     urls: &[String],
     options: &GamdlOptions,
 ) -> Result<Vec<String>, String> {
+    gamdl_rip_args("GAMDL 4", urls, options, GamdlOptions::to_cli_args_v4)
+}
+
+/// [`gamdl_v4_args`] for GAMDL 5, with the file GAMDL keeps the Apple
+/// Account sign-in in. The checks are the same.
+///
+/// Nothing in the app calls this while GAMDL 5 is refused (D-114):
+/// [`build_gamdl_command`] refuses first.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn gamdl_v5_args(
+    urls: &[String],
+    options: &GamdlOptions,
+    apple_auth_path: &str,
+) -> Result<Vec<String>, String> {
+    gamdl_rip_args("GAMDL 5", urls, options, |options| {
+        options.to_cli_args_v5(apple_auth_path)
+    })
+}
+
+/// The checks and the shape shared by GAMDL 4 and 5 (`rip`).
+fn gamdl_rip_args(
+    gamdl: &str,
+    urls: &[String],
+    options: &GamdlOptions,
+    cli_args: impl FnOnce(&GamdlOptions) -> Vec<String>,
+) -> Result<Vec<String>, String> {
     // 4.x has no lyrics-only mode. The builder cannot express the request,
     // and dropping it would turn "fetch the lyrics" into "download the
     // whole album again". Refused here so that no caller — today's or a
     // future one — can make that mistake (review round 4 found two that
     // would have). Callers already skip on an error from the builder.
     if options.synced_lyrics_only == Some(true) {
-        return Err(
-            "GAMDL 4 cannot download lyrics on their own (the \"Synced Lyrics Only\" setting \
+        return Err(format!(
+            "{gamdl} cannot download lyrics on their own (the \"Synced Lyrics Only\" setting \
              and MeedyaDL's extra lyrics steps need that); it would download the whole album \
              instead, so nothing was started"
-                .to_string(),
-        );
+        ));
     }
     // Released 4.0.0 asks, on first use, where to save music, and when
     // nobody can answer (as here) it stops with an error before
@@ -945,7 +970,7 @@ pub(crate) fn gamdl_v4_args(
         "--no-config".to_string(),
         "rip".to_string(),
     ];
-    args.extend(options.to_cli_args_v4());
+    args.extend(cli_args(options));
     for url in urls {
         if !url.starts_with("https://") && !url.starts_with("http://") {
             return Err(format!(
@@ -2210,5 +2235,98 @@ mod golden_tests {
             }
         }
         assert_golden("services/golden/install_specs.txt", &out);
+    }
+}
+
+/// The GAMDL 5 command (preparation plan step 1.5). It is not reachable in
+/// the app while GAMDL 5 is refused.
+#[cfg(test)]
+mod gamdl5_command_tests {
+    use super::*;
+    use crate::services::gamdl_capabilities::{capability_cache_test_lock, set_detected_version};
+
+    /// Every `rip` option of GAMDL 5, copied from `cli/options.py` on the
+    /// `5.x` branch at commit 6b6514d, with each on/off spelling.
+    const V5_OPTIONS: &str = "--select --artist-auto-select --output-dir --temp-path \
+        --overwrite --no-overwrite --segment-concurrency --concurrent-downloads --song-codec \
+        --use-album-date --no-use-album-date --song-codec-priority --music-video-codec \
+        --music-video-codec-priority --music-video-container --max-height \
+        --uploaded-video-quality --ask-song-codec --ask-music-video-streams \
+        --ask-uploaded-video-quality --save-cover --no-save-cover --cover-format \
+        --embedded-cover-size --file-cover-size --no-tag --tag --exclude-tags --no-lyrics-file \
+        --lyrics-file-format --embedded-lyrics-format --date-tag-template --save-playlist \
+        --no-save-playlist --fail-fast --database --no-database --database-path \
+        --save-metadata --no-save-metadata --no-progress --max-visible-tracks \
+        --no-tracebacks --apple-auth-path --apple-auth-state-dir --storefront --language \
+        --drm-fallback --disable-kotone --no-disable-kotone --widevine-device-path \
+        --playready-device-path --album-folder-template --compilation-folder-template \
+        --no-album-folder-template --playlist-folder-template --single-disc-file-template \
+        --multi-disc-file-template --no-album-file-template --playlist-file-template \
+        --truncate";
+
+    #[test]
+    fn v5_args_have_no_removed_option() {
+        let _lock = capability_cache_test_lock();
+        set_detected_version(Some("5.0".to_string()));
+        let known: Vec<&str> = V5_OPTIONS.split_whitespace().collect();
+        let link = "https://music.apple.com/gb/album/x/1".to_string();
+        let mut built = 0;
+        for (name, options) in crate::models::gamdl_options::golden_tests::cases() {
+            let Ok(args) = gamdl_v5_args(std::slice::from_ref(&link), &options, "/a/auth.json")
+            else {
+                continue;
+            };
+            built += 1;
+            assert_eq!(
+                args[..6],
+                [
+                    "-c",
+                    GAMDL_V4_LAUNCHER,
+                    "--no-config",
+                    "rip",
+                    "--apple-auth-path",
+                    "/a/auth.json"
+                ],
+                "{name}"
+            );
+            assert_eq!(args.last(), Some(&link), "{name}");
+            for flag in args[4..].iter().filter(|a| a.starts_with("--")) {
+                assert!(known.contains(&flag.as_str()), "{name}: {flag}");
+            }
+        }
+        assert!(built > 0);
+        set_detected_version(None);
+    }
+
+    #[test]
+    fn v5_args_name_the_device_file_the_new_way_and_keep_the_checks() {
+        let _lock = capability_cache_test_lock();
+        set_detected_version(Some("5.0".to_string()));
+        let link = "https://music.apple.com/gb/album/x/1".to_string();
+        let options = GamdlOptions {
+            wvd_path: Some("/d/device.wvd".to_string()),
+            language: Some("fr-FR".to_string()),
+            use_wrapper: Some(true),
+            output_path: Some("/music".to_string()),
+            ..GamdlOptions::default()
+        };
+        let args = gamdl_v5_args(std::slice::from_ref(&link), &options, "/a/auth.json").unwrap();
+        for pair in [
+            ["--widevine-device-path", "/d/device.wvd"],
+            ["--language", "fr-FR"],
+            ["--output-dir", "/music"],
+        ] {
+            assert!(args.windows(2).any(|w| w == pair), "{pair:?} in {args:?}");
+        }
+        let lyrics_only = GamdlOptions {
+            synced_lyrics_only: Some(true),
+            ..options.clone()
+        };
+        let why =
+            gamdl_v5_args(std::slice::from_ref(&link), &lyrics_only, "/a/auth.json").unwrap_err();
+        assert!(why.starts_with("GAMDL 5 cannot"), "{why}");
+        let bad = ["--wrapper".to_string()];
+        assert!(gamdl_v5_args(&bad, &options, "/a/auth.json").is_err());
+        set_detected_version(None);
     }
 }
