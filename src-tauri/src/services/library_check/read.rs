@@ -68,6 +68,11 @@ pub struct AlbumSearch {
 }
 
 impl AlbumSearch {
+    /// Any folder, as deep as an album is ever looked for.
+    pub fn everywhere() -> Self {
+        Self::any(MAX_LEVELS)
+    }
+
     /// Any folder, down to `levels`.
     pub fn any(levels: usize) -> Self {
         Self {
@@ -143,11 +148,30 @@ fn hidden_or_system(path: &Path) -> bool {
     name.starts_with('.') || SYSTEM_FOLDERS.iter().any(|s| name.eq_ignore_ascii_case(s))
 }
 
+/// Whether the folder really is a library or program that macOS shows as one
+/// item: the ending of its name alone proves nothing, because an artist's
+/// name can end that way. Only on macOS; elsewhere no folder is such an item.
+fn is_package(path: &Path, name: &str) -> bool {
+    if !cfg!(target_os = "macos") {
+        return false;
+    }
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".app") {
+        path.join("Contents/Info.plist").is_file()
+    } else if lower.ends_with(".photoslibrary") {
+        path.join("database").is_dir()
+    } else if lower.ends_with(".musiclibrary") {
+        path.join("Library.musicdb").is_file()
+    } else {
+        false
+    }
+}
+
 /// Whether a folder is never gone into while looking for albums: the system's
 /// own, a deleted-files folder, and a library another program keeps as one
 /// item. Other folders whose name starts with a dot are gone into, because an
 /// artist's name can start with dots.
-fn never_holds_albums(name: &str) -> bool {
+fn never_holds_albums(path: &Path, name: &str) -> bool {
     const HIDDEN: [&str; 7] = [
         ".Trash",
         ".Trashes",
@@ -157,13 +181,11 @@ fn never_holds_albums(name: &str) -> bool {
         ".DocumentRevisions-V100",
         ".git",
     ];
-    const PACKAGES: [&str; 3] = [".app", ".photoslibrary", ".musiclibrary"];
-    let lower = name.to_ascii_lowercase();
     SYSTEM_FOLDERS
         .iter()
         .chain(HIDDEN.iter())
         .any(|s| name.eq_ignore_ascii_case(s))
-        || PACKAGES.iter().any(|p| lower.ends_with(p))
+        || is_package(path, name)
 }
 
 /// Calls `visit` for each entry of `dir` (never MeedyaDL's working folders)
@@ -235,7 +257,7 @@ pub fn candidate_album_dirs(
             // A name that is not text cannot be compared with a template, so
             // it is gone into like any other.
             let name = name.unwrap_or("");
-            if !never_holds_albums(name) && w.search.may_hold_albums(depth, name) {
+            if w.search.may_hold_albums(depth, name) && !never_holds_albums(&path, name) {
                 walk(&path, depth + 1, w)
             } else {
                 true
@@ -646,7 +668,6 @@ mod tests {
         for dir in [
             ".Trash/Album",
             "$RECYCLE.BIN/Album",
-            "Pictures.photoslibrary/Album",
             "...And You Will Know Us/Album",
         ] {
             std::fs::create_dir_all(library.path().join(dir)).unwrap();
@@ -655,6 +676,45 @@ mod tests {
             find(library.path(), 2).0,
             [library.path().join("...And You Will Know Us/Album")]
         );
+    }
+
+    /// An artist whose name ends like a package is gone into; a real library
+    /// or program is not, on macOS only.
+    #[test]
+    fn only_a_real_package_is_left_alone_and_only_on_macos() {
+        let library = tempfile::tempdir().unwrap();
+        let root = library.path();
+        for dir in [
+            "X.app/Album",
+            "Y.photoslibrary/Album",
+            "Z.musiclibrary/Album",
+            "Real.app/Contents",
+            "Real.app/Album",
+            "Real.photoslibrary/database",
+            "Real.photoslibrary/Album",
+            "Real.musiclibrary/Album",
+        ] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        std::fs::write(root.join("Real.app/Contents/Info.plist"), b"x").unwrap();
+        std::fs::write(root.join("Real.musiclibrary/Library.musicdb"), b"x").unwrap();
+        let mut expected = vec![
+            root.join("X.app/Album"),
+            root.join("Y.photoslibrary/Album"),
+            root.join("Z.musiclibrary/Album"),
+        ];
+        if !cfg!(target_os = "macos") {
+            expected.extend(
+                [
+                    "Real.app/Album",
+                    "Real.photoslibrary/Album",
+                    "Real.musiclibrary/Album",
+                ]
+                .map(|d| root.join(d)),
+            );
+        }
+        expected.sort();
+        assert_eq!(find(root, 2).0, expected);
     }
 
     #[test]

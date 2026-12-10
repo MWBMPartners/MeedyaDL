@@ -411,9 +411,10 @@ pub async fn run_pending_repairs(app: AppHandle, queue: QueueHandle) {
     let data_dir = crate::utils::platform::get_app_data_dir(&app);
     // Restored downloads go first.
     tokio::time::sleep(Duration::from_secs(10)).await;
-    let nothing_to_do =
+    let no_repairs =
         repair::load(&data_dir).is_ok_and(|p| p.repairs.is_empty() && p.checks.is_empty());
-    if nothing_to_do {
+    let no_saves = !crate::utils::tag_save::has_changes_to_redo();
+    if no_repairs && no_saves {
         repair::remove_unowned_folders(&data_dir, &cache_dir(&app));
         return;
     }
@@ -426,6 +427,20 @@ pub async fn run_pending_repairs(app: AppHandle, queue: QueueHandle) {
         }
         tokio::time::sleep(Duration::from_secs(5)).await;
     };
+    if no_repairs {
+        // Only saves to redo: no FFmpeg is needed.
+        repair::remove_unowned_folders(&data_dir, &cache_dir(&app));
+        crate::utils::tag_save::run_pending_saves(
+            app.clone(),
+            crate::utils::tag_save::RedoWhen::Start,
+        )
+        .await;
+        queue.lock().await.release_maintenance(slot);
+        if !shutdown.is_triggered() {
+            process_queue(app, queue).await;
+        }
+        return;
+    }
     ensure_ffmpeg(&app, None).await;
     let cancel = Arc::new(AtomicBool::new(false));
     let watcher = {
@@ -444,6 +459,10 @@ pub async fn run_pending_repairs(app: AppHandle, queue: QueueHandle) {
         }
     }
     watcher.abort();
+    // After the repairs: a repaired file has new facts, so a change noted for
+    // it is dropped, never the repair.
+    crate::utils::tag_save::run_pending_saves(app.clone(), crate::utils::tag_save::RedoWhen::Start)
+        .await;
     queue.lock().await.release_maintenance(slot);
     if !shutdown.is_triggered() {
         process_queue(app, queue).await;

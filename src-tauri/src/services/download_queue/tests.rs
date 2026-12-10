@@ -7132,8 +7132,8 @@ fn every_tag_write_site_takes_the_app_wide_lock() {
     assert!(
         locks_before(
             companions,
-            "file_locks::global().lock(video_path).await",
-            "embed_and_remove_sidecar(video_path)"
+            "run_blocking_locked(",
+            "move || embed_and_remove_sidecar(&embed_path)"
         ),
         "T8"
     );
@@ -9003,6 +9003,7 @@ fn save_problems_finish_an_item_with_warnings() {
     use crate::services::notification_service::NotifyKind;
     use crate::utils::tag_save::{ProblemKind, SaveProblem, SaveWhat};
     let problem = SaveProblem {
+        at: std::time::Instant::now(),
         path: std::path::PathBuf::from("/music/01.m4a"),
         what: SaveWhat::Details,
         kind: ProblemKind::NoSpace,

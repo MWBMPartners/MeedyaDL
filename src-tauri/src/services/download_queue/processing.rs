@@ -5141,6 +5141,7 @@ pub fn process_queue(
                                 .map(std::time::SystemTime::from),
                             overwrite: download_options.overwrite == Some(true),
                         };
+                        let completion_folder_root = completion_run_files.folder.clone();
                         let completion_advisory_scope = advisory_scope.clone();
                         let completion_pending_main = pending_main_lyrics.clone();
                         let completion_in_flight = in_flight_writes.clone();
@@ -5653,10 +5654,20 @@ pub fn process_queue(
 
                             // Changes that could not be saved into this
                             // download's files: the item finishes with
-                            // warnings. The queue runs one item at a time, so
-                            // what was recorded since the last item finished
-                            // belongs to this one.
-                            let save_problems = crate::utils::tag_save::take_problems();
+                            // warnings. Only problems for this download's own
+                            // folders are taken; a stuck run finishing late
+                            // cannot take another item's, and a problem nobody
+                            // claims is shown on its own after two hours.
+                            let save_roots = {
+                                let q = completion_queue.lock().await;
+                                let mut roots = q.output_roots_of(&completion_dl_id);
+                                if roots.is_empty() {
+                                    roots.extend(completion_folder_root.clone().map(PathBuf::from));
+                                }
+                                roots
+                            };
+                            let save_problems =
+                                crate::utils::tag_save::take_problems_under(&save_roots);
                             for problem in &save_problems {
                                 emit_download_warn(
                                     &completion_app,

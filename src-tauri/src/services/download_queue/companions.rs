@@ -1063,6 +1063,11 @@ pub(crate) async fn tag_tier_additions(
             Ok(count) => tagged += count,
             Err(e) => {
                 log::debug!("Companion metadata tagging failed for {dl_id}: {e}");
+                // Each save needs room for a whole copy of the file, so the
+                // others would fail the same way.
+                if e == super::metadata_tag_service::DISK_FULL {
+                    break;
+                }
             }
         }
     }
@@ -1706,12 +1711,21 @@ pub(crate) async fn extract_music_video_subtitles_for_new_files(
                 .and_then(|n| n.to_str())
                 .unwrap_or("music video")
                 .to_string();
-            // The cover write rewrites the video's tags, so it takes the
-            // app-wide write lock (taken here, never inside the embed).
-            let embed_outcome = {
-                let _guard = crate::utils::file_locks::global().lock(video_path).await;
-                embed_and_remove_sidecar(video_path)
-            };
+            // The cover write rewrites the whole video, so it runs off the
+            // async threads, holding the app-wide write lock until it really
+            // ends (taken here, never inside the embed).
+            let embed_path = video_path.to_path_buf();
+            let embed_outcome = crate::utils::file_locks::run_blocking_locked(
+                Some(crate::utils::file_locks::global()),
+                None,
+                video_path,
+                move || embed_and_remove_sidecar(&embed_path),
+            )
+            .await
+            .unwrap_or_else(|e| EmbedOutcome::Failed {
+                sidecar_filename: "the cover picture".to_string(),
+                reason: format!("the task stopped: {e}"),
+            });
             match embed_outcome {
                 EmbedOutcome::Embedded {
                     sidecar_filename,
