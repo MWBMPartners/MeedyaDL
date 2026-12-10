@@ -230,23 +230,32 @@ pub fn picture_of(
     search: &AlbumSearch,
     stop: &AtomicBool,
 ) -> LibraryPicture {
-    let (album_dirs, mut complete) =
+    let (mut album_dirs, mut complete) =
         read::candidate_album_dirs(library, &wanted.name, search, stop);
     let mut files = Vec::new();
-    for dir in &album_dirs {
-        let (paths, all_read) = read::album_files(dir, stop);
-        complete &= all_read;
-        for path in paths {
-            if stop.load(Ordering::Relaxed) {
-                complete = false;
-                break;
-            }
-            if only.is_none_or(|known| known.contains(&path)) {
-                files.push(read::read_found_file(&path));
-            }
+    complete &= read_albums(&album_dirs, only, stop, &mut files);
+    let mut songs = judge::judge(&wanted, &files);
+    // A song not found where today's folder templates would put it may have
+    // been saved under older ones (#1515): look again, in every folder. A
+    // folder that cannot be listed on this wider look does not make the check
+    // less certain than the first look left it; an album folder it does find
+    // must be read in full.
+    if songs.iter().any(|s| !s.verdict.is_present()) {
+        let (wider, _) =
+            read::candidate_album_dirs(library, &wanted.name, &AlbumSearch::everywhere(), stop);
+        // A folder inside one already read has had its files read.
+        let new: Vec<PathBuf> = wider
+            .into_iter()
+            .filter(|dir| !album_dirs.iter().any(|read| dir.starts_with(read)))
+            .collect();
+        if !new.is_empty() {
+            complete &= read_albums(&new, only, stop, &mut files);
+            album_dirs.extend(new);
+            album_dirs.sort();
+            songs = judge::judge(&wanted, &files);
         }
+        complete &= !stop.load(Ordering::Relaxed);
     }
-    let songs = judge::judge(&wanted, &files);
     LibraryPicture {
         wanted,
         album_dirs,
@@ -257,6 +266,32 @@ pub fn picture_of(
         lookup: None,
         skipped_busy: false,
     }
+}
+
+/// Reads the music files of each folder in `dirs` into `files`. A file already
+/// there is not read again. False when something could not be read.
+fn read_albums(
+    dirs: &[PathBuf],
+    only: Option<&HashSet<PathBuf>>,
+    stop: &AtomicBool,
+    files: &mut Vec<FoundFile>,
+) -> bool {
+    let mut complete = true;
+    for dir in dirs {
+        let (paths, all_read) = read::album_files(dir, stop);
+        complete &= all_read;
+        for path in paths {
+            if stop.load(Ordering::Relaxed) {
+                return false;
+            }
+            if only.is_none_or(|known| known.contains(&path))
+                && !files.iter().any(|f| f.path == path)
+            {
+                files.push(read::read_found_file(&path));
+            }
+        }
+    }
+    complete
 }
 
 /// Set while a look through the download folder is running. There is never
@@ -504,6 +539,45 @@ mod tests {
         assert_eq!(picture.album_dirs, [dir]);
         assert!(matches!(picture.songs[0].verdict, SongVerdict::Have { .. }));
         assert_eq!(picture.songs[1].verdict, SongVerdict::Missing);
+    }
+
+    /// #1515: an album saved under an older, deeper folder template is still
+    /// found, because a song missing from the usual place is looked for
+    /// everywhere; a folder is read once.
+    #[test]
+    fn a_song_not_in_the_usual_place_is_looked_for_in_every_folder() {
+        use crate::services::metadata_tag_service::test_support::minimal_m4a;
+        let library = tempfile::tempdir().unwrap();
+        let older = library.path().join("Music/Artist/Album");
+        let usual = library.path().join("Artist/Album");
+        std::fs::create_dir_all(&older).unwrap();
+        std::fs::create_dir_all(&usual).unwrap();
+        for (dir, name, id, track) in [
+            (&usual, "01 Song [Lossless].m4a", "1001", 1),
+            (&older, "02 Song [Lossless].m4a", "1002", 2),
+        ] {
+            let path = dir.join(name);
+            minimal_m4a(&path, track, 1, true);
+            let mut tag = mp4ameta::Tag::read_from_path(&path).unwrap();
+            tag.set_data(
+                mp4ameta::FreeformIdent::new_static("MeedyaMeta", "AppleMusicSongId"),
+                mp4ameta::Data::Utf8(id.to_string()),
+            );
+            tag.write_to_path(&path).unwrap();
+        }
+        let wanted = wanted_from_lookup("9", "gb", None, &lookup(2)).unwrap();
+        let search = AlbumSearch::from_templates(&[Some("{album_artist}/{album}")]);
+        let picture = picture_of(
+            library.path(),
+            wanted,
+            None,
+            &search,
+            &AtomicBool::new(false),
+        );
+        assert!(picture.certain, "{:?}", picture.reason);
+        assert_eq!(picture.album_dirs, [usual, older]);
+        assert_eq!(picture.files.len(), 2);
+        assert!(picture.songs.iter().all(|s| s.verdict.is_present()));
     }
 
     /// In compare-only mode the folder is read while GAMDL runs, so only the
