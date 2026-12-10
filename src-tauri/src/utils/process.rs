@@ -291,6 +291,126 @@ const GAMDL_V4_FIXED_ERRORS: &[&str] = &[
     "Wrapper returned an incompatible",
 ];
 
+// ============================================================
+// GAMDL 5.x messages, known in advance (preparation plan step 1.4).
+//
+// GAMDL 5 is not released and is refused, so nothing below is reached by
+// the app: every use is behind a check that the installed GAMDL is a 5.x.
+// The wording was read from the unreleased `5.x` branch (commit 6b6514d)
+// and may change before release, so it is all kept here. These lists are
+// separate from the 4.x ones on purpose: adding to those could change how
+// a 4.x line is read.
+// ============================================================
+
+/// The fixed messages that are new or reworded in 5.x: the three renamed
+/// ones (`cli/errors.py`) and the account messages printed word for word
+/// (`api/apple_music/app/client.py` and `state.py`). A message that carries
+/// a number or other detail is given up to where that starts.
+const GAMDL_V5_FIXED_ERRORS: &[&str] = &[
+    "Authentication failed (check your Apple Music sign-in)",
+    "Apple Music request failed",
+    "Unexpected Apple Music API response",
+    "Apple Account sign-in is required.",
+    "An Apple Account email and password are required.",
+    "Apple requested a verification code.",
+    "An Apple verification code is required.",
+    "Another process is using this Apple Account device.",
+    "Could not access the Apple Account file.",
+    "Could not read the saved Apple Account state.",
+    "Invalid Apple Account file size.",
+    "The legacy Apple Account device is missing its identity.",
+    "Could not save the Apple Account file.",
+    "The bundled Apple Account client is unavailable.",
+    "An Android Music Store session is required.",
+    "Could not read the saved Store session.",
+    "The saved Store session is missing its device information.",
+    "Store returned HTTP",
+    "Store returned an invalid document.",
+    "Store returned an unexpected document.",
+    "Store reported a missing FairPlay token",
+    "Store declined the request",
+    "Store reported a failure in its HTTP 200 response.",
+    "Store did not issue a music token.",
+    "Store returned an invalid music token.",
+    "Apple Store authentication was rejected.",
+    "Apple Account device request failed",
+    "The Apple Store client is closed.",
+    "Store playback did not include the requested song.",
+    "Store did not grant a valid playback lease duration.",
+];
+
+/// 5.x messages that mean the person has to sign in (again) with their
+/// Apple Account: `app/client.py`, and `Authentication failed` from
+/// `cli/errors.py`.
+const GAMDL_V5_SIGN_IN_NEEDED: &[&str] = &[
+    "Apple Account sign-in is required.",
+    "An Apple Account email and password are required.",
+    "Apple requested a verification code.",
+    "An Apple verification code is required.",
+    "Authentication failed (check your Apple Music sign-in)",
+    "Apple Store authentication was rejected.",
+];
+
+/// What 5.x asks for at a prompt when it has no usable saved sign-in
+/// (`cli/session.py`). MeedyaDL runs it with no keyboard, so
+/// `cli/prompts.py` answers "<label> requires an interactive terminal".
+const GAMDL_V5_SIGN_IN_PROMPTS: &[&str] = &[
+    "Apple Account email:",
+    "Password:",
+    "Two-factor authentication code:",
+];
+
+/// Another GAMDL run holds the account file (`app/state.py`).
+const GAMDL_V5_ACCOUNT_BUSY: &str = "Another process is using this Apple Account device.";
+
+/// Messages about the account file itself (`app/state.py`, and the two
+/// about the saved session in `app/client.py`).
+const GAMDL_V5_ACCOUNT_FILE: &[&str] = &[
+    "Could not access the Apple Account file.",
+    "Could not read the saved Apple Account state.",
+    "Invalid Apple Account file size.",
+    "The legacy Apple Account device is missing its identity.",
+    "Could not save the Apple Account file.",
+    "Could not read the saved Store session.",
+    "The saved Store session is missing its device information.",
+];
+
+/// [`gamdl_v4_error_core`] for a 5.x message: the new and reworded fixed
+/// messages are looked for first, then everything 4.x already knew.
+#[must_use]
+pub fn gamdl_v5_error_core(message: &str) -> &str {
+    for fixed in GAMDL_V5_FIXED_ERRORS {
+        if let Some(i) = message.rfind(&format!(": {fixed}")) {
+            return &message[i + 2..];
+        }
+    }
+    gamdl_v4_error_core(message)
+}
+
+/// Sorts a 5.x failure that is about the Apple Account sign-in. `core` is
+/// the message after [`gamdl_v5_error_core`]. `None` for anything else, so
+/// the ordinary sorting applies.
+///
+/// Call it only when the installed GAMDL is a 5.x: some of these words
+/// mean something else on 4.x.
+#[must_use]
+pub fn classify_gamdl_v5_session_failure(message: &str, core: &str) -> Option<&'static str> {
+    let trimmed = message.trim_end();
+    if core.starts_with(GAMDL_V5_ACCOUNT_BUSY) {
+        Some("apple_account_busy")
+    } else if GAMDL_V5_ACCOUNT_FILE.iter().any(|m| core.starts_with(m)) {
+        Some("apple_account_file_problem")
+    } else if GAMDL_V5_SIGN_IN_NEEDED.iter().any(|m| core.starts_with(m))
+        || GAMDL_V5_SIGN_IN_PROMPTS
+            .iter()
+            .any(|p| trimmed.ends_with(&format!("{p} requires an interactive terminal")))
+    {
+        Some("apple_account_sign_in_needed")
+    } else {
+        None
+    }
+}
+
 /// The 4.x errors that mean "this item is not offered in the formats
 /// asked for" — the case 3.x reported as a warning and moved past.
 const GAMDL_V4_FORMAT_UNAVAILABLE: &[&str] = &[
@@ -1618,6 +1738,10 @@ pub fn error_guidance(category: &str) -> &'static str {
         "playlist_title_keyerror" => "Some tracks in this playlist are missing required metadata — this is a known upstream GAMDL limitation with certain Apple Music Classical playlists (see issue #588). Try downloading the individual albums instead, or report it upstream at https://github.com/glomatico/gamdl/issues.",
         "library_webplayback_keyerror" => "Library URLs (music.apple.com/.../library/albums/l.XXXX) use a different Apple Music API endpoint than catalog URLs and aren't fully supported by GAMDL yet — it expects a 'songList' field that the library endpoint doesn't return (issue #570). Download the catalog version of the album instead by searching for it on music.apple.com, or report the gap upstream at https://github.com/glomatico/gamdl/issues.",
         "media_not_streamable" => "Apple Music says this content isn't streamable — it may have been removed, isn't licensed in your storefront, or is a personal-library upload that catalog tooling can't fetch. Try the catalog URL for the same album in a different storefront, or pick a release that's still available.",
+        // GAMDL 5 only (see `classify_gamdl_v5_session_failure`).
+        "apple_account_sign_in_needed" => "Apple needs you to sign in with your Apple Account again. Sign in, then retry the download.",
+        "apple_account_busy" => "Your Apple Account sign-in was already in use by another download. Wait for that one to finish, then retry.",
+        "apple_account_file_problem" => "The saved Apple Account sign-in could not be read or written. Check there is free disk space, then sign in again.",
         "wrapper_version_mismatch" => WRAPPER_PAIRING_ADVICE,
         "wrapper_session_failed" => "The wrapper did not answer the way GAMDL expected. Check that it is running, that the Wrapper URL in Settings > Advanced is right, and that the wrapper is the version this GAMDL needs. GAMDL 4.1.2 and newer needs Wrapper v2 1.0.0 or a newer 1.x release; GAMDL 4.1.0 and 4.1.1 need exactly 1.0.0; GAMDL 3.8.2 to 4.0.2 needs 0.0.2; GAMDL 3.6 to 3.8.1 needs 0.0.1.",
         "wrapper_unreachable" => "MeedyaDL could not connect to the wrapper. Check that the wrapper is running, that the Wrapper URL in Settings > Advanced is right, and that nothing (a firewall, a different network) is blocking it. Then try again.",
@@ -5049,5 +5173,190 @@ mod golden_tests {
             ));
         }
         assert_golden("utils/golden/v4_line_corpus.txt", &out);
+    }
+}
+
+/// GAMDL 5 messages (preparation plan step 1.4), one case per source
+/// string, with the GAMDL file it was read from.
+#[cfg(test)]
+mod gamdl5_message_tests {
+    use super::*;
+
+    const SIGN_IN: &str = "apple_account_sign_in_needed";
+    const BUSY: &str = "apple_account_busy";
+    const FILE: &str = "apple_account_file_problem";
+
+    /// (GAMDL file, message as printed after the label, expected kind)
+    const CASES: &[(&str, &str, Option<&str>)] = &[
+        (
+            "cli/errors.py",
+            "Authentication failed (check your Apple Music sign-in)",
+            Some(SIGN_IN),
+        ),
+        (
+            "cli/errors.py",
+            "Apple Music request failed (HTTP 404)",
+            None,
+        ),
+        ("cli/errors.py", "Unexpected Apple Music API response", None),
+        (
+            "app/client.py",
+            "Apple Account sign-in is required.",
+            Some(SIGN_IN),
+        ),
+        (
+            "app/client.py",
+            "An Apple Account email and password are required.",
+            Some(SIGN_IN),
+        ),
+        (
+            "app/client.py",
+            "Apple requested a verification code.",
+            Some(SIGN_IN),
+        ),
+        (
+            "app/client.py",
+            "An Apple verification code is required.",
+            Some(SIGN_IN),
+        ),
+        (
+            "app/client.py",
+            "Apple Store authentication was rejected.",
+            Some(SIGN_IN),
+        ),
+        (
+            "app/client.py",
+            "The bundled Apple Account client is unavailable. Reinstall or rebuild Gamdl.",
+            None,
+        ),
+        (
+            "app/client.py",
+            "An Android Music Store session is required.",
+            None,
+        ),
+        (
+            "app/client.py",
+            "Could not read the saved Store session.",
+            Some(FILE),
+        ),
+        (
+            "app/client.py",
+            "The saved Store session is missing its device information.",
+            Some(FILE),
+        ),
+        ("app/client.py", "Store returned HTTP 500", None),
+        ("app/client.py", "Store returned an invalid document.", None),
+        (
+            "app/client.py",
+            "Store returned an unexpected document.",
+            None,
+        ),
+        (
+            "app/client.py",
+            "Store reported a missing FairPlay token (HTTP 200, x).",
+            None,
+        ),
+        (
+            "app/client.py",
+            "Store declined the request (HTTP 200, m-allowed=false).",
+            None,
+        ),
+        (
+            "app/client.py",
+            "Store reported a failure in its HTTP 200 response.",
+            None,
+        ),
+        ("app/client.py", "Store did not issue a music token.", None),
+        (
+            "app/client.py",
+            "Store returned an invalid music token.",
+            None,
+        ),
+        (
+            "app/client.py",
+            "Apple Account device request failed (native status 3).",
+            None,
+        ),
+        ("app/client.py", "The Apple Store client is closed.", None),
+        (
+            "app/client.py",
+            "Store playback did not include the requested song.",
+            None,
+        ),
+        (
+            "app/client.py",
+            "Store did not grant a valid playback lease duration.",
+            None,
+        ),
+        (
+            "app/state.py",
+            "Another process is using this Apple Account device.",
+            Some(BUSY),
+        ),
+        (
+            "app/state.py",
+            "Could not access the Apple Account file.",
+            Some(FILE),
+        ),
+        (
+            "app/state.py",
+            "Could not read the saved Apple Account state.",
+            Some(FILE),
+        ),
+        (
+            "app/state.py",
+            "Invalid Apple Account file size.",
+            Some(FILE),
+        ),
+        (
+            "app/state.py",
+            "The legacy Apple Account device is missing its identity.",
+            Some(FILE),
+        ),
+        (
+            "app/state.py",
+            "Could not save the Apple Account file.",
+            Some(FILE),
+        ),
+    ];
+
+    #[test]
+    fn each_source_message_is_split_from_its_title_and_sorted() {
+        for (file, text, kind) in CASES {
+            for label in ["Session", "Login: Part 2"] {
+                let message = format!("{label}: {text}");
+                let core = gamdl_v5_error_core(&message);
+                assert_eq!(core, *text, "{file}: {message}");
+                assert_eq!(
+                    classify_gamdl_v5_session_failure(&message, core),
+                    *kind,
+                    "{file}: {message}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_sign_in_prompts_mean_sign_in_is_needed() {
+        // `cli/prompts.py` and `cli/session.py`.
+        for prompt in GAMDL_V5_SIGN_IN_PROMPTS {
+            let message = format!("Session: {prompt} requires an interactive terminal");
+            let core = gamdl_v5_error_core(&message);
+            assert_eq!(
+                classify_gamdl_v5_session_failure(&message, core),
+                Some(SIGN_IN),
+                "{message}"
+            );
+        }
+        let other = "Session: Stream selection requires an interactive terminal";
+        assert_eq!(classify_gamdl_v5_session_failure(other, other), None);
+    }
+
+    #[test]
+    fn each_new_kind_has_its_own_plain_advice() {
+        let general = error_guidance("unknown");
+        for kind in [SIGN_IN, BUSY, FILE] {
+            assert_ne!(error_guidance(kind), general, "{kind}");
+        }
     }
 }

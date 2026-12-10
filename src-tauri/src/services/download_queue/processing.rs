@@ -7394,6 +7394,12 @@ fn guidance_for_installed_gamdl(category: &str) -> String {
 /// otherwise a title could decide which retry runs (review round 5).
 /// 3.x messages are read exactly as before.
 fn classify_error_for_installed_gamdl(error_msg: &str, use_wrapper: bool) -> &'static str {
+    // GAMDL 5 is refused, so no download runs on it yet.
+    if crate::services::gamdl_capabilities::detected_cli_generation()
+        == crate::services::gamdl_capabilities::GamdlCliGeneration::V5
+    {
+        return classify_error_for_gamdl_5(error_msg);
+    }
     classify_error_for_generation(
         error_msg,
         use_wrapper,
@@ -7402,6 +7408,20 @@ fn classify_error_for_installed_gamdl(error_msg: &str, use_wrapper: bool) -> &'s
             crate::services::gamdl_capabilities::detected_cli_generation(),
         ),
     )
+}
+
+/// The sorting for GAMDL 5. It has no wrapper, so the wrapper setting plays
+/// no part; the sign-in failures are looked for first.
+pub(super) fn classify_error_for_gamdl_5(error_msg: &str) -> &'static str {
+    if error_msg.contains(process::DOWNLOAD_FOLDER_REFUSAL_MARK) {
+        return "io";
+    }
+    let core = process::gamdl_v5_error_core(error_msg);
+    if process::is_gamdl_v4_drm_setup_error(core) {
+        return "unknown";
+    }
+    process::classify_gamdl_v5_session_failure(error_msg, core)
+        .unwrap_or_else(|| process::classify_error(core))
 }
 
 /// The sorting itself, with the facts passed in so it can be tested without
