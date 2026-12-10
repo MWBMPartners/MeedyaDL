@@ -62,6 +62,7 @@ import {
 
 import {
   installGamdlVersion,
+  gamdlInstalledWithoutCheck,
   getGamdlWrapperNote,
   getGamdlSupportWindow,
   type GamdlSupportWindow,
@@ -79,6 +80,7 @@ import { useUiStore } from '@/stores/uiStore';
 // signature. `useSettingsField` is used below for the one statically-
 // keyed field (`temp_path`).
 import { useSettingsStore } from '@/stores/settingsStore';
+import { installGamdlWithConsent } from '@/stores/gamdlConsentStore';
 import { useSettingsField } from '@/hooks/useSettingsField';
 import { useConfirmation } from '@/lib/useConfirmation';
 import { withErrorToast } from '@/lib/withErrorToast';
@@ -805,7 +807,10 @@ function GamdlVersionManagement({
   const runInstall = async (choice: GamdlInstallChoice) => {
     setBusy(choice, true);
     try {
-      const installed = await installGamdlVersion(choice.version);
+      const installed = await installGamdlWithConsent((yes) =>
+        installGamdlVersion(choice.version, yes)
+      );
+      if (!installed) return;
       const label = choice.isRecommended ? ' (recommended)' : '';
       addToast(`GAMDL v${installed}${label} installed successfully.`, 'success');
       if (!choice.isRecommended) setVersionInput('');
@@ -853,6 +858,26 @@ function GamdlVersionManagement({
       setPendingInstall(null);
     },
   });
+
+  /** True when the installed files were never checked against MeedyaDL's list. */
+  const [unchecked, setUnchecked] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    if (!installedVersion) {
+      setUnchecked(false);
+      return;
+    }
+    gamdlInstalledWithoutCheck(installedVersion)
+      .then((value) => {
+        if (!cancelled) setUnchecked(value === true);
+      })
+      .catch(() => {
+        /* The note is extra information; leave it out if it cannot be read. */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [installedVersion, isInstallingRecommended, isInstallingSpecific]);
 
   // Fetch the support window once on mount.
   useEffect(() => {
@@ -923,6 +948,12 @@ function GamdlVersionManagement({
          * invented client-side); reuses the same error styling as the
          * page's other error box below rather than a new colour.
          */}
+        {unchecked && (
+          <p className="text-xs text-content-secondary">
+            Installed without MeedyaDL&apos;s file check.
+          </p>
+        )}
+
         {isKnownBad && knownBadMessage && (
           <div className="p-3 rounded-platform border border-status-error bg-status-error-bg text-sm text-status-error-text">
             {knownBadMessage}

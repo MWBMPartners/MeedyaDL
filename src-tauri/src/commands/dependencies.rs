@@ -49,8 +49,10 @@ use tauri::AppHandle;
 //   (FFmpeg, mp4decrypt, N_m3u8DL-RE, MP4Box) from platform-specific URLs.
 // gamdl_service: manages the GAMDL Python package (install, version check, update).
 // python_manager: manages the portable Python runtime (download, install, verify).
+use crate::services::gamdl_install::InstallOutcome;
 use crate::services::{dependency_manager, gamdl_service, package_manager, python_manager};
 use crate::utils::activity_log::emit_app_log;
+use crate::utils::python_env::python_command;
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
@@ -410,20 +412,29 @@ pub async fn check_gamdl_status(app: AppHandle) -> Result<DependencyStatus, Stri
 /// Returns `Err(String)` if pip installation of GAMDL fails.
 ///
 /// # Returns
-/// * `Ok(String)` - The installed GAMDL version string (e.g., "2.8.4").
+/// * `Ok(InstallOutcome)` - Installed, or the person must be asked first.
 /// * `Err(String)` - pip installation failure message.
 #[tauri::command]
-pub async fn install_gamdl(app: AppHandle) -> Result<String, String> {
+pub async fn install_gamdl(
+    app: AppHandle,
+    accept_unchecked: Option<bool>,
+) -> Result<InstallOutcome, String> {
     // Delegates to gamdl_service which runs pip and parses the output
     log::info!("Installing GAMDL...");
     emit_app_log(&app, "Installing GAMDL…");
     // Routine setup-wizard install: no explicit version target, so the
     // bounded `[minimum, maximum_tested]` spec — or, if someone chose a
-    // GAMDL 4, that version again (`routine_install_spec`).
-    let version = gamdl_service::install_gamdl(&app, None).await?;
-    log::info!("GAMDL v{version} installed");
-    emit_app_log(&app, &format!("GAMDL v{version} installed"));
-    Ok(version)
+    // GAMDL 4, that version again (`routine_install_target`).
+    gamdl_service::install_gamdl(&app, None, accept_unchecked.unwrap_or(false)).await
+}
+
+/// Whether the installed GAMDL was installed without MeedyaDL's file check
+/// (or its packages were changed since), for the Tools screen to say so.
+///
+/// **Frontend caller:** `gamdlInstalledWithoutCheck(version)`.
+#[tauri::command]
+pub async fn gamdl_installed_without_check(app: AppHandle, version: String) -> bool {
+    crate::services::gamdl_install::installed_without_check(&app, &version)
 }
 
 /// Installs a **specific** GAMDL version (supports downgrades) — #522.
@@ -448,16 +459,17 @@ pub async fn install_gamdl(app: AppHandle) -> Result<String, String> {
 ///   "3.5.2", "3.6.0a1"). Validated by `gamdl_service` before pip runs.
 ///
 /// # Returns
-/// * `Ok(String)` — The post-install version reported by `pip show gamdl`.
+/// * `Ok(InstallOutcome)` — Installed, or the person must be asked first.
 /// * `Err(String)` — Validation failure, pip failure, or version-probe
 ///   failure.
 #[tauri::command]
-pub async fn install_gamdl_version(app: AppHandle, version: String) -> Result<String, String> {
+pub async fn install_gamdl_version(
+    app: AppHandle,
+    version: String,
+    accept_unchecked: Option<bool>,
+) -> Result<InstallOutcome, String> {
     log::info!("Installing specific GAMDL version: {version}");
-    emit_app_log(
-        &app,
-        &format!("Installing GAMDL v{version} (force-reinstall)…"),
-    );
+    emit_app_log(&app, &format!("Installing GAMDL v{version}…"));
 
     // Classify against the support window so we can surface an
     // advisory warning to the user before the install lands. We don't
@@ -517,10 +529,7 @@ pub async fn install_gamdl_version(app: AppHandle, version: String) -> Result<St
         }
     }
 
-    let installed = gamdl_service::install_gamdl_version(&app, &version).await?;
-    log::info!("GAMDL v{installed} installed (force-reinstall, target was v{version})");
-    emit_app_log(&app, &format!("GAMDL v{installed} installed"));
-    Ok(installed)
+    gamdl_service::install_gamdl_version(&app, &version, accept_unchecked.unwrap_or(false)).await
 }
 
 /// The wrapper warning for installing a chosen GAMDL version (#1465, #1467,
@@ -1068,9 +1077,7 @@ async fn find_external_gamdl(app: &AppHandle) -> Option<ExternalGamdlInfo> {
         // the wizard).
         let version = match tokio::time::timeout(
             std::time::Duration::from_secs(2),
-            tokio::process::Command::new(&cand)
-                .arg("--version")
-                .output(),
+            python_command(&cand).arg("--version").output(),
         )
         .await
         {
@@ -1224,8 +1231,7 @@ async fn probe_votify_version(app: &AppHandle) -> Option<String> {
 
     let output = tokio::time::timeout(
         std::time::Duration::from_secs(10),
-        tokio::process::Command::new(&python_bin)
-            .env("PYTHONSAFEPATH", "1")
+        python_command(&python_bin)
             .args(["-m", "pip", "show", "votify"])
             .output(),
     )

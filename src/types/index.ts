@@ -1313,6 +1313,20 @@ export interface ExportedItem {
  * to determine which dependencies need to be installed, and by the
  * settings page to show installation status.
  */
+/** What a GAMDL install request came to (`gamdl_install::InstallOutcome`). */
+export type GamdlInstallOutcome =
+  | { status: 'installed'; version: string }
+  | {
+      /** Nothing was changed: the person must be asked first. */
+      status: 'needs_consent';
+      version: string;
+      /** Plain words on why the files cannot be checked. */
+      reason: string;
+      /** The GAMDL installed now, if any. */
+      current: string | null;
+    };
+
+/** The status of one thing MeedyaDL depends on. */
 export interface DependencyStatus {
   /** Human-readable name of the dependency (e.g., "Python", "FFmpeg") */
   name: string;

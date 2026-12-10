@@ -6,6 +6,8 @@
 // bindings between the Rust backend and the web frontend.
 
 fn main() {
+    embed_gamdl_locks();
+
     // On Windows (MSVC), put the application manifest into every program
     // this package links -- the app AND the `cargo test` programs -- instead
     // of letting Tauri put it into the app only.
@@ -52,4 +54,51 @@ fn embed_windows_manifest_everywhere() {
     println!("cargo:rerun-if-changed={}", manifest.display());
     println!("cargo:rustc-link-arg=/MANIFEST:EMBED");
     println!("cargo:rustc-link-arg=/MANIFESTINPUT:{}", manifest.display());
+}
+
+/// Writes `$OUT_DIR/gamdl_locks.rs`, which compiles every GAMDL file list in
+/// `gamdl-locks/` (and the wheel MeedyaDL ships) into the app, so that the
+/// signed binary is the only source of the fingerprints.
+fn embed_gamdl_locks() {
+    use std::fmt::Write as _;
+
+    let folder = std::path::Path::new(
+        &std::env::var("CARGO_MANIFEST_DIR").expect("Cargo sets CARGO_MANIFEST_DIR"),
+    )
+    .join("gamdl-locks");
+    println!("cargo:rerun-if-changed={}", folder.display());
+    println!("cargo:rerun-if-changed={}", folder.join("wheels").display());
+
+    let files = |folder: &std::path::Path, ending: &str| {
+        let mut found: Vec<(String, std::path::PathBuf)> = std::fs::read_dir(folder)
+            .expect("gamdl-locks folder")
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().into_string().ok()?;
+                name.ends_with(ending).then(|| (name, e.path()))
+            })
+            .collect();
+        found.sort();
+        found
+    };
+
+    let mut code = format!(
+        "pub static INDEX: &str = include_str!({:?});\n\
+         pub static LOCK_TEXTS: &[(&str, &str)] = &[\n",
+        folder.join("index.toml")
+    );
+    for (name, path) in files(&folder, ".txt") {
+        let version = name.trim_start_matches("gamdl-").trim_end_matches(".txt");
+        println!("cargo:rerun-if-changed={}", path.display());
+        let _ = writeln!(code, "    ({version:?}, include_str!({path:?})),");
+    }
+    code.push_str("];\npub static VENDORED_WHEELS: &[(&str, &[u8])] = &[\n");
+    for (name, path) in files(&folder.join("wheels"), ".whl") {
+        println!("cargo:rerun-if-changed={}", path.display());
+        let _ = writeln!(code, "    ({name:?}, include_bytes!({path:?})),");
+    }
+    code.push_str("];\n");
+    let out = std::path::Path::new(&std::env::var("OUT_DIR").expect("Cargo sets OUT_DIR"))
+        .join("gamdl_locks.rs");
+    std::fs::write(out, code).expect("write gamdl_locks.rs");
 }

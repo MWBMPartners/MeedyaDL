@@ -147,7 +147,7 @@ version_flag = "version"
 # MeedyaDL build has been validated against. Consumed by
 # `services::gamdl_capabilities` for:
 #
-#   * capping `pip install --upgrade` to the tested range,
+#   * capping routine installs to the tested range,
 #   * suppressing update prompts when upstream ships beyond our
 #     ceiling (users shouldn't be pushed into untested territory), and
 #   * classifying the installed version at startup
@@ -747,8 +747,9 @@ recommended_version = "3.9.1"
 #   * `classify_for_platform()` — the startup activity-log line and the
 #     component dashboard, so a held-back platform is told the truth
 #     about its own ceiling rather than a global one it cannot reach.
-#   * `pip_version_spec()` — the bounded range routine installs and
-#     upgrades use, so the cap actually governs what gets installed.
+#   * `routine_install_target()` — what routine installs and upgrades
+#     install (from a checked file list, #1582), so the cap actually
+#     governs what gets installed.
 #     Before this it only affected LABELLING, and the install was left
 #     to pip working the problem out by itself.
 #   * The explicit-version install path in `gamdl_service.rs`, which

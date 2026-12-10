@@ -9,8 +9,8 @@ MeedyaDL normally downloads these engines and tools onto your computer when
 you set it up, from where they are published. The notices below apply to
 those copies.
 
-**Copies MeedyaDL provides.** MeedyaDL's installers contain only MeedyaDL
-itself. Some helper tools are downloaded from MeedyaDL's own mirror,
+**Copies MeedyaDL provides.** MeedyaDL's installers contain MeedyaDL itself
+and one small Python package (construct, below). Some helper tools are downloaded from MeedyaDL's own mirror,
 MeedyaSuite/MeedyaDL-Tools: mp4decrypt and MediaInfo whenever MeedyaDL
 downloads them; MP4Box on Windows, and on macOS and Linux when Homebrew or
 apt does not supply it; and FFmpeg when its usual source cannot be reached.
@@ -32,6 +32,7 @@ MeedyaDL depends on, with versions and a one-line purpose) lives in
 - [votify](#votify) — MIT (developer-only preview, M9)
 - [yt-dlp](#yt-dlp) — Unlicense (planned, M10)
 - [get_iplayer](#get_iplayer) — GPL-3.0 (planned, M8)
+- [construct](#construct) — MIT (a wheel of it is shipped inside MeedyaDL)
 
 ### External tools (binaries we invoke)
 
@@ -137,6 +138,40 @@ applies to the get_iplayer binary itself, not to MeedyaDL.
 If MeedyaDL provides you with a copy of get_iplayer from its mirror, see
 [Source Offers](#source-offers) below for the corresponding-source-code
 offer.
+
+---
+
+### construct
+
+A small Python library GAMDL needs (through `pyplayready` and `pymp4`). Its
+author publishes this release as source code only, so MeedyaDL ships its own
+wheel of it inside the app: the files are copied unchanged from the published
+source archive (`scripts/gamdl-lock/build_vendored.py`). MIT licence:
+
+```text
+Copyright (C) 2006-2016
+    Arkadiusz Bulski (arek.bulski@gmail.com)
+    Tomer Filiba (tomerfiliba@gmail.com)
+    Corbin Simpson (MostAwesomeDude@gmail.com)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ---
 

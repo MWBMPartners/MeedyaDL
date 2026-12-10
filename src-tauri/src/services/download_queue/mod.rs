@@ -2601,6 +2601,22 @@ impl DownloadQueue {
         Some(number)
     }
 
+    /// Takes the slot for installing GAMDL or Python (#1582), so that no
+    /// download runs while the packages are replaced. Unlike
+    /// [`Self::reserve_maintenance`] it also works while the person has
+    /// paused the queue: nothing is running then, and the install was asked
+    /// for. `None` while anything holds the slot. Given back with
+    /// [`Self::release_maintenance`].
+    pub(crate) fn reserve_install(&mut self) -> Option<u64> {
+        if !self.active.is_empty() || self.maintenance.is_some() {
+            return None;
+        }
+        let number = take_attempt_number(&mut self.next_attempt);
+        self.active.push(number);
+        self.maintenance = Some(number);
+        Some(number)
+    }
+
     /// Gives that slot back.
     pub(crate) fn release_maintenance(&mut self, number: u64) {
         if self.maintenance == Some(number) {

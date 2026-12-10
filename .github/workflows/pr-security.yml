@@ -631,6 +631,15 @@ jobs:
             add_section "Decision register shape (check_decision_register.py)" "$(echo "$DECISIONS" | grep -A100 '###')"
           fi
 
+          # --- GAMDL file lists --------------------------------------------
+          # src-tauri/gamdl-locks/: every version the app installs by itself
+          # has a list, lists hold only pins and fingerprints, and each
+          # covers its computers.
+          GAMDL_LOCKS=$(python3 tools/audit-checks/check_gamdl_locks.py 2>&1 || true)
+          if echo "$GAMDL_LOCKS" | grep -q '•'; then
+            add_section "GAMDL file lists (check_gamdl_locks.py)" "$(echo "$GAMDL_LOCKS" | grep -A100 '###')"
+          fi
+
           echo "hits=$HITS" >> "$GITHUB_OUTPUT"
           echo "Total finding sections: $HITS"
           if [[ -s "$REPORT" ]]; then
