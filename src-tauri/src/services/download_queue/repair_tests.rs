@@ -1636,3 +1636,99 @@ async fn the_last_looks_are_made_while_holding_the_files_lock() {
         assert_eq!(tree(&world.library), before);
     }
 }
+
+// ------------------------------------------------------------
+// Nothing still to be checked is lost
+// ------------------------------------------------------------
+
+fn report(path: &Path, outcome: Option<Outcome>) -> CheckReport {
+    let mut report = not_checked(path, Part::Sound, CannotRun::TimedOut { after_secs: 1 });
+    if let Some(outcome) = outcome {
+        report.outcome = outcome;
+    }
+    report
+}
+
+fn note_source(world: &World) -> crate::services::download_queue::checking::NoteSource {
+    crate::services::download_queue::checking::NoteSource {
+        data_dir: world.env.data_dir.clone(),
+        download: "download-1".to_string(),
+        urls: vec![ALBUM.to_string()],
+        overrides: None,
+        root: world.library.clone(),
+        runs: 3,
+    }
+}
+
+fn facts_of(files: &[PathBuf]) -> HashMap<PathBuf, FileFacts> {
+    files
+        .iter()
+        .map(|p| (p.clone(), file_facts(p).unwrap()))
+        .collect()
+}
+
+fn pending_check_paths(world: &World) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = world.pending().checks.into_iter().map(|c| c.path).collect();
+    paths.sort();
+    paths
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_stopped_and_the_unchecked_files_stay_to_be_checked() {
+    let world = World::new(&[]);
+    let files: Vec<PathBuf> = (1..=4)
+        .map(|n| world.damaged(&format!("0{n} Song [Lossless].m4a")))
+        .collect();
+    let facts = facts_of(&files);
+    note_source(&world).note(&facts, &HashSet::new());
+    assert_eq!(pending_check_paths(&world), files);
+
+    let reports = vec![
+        report(&files[0], Some(Outcome::Passed)),
+        report(
+            &files[1],
+            Some(Outcome::Failed {
+                part: Part::Sound,
+                reason: "broken".into(),
+            }),
+        ),
+        report(&files[2], Some(Outcome::Cancelled)),
+        report(&files[3], None),
+    ];
+    let urls = vec![ALBUM.to_string()];
+    let not_ours = HashSet::new();
+    let download = CheckedDownload {
+        source: Source {
+            download: "download-1",
+            urls: &urls,
+            overrides: None,
+            root: &world.library,
+            runs: 3,
+        },
+        facts: &facts,
+        not_ours: &not_ours,
+        repair: false,
+    };
+    world.env.handle_check(&download, reports, |_| {}).await;
+    assert_eq!(
+        pending_check_paths(&world),
+        vec![files[2].clone(), files[3].clone()]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_noted_before_a_crash_is_checked_and_repaired_at_the_next_start() {
+    let world = World::new(&[Fetch::Give(GOOD)]);
+    let damaged = world.damaged("01 Song [Lossless].m4a");
+    let not_ours = world.damaged("02 Other [Lossless].m4a");
+    note_source(&world).note(
+        &facts_of(&[damaged.clone(), not_ours.clone()]),
+        &HashSet::from([not_ours.clone()]),
+    );
+    // The app stops here: `handle_check` is never called.
+    assert_eq!(pending_check_paths(&world), vec![damaged.clone()]);
+    world.env.run_pending(true).await;
+    assert!(!is_damaged(&damaged));
+    assert!(is_damaged(&not_ours));
+    assert!(world.pending().checks.is_empty() && world.pending().repairs.is_empty());
+}

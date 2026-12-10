@@ -1398,20 +1398,19 @@ pub(crate) fn will_check_message(count: usize) -> String {
 // After a check, and at start-up
 // ============================================================
 
-/// How many files could not be checked.
-fn could_not_check(reports: &[CheckReport]) -> usize {
-    reports
-        .iter()
-        .filter(|r| matches!(r.outcome, Outcome::CouldNotRun { .. }))
-        .count()
-}
-
-/// Remembers files to check in a later run.
-fn note_checks(data_dir: &Path, source: &Source<'_>, files: Vec<(PathBuf, FileFacts)>) {
-    if files.is_empty() {
+/// Remembers files to check in a later run, after forgetting those in
+/// `done` (checked in this run), as one change.
+pub(crate) fn note_checks(
+    data_dir: &Path,
+    source: &Source<'_>,
+    done: &[PathBuf],
+    files: Vec<(PathBuf, FileFacts)>,
+) {
+    if done.is_empty() && files.is_empty() {
         return;
     }
     update(data_dir, |pending| {
+        pending.checks.retain(|c| !done.contains(&c.path));
         for (path, facts) in files {
             pending.checks.retain(|c| c.path != path);
             pending.repairs.retain(|r| r.path != path);
@@ -1428,21 +1427,35 @@ fn note_checks(data_dir: &Path, source: &Source<'_>, files: Vec<(PathBuf, FileFa
     });
 }
 
+/// The files a run's checks reached an answer for (or could not check): all
+/// but those stopped before their check ended, which stay noted.
+fn answered(reports: &[CheckReport]) -> Vec<PathBuf> {
+    reports
+        .iter()
+        .filter(|r| r.outcome != Outcome::Cancelled)
+        .map(|r| r.path.clone())
+        .collect()
+}
+
 /// For a download that could not be checked at all (no FFmpeg): remembers
 /// its files, to be checked in a later run.
 pub(crate) fn remember_unchecked(
     data_dir: &Path,
     source: &Source<'_>,
     facts: &HashMap<PathBuf, FileFacts>,
+    not_ours: &std::collections::HashSet<PathBuf>,
     reports: Vec<CheckReport>,
 ) -> Handled {
-    let files = reports
+    let files: Vec<_> = reports
         .iter()
         .filter(|r| matches!(r.outcome, Outcome::CouldNotRun { .. }))
+        // A file MeedyaDL cannot show it saved is never looked at later: a
+        // later check that failed would lead to replacing it.
+        .filter(|r| !not_ours.contains(&r.path))
         .filter_map(|r| facts.get(&r.path).map(|f| (r.path.clone(), *f)))
         .collect();
-    note_checks(data_dir, source, files);
-    let count = could_not_check(&reports);
+    let count = files.len();
+    note_checks(data_dir, source, &answered(&reports), files);
     Handled {
         reports,
         log: Vec::new(),
@@ -1603,6 +1616,7 @@ impl RepairEnv {
         let unchecked: Vec<(PathBuf, FileFacts)> = reports
             .iter()
             .filter(|r| matches!(r.outcome, Outcome::CouldNotRun { .. }))
+            .filter(|r| !download.not_ours.contains(&r.path))
             .filter_map(|r| {
                 download
                     .facts
@@ -1610,12 +1624,11 @@ impl RepairEnv {
                     .map(|facts| (r.path.clone(), *facts))
             })
             .collect();
-        let count = could_not_check(&reports);
-        if count > 0 {
-            warnings.push(will_check_message(count));
+        if !unchecked.is_empty() {
+            warnings.push(will_check_message(unchecked.len()));
         }
         waiting.extend(unchecked);
-        note_checks(&self.data_dir, source, waiting);
+        note_checks(&self.data_dir, source, &answered(&reports), waiting);
         Handled {
             reports,
             log: log_lines,
