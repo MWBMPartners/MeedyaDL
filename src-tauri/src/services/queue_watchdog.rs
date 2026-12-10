@@ -62,9 +62,8 @@
 //!
 //! - Stopping the underlying GAMDL subprocess or the tidying-up
 //!   (maintainer decision, 17 Nov 2026). The run is left going but can
-//!   no longer change the item. If it finishes after all, it writes one
-//!   activity-log line and queues the item again once
-//!   (`download_queue::finish_ended_outside`).
+//!   no longer change the item. If it finishes after all, the one rule in
+//!   `download_queue/stuck_runs.rs` says what happens (#1451).
 //! - User-configurable thresholds. Hard-coded 10 / 20 min for now;
 //!   add settings keys in a follow-up if power users ask.
 
@@ -76,21 +75,16 @@ use tauri::AppHandle;
 use tokio::sync::Mutex;
 
 use crate::models::download::QueueItemStatus;
-use crate::services::download_queue::{Attempt, DownloadQueue, ShutdownSignal};
+use crate::services::download_queue::{
+    stall_warning_line, Attempt, DownloadQueue, ShutdownSignal, STALLED_MESSAGE, STALL_HARD_SECS,
+    STALL_WARN_SECS,
+};
 use crate::utils::activity_log::{emit_download_log, get_activity_count};
 
 /// Polling cadence. Short enough that a stalled item is noticed
 /// within ~1 min, long enough that the watchdog itself is
 /// effectively free.
 const POLL_INTERVAL: Duration = Duration::from_secs(60);
-
-/// How long an item's progress tuple has to remain bit-identical
-/// before the watchdog emits a WARN.
-const STALL_WARN_SECS: u64 = 600; // 10 min
-
-/// How long an item's progress tuple has to remain bit-identical
-/// before the watchdog escalates to `set_error` + release-slot.
-const STALL_HARD_SECS: u64 = 1200; // 20 min
 
 /// Snapshot of an item's progress signal. `PartialEq` derive lets us
 /// compare two snapshots bit-identically.
@@ -232,14 +226,7 @@ async fn poll_once(
                     log::warn!(
                         "watchdog: queue item {id} has had no progress signal for {mins} min — flagging"
                     );
-                    emit_download_log(
-                        app,
-                        &id,
-                        &format!(
-                            "⚠ Watchdog: no progress signal for {mins} min — item may be stuck. Will auto-fail after {} min total.",
-                            STALL_HARD_SECS / 60
-                        ),
-                    );
+                    emit_download_log(app, &id, &stall_warning_line(mins));
                     state.warn_emitted = true;
                     // #851: the emit_download_log call above bumps the
                     // per-download activity counter via #846. Without
@@ -256,13 +243,7 @@ async fn poll_once(
                     log::error!(
                         "watchdog: queue item {id} stalled for {mins} min — escalating to Error + releasing slot"
                     );
-                    emit_download_log(
-                        app,
-                        &id,
-                        &format!(
-                            "⛔ Watchdog: stalled for {mins} min — marking failed + advancing queue. Files already on disk are preserved."
-                        ),
-                    );
+                    emit_download_log(app, &id, STALLED_MESSAGE);
                     if escalate_to_error(app, queue, &attempt).await {
                         // Counted and announced like any other failed
                         // download (#1431), so the queue summary is right
@@ -304,9 +285,6 @@ async fn poll_once(
         }
     }
 }
-
-/// The message a download marked failed as stuck carries.
-const STALLED_MESSAGE: &str = "Queue watchdog detected a stalled download (no progress for >20 min). Marked failed automatically to keep the queue moving. Already-downloaded files on disk are preserved — retry from History to resume.";
 
 /// Escalation action (#1432) — mark the stuck ATTEMPT failed and give
 /// back its slot, in one step under the lock (`fail_stalled_attempt`).

@@ -120,6 +120,7 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-112](D-112-gamdl-5-sign-in-in-meedyadls-own-box.md) | 2026-12-10 | GAMDL 5 sign-in: MeedyaDL shows its own box and hands the answers to GAMDL; password never stored or logged; no terminal window | Chosen, not yet carried out |
 | [D-113](D-113-gamdl-5-offered-only-after-release-and-reaudit.md) | 2026-12-10 | Whether to offer GAMDL 5 is decided after 5.0 is released and audited again; nothing offers it before then | In force |
 | [D-114](D-114-gamdl-5-pieces-built-now-unused.md) | 2026-12-10 | Build the GAMDL 5 command and error pieces now, unused while GAMDL 5 is refused | In force |
+| [D-116](D-116-a-stuck-run-with-nothing-left-to-do-is-marked-complete.md) | 2026-12-10 | A stuck download whose finishing work had already ended is marked complete, not downloaded again | Carried out on a work branch (not merged) |
 
 ## Forward links
 

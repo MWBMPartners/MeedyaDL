@@ -2573,18 +2573,15 @@ fn late_finish_after_stall_queues_a_retry_once() {
 /// step, only when the item really was queued again.
 #[test]
 fn late_finish_line_is_plain_and_written_once_queued() {
-    assert!(LATE_FINISH_LINE.contains("finished after all"));
-    assert!(LATE_FINISH_LINE.contains("queued again"));
+    assert!(LATE_AGAIN_LINE.contains("finished after all"));
+    assert!(LATE_AGAIN_LINE.contains("queued again"));
     let helpers = include_str!("helpers.rs");
-    let at = helpers
-        .find("pub(crate) async fn finish_ended_outside")
-        .unwrap();
-    let body = &helpers[at..at + 2500];
+    let body = function_text(helpers, "pub(crate) async fn finish_ended_outside");
     let queued = body.find("on_late_finish").unwrap();
-    let line = body.find("LATE_FINISH_LINE").unwrap();
+    let line = body.find("LATE_AGAIN_LINE").unwrap();
     assert!(queued < line, "the line follows a successful re-queue");
     // Written only for the "queued again" outcome.
-    let arm = body.find("LateFinish::QueuedAgain").unwrap();
+    let arm = body.find("LateAction::QueueAgain").unwrap();
     assert!(arm < line);
 }
 
@@ -2601,16 +2598,16 @@ fn stalled_run_that_timed_out_is_not_queued_again() {
     let a = q.next_pending().unwrap().attempt;
     assert!(q.fail_stalled_attempt(&a, "stalled"));
     // The tidying-up was cut short by a time limit.
-    let finished = tidying_up_finished(true, false);
-    assert!(!finished);
+    let run = tidy_up_end(true, false);
+    assert!(!really_finished(&run));
     assert_eq!(
-        q.on_late_finish(&a, EndedOutside::StoppedAsStuck, finished, &settings),
-        LateFinish::Nothing
+        q.on_late_finish(&a, EndedOutside::StoppedAsStuck, &run, &settings),
+        LateAction::Nothing
     );
     assert_eq!(q.get_status()[0].state, DownloadState::Error);
     // An integrity failure is not a finish either; a clean end is.
-    assert!(!tidying_up_finished(false, true));
-    assert!(tidying_up_finished(false, false));
+    assert!(!really_finished(&tidy_up_end(false, true)));
+    assert!(really_finished(&tidy_up_end(false, false)));
 }
 
 /// Finding 1: a clean GAMDL exit counts as a finish only if the stalled
@@ -2647,15 +2644,25 @@ fn second_stall_of_the_automatic_retry_is_not_retried_again() {
     let a1 = q.next_pending().unwrap().attempt;
     assert!(q.fail_stalled_attempt(&a1, "stalled"));
     assert_eq!(
-        q.on_late_finish(&a1, EndedOutside::StoppedAsStuck, true, &settings),
-        LateFinish::QueuedAgain
+        q.on_late_finish(
+            &a1,
+            EndedOutside::StoppedAsStuck,
+            &RunEnd::downloaded(true),
+            &settings
+        ),
+        LateAction::QueueAgain { summarised: false }
     );
     // The automatic retry runs and gets stuck as well, then finishes.
     let a2 = q.next_pending().unwrap().attempt;
     assert!(q.fail_stalled_attempt(&a2, "stalled"));
     assert_eq!(
-        q.on_late_finish(&a2, EndedOutside::StoppedAsStuck, true, &settings),
-        LateFinish::NotQueuedAgain
+        q.on_late_finish(
+            &a2,
+            EndedOutside::StoppedAsStuck,
+            &RunEnd::downloaded(true),
+            &settings
+        ),
+        LateAction::LeaveFailed
     );
     assert_eq!(q.get_status()[0].state, DownloadState::Error);
     assert!(q.next_pending().is_none(), "nothing queued again");
@@ -2665,8 +2672,13 @@ fn second_stall_of_the_automatic_retry_is_not_retried_again() {
     let a3 = q.next_pending().unwrap().attempt;
     assert!(q.fail_stalled_attempt(&a3, "stalled"));
     assert_eq!(
-        q.on_late_finish(&a3, EndedOutside::StoppedAsStuck, true, &settings),
-        LateFinish::QueuedAgain
+        q.on_late_finish(
+            &a3,
+            EndedOutside::StoppedAsStuck,
+            &RunEnd::downloaded(true),
+            &settings
+        ),
+        LateAction::QueueAgain { summarised: false }
     );
 }
 
@@ -2687,8 +2699,13 @@ fn queue_is_not_idle_while_a_stalled_run_is_still_going() {
 
     // It ends without finishing: now the queue is idle.
     assert_eq!(
-        q.on_late_finish(&a, EndedOutside::StoppedAsStuck, false, &settings),
-        LateFinish::Nothing
+        q.on_late_finish(
+            &a,
+            EndedOutside::StoppedAsStuck,
+            &RunEnd::not_finished(),
+            &settings
+        ),
+        LateAction::Nothing
     );
     assert!(!q.has_live_stalled_runs());
     assert!(q.is_idle());
@@ -2700,8 +2717,13 @@ fn queue_is_not_idle_while_a_stalled_run_is_still_going() {
     let a = q.next_pending().unwrap().attempt;
     assert!(q.fail_stalled_attempt(&a, "stalled"));
     assert_eq!(
-        q.on_late_finish(&a, EndedOutside::StoppedAsStuck, true, &settings),
-        LateFinish::QueuedAgain
+        q.on_late_finish(
+            &a,
+            EndedOutside::StoppedAsStuck,
+            &RunEnd::downloaded(true),
+            &settings
+        ),
+        LateAction::QueueAgain { summarised: false }
     );
     assert!(!q.is_idle(), "the retry is waiting");
 
@@ -2765,8 +2787,13 @@ fn late_retry_after_the_queue_finished_keeps_the_next_runs_counts() {
     assert!(q.fail_stalled_attempt(&a1, "stalled"));
     assert_eq!(q.summarise_live_stalled_runs().len(), 1);
     assert_eq!(
-        q.on_late_finish(&a1, EndedOutside::StoppedAsStuck, true, &settings),
-        LateFinish::QueuedAgain
+        q.on_late_finish(
+            &a1,
+            EndedOutside::StoppedAsStuck,
+            &RunEnd::downloaded(true),
+            &settings
+        ),
+        LateAction::QueueAgain { summarised: true }
     );
     let a2 = q.next_pending().unwrap().attempt;
     assert!(
@@ -2780,9 +2807,10 @@ fn late_retry_after_the_queue_finished_keeps_the_next_runs_counts() {
 /// failed. Never queued again.
 #[test]
 fn stalled_spotify_run_completes_only_when_it_really_finished() {
-    assert!(spotify_late_run_finished(true, 3));
-    assert!(!spotify_late_run_finished(true, 0));
-    assert!(!spotify_late_run_finished(false, 3));
+    assert!(really_finished(&spotify_end(true, 3)));
+    assert!(!really_finished(&spotify_end(true, 0)));
+    assert!(!really_finished(&spotify_end(false, 3)));
+    let settings = AppSettings::default();
 
     // Finished: Complete, counted once, not queued again.
     let mut q = DownloadQueue::new();
@@ -2790,8 +2818,16 @@ fn stalled_spotify_run_completes_only_when_it_really_finished() {
     let a = q.next_pending().unwrap().attempt;
     assert!(q.fail_stalled_attempt(&a, "stalled"));
     assert_eq!(
-        q.finish_stalled_spotify_run(&a, true),
-        SpotifyLateFinish::Completed { summarised: false }
+        q.on_late_finish(
+            &a,
+            EndedOutside::StoppedAsStuck,
+            &spotify_end(true, 3),
+            &settings
+        ),
+        LateAction::MarkComplete {
+            summarised: false,
+            with_warnings: false
+        }
     );
     let status = &q.get_status()[0];
     assert_eq!(status.state, DownloadState::Complete);
@@ -2801,8 +2837,13 @@ fn stalled_spotify_run_completes_only_when_it_really_finished() {
     assert!(q.is_idle());
     // Only once.
     assert_eq!(
-        q.finish_stalled_spotify_run(&a, true),
-        SpotifyLateFinish::Nothing
+        q.on_late_finish(
+            &a,
+            EndedOutside::StoppedAsStuck,
+            &spotify_end(true, 3),
+            &settings
+        ),
+        LateAction::Nothing
     );
 
     // Not finished: stays failed, no retry.
@@ -2811,8 +2852,13 @@ fn stalled_spotify_run_completes_only_when_it_really_finished() {
     let a = q.next_pending().unwrap().attempt;
     assert!(q.fail_stalled_attempt(&a, "stalled"));
     assert_eq!(
-        q.finish_stalled_spotify_run(&a, false),
-        SpotifyLateFinish::Nothing
+        q.on_late_finish(
+            &a,
+            EndedOutside::StoppedAsStuck,
+            &spotify_end(false, 0),
+            &settings
+        ),
+        LateAction::Nothing
     );
     assert_eq!(q.get_status()[0].state, DownloadState::Error);
     assert!(q.next_pending().is_none());
@@ -2826,20 +2872,32 @@ fn stalled_spotify_run_completes_only_when_it_really_finished() {
     assert!(q.fail_stalled_attempt(&a, "stalled"));
     let _ = q.summarise_live_stalled_runs();
     assert_eq!(
-        q.finish_stalled_spotify_run(&a, true),
-        SpotifyLateFinish::Completed { summarised: true }
+        q.on_late_finish(
+            &a,
+            EndedOutside::StoppedAsStuck,
+            &spotify_end(true, 3),
+            &settings
+        ),
+        LateAction::MarkComplete {
+            summarised: true,
+            with_warnings: false
+        }
     );
 
     // Retried by the person meanwhile: the old run changes nothing.
-    let settings = AppSettings::default();
     let mut q = DownloadQueue::new();
     let id = enqueue_one(&mut q);
     let a = q.next_pending().unwrap().attempt;
     assert!(q.fail_stalled_attempt(&a, "stalled"));
     assert!(q.retry(&id, &settings));
     assert_eq!(
-        q.finish_stalled_spotify_run(&a, true),
-        SpotifyLateFinish::Nothing
+        q.on_late_finish(
+            &a,
+            EndedOutside::StoppedAsStuck,
+            &spotify_end(true, 3),
+            &settings
+        ),
+        LateAction::Nothing
     );
     assert_eq!(q.get_status()[0].state, DownloadState::Queued);
 }
@@ -2916,9 +2974,11 @@ fn captions_from_a_replaced_attempt_are_ignored() {
 #[test]
 fn late_finish_callers_pass_the_real_outcome() {
     let src = include_str!("processing.rs");
-    assert!(src.contains("tidying_up_finished("));
+    assert!(src.contains("cut_short: tidy_up_cut_short,"));
+    assert!(src.contains("work_left: tidy_up_cut_short,"));
+    assert!(src.contains("clean_exit: check_failure.is_none(),"));
     assert!(src.contains("let saved_files = q.stalled_run_saved_files(&attempt);"));
-    assert!(src.contains("let finished = spotify_late_run_finished(result.is_ok(), new_files);"));
+    assert!(src.contains("saved_files: new_files > 0,"));
 }
 
 /// Test 13 (sweep, queue half): a slot held by an attempt that is no
@@ -7959,8 +8019,8 @@ fn abort_stops_a_stuck_run_that_is_still_going() {
     let ended = q.ended_outside(&a).unwrap();
     assert_eq!(ended, EndedOutside::Replaced);
     assert_eq!(
-        q.on_late_finish(&a, ended, true, &settings),
-        LateFinish::Nothing
+        q.on_late_finish(&a, ended, &RunEnd::downloaded(true), &settings),
+        LateAction::Nothing
     );
     assert!(q.next_pending().is_none(), "nothing queued again");
     assert_eq!(q.get_status()[0].state, DownloadState::Error);
@@ -7973,8 +8033,13 @@ fn abort_stops_a_stuck_run_that_is_still_going() {
     assert!(q.fail_stalled_attempt(&a, "stalled"));
     let _ = q.abort_all();
     assert_eq!(
-        q.finish_stalled_spotify_run(&a, true),
-        SpotifyLateFinish::Nothing
+        q.on_late_finish(
+            &a,
+            EndedOutside::StoppedAsStuck,
+            &spotify_end(true, 3),
+            &settings
+        ),
+        LateAction::Nothing
     );
     assert_eq!(q.get_status()[0].state, DownloadState::Error);
     assert!(q.next_pending().is_none());
@@ -7992,8 +8057,13 @@ fn abort_ignores_a_stuck_item_whose_run_has_ended() {
     let a = q.next_pending().unwrap().attempt;
     assert!(q.fail_stalled_attempt(&a, "stalled"));
     assert_eq!(
-        q.on_late_finish(&a, EndedOutside::StoppedAsStuck, false, &settings),
-        LateFinish::Nothing
+        q.on_late_finish(
+            &a,
+            EndedOutside::StoppedAsStuck,
+            &RunEnd::not_finished(),
+            &settings
+        ),
+        LateAction::Nothing
     );
     let _ = q.abort_all();
     assert!(!q.take_recently_aborted());
@@ -8014,13 +8084,18 @@ fn cancel_stops_a_stuck_run_that_is_still_going() {
     assert!(!q.should_keep_running(&a));
     let ended = q.ended_outside(&a).unwrap();
     assert_eq!(
-        q.on_late_finish(&a, ended, true, &settings),
-        LateFinish::Nothing
+        q.on_late_finish(&a, ended, &RunEnd::downloaded(true), &settings),
+        LateAction::Nothing
     );
     assert!(q.next_pending().is_none());
     assert_eq!(
-        q.finish_stalled_spotify_run(&a, true),
-        SpotifyLateFinish::Nothing
+        q.on_late_finish(
+            &a,
+            EndedOutside::StoppedAsStuck,
+            &spotify_end(true, 3),
+            &settings
+        ),
+        LateAction::Nothing
     );
     assert_eq!(q.get_status()[0].state, DownloadState::Error);
     // Once stopped, a second Cancel finds nothing to do.
@@ -9028,4 +9103,188 @@ fn save_problems_finish_an_item_with_warnings() {
             assert!(status.warnings[0].starts_with("Not enough free disk space"));
         }
     }
+}
+
+// ---- #1451: one stuck / late-finish rule for every service ------------
+
+/// How an Apple Music tidying-up that was cut short, or whose every file
+/// failed its check, reports itself.
+fn tidy_up_end(cut_short: bool, check_failed: bool) -> RunEnd {
+    RunEnd {
+        clean_exit: !check_failed,
+        saved_files: true,
+        cut_short,
+        work_left: cut_short,
+        warnings: Vec::new(),
+    }
+}
+
+/// How a votify run reports itself.
+fn spotify_end(clean_exit: bool, new_files: usize) -> RunEnd {
+    RunEnd {
+        clean_exit,
+        saved_files: new_files > 0,
+        cut_short: false,
+        work_left: false,
+        warnings: Vec::new(),
+    }
+}
+
+/// Every one of the 64 combinations of facts gives the one named outcome.
+#[test]
+fn late_finish_decision_table_covers_every_combination() {
+    for bits in 0u32..64 {
+        let bit = |n: u32| bits & (1 << n) != 0;
+        let f = LateFacts {
+            stopped_as_stuck: bit(0),
+            really_finished: bit(1),
+            work_left: bit(2),
+            still_this_runs_failure: bit(3),
+            already_auto_retried: bit(4),
+            summarised: bit(5),
+        };
+        let expected = if !(bit(0) && bit(1) && bit(3)) {
+            LateAction::Nothing
+        } else if !bit(2) {
+            LateAction::MarkComplete {
+                summarised: bit(5),
+                with_warnings: false,
+            }
+        } else if bit(4) {
+            LateAction::LeaveFailed
+        } else {
+            LateAction::QueueAgain { summarised: bit(5) }
+        };
+        assert_eq!(decide_late_finish(&f), expected, "{f:?}");
+    }
+}
+
+/// The one changed case (D-116): Apple Music marked stuck while tidying up,
+/// whose tidying-up then reached its normal end, is marked complete, keeps
+/// its warnings, gets a success History row and is not downloaded again.
+#[test]
+fn stall_during_a_tidying_up_that_ended_marks_complete_not_queued_again() {
+    let settings = AppSettings::default();
+    for already_retried in [false, true] {
+        let mut q = DownloadQueue::new();
+        let _ = enqueue_one(&mut q);
+        let mut a = q.next_pending().unwrap().attempt;
+        if already_retried {
+            assert!(q.fail_stalled_attempt(&a, "stalled"));
+            assert!(q.retry_after_late_finish(&a, &settings));
+            a = q.next_pending().unwrap().attempt;
+        }
+        q.add_warnings(&a, &["earlier warning".to_string()]);
+        assert!(q.fail_stalled_attempt(&a, "stalled"));
+        let mut run = tidy_up_end(false, false);
+        run.warnings = vec!["could not save a tag".to_string()];
+        assert_eq!(
+            q.on_late_finish(&a, EndedOutside::StoppedAsStuck, &run, &settings),
+            LateAction::MarkComplete {
+                summarised: false,
+                with_warnings: true
+            }
+        );
+        let status = &q.get_status()[0];
+        assert_eq!(status.state, DownloadState::Complete);
+        assert!(status.error.is_none());
+        assert_eq!(
+            status.warnings,
+            vec!["earlier warning", "could not save a tag"]
+        );
+        let entry = finished_history_entry(&q, &a).unwrap();
+        assert_eq!(entry.status, "success");
+        assert!(entry.error_message.is_none());
+        assert!(q.next_pending().is_none(), "not queued again");
+        assert!(!q.has_live_stalled_runs());
+        assert!(q.is_idle());
+        // Counted once: nothing is left to take back later, and the same
+        // run ending twice changes nothing.
+        assert!(!q.take_stall_failure_to_withdraw(&a));
+        assert_eq!(
+            q.on_late_finish(&a, EndedOutside::StoppedAsStuck, &run, &settings),
+            LateAction::Nothing
+        );
+    }
+}
+
+/// The same facts from an Apple Music run and a Spotify run give the same
+/// outcome: there is one rule, and a service only reports facts.
+#[test]
+fn same_facts_from_any_service_give_the_same_late_action() {
+    let settings = AppSettings::default();
+    let act = |run: &RunEnd| {
+        let mut q = DownloadQueue::new();
+        let _ = enqueue_one(&mut q);
+        let a = q.next_pending().unwrap().attempt;
+        assert!(q.fail_stalled_attempt(&a, "stalled"));
+        q.on_late_finish(&a, EndedOutside::StoppedAsStuck, run, &settings)
+    };
+    assert_eq!(act(&tidy_up_end(false, false)), act(&spotify_end(true, 3)));
+    assert_eq!(act(&tidy_up_end(false, true)), act(&spotify_end(false, 3)));
+}
+
+/// Source checks: one decision place, the replaced names gone, the shared
+/// lines plain, and the queue moved on last.
+#[test]
+fn stuck_runs_has_the_only_decision_and_plain_lines() {
+    let files = [
+        ("processing.rs", include_str!("processing.rs")),
+        ("helpers.rs", include_str!("helpers.rs")),
+        ("mod.rs", include_str!("mod.rs")),
+        ("stuck_runs.rs", include_str!("stuck_runs.rs")),
+        ("companions.rs", include_str!("companions.rs")),
+        ("notifications.rs", include_str!("notifications.rs")),
+        ("../queue_watchdog.rs", include_str!("../queue_watchdog.rs")),
+        ("../engine_runner.rs", include_str!("../engine_runner.rs")),
+    ];
+    for (name, src) in files {
+        if !matches!(name, "mod.rs" | "stuck_runs.rs") {
+            let code = src.split("#[cfg(test)]").next().unwrap();
+            assert!(
+                !code.contains("EndedOutside::StoppedAsStuck"),
+                "{name} decides about a stuck run itself"
+            );
+        }
+        for gone in [
+            "SpotifyLateFinish",
+            "spotify_late_run_finished",
+            "finish_stalled_spotify_run",
+            "LateFinish",
+            "tidying_up_finished",
+            "SPOTIFY_LATE_FINISH_LINE",
+        ] {
+            assert!(!src.contains(gone), "{name} still has {gone}");
+        }
+    }
+    let warn = stall_warning_line(10);
+    for line in [
+        warn.as_str(),
+        STALLED_MESSAGE,
+        LATE_DONE_LINE,
+        LATE_AGAIN_LINE,
+        LATE_NOT_AGAIN_LINE,
+    ] {
+        let lower = line.to_lowercase();
+        for banned in [
+            "spotify", "apple", "youtube", "bbc", "gamdl", "votify", "atchdog",
+        ] {
+            assert!(!lower.contains(banned), "{banned:?} in: {line}");
+        }
+        assert!(line.is_ascii(), "symbol or emoji in: {line}");
+    }
+    assert!(warn.contains("after 20 minutes"));
+    assert!(STALLED_MESSAGE.contains("20 minutes"));
+    assert_eq!(STALL_HARD_SECS, 1200);
+    assert_eq!(STALL_WARN_SECS, 600);
+
+    let body = function_text(
+        include_str!("helpers.rs"),
+        "pub(crate) async fn finish_ended_outside",
+    );
+    let last = body.trim_end().trim_end_matches('}').trim_end();
+    assert!(
+        last.ends_with("process_queue(app.clone(), queue.clone()).await;"),
+        "the queue moves on last"
+    );
 }
