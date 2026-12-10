@@ -2952,6 +2952,19 @@ fn ffmpeg_source_release_url(source: &str) -> String {
     }
 }
 
+/// Whether to offer a newer portable Python. Only a new major or minor version
+/// counts: nothing in the app can replace an installed Python in place, so
+/// offering a patch release would show an update that cannot be applied
+/// (replacing it also removes the GAMDL installed inside it). A new install
+/// gets the current patch release.
+fn portable_python_needs_update(current: &str, target: &str) -> bool {
+    let series = |v: &str| {
+        let mut parts = v.split('.').map(str::to_string);
+        (parts.next(), parts.next())
+    };
+    is_newer(current, target) && series(current) != series(target)
+}
+
 /// Checks whether the app's own Python runtime should be reinstalled at
 /// a newer version.
 ///
@@ -2992,7 +3005,10 @@ async fn check_python_update(app: &AppHandle) -> Result<ComponentUpdate, String>
     // Only show an update if Python is installed AND the installed version is
     // older than the target. If Python is not installed, the setup wizard
     // handles installation — we don't show it as an "update".
-    let update_available = !is_system_venv && current.as_ref().is_some_and(|c| is_newer(c, target));
+    let update_available = !is_system_venv
+        && current
+            .as_ref()
+            .is_some_and(|c| portable_python_needs_update(c, target));
 
     // For a reused system Python, report its own version as the "latest" so the
     // Updates page reads "up to date" rather than dangling the portable version.
@@ -3020,7 +3036,7 @@ async fn check_python_update(app: &AppHandle) -> Result<ComponentUpdate, String>
         },
         // Link to the python-build-standalone releases page for user reference
         release_url: Some(
-            "https://github.com/indygreg/python-build-standalone/releases".to_string(),
+            "https://github.com/astral-sh/python-build-standalone/releases".to_string(),
         ),
         release_body: None,
         // Python updates are local version comparisons, not GitHub Releases
@@ -3239,6 +3255,14 @@ async fn check_pip_engine_update(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_patch_release_of_python_is_not_offered_as_an_update() {
+        assert!(!super::portable_python_needs_update("3.12.8", "3.12.16"));
+        assert!(super::portable_python_needs_update("3.11.9", "3.12.16"));
+        assert!(!super::portable_python_needs_update("3.12.16", "3.12.16"));
+        assert!(!super::portable_python_needs_update("3.13.0", "3.12.16"));
+    }
+
     use super::*;
 
     /// Finding 1: the wrapper's version is read from the address the

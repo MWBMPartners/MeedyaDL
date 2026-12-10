@@ -27,7 +27,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub use judge::{Comparison, Format, FoundFile, SongPicture, SongVerdict, WantedAlbum, WantedSong};
 pub use read::AlbumSearch;
@@ -41,6 +41,9 @@ const LOOKUP_LIMIT: usize = 200;
 /// The longest the whole check (lookup and reading the library) may hold a
 /// download back.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long the wider look for an album saved under older folder templates
+/// may take, inside [`CHECK_TIMEOUT`].
+const WIDER_SEARCH_LIMIT: Duration = Duration::from_secs(8);
 
 /// In compare-only mode, the longest the work after a download waits for the
 /// check that ran beside it.
@@ -236,21 +239,23 @@ pub fn picture_of(
     complete &= read_albums(&album_dirs, only, stop, &mut files);
     let mut songs = judge::judge(&wanted, &files);
     // A song not found where today's folder templates would put it may have
-    // been saved under older ones (#1515): look again, in every folder. A
-    // folder that cannot be listed on this wider look does not make the check
-    // less certain than the first look left it; an album folder it does find
-    // must be read in full.
+    // been saved under older ones (#1515): look again, in every folder. The
+    // wider look has its own short time limit; if it runs out, the first
+    // look's answer stands (it must never turn a good answer into "unsure",
+    // which would ask for the whole link and make second copies). A folder
+    // that cannot be listed on this wider look does not make the check less
+    // certain; an album folder it does find must be read in full.
     if songs.iter().any(|s| !s.verdict.is_present()) {
-        let (wider, _) =
-            read::candidate_album_dirs(library, &wanted.name, &AlbumSearch::everywhere(), stop);
+        let wider_search = AlbumSearch::everywhere().until(Instant::now() + WIDER_SEARCH_LIMIT);
+        let (wider, _) = read::candidate_album_dirs(library, &wanted.name, &wider_search, stop);
         // A folder inside one already read has had its files read.
-        let new: Vec<PathBuf> = wider
+        let wider: Vec<PathBuf> = wider
             .into_iter()
             .filter(|dir| !album_dirs.iter().any(|read| dir.starts_with(read)))
             .collect();
-        if !new.is_empty() {
-            complete &= read_albums(&new, only, stop, &mut files);
-            album_dirs.extend(new);
+        if !wider_search.out_of_time() && !wider.is_empty() {
+            complete &= read_albums(&wider, only, stop, &mut files);
+            album_dirs.extend(wider);
             album_dirs.sort();
             songs = judge::judge(&wanted, &files);
         }

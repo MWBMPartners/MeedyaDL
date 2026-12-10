@@ -65,9 +65,23 @@ const MAX_LEVELS: usize = 4;
 #[derive(Debug, Clone)]
 pub struct AlbumSearch {
     layouts: Vec<Vec<Option<String>>>,
+    /// When set, the walk gives up at this moment, on its own.
+    deadline: Option<std::time::Instant>,
 }
 
 impl AlbumSearch {
+    /// The same search, giving up at `at`.
+    pub fn until(mut self, at: std::time::Instant) -> Self {
+        self.deadline = Some(at);
+        self
+    }
+
+    /// True once the time set by [`until`](Self::until) has passed.
+    pub fn out_of_time(&self) -> bool {
+        self.deadline
+            .is_some_and(|at| std::time::Instant::now() >= at)
+    }
+
     /// Any folder, as deep as an album is ever looked for.
     pub fn everywhere() -> Self {
         Self::any(MAX_LEVELS)
@@ -77,6 +91,7 @@ impl AlbumSearch {
     pub fn any(levels: usize) -> Self {
         Self {
             layouts: vec![vec![None; levels.clamp(1, MAX_LEVELS)]],
+            deadline: None,
         }
     }
 
@@ -103,7 +118,10 @@ impl AlbumSearch {
         if layouts.is_empty() {
             return Self::any(2);
         }
-        Self { layouts }
+        Self {
+            layouts,
+            deadline: None,
+        }
     }
 
     /// Whether the folder `name`, `depth` levels down (0 is directly in the
@@ -245,6 +263,9 @@ pub fn candidate_album_dirs(
     }
     fn walk(dir: &Path, depth: usize, w: &mut Walk<'_>) -> bool {
         let stop = w.stop;
+        if w.search.out_of_time() {
+            return false;
+        }
         list(dir, stop, &mut |path, is_dir| {
             if !is_dir {
                 return true;
