@@ -74,9 +74,10 @@ use super::gamdl_service::is_version_at_least;
 // build* has been validated against. It is the single source of
 // truth consumed by:
 //
-//   * `install_gamdl` — caps `pip install --upgrade` to the tested
-//     range, so setup-wizard / "Update GAMDL" flows never pull a
-//     release we haven't validated.
+//   * `gamdl_service::routine_install_target` — the setup wizard and a
+//     plain "Install GAMDL" install this computer's tested ceiling, from
+//     its checked file list (`gamdl_install`), never an unvalidated
+//     release.
 //   * `check_latest_gamdl_version` / the update banner — suppresses
 //     the update prompt when upstream ships beyond the ceiling.
 //     Users who already have a newer version still see their
@@ -1155,7 +1156,7 @@ pub fn fix_is_an_untested_release_this_platform_may_install(
 ///
 /// Populated by [`set_detected_version`] from:
 /// * [`crate::services::gamdl_service::install_gamdl`] after a successful
-///   `pip install --upgrade gamdl`, and
+///   an install, and
 /// * [`crate::services::gamdl_service::get_gamdl_version`] whenever the
 ///   version is probed (startup dependency check, first download, etc.).
 ///

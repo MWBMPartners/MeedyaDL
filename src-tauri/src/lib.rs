@@ -1399,6 +1399,7 @@ pub fn run() {
             commands::dependencies::check_gamdl_status,
             commands::dependencies::install_gamdl,
             commands::dependencies::install_gamdl_version,
+            commands::dependencies::gamdl_installed_without_check,
             commands::dependencies::get_gamdl_wrapper_note,
             commands::dependencies::get_gamdl_support_window,
             commands::dependencies::get_gamdl_capabilities,
@@ -1906,6 +1907,12 @@ pub fn run() {
             // Finish any file save an earlier run left unfinished, before
             // anything that saves can run (the queue starts below).
             utils::tag_save::start(app.handle());
+
+            // Put back a Python or GAMDL that an earlier run was part-way
+            // through replacing (#1582), before the queue or the page can
+            // use it.
+            services::python_manager::recover_unfinished_python(app.handle());
+            services::gamdl_install::recover_at_start(app.handle());
 
             // Restore any persisted queue items and schedule delayed processing
             setup_queue_recovery(app);

@@ -87,6 +87,23 @@ If something goes wrong with GAMDL 4, please [report it](troubleshooting.md#repo
 
 ---
 
+## How MeedyaDL checks GAMDL when it installs it
+
+GAMDL and the small packages it needs are checked as they are installed. MeedyaDL carries a list of the exact files it expects, and installs only files that match it. If anything goes wrong part-way, the GAMDL you had is put back.
+
+For some versions, or on some computers, MeedyaDL has no such list. It then tells you, recommends keeping the GAMDL you have, and installs only if you say yes.
+
+<details>
+<summary>More detail</summary>
+
+- This happens when you install, reinstall or update GAMDL, whether from the setup wizard, **Settings > Tools** or the **Updates** page.
+- MeedyaDL waits for the current download to finish before it changes GAMDL.
+- If MeedyaDL closes in the middle of an update, it puts the previous GAMDL back the next time it starts.
+- The question about a missing list is most likely for a newly released version, an older version you type in yourself, or a Raspberry Pi using Python 3.12.
+- After installing without the check, **Settings > Tools** says "Installed without MeedyaDL's file check".
+
+</details>
+
 ## Keeping the tools up to date
 
 When MeedyaDL checks for updates, it checks all five tools too. It lists what it finds on the **Updates** page. Each tool is compared with the place a new copy would really come from, so you are never offered a "new" version from somewhere MeedyaDL would not install it from.

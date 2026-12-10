@@ -44,6 +44,7 @@ import type { DependencyStatus, PythonVenvHealthDto, SystemPython } from '@/type
 // Type-safe wrappers for Tauri IPC commands related to dependency management.
 // Each function maps to a `#[tauri::command]` handler in the Rust backend.
 import * as commands from '@/lib/tauri-commands';
+import { installGamdlWithConsent } from '@/stores/gamdlConsentStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 
 /**
@@ -213,13 +214,13 @@ interface DependencyState {
    * @returns The installed GAMDL version string
    * @throws If the installation fails
    */
-  installGamdl: () => Promise<string>;
+  installGamdl: () => Promise<string | null>;
 
   /**
    * Install the bundled pip engines: GAMDL, plus votify with developer
    * access on. Called by the setup wizard GamdlStep.
    */
-  installBundledEngines: () => Promise<string>;
+  installBundledEngines: () => Promise<string | null>;
 
   /**
    * Install a specific external tool by name (e.g., 'ffmpeg', 'mp4decrypt').
@@ -469,7 +470,8 @@ export const useDependencyStore = create<DependencyState>((set, get) => ({
   installGamdl: async () => {
     set({ isInstalling: true, installingName: 'GAMDL', error: null });
     try {
-      const version = await commands.installGamdl();
+      // `null`: asked, and the person kept what they had.
+      const version = await installGamdlWithConsent((yes) => commands.installGamdl(yes));
       // Re-check GAMDL status to confirm the installation succeeded.
       const gamdl = await commands.checkGamdlStatus();
       set({ gamdl, isInstalling: false, installingName: null });
@@ -497,7 +499,7 @@ export const useDependencyStore = create<DependencyState>((set, get) => ({
     set({ isInstalling: true, installingName: 'GAMDL', error: null });
     try {
       // Install GAMDL (primary engine, required)
-      const gamdlVersion = await commands.installGamdl();
+      const gamdlVersion = await installGamdlWithConsent((yes) => commands.installGamdl(yes));
       const gamdl = await commands.checkGamdlStatus();
       set({ gamdl });
 

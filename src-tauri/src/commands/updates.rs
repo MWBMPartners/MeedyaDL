@@ -48,6 +48,7 @@ use crate::services::config_service;
 //   latest version, whether an update is available).
 // UpdateCheckResult: aggregated result containing a list of ComponentUpdates
 //   and a top-level `has_updates` flag for quick checking.
+use crate::services::gamdl_install::InstallOutcome;
 use crate::services::update_checker::{self, ComponentUpdate, UpdateCheckResult};
 use crate::utils::activity_log::emit_app_log;
 
@@ -159,7 +160,7 @@ pub async fn check_all_updates(app: AppHandle) -> Result<UpdateCheckResult, Stri
 ///   tested updates, cap-at-`maximum_tested_version`).
 ///
 /// # Returns
-/// * `Ok(String)` - The new version string after upgrade (e.g., "2.9.0").
+/// * `Ok(InstallOutcome)` - Installed, or the person must be asked first.
 /// * `Err(String)` - pip upgrade failure message (network error, dependency conflict, etc.).
 ///
 /// # Errors
@@ -169,7 +170,8 @@ pub async fn check_all_updates(app: AppHandle) -> Result<UpdateCheckResult, Stri
 pub async fn upgrade_gamdl(
     app: AppHandle,
     target_version: Option<String>,
-) -> Result<String, String> {
+    accept_unchecked: Option<bool>,
+) -> Result<InstallOutcome, String> {
     if let Some(target) = target_version.as_deref() {
         log::info!("Upgrading GAMDL to explicit target v{target}...");
         emit_app_log(&app, &format!("Upgrading GAMDL to v{target}…"));
@@ -177,11 +179,19 @@ pub async fn upgrade_gamdl(
         log::info!("Upgrading GAMDL...");
         emit_app_log(&app, "Upgrading GAMDL…");
     }
-    match crate::services::gamdl_service::install_gamdl(&app, target_version.as_deref()).await {
-        Ok(version) => {
-            log::info!("GAMDL upgraded to {version}");
-            emit_app_log(&app, &format!("GAMDL upgraded to v{version}"));
-            Ok(version)
+    match crate::services::gamdl_service::install_gamdl(
+        &app,
+        target_version.as_deref(),
+        accept_unchecked.unwrap_or(false),
+    )
+    .await
+    {
+        Ok(outcome) => {
+            if let InstallOutcome::Installed { version } = &outcome {
+                log::info!("GAMDL upgraded to {version}");
+                emit_app_log(&app, &format!("GAMDL upgraded to v{version}"));
+            }
+            Ok(outcome)
         }
         Err(err) => {
             // Echo the failure into the activity log (the Rust log file

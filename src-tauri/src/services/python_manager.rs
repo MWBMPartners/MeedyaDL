@@ -38,6 +38,8 @@ use serde::{Deserialize, Serialize};
 
 // `archive` provides download_and_extract_verified() and set_executable() helpers.
 // `platform` provides cross-platform path resolution for Python directories and binaries.
+use crate::services::gamdl_install;
+use crate::utils::python_env::python_command;
 use crate::utils::{archive, platform};
 
 // ============================================================
@@ -235,46 +237,24 @@ pub async fn install_python(app: &AppHandle) -> Result<String, String> {
         return Err(e);
     }
 
-    // Step 4: The new copy is good: replace the old one.
-    if python_dir.exists() {
-        log::info!(
-            "Removing existing Python installation at {}",
-            python_dir.display()
-        );
-        std::fs::remove_dir_all(&python_dir).map_err(|e| {
-            format!(
-                "Failed to remove existing Python directory {}: {}",
-                python_dir.display(),
-                e
-            )
-        })?;
-    }
-    std::fs::rename(staging_dir.join("python"), &python_dir).map_err(|e| {
-        format!(
-            "Failed to move the new Python into place at {}: {e}",
-            python_dir.display()
-        )
-    })?;
+    // Step 4: The new copy is good: replace the old one, keeping the old one
+    // aside until the new one has been shown to work.
+    let _one = gamdl_install::one_install_at_a_time().await;
+    let _slot = gamdl_install::reserve_queue(app, "Python").await?;
+    set_aside(&app_data_dir, &python_dir)?;
+    let result = place_portable(&staging_dir, &python_dir).await;
     let _ = std::fs::remove_dir_all(&staging_dir);
-
-    // Step 5: Verify the installation by checking the binary exists
-    let python_bin = platform::get_python_binary_path(&python_dir);
-    if !python_bin.exists() {
-        return Err(format!(
-            "Python installation failed: binary not found at {}",
-            python_bin.display()
-        ));
-    }
-
-    // Ensure the binary is executable on Unix (chmod +x).
-    // On Windows this is a no-op since executability is determined by file extension.
-    archive::set_executable(&python_bin)?;
-
-    // Step 6: Get the installed version by running `python --version`.
-    // This validates that the binary is not just present but actually functional.
-    // Uses tokio::process::Command for async subprocess execution.
-    // Ref: https://docs.rs/tokio/latest/tokio/process/struct.Command.html
-    let version = get_python_version_from_binary(&python_bin).await?;
+    let version = match result {
+        Ok(version) => {
+            discard_aside(&app_data_dir);
+            gamdl_install::forget_records(&app_data_dir);
+            version
+        }
+        Err(e) => {
+            put_aside_back(&app_data_dir, &python_dir)?;
+            return Err(e);
+        }
+    };
     log::info!(
         "Python {} installed successfully at {}",
         version,
@@ -296,6 +276,107 @@ pub async fn install_python(app: &AppHandle) -> Result<String, String> {
     Ok(version)
 }
 
+/// Moves a freshly downloaded Python into place and shows that it runs.
+async fn place_portable(staging_dir: &Path, python_dir: &PathBuf) -> Result<String, String> {
+    std::fs::rename(staging_dir.join("python"), python_dir).map_err(|e| {
+        format!(
+            "Failed to move the new Python into place at {}: {e}",
+            python_dir.display()
+        )
+    })?;
+
+    // Step 5: Verify the installation by checking the binary exists
+    let python_bin = platform::get_python_binary_path(python_dir);
+    if !python_bin.exists() {
+        return Err(format!(
+            "Python installation failed: binary not found at {}",
+            python_bin.display()
+        ));
+    }
+
+    // Ensure the binary is executable on Unix (chmod +x).
+    // On Windows this is a no-op since executability is determined by file extension.
+    archive::set_executable(&python_bin)?;
+
+    // Step 6: Get the installed version by running `python --version`.
+    // This validates that the binary is not just present but actually functional.
+    get_python_version_from_binary(&python_bin).await
+}
+
+// ============================================================
+// Replacing Python without losing the old one
+// ============================================================
+
+/// The old Python while a replacement is being made. A folder with this name
+/// at start-up means the replacement did not finish.
+const ASIDE: &str = ".python-previous";
+/// The old Python once the new one works, waiting to be deleted.
+const DISCARD: &str = ".python-discard";
+
+/// Keeps the current Python (and the GAMDL inside it) under another name.
+fn set_aside(app_data_dir: &Path, python_dir: &Path) -> Result<(), String> {
+    recover_python_in(app_data_dir, python_dir)?;
+    if !python_dir.exists() {
+        return Ok(());
+    }
+    std::fs::rename(python_dir, app_data_dir.join(ASIDE)).map_err(|e| {
+        format!(
+            "Failed to set the existing Python folder {} aside: {e}",
+            python_dir.display()
+        )
+    })
+}
+
+/// The replacement works: the old Python is no longer needed.
+fn discard_aside(app_data_dir: &Path) {
+    let discard = app_data_dir.join(DISCARD);
+    let _ = std::fs::remove_dir_all(&discard);
+    // The rename is what makes the new Python the good one.
+    if std::fs::rename(app_data_dir.join(ASIDE), &discard).is_ok() {
+        let _ = std::fs::remove_dir_all(&discard);
+    }
+}
+
+/// The replacement failed: the old Python comes back.
+fn put_aside_back(app_data_dir: &Path, python_dir: &Path) -> Result<bool, String> {
+    let aside = app_data_dir.join(ASIDE);
+    if !aside.is_dir() {
+        return Ok(false);
+    }
+    if python_dir.exists() {
+        std::fs::remove_dir_all(python_dir).map_err(|e| {
+            format!(
+                "Failed to remove the unfinished Python folder {}: {e}",
+                python_dir.display()
+            )
+        })?;
+    }
+    std::fs::rename(&aside, python_dir).map_err(|e| {
+        format!(
+            "Failed to put the previous Python back at {}: {e}",
+            python_dir.display()
+        )
+    })?;
+    Ok(true)
+}
+
+fn recover_python_in(app_data_dir: &Path, python_dir: &Path) -> Result<bool, String> {
+    let _ = std::fs::remove_dir_all(app_data_dir.join(DISCARD));
+    put_aside_back(app_data_dir, python_dir)
+}
+
+/// At start-up: a Python replacement the last run did not finish is undone.
+pub fn recover_unfinished_python(app: &AppHandle) {
+    match recover_python_in(
+        &platform::get_app_data_dir(app),
+        &platform::get_python_dir(app),
+    ) {
+        Ok(false) => {}
+        Ok(true) => log::warn!("An unfinished Python replacement was undone at start-up"),
+        Err(e) => log::error!("{e}"),
+    }
+}
+
 /// Gets the Python version string by running the binary with --version.
 ///
 /// Executes `python --version` and parses the output "Python X.Y.Z"
@@ -311,8 +392,7 @@ async fn get_python_version_from_binary(python_bin: &PathBuf) -> Result<String, 
     // Spawn the Python process asynchronously using tokio::process::Command.
     // The .output() method captures both stdout and stderr and waits for completion.
     // Ref: https://docs.rs/tokio/latest/tokio/process/struct.Command.html#method.output
-    let output = tokio::process::Command::new(python_bin)
-        .env("PYTHONSAFEPATH", "1")
+    let output = python_command(python_bin)
         .arg("--version")
         .output()
         .await
@@ -589,7 +669,7 @@ fn classify_source(exe: &str) -> String {
 /// exit, timeout, or unparsable output. No shell is involved and all arguments
 /// are fixed/parameterised.
 async fn probe_interpreter(program: &str, extra_args: &[&str]) -> Option<ProbeResult> {
-    let mut cmd = tokio::process::Command::new(program);
+    let mut cmd = python_command(program);
     cmd.args(extra_args).arg("-c").arg(PROBE_SCRIPT);
     let output = tokio::time::timeout(Duration::from_secs(2), cmd.output())
         .await
@@ -741,6 +821,44 @@ fn read_source_marker(python_dir: &Path) -> Option<PythonSourceRecord> {
     serde_json::from_str(&data).ok()
 }
 
+/// Steps 3 and 4: the venv itself, and that it runs.
+async fn create_venv(interpreter: &str, python_dir: &PathBuf) -> Result<String, String> {
+    // Step 3: create the venv. Uses the interpreter's own `venv` module — no
+    // shell, fixed arguments.
+    let output = python_command(interpreter)
+        .arg("-m")
+        .arg("venv")
+        .arg(python_dir)
+        .output()
+        .await
+        .map_err(|e| format!("Failed to launch '{interpreter} -m venv': {e}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        // Debian/Ubuntu ship Python without ensurepip/venv unless python3-venv
+        // is installed; surface that specifically so the message is actionable.
+        let hint = if stderr.contains("ensurepip") || stderr.contains("No module named venv") {
+            " This Python is missing the 'venv'/'ensurepip' module — on Debian/Ubuntu install the 'python3-venv' package, or download the portable runtime instead."
+        } else {
+            ""
+        };
+        return Err(format!(
+            "Failed to create a virtual environment from '{interpreter}'.{hint}\n{}",
+            stderr.trim()
+        ));
+    }
+
+    // Step 4: verify the venv interpreter actually runs.
+    let venv_bin = platform::resolve_managed_python_binary(python_dir);
+    if !venv_bin.exists() {
+        return Err(format!(
+            "Virtual environment created but no Python binary was found at {}",
+            venv_bin.display()
+        ));
+    }
+    get_python_version_from_binary(&venv_bin).await
+}
+
 /// Reads the provenance marker for the managed Python, if present.
 ///
 /// Returns `None` when Python isn't provisioned yet, the marker is missing (a
@@ -789,61 +907,30 @@ pub async fn provision_venv_from_system_python(
         ));
     }
 
-    // Step 2: wipe any existing managed Python so the venv starts clean.
+    // Step 2: keep any existing managed Python aside, so that a venv that
+    // cannot be made leaves the person with what they had.
     let python_dir = platform::get_python_dir(app);
     let app_data_dir = platform::get_app_data_dir(app);
-    if python_dir.exists() {
-        std::fs::remove_dir_all(&python_dir).map_err(|e| {
-            format!(
-                "Failed to remove existing Python directory {}: {e}",
-                python_dir.display()
-            )
-        })?;
-    }
     std::fs::create_dir_all(&app_data_dir).map_err(|e| {
         format!(
             "Failed to create app data directory {}: {e}",
             app_data_dir.display()
         )
     })?;
-
-    // Step 3: create the venv. Uses the interpreter's own `venv` module — no
-    // shell, fixed arguments.
-    let output = tokio::process::Command::new(interpreter)
-        .arg("-m")
-        .arg("venv")
-        .arg(&python_dir)
-        .output()
-        .await
-        .map_err(|e| format!("Failed to launch '{interpreter} -m venv': {e}"))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        // Debian/Ubuntu ship Python without ensurepip/venv unless python3-venv
-        // is installed; surface that specifically so the message is actionable.
-        let hint = if stderr.contains("ensurepip") || stderr.contains("No module named venv") {
-            " This Python is missing the 'venv'/'ensurepip' module — on Debian/Ubuntu install the 'python3-venv' package, or download the portable runtime instead."
-        } else {
-            ""
-        };
-        // Best-effort cleanup of a partial venv.
-        let _ = std::fs::remove_dir_all(&python_dir);
-        return Err(format!(
-            "Failed to create a virtual environment from '{interpreter}'.{hint}\n{}",
-            stderr.trim()
-        ));
-    }
-
-    // Step 4: verify the venv interpreter actually runs.
-    let venv_bin = platform::resolve_managed_python_binary(&python_dir);
-    if !venv_bin.exists() {
-        let _ = std::fs::remove_dir_all(&python_dir);
-        return Err(format!(
-            "Virtual environment created but no Python binary was found at {}",
-            venv_bin.display()
-        ));
-    }
-    let version = get_python_version_from_binary(&venv_bin).await?;
+    let _one = gamdl_install::one_install_at_a_time().await;
+    let _slot = gamdl_install::reserve_queue(app, "Python").await?;
+    set_aside(&app_data_dir, &python_dir)?;
+    let version = match create_venv(interpreter, &python_dir).await {
+        Ok(version) => {
+            discard_aside(&app_data_dir);
+            gamdl_install::forget_records(&app_data_dir);
+            version
+        }
+        Err(e) => {
+            put_aside_back(&app_data_dir, &python_dir)?;
+            return Err(e);
+        }
+    };
 
     // Step 5: record provenance (suppresses portable-Python "update" prompts).
     write_source_marker(
