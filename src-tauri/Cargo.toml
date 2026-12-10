@@ -261,13 +261,7 @@ tokio = { version = "1", features = ["full"] }
 #     into serde structs (used for GitHub API responses, Apple Music API).
 #
 # @see https://docs.rs/reqwest/ -- reqwest API reference
-#   - "query": the .query() method (feature-availability request); 0.13 made it optional.
-#   - TLS: default-features is off and "native-tls" is named on purpose. 0.13's
-#     default is a different TLS stack (rustls); MeedyaDL keeps the system
-#     one it has always used, so company proxies and custom certificates in the
-#     system store keep working. "charset", "http2" and "system-proxy" are the
-#     other defaults the 0.12 build had.
-reqwest = { version = "0.13", default-features = false, features = ["native-tls", "charset", "http2", "system-proxy", "stream", "json", "query"] }
+reqwest = { version = "0.12", features = ["stream", "json"] }
 
 # ---- Archive Extraction ----
 # These three crates work together to extract downloaded tool archives.
