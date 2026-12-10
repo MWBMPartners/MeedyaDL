@@ -844,7 +844,7 @@ export function AdvancedTab() {
         />
         <Select
           label="Later tries"
-          description="How many more times MeedyaDL tries when it next saves that file."
+          description="How many more times MeedyaDL tries when it next starts, or next saves that file."
           options={SAVE_LATER_OPTIONS}
           value={String(saveRetriesLaterRuns.value)}
           onChange={(e) => saveRetriesLaterRuns.set(Number(e.target.value))}

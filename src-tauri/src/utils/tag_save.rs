@@ -303,7 +303,7 @@ pub fn describe(problems: &[SaveProblem]) -> Vec<String> {
         lines.push(match kind {
             K::NoSpace => format!(
                 "Not enough free disk space to save {what} into {files}; they were left as \
-                 they were. Free up space; MeedyaDL tries again next time it saves them."
+                 they were. Free up space; MeedyaDL tries again when it next starts, or next saves them."
             ),
             K::NamesNotFound => format!(
                 "Could not save {what} into {files}: they have other names (hard links) \
@@ -321,7 +321,7 @@ pub fn describe(problems: &[SaveProblem]) -> Vec<String> {
             ),
             K::Busy => format!(
                 "Could not save {what} into {files}: busy or the drive did not answer. They \
-                 were left as they were; MeedyaDL tries again next time it saves them."
+                 were left as they were; MeedyaDL tries again when it next starts, or next saves them."
             ),
             K::CloudOnly => format!(
                 "Did not save {what} into {files}: they are only in the cloud, so they were \
@@ -1804,14 +1804,17 @@ fn redo_all(app: &AppHandle, when: RedoWhen) {
 /// are the file's facts just before. Call right after the rename, while the
 /// file's write lock is held.
 pub fn moved(old: &Path, new: &Path, facts_before: Option<&FileFacts>) {
-    if let Some(facts) = facts_before {
+    if let (Some(facts), Some(_)) = (facts_before, APP.get()) {
         STORE.moved(old, new, facts);
     }
 }
 
 /// A folder was renamed from `old` to `new`.
 pub fn moved_folder(old: &Path, new: &Path) {
-    STORE.moved_folder(old, new);
+    // Without a running app (tests) there is nothing noted to follow.
+    if APP.get().is_some() {
+        STORE.moved_folder(old, new);
+    }
 }
 
 // ============================================================

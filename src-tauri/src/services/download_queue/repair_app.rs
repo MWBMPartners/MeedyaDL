@@ -429,6 +429,7 @@ pub async fn run_pending_repairs(app: AppHandle, queue: QueueHandle) {
     };
     if no_repairs {
         // Only saves to redo: no FFmpeg is needed.
+        repair::remove_unowned_folders(&data_dir, &cache_dir(&app));
         crate::utils::tag_save::run_pending_saves(
             app.clone(),
             crate::utils::tag_save::RedoWhen::Start,
