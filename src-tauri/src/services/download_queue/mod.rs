@@ -81,7 +81,7 @@ use std::path::PathBuf;
 // Ref: https://doc.rust-lang.org/std/pin/index.html
 pub(crate) use std::future::Future;
 pub(crate) use std::pin::Pin;
-pub(crate) use std::sync::atomic::{AtomicBool, Ordering};
+pub(crate) use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 pub(crate) use std::sync::{Arc, Mutex as StdMutex};
 // Tokio's Mutex is used instead of std::sync::Mutex because the lock is held
 // across .await points. std::sync::Mutex would block the entire thread;
@@ -715,6 +715,11 @@ pub struct DownloadQueue {
     /// The number holding a slot for start-up repairs (#1508), which belongs
     /// to no item.
     maintenance: Option<u64>,
+    /// How many installs of GAMDL or Python are waiting for the queue's
+    /// slot (#1582). While any is, nothing new starts, so the download that
+    /// is running is the only one the install has to wait for. Counted by
+    /// [`InstallWaiting`] marks, which take themselves off when dropped.
+    installs_waiting: Arc<AtomicUsize>,
     /// The next attempt number to give out (#1432). Starts at 1 and only
     /// goes up, so a number is never reused while the app runs. Not saved:
     /// no running attempt survives a restart.
@@ -826,6 +831,18 @@ pub fn new_queue_handle() -> QueueHandle {
     Arc::new(Mutex::new(DownloadQueue::new()))
 }
 
+/// One install waiting for the queue's slot; see
+/// [`DownloadQueue::install_is_waiting`]. Dropping it, however that happens,
+/// lets the queue start things again, so it can never be left set.
+#[derive(Debug)]
+pub(crate) struct InstallWaiting(Arc<AtomicUsize>);
+
+impl Drop for InstallWaiting {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// A guard that makes sure the queue slot one attempt holds is given back,
 /// however that attempt's work ends (#706, #1432).
 ///
@@ -931,12 +948,13 @@ impl Default for DownloadQueue {
 impl DownloadQueue {
     /// Creates a new empty download queue.
     #[must_use]
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             items: VecDeque::new(),
             max_concurrent: 1,
             active: Vec::new(),
             maintenance: None,
+            installs_waiting: Arc::new(AtomicUsize::new(0)),
             next_attempt: 1,
             max_network_retries: 3,
             gamdl_version: None,
@@ -2548,6 +2566,12 @@ impl DownloadQueue {
             return None;
         }
 
+        // An install is waiting for the running download to finish: start
+        // nothing new, or it would never get its turn (#1582).
+        if self.installs_waiting.load(Ordering::SeqCst) > 0 {
+            return None;
+        }
+
         // Check if we're at the concurrent download limit
         if self.active.len() >= self.max_concurrent {
             return None;
@@ -2615,6 +2639,13 @@ impl DownloadQueue {
         self.active.push(number);
         self.maintenance = Some(number);
         Some(number)
+    }
+
+    /// Says an install is waiting for the slot. Nothing new starts until
+    /// the returned mark is dropped.
+    pub(crate) fn install_is_waiting(&self) -> InstallWaiting {
+        self.installs_waiting.fetch_add(1, Ordering::SeqCst);
+        InstallWaiting(self.installs_waiting.clone())
     }
 
     /// Gives that slot back.

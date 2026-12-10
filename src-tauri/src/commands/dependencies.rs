@@ -418,14 +418,17 @@ pub async fn check_gamdl_status(app: AppHandle) -> Result<DependencyStatus, Stri
 pub async fn install_gamdl(
     app: AppHandle,
     accept_unchecked: Option<bool>,
+    version: Option<String>,
 ) -> Result<InstallOutcome, String> {
     // Delegates to gamdl_service which runs pip and parses the output
     log::info!("Installing GAMDL...");
     emit_app_log(&app, "Installing GAMDL…");
     // Routine setup-wizard install: no explicit version target, so the
     // bounded `[minimum, maximum_tested]` spec — or, if someone chose a
-    // GAMDL 4, that version again (`routine_install_target`).
-    gamdl_service::install_gamdl(&app, None, accept_unchecked.unwrap_or(false)).await
+    // GAMDL 4, that version again (`routine_install_target`). `version` is
+    // only sent after the person said yes to installing it unchecked, so
+    // that what is installed is what they were asked about.
+    gamdl_service::install_gamdl(&app, version.as_deref(), accept_unchecked.unwrap_or(false)).await
 }
 
 /// Whether the installed GAMDL was installed without MeedyaDL's file check

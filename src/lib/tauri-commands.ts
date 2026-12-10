@@ -361,8 +361,11 @@ export function checkGamdlStatus(): Promise<DependencyStatus> {
  *
  * @returns Promise resolving to a success message string
  */
-export function installGamdl(acceptUnchecked = false): Promise<GamdlInstallOutcome> {
-  return invoke<GamdlInstallOutcome>('install_gamdl', { acceptUnchecked });
+export function installGamdl(
+  acceptUnchecked = false,
+  version?: string
+): Promise<GamdlInstallOutcome> {
+  return invoke<GamdlInstallOutcome>('install_gamdl', { acceptUnchecked, version });
 }
 
 /**

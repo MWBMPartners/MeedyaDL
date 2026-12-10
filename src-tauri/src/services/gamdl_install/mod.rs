@@ -19,7 +19,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager};
 use tokio::sync::{Mutex, MutexGuard};
 
-use crate::services::download_queue::{process_queue, QueueHandle, ShutdownSignal};
+use crate::services::download_queue::{process_queue, InstallWaiting, QueueHandle, ShutdownSignal};
 use crate::utils::activity_log::emit_app_log;
 use crate::utils::platform;
 pub(crate) use run::Route;
@@ -72,7 +72,32 @@ impl Drop for QueueSlot {
     }
 }
 
-/// Waits until no download is running, and keeps it that way.
+/// The "an install is waiting" mark. If the wait is given up (the app is
+/// closing, or the install is dropped), the queue is started again.
+struct Waiting {
+    app: AppHandle,
+    queue: QueueHandle,
+    mark: Option<InstallWaiting>,
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        // `None`: the slot was got, and [`QueueSlot`] restarts the queue.
+        let Some(mark) = self.mark.take() else {
+            return;
+        };
+        drop(mark);
+        let (app, queue) = (self.app.clone(), self.queue.clone());
+        tauri::async_runtime::spawn(async move {
+            if !app.state::<ShutdownSignal>().is_triggered() {
+                process_queue(app, queue).await;
+            }
+        });
+    }
+}
+
+/// Waits until no download is running, and keeps it that way. While it
+/// waits, the running download finishes and nothing new starts.
 pub(crate) async fn reserve_queue(
     app: &AppHandle,
     what: &str,
@@ -80,20 +105,34 @@ pub(crate) async fn reserve_queue(
     let Some(queue) = app.try_state::<QueueHandle>().map(|q| q.inner().clone()) else {
         return Ok(None);
     };
-    let mut said = false;
+    let mut waiting = Waiting {
+        app: app.clone(),
+        queue: queue.clone(),
+        mark: None,
+    };
     loop {
         if app.state::<ShutdownSignal>().is_triggered() {
             return Err("MeedyaDL is closing, so nothing was installed.".to_string());
         }
-        let reserved = queue.lock().await.reserve_install();
+        let mut say = false;
+        let reserved = {
+            let mut q = queue.lock().await;
+            let reserved = q.reserve_install();
+            if reserved.is_none() && waiting.mark.is_none() {
+                waiting.mark = Some(q.install_is_waiting());
+                say = true;
+            }
+            reserved
+        };
         if let Some(number) = reserved {
+            // Got it: the slot itself now keeps downloads out.
+            drop(waiting.mark.take());
             return Ok(Some(QueueSlot {
                 app: app.clone(),
                 number,
             }));
         }
-        if !said {
-            said = true;
+        if say {
             emit_app_log(
                 app,
                 &format!("Waiting for the current download to finish before installing {what}"),
@@ -189,7 +228,7 @@ pub(crate) fn recover_at_start(app: &AppHandle) {
 /// its file check, or whose packages were changed since.
 pub(crate) fn installed_without_check(app: &AppHandle, version: &str) -> bool {
     run::read_record(&platform::get_app_data_dir(app))
-        .is_some_and(|r| !r.checked && r.version == version)
+        .is_some_and(|r| !r.checked && lock::same_version(&r.version, version))
 }
 
 /// Another part of the app changed packages in the same Python.

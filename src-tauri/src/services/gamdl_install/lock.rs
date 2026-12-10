@@ -34,7 +34,14 @@ pub(crate) struct Lock {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum NotListed {
     Version,
-    Computer { python: String },
+    Computer {
+        python: String,
+    },
+    /// The Python is built for a different kind of computer than MeedyaDL
+    /// (an Intel Python on Apple Silicon, say), which no list is made for.
+    OtherPlatform {
+        platform: String,
+    },
 }
 
 impl NotListed {
@@ -49,6 +56,12 @@ impl NotListed {
                 "MeedyaDL's checked list of files for GAMDL {version} does not cover this \
                  computer with Python {python}, so it cannot make sure the files are exactly \
                  the expected ones."
+            ),
+            Self::OtherPlatform { platform } => format!(
+                "The Python MeedyaDL is using is built for a different kind of computer \
+                 ({platform}) than MeedyaDL itself, and MeedyaDL's checked list of files for \
+                 GAMDL {version} does not cover that, so it cannot make sure the files are \
+                 exactly the expected ones."
             ),
         }
     }
@@ -135,6 +148,74 @@ pub(crate) fn all() -> &'static [Lock] {
     &LOCKS
 }
 
+/// Whether two version numbers name the same release: "4.1" is "4.1.0".
+pub(crate) fn same_version(a: &str, b: &str) -> bool {
+    fn release(v: &str) -> &str {
+        let mut v = v.trim();
+        while let Some(shorter) = v.strip_suffix(".0") {
+            v = shorter;
+        }
+        v
+    }
+    release(a) == release(b)
+}
+
+/// Whether a Python reporting these facts is the kind the lists for
+/// `platform` are made for. `build_arch` is MeedyaDL's own
+/// (`std::env::consts::ARCH`), needed where the platform id names no
+/// processor (macOS). `sys_platform` is `sysconfig.get_platform()`,
+/// `machine` is `platform.machine()` and `bits` the size of its pointers.
+pub(crate) fn python_fits(
+    platform: &str,
+    build_arch: &str,
+    sys_platform: &str,
+    machine: &str,
+    bits: u8,
+) -> bool {
+    let (os, arch) = match platform {
+        "macos" => ("macosx", build_arch),
+        "windows-x86_64" => ("win", "x86_64"),
+        "windows-aarch64" => ("win", "aarch64"),
+        "linux-x86_64" => ("linux", "x86_64"),
+        "linux-aarch64" => ("linux", "aarch64"),
+        "linux-armv7" => ("linux", "arm"),
+        _ => return false,
+    };
+    let built = sys_platform.to_ascii_lowercase();
+    if !built.starts_with(os) {
+        return false;
+    }
+    let processor = |name: &str| {
+        let name = name.to_ascii_lowercase();
+        if name.ends_with("arm64") || name.ends_with("aarch64") {
+            Some("aarch64")
+        } else if name.ends_with("x86_64") || name.ends_with("amd64") {
+            Some("x86_64")
+        } else if name.ends_with("armv7l") || name.ends_with("armv8l") {
+            Some("arm")
+        } else if name == "win32" || name.ends_with("i686") || name.ends_with("i386") {
+            Some("x86")
+        } else {
+            None
+        }
+    };
+    // A "universal" Mac Python runs as whichever processor it started on.
+    // Windows reports the computer's processor, not the Python's, so the
+    // build name comes first everywhere else.
+    let runs = if built.contains("universal") {
+        processor(machine)
+    } else {
+        processor(&built)
+    };
+    // A 32-bit Python on a 64-bit Linux reports the 64-bit kernel.
+    let runs = match (runs, bits) {
+        (Some("aarch64"), 32) => Some("arm"),
+        (Some("x86_64"), 32) => Some("x86"),
+        (other, _) => other,
+    };
+    runs == Some(arch)
+}
+
 fn pick<'a>(
     locks: &'a [Lock],
     version: &str,
@@ -143,7 +224,7 @@ fn pick<'a>(
 ) -> Result<&'a Lock, NotListed> {
     let lock = locks
         .iter()
-        .find(|l| l.version == version)
+        .find(|l| same_version(&l.version, version))
         .ok_or(NotListed::Version)?;
     let covered = lock
         .covers
@@ -203,6 +284,87 @@ mod tests {
             format!("a==1.0 \\\n    --hash=sha256:{}\n", "0".repeat(63)),
         ] {
             assert!(!is_well_formed(&bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_version_typed_without_its_last_part_is_the_same_release() {
+        assert!(same_version("4.1", "4.1.0"));
+        assert!(same_version("4", "4.0.0"));
+        assert!(!same_version("4.1", "4.1.1"));
+        assert!(!same_version("4.1", "4.10"));
+        assert!(!same_version("3.9.1", "3.9"));
+        assert_eq!(choose("3.9.1.0", "macos", "3.12").unwrap().version, "3.9.1");
+    }
+
+    #[test]
+    fn only_a_python_built_for_meedyadls_kind_of_computer_fits() {
+        // platform id, MeedyaDL's processor, Python's platform and machine,
+        // pointer size, fits
+        for (id, arch, built, machine, bits, fits) in [
+            ("macos", "aarch64", "macosx-14.0-arm64", "arm64", 64, true),
+            (
+                "macos",
+                "aarch64",
+                "macosx-10.9-x86_64",
+                "x86_64",
+                64,
+                false,
+            ),
+            (
+                "macos",
+                "aarch64",
+                "macosx-10.9-universal2",
+                "arm64",
+                64,
+                true,
+            ),
+            (
+                "macos",
+                "aarch64",
+                "macosx-10.9-universal2",
+                "x86_64",
+                64,
+                false,
+            ),
+            ("macos", "x86_64", "macosx-10.9-x86_64", "x86_64", 64, true),
+            ("windows-x86_64", "x86_64", "win-amd64", "ARM64", 64, true),
+            ("windows-x86_64", "x86_64", "win-arm64", "ARM64", 64, false),
+            ("windows-x86_64", "x86_64", "win32", "AMD64", 32, false),
+            (
+                "windows-aarch64",
+                "aarch64",
+                "win-amd64",
+                "ARM64",
+                64,
+                false,
+            ),
+            ("linux-x86_64", "x86_64", "linux-x86_64", "x86_64", 64, true),
+            (
+                "linux-aarch64",
+                "aarch64",
+                "linux-aarch64",
+                "aarch64",
+                64,
+                true,
+            ),
+            ("linux-armv7", "arm", "linux-armv7l", "armv7l", 32, true),
+            ("linux-armv7", "arm", "linux-aarch64", "aarch64", 32, true),
+            (
+                "linux-aarch64",
+                "aarch64",
+                "linux-armv7l",
+                "aarch64",
+                32,
+                false,
+            ),
+            ("macos", "aarch64", "linux-aarch64", "aarch64", 64, false),
+        ] {
+            assert_eq!(
+                python_fits(id, arch, built, machine, bits),
+                fits,
+                "{id} {arch} {built} {machine} {bits}"
+            );
         }
     }
 
