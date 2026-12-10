@@ -191,7 +191,7 @@ Never delete a `.lock` file that holds a save number unless you have checked eve
 
 ### A Download Says a File Failed Its Check
 
-After a download from Apple Music, MeedyaDL checks each new song and music video. If one fails, MeedyaDL repairs it by itself where it can: it downloads that one song or video again, checks the new copy, and puts the good copy in the damaged file's place. You do not need to do anything. This happens even when **Overwrite Existing Files** is off, because the damaged file is MeedyaDL's own unfinished download. The damaged file is not kept.
+After a download from Apple Music, MeedyaDL checks each new song and music video. If MeedyaDL closes, or you cancel, while it is still checking, it checks those files the next time it starts. If one fails, MeedyaDL repairs it by itself where it can: it downloads that one song or video again, checks the new copy, and puts the good copy in the damaged file's place. You do not need to do anything. This happens even when **Overwrite Existing Files** is off, because the damaged file is MeedyaDL's own unfinished download. The damaged file is not kept.
 
 | Message | What it means |
 |---|---|
@@ -205,7 +205,11 @@ After a download from Apple Music, MeedyaDL checks each new song and music video
 | "… cannot tell which song it is …" (or video) | The file does not say which Apple Music song or video it is, so it was kept. |
 | "… cannot ask Apple Music for just this song …" (or video) | MeedyaDL could not request that one item on its own, so the file was kept. |
 | "… could not replace it." | For example, the file or its folder cannot be written to. The file was kept as it is. |
-| "… MeedyaDL did not save it in this download …" | The file was there before, so it was left alone. |
+| "… MeedyaDL cannot show it saved this file in this download …" | The file was there before, so it was left alone. |
+| "… was changed after MeedyaDL saved it, so MeedyaDL did not check it." | Something else changed the file first, so MeedyaDL left it alone. |
+| "… is no longer there, so it was not checked." | The file was moved or deleted before MeedyaDL could look at it. |
+| "… could not be checked after several tries, so MeedyaDL stopped trying." | The file was kept as it is. Nothing is known to be wrong with it. |
+| "Its damaged files were repaired when MeedyaDL next started." | A download that had been marked failed is now complete. |
 | "… (automatic repair is off)." | Repair is switched off under **Settings > Advanced > Checking Downloaded Files**. The file was kept. |
 | "MeedyaDL could not check … file(s) yet …" | Nothing is known to be wrong. MeedyaDL checks them again by itself, and installs FFmpeg if it is missing. |
 | "All files failed their check: …" | No file passed, so the download is marked failed. What happens to each file is said after those words. |

@@ -117,6 +117,7 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-109](D-109-settled-on-9-december-from-principles.md) | 2026-12-09 | The points settled on 9 December 2026 from the maintainer's principles (one is the maintainer's own: #1512) | In force |
 | [D-110](D-110-failed-saves-are-redone-from-a-stored-change.md) | 2026-12-09 | A failed save is redone from a stored change, on later runs and when the folders change | Carried out on a work branch (not merged) |
 | [D-111](D-111-library-check-looks-wider-and-skips-only-real-packages.md) | 2026-12-10 | The library check skips only real packages, and looks everywhere for a song it did not find | Carried out on a work branch (not merged) |
+| [D-115](D-115-checking-follow-ups-applied-from-principles.md) | 2026-12-10 | Files whose check was cut short, waiting repairs when repair is off, and a failed download once repaired | In force |
 
 
 ## Forward links

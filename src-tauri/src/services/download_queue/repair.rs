@@ -484,6 +484,14 @@ pub(crate) struct FailedItem {
     pub url: String,
 }
 
+/// A music video whose subtitle could not be saved, to try again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct PendingSubtitle {
+    pub video: PathBuf,
+    /// Later runs of MeedyaDL still allowed.
+    pub runs_left: u32,
+}
+
 /// Everything still to do.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub(crate) struct Pending {
@@ -493,6 +501,8 @@ pub(crate) struct Pending {
     pub checks: Vec<PendingCheck>,
     #[serde(default)]
     pub failed_items: Vec<FailedItem>,
+    #[serde(default)]
+    pub subtitles: Vec<PendingSubtitle>,
 }
 
 impl Pending {
@@ -525,6 +535,41 @@ pub(crate) fn note_failed(data_dir: &Path, item: FailedItem) {
         pending.stays_failed(&item.download);
         pending.failed_items.push(item);
     });
+}
+
+/// Remembers a video whose subtitle is to be tried again.
+pub(crate) fn note_subtitle(data_dir: &Path, video: &Path, runs: u32) {
+    update(data_dir, |pending| {
+        pending.subtitles.retain(|s| s.video != video);
+        pending.subtitles.push(PendingSubtitle {
+            video: video.to_path_buf(),
+            runs_left: runs,
+        });
+    });
+}
+
+/// Records one later try of a video's subtitle, and says so when it was the
+/// last and failed.
+pub(crate) fn subtitle_tried(data_dir: &Path, video: &Path, failed: bool) -> Option<String> {
+    let mut gave_up = false;
+    update(data_dir, |pending| {
+        for s in &mut pending.subtitles {
+            if s.video == video && failed {
+                s.runs_left = s.runs_left.saturating_sub(1);
+                gave_up = s.runs_left == 0;
+            }
+        }
+        pending
+            .subtitles
+            .retain(|s| s.video != video || (failed && !gave_up));
+    });
+    gave_up.then(|| {
+        format!(
+            "MeedyaDL could not save the subtitle of \"{}\" after several tries. The video \
+             itself is fine.",
+            download_check::file_label(video)
+        )
+    })
 }
 
 /// Forgets the records of one file. `for_good` says it was not repaired and
@@ -1469,8 +1514,8 @@ fn not_repairable_message(name: &str, why: &NotRepairable) -> String {
 /// download.
 pub(crate) fn not_ours_message(name: &str) -> String {
     format!(
-        "\"{name}\" failed its check and may be damaged. MeedyaDL did not save it in this \
-         download, so it was kept as it is."
+        "\"{name}\" failed its check and may be damaged. MeedyaDL cannot show it saved this \
+         file in this download, so it kept it as it is."
     )
 }
 

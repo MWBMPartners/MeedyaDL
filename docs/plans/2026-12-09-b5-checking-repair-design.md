@@ -1,4 +1,4 @@
-_Plan note, 9 Dec 2026. Terminal line: still to be built; see .github/HANDOFF.md (the LATEST section) for its state. If shipped, replace this line with the commit that shipped it._
+_Plan note, 9 Dec 2026. Terminal line: built on `work/b5-checking` (commits `25f9b62f`, `2696f807`, `96b2e3db` and the one after them); not yet reviewed or merged._
 
 # B5: checking and repair follow-ups (#1518, #1519, #1520): triage and build design
 

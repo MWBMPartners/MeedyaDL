@@ -121,6 +121,8 @@ If two tracks would get the same name, the second gets a number (`Song.en.2.srt`
 
 These files are never mistaken for the song's lyrics. The lyric file MeedyaDL puts beside a music video is named exactly like the video, with no language in it (`Song.srt`).
 
+If the drive cannot be written to just then, MeedyaDL tries again by itself the next time it starts. After several tries it says it could not save the subtitle; the video itself is fine.
+
 </details>
 
 ### Tags

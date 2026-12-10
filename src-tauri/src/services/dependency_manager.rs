@@ -2102,6 +2102,16 @@ fn could_not_set_aside_message(tool_id: &str, e: &std::io::Error) -> String {
     )
 }
 
+/// The activity-log line when a package manager did not update a tool: what
+/// happened and what MeedyaDL does next, with no step for the person.
+fn update_not_made_line(tool_id: &str, manager: &str) -> String {
+    format!(
+        "MeedyaDL could not update {} with {manager}, so it kept the copy that works. It will \
+         offer the update again.",
+        tool_display_name(tool_id)
+    )
+}
+
 /// What a newly installed copy's version reading came to: `Ok` with the
 /// version when it ran and reported one, `Err` with a plain-English reason
 /// when it did not.
@@ -3030,10 +3040,12 @@ async fn install_new_copy(
                     }
                     Err(e) => {
                         log::warn!("Package-manager update of {tool_id} did not run: {e}");
+                        // The command to type stays in the verbose log only.
                         crate::utils::activity_log::emit_app_log(
                             app,
-                            &format!("Could not auto-update {tool_id}: {e}"),
+                            &update_not_made_line(tool_id, cur.pm.display_label()),
                         );
+                        crate::utils::activity_log::emit_verbose_app_log(app, &e);
                     }
                 }
             }
@@ -5081,6 +5093,12 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_package_update_that_did_not_happen_asks_for_nothing() {
+        let line = update_not_made_line("ffmpeg", "apt").to_lowercase();
+        assert!(!line.contains("run") && !line.contains("sudo"), "{line}");
+    }
 
     /// rclone is not offered to anyone until direct-to-cloud upload exists
     /// (#859), while all five tools a download needs still are.

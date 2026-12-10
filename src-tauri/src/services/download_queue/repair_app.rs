@@ -411,8 +411,12 @@ pub async fn run_pending_repairs(app: AppHandle, queue: QueueHandle) {
     let data_dir = crate::utils::platform::get_app_data_dir(&app);
     // Restored downloads go first.
     tokio::time::sleep(Duration::from_secs(10)).await;
-    let no_repairs = repair::load(&data_dir)
-        .is_ok_and(|p| p.repairs.is_empty() && p.checks.is_empty() && p.failed_items.is_empty());
+    let no_repairs = repair::load(&data_dir).is_ok_and(|p| {
+        p.repairs.is_empty()
+            && p.checks.is_empty()
+            && p.failed_items.is_empty()
+            && p.subtitles.is_empty()
+    });
     let no_saves = !crate::utils::tag_save::has_changes_to_redo();
     if no_repairs && no_saves {
         repair::remove_unowned_folders(&data_dir, &cache_dir(&app));
@@ -467,6 +471,7 @@ pub async fn run_pending_repairs(app: AppHandle, queue: QueueHandle) {
         }
     }
     watcher.abort();
+    retry_subtitles(&app, &data_dir, &shutdown).await;
     // After the repairs: a repaired file has new facts, so a change noted for
     // it is dropped, never the repair.
     crate::utils::tag_save::run_pending_saves(app.clone(), crate::utils::tag_save::RedoWhen::Start)
@@ -474,6 +479,56 @@ pub async fn run_pending_repairs(app: AppHandle, queue: QueueHandle) {
     queue.lock().await.release_maintenance(slot);
     if !shutdown.is_triggered() {
         process_queue(app, queue).await;
+    }
+}
+
+/// Tries again each subtitle that could not be saved. Extraction only ever
+/// adds files, never replacing one.
+async fn retry_subtitles(app: &AppHandle, data_dir: &Path, shutdown: &ShutdownSignal) {
+    let Ok(pending) = repair::load(data_dir) else {
+        return;
+    };
+    if pending.subtitles.is_empty() {
+        return;
+    }
+    let (Ok(ffprobe), Ok(ffmpeg)) = (
+        crate::services::metadata_tag_service::get_ffprobe_path(app),
+        crate::services::metadata_tag_service::get_ffmpeg_path(app),
+    ) else {
+        return;
+    };
+    for entry in pending.subtitles {
+        if shutdown.is_triggered() {
+            return;
+        }
+        let video = entry.video;
+        // Its drive or folder is away: look again later.
+        if !video.is_file() && !video.parent().is_some_and(Path::is_dir) {
+            continue;
+        }
+        let failed = if video.is_file() {
+            match crate::services::music_video_subtitle_service::extract_subtitles_to_sidecars(
+                &ffprobe, &ffmpeg, &video,
+            )
+            .await
+            {
+                Ok(report) => {
+                    for notice in &report.notices {
+                        emit_app_log(app, notice);
+                    }
+                    report.failed
+                }
+                Err(e) => {
+                    log::warn!("Subtitle retry for {}: {e}", video.display());
+                    true
+                }
+            }
+        } else {
+            false
+        };
+        if let Some(line) = repair::subtitle_tried(data_dir, &video, failed) {
+            emit_app_log(app, &line);
+        }
     }
 }
 

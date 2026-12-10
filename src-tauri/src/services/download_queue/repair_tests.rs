@@ -1953,3 +1953,23 @@ async fn stopped_before_planning_the_file_stays_to_be_checked() {
     world.handle(std::slice::from_ref(&path), true, &[]).await;
     assert_eq!(pending_check_paths(&world), vec![path]);
 }
+
+#[test]
+fn a_subtitle_to_try_again_is_used_up_and_dropped() {
+    let pending: Pending = serde_json::from_str(r#"{"repairs":[]}"#).unwrap();
+    assert!(pending.subtitles.is_empty());
+    let dir = tempfile::tempdir().unwrap();
+    let video = dir.path().join("V.mp4");
+    note_subtitle(dir.path(), &video, 2);
+    assert_eq!(subtitle_tried(dir.path(), &video, true), None);
+    assert_eq!(load(dir.path()).unwrap().subtitles[0].runs_left, 1);
+    let line = subtitle_tried(dir.path(), &video, true).unwrap();
+    assert!(
+        line.contains("\"V.mp4\"") && !line.contains("delet"),
+        "{line}"
+    );
+    assert!(load(dir.path()).unwrap().subtitles.is_empty());
+    note_subtitle(dir.path(), &video, 2);
+    assert_eq!(subtitle_tried(dir.path(), &video, false), None);
+    assert!(load(dir.path()).unwrap().subtitles.is_empty());
+}
