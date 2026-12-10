@@ -81,7 +81,7 @@ use std::path::PathBuf;
 // Ref: https://doc.rust-lang.org/std/pin/index.html
 pub(crate) use std::future::Future;
 pub(crate) use std::pin::Pin;
-pub(crate) use std::sync::atomic::{AtomicBool, Ordering};
+pub(crate) use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 pub(crate) use std::sync::{Arc, Mutex as StdMutex};
 // Tokio's Mutex is used instead of std::sync::Mutex because the lock is held
 // across .await points. std::sync::Mutex would block the entire thread;
@@ -212,6 +212,7 @@ mod processing;
 pub(crate) mod repair;
 mod repair_app;
 pub(crate) mod run_folder;
+mod stuck_runs;
 use crate::models::settings::LibraryCheckMode;
 use crate::services::library_check::plan::Links;
 use run_folder::RunFolder;
@@ -224,6 +225,7 @@ pub(crate) use helpers::*;
 pub(crate) use notifications::*;
 pub(crate) use options::*;
 pub(crate) use persistence::*;
+pub(crate) use stuck_runs::*;
 
 // Outside this module, non-test code uses `process_queue` (re-exported `pub`
 // below) and the two helpers here, which the engine runner uses to find a
@@ -375,21 +377,6 @@ impl QueueItem {
             .clone()
             .or_else(|| self.status.output_path.clone())
     }
-}
-
-/// What happens when a run that the stall check marked failed comes to an
-/// end (#1432 review). Decided under the queue lock by
-/// [`DownloadQueue::on_late_finish`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LateFinish {
-    /// Nothing to say or do: the run did not end as "stalled", or it did not
-    /// genuinely finish (it timed out, was stopped, or saved nothing).
-    Nothing,
-    /// It finished after all and the item has been queued again once.
-    QueuedAgain,
-    /// It finished after all, but it was already the one automatic retry, so
-    /// it is not queued again; the person is told to use Retry.
-    NotQueuedAgain,
 }
 
 /// One run of one queue item: which item, and which time round (#1432).
@@ -728,6 +715,11 @@ pub struct DownloadQueue {
     /// The number holding a slot for start-up repairs (#1508), which belongs
     /// to no item.
     maintenance: Option<u64>,
+    /// How many installs of GAMDL or Python are waiting for the queue's
+    /// slot (#1582). While any is, nothing new starts, so the download that
+    /// is running is the only one the install has to wait for. Counted by
+    /// [`InstallWaiting`] marks, which take themselves off when dropped.
+    installs_waiting: Arc<AtomicUsize>,
     /// The next attempt number to give out (#1432). Starts at 1 and only
     /// goes up, so a number is never reused while the app runs. Not saved:
     /// no running attempt survives a restart.
@@ -800,18 +792,6 @@ pub struct DownloadQueue {
     live_stalled_runs: Vec<LiveStalledRun>,
 }
 
-/// How long a run the stall check marked failed, but which is still going,
-/// may hold back "Queue finished" and the after-queue action (#1432,
-/// maintainer decision 17 Nov 2026): one hour from when it was marked stuck.
-///
-/// Long enough for a slow run that is really still working to end and
-/// queue its one retry inside the same queue run; short enough that a run
-/// that hangs for good cannot stop an overnight queue from ever finishing
-/// (and so stop a chosen shut-down or restart from ever happening). After
-/// the hour the queue finishes as normal, with one activity-log line
-/// naming the download that was still running.
-pub(crate) const STALLED_RUN_WAIT: std::time::Duration = std::time::Duration::from_secs(60 * 60);
-
 /// One run the stall check marked failed that has not ended yet (#1432).
 #[derive(Debug, Clone)]
 pub(crate) struct LiveStalledRun {
@@ -837,34 +817,6 @@ pub(crate) fn stalled_wait_over(since: std::time::Instant, now: std::time::Insta
     now.saturating_duration_since(since) >= STALLED_RUN_WAIT
 }
 
-/// What happens when a Spotify run the stall check marked failed comes to
-/// an end (#1432, maintainer decision 17 Nov 2026). Decided under the lock
-/// by [`DownloadQueue::finish_stalled_spotify_run`]. Spotify items are never
-/// retried automatically after a stall: there is no tidying-up to redo, so
-/// a run that really finished simply makes the item complete.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SpotifyLateFinish {
-    /// Nothing changes: the run did not finish cleanly with new files, or
-    /// the item is no longer this run's (retried or removed). It stays
-    /// failed.
-    Nothing,
-    /// The run finished after all; the item is now Complete. `summarised`:
-    /// a "Queue finished" summary already counted it as failed, so it is
-    /// not counted again.
-    Completed {
-        /// See [`LiveStalledRun::summarised`].
-        summarised: bool,
-    },
-}
-
-/// Does a Spotify run that the stall check marked failed count as
-/// "finished after all" (#1432)? Only when votify ended cleanly AND at
-/// least one new audio file landed. Pure, for tests.
-#[must_use]
-pub(crate) const fn spotify_late_run_finished(clean_exit: bool, new_files: usize) -> bool {
-    clean_exit && new_files > 0
-}
-
 /// Thread-safe handle to the download queue, stored as Tauri managed state.
 ///
 /// This type alias is used throughout the codebase when accessing the queue.
@@ -877,6 +829,18 @@ pub type QueueHandle = Arc<Mutex<DownloadQueue>>;
 #[must_use]
 pub fn new_queue_handle() -> QueueHandle {
     Arc::new(Mutex::new(DownloadQueue::new()))
+}
+
+/// One install waiting for the queue's slot; see
+/// [`DownloadQueue::install_is_waiting`]. Dropping it, however that happens,
+/// lets the queue start things again, so it can never be left set.
+#[derive(Debug)]
+pub(crate) struct InstallWaiting(Arc<AtomicUsize>);
+
+impl Drop for InstallWaiting {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// A guard that makes sure the queue slot one attempt holds is given back,
@@ -984,12 +948,13 @@ impl Default for DownloadQueue {
 impl DownloadQueue {
     /// Creates a new empty download queue.
     #[must_use]
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             items: VecDeque::new(),
             max_concurrent: 1,
             active: Vec::new(),
             maintenance: None,
+            installs_waiting: Arc::new(AtomicUsize::new(0)),
             next_attempt: 1,
             max_network_retries: 3,
             gamdl_version: None,
@@ -1853,6 +1818,38 @@ impl DownloadQueue {
             .unwrap_or_default()
     }
 
+    /// The folders and files this download's results are in, to tell its save
+    /// problems from another download's. Empty when none is known yet.
+    pub(crate) fn output_roots_of(&self, download_id: &str) -> Vec<PathBuf> {
+        let Some(item) = self.items.iter().find(|i| i.status.id == download_id) else {
+            return Vec::new();
+        };
+        let mut roots: Vec<PathBuf> = item
+            .status
+            .output_path
+            .iter()
+            .chain(item.run_output.iter())
+            .map(PathBuf::from)
+            .collect();
+        // The folder of an output that is a single file, and of every file
+        // the runs reported (one download can span several album folders).
+        let beside: Vec<PathBuf> = item
+            .reported_paths
+            .iter()
+            .chain(item.already_there.iter())
+            .cloned()
+            .chain(
+                (!item.status.output_is_directory)
+                    .then(|| item.status.output_path.as_ref().map(PathBuf::from))
+                    .flatten(),
+            )
+            .filter_map(|p| p.parent().map(PathBuf::from))
+            .filter(|p| !p.as_os_str().is_empty())
+            .collect();
+        roots.extend(beside);
+        roots
+    }
+
     /// The files this attempt's runs said were already there.
     pub(crate) fn already_there_of(&mut self, attempt: &Attempt) -> Vec<PathBuf> {
         find_owned(&mut self.items, attempt)
@@ -2569,6 +2566,12 @@ impl DownloadQueue {
             return None;
         }
 
+        // An install is waiting for the running download to finish: start
+        // nothing new, or it would never get its turn (#1582).
+        if self.installs_waiting.load(Ordering::SeqCst) > 0 {
+            return None;
+        }
+
         // Check if we're at the concurrent download limit
         if self.active.len() >= self.max_concurrent {
             return None;
@@ -2620,6 +2623,29 @@ impl DownloadQueue {
         self.active.push(number);
         self.maintenance = Some(number);
         Some(number)
+    }
+
+    /// Takes the slot for installing GAMDL or Python (#1582), so that no
+    /// download runs while the packages are replaced. Unlike
+    /// [`Self::reserve_maintenance`] it also works while the person has
+    /// paused the queue: nothing is running then, and the install was asked
+    /// for. `None` while anything holds the slot. Given back with
+    /// [`Self::release_maintenance`].
+    pub(crate) fn reserve_install(&mut self) -> Option<u64> {
+        if !self.active.is_empty() || self.maintenance.is_some() {
+            return None;
+        }
+        let number = take_attempt_number(&mut self.next_attempt);
+        self.active.push(number);
+        self.maintenance = Some(number);
+        Some(number)
+    }
+
+    /// Says an install is waiting for the slot. Nothing new starts until
+    /// the returned mark is dropped.
+    pub(crate) fn install_is_waiting(&self) -> InstallWaiting {
+        self.installs_waiting.fetch_add(1, Ordering::SeqCst);
+        InstallWaiting(self.installs_waiting.clone())
     }
 
     /// Gives that slot back.
@@ -2893,102 +2919,12 @@ impl DownloadQueue {
         names
     }
 
-    /// Ends a Spotify run the stall check marked failed (#1432, maintainer
-    /// decision 17 Nov 2026: no automatic retry for Spotify). One step
-    /// under the lock: the run comes off the "still running" list, and if
-    /// it `finished` ([`spotify_late_run_finished`]) while still the item's
-    /// latest attempt and the item is still in the Error state the stall
-    /// check set, the item becomes Complete. Otherwise it stays failed.
-    pub(crate) fn finish_stalled_spotify_run(
-        &mut self,
-        attempt: &Attempt,
-        finished: bool,
-    ) -> SpotifyLateFinish {
-        let summarised = self
-            .take_live_stalled_run(attempt.number)
-            .is_some_and(|r| r.summarised);
-        if !finished {
-            return SpotifyLateFinish::Nothing;
-        }
-        let Some(item) = self.items.iter_mut().find(|i| {
-            i.status.id == attempt.id
-                && i.attempt == attempt.number
-                && i.stalled_attempt == Some(attempt.number)
-                && i.status.state == DownloadState::Error
-        }) else {
-            return SpotifyLateFinish::Nothing;
-        };
-        item.status.state = DownloadState::Complete;
-        item.status.error = None;
-        item.status.progress = 100.0;
-        item.status.processing_label = None;
-        item.status.speed = None;
-        item.status.eta = None;
-        // No longer "stopped as stuck": it finished.
-        item.stalled_attempt = None;
-        item.attempt_saved_files = false;
-        SpotifyLateFinish::Completed { summarised }
-    }
-
     /// Is a run the stall check marked failed still going (#1432 review)?
     /// Tests only; the queue reads the list through `is_idle`.
     #[cfg(test)]
     #[must_use]
     pub(crate) fn has_live_stalled_runs(&self) -> bool {
         !self.live_stalled_runs.is_empty()
-    }
-
-    /// What to do now that the run of `attempt` has ended, after the item had
-    /// already ended from outside it (`ended`) (#1432 review). One step under
-    /// the lock, so nothing can find the queue idle in between:
-    ///
-    /// * the run comes off the "stalled but still running" list, so the
-    ///   queue can count as finished again once nothing else is running;
-    /// * if the stall check had marked this very run failed and it
-    ///   `finished` -- genuinely: it ended cleanly, saved files, and its
-    ///   tidying-up was not cut short -- the item is queued again once
-    ///   ([`Self::retry_after_late_finish`]); if it was already that one
-    ///   automatic retry, it is not queued again.
-    ///
-    /// A run that timed out, was stopped, or saved nothing gives `Nothing`:
-    /// no line, no retry, so an album that hangs cannot loop.
-    pub(crate) fn on_late_finish(
-        &mut self,
-        attempt: &Attempt,
-        ended: EndedOutside,
-        finished: bool,
-        settings: &AppSettings,
-    ) -> LateFinish {
-        let summarised = self
-            .take_live_stalled_run(attempt.number)
-            .is_some_and(|r| r.summarised);
-        if ended != EndedOutside::StoppedAsStuck || !finished {
-            return LateFinish::Nothing;
-        }
-        if self.retry_after_late_finish(attempt, settings) {
-            if summarised {
-                // A "Queue finished" summary already counted the stall's
-                // failure; the retry belongs to the next queue run, so its
-                // result must not take back a failure from that run.
-                if let Some(item) = self.items.iter_mut().find(|i| i.status.id == attempt.id) {
-                    item.stall_failure_to_withdraw = false;
-                }
-            }
-            return LateFinish::QueuedAgain;
-        }
-        // Not queued: either the person has since retried or removed it
-        // (then nothing to say), or it was already the automatic retry.
-        let already_retried = self.items.iter().any(|i| {
-            i.status.id == attempt.id
-                && i.attempt == attempt.number
-                && i.stalled_attempt == Some(attempt.number)
-                && i.auto_retried_after_stall
-        });
-        if already_retried {
-            LateFinish::NotQueuedAgain
-        } else {
-            LateFinish::Nothing
-        }
     }
 
     /// Takes back, once, the failure the stall check counted for this item,
@@ -3152,6 +3088,26 @@ impl DownloadQueue {
         self.items
             .iter()
             .any(|i| i.status.id == download_id && failed_by_check(i))
+    }
+
+    /// The one way back to Complete: a download that failed only because its
+    /// files were damaged, all of which MeedyaDL has since repaired (#1520).
+    /// Refused for anything else, and for an item retried or running.
+    pub(crate) fn mark_repaired_later(&mut self, download_id: &str) -> bool {
+        let Some(item) = self
+            .items
+            .iter_mut()
+            .find(|i| i.status.id == download_id && failed_by_check(i))
+        else {
+            return false;
+        };
+        item.status.state = DownloadState::Complete;
+        item.status.error = None;
+        item.status.progress = 100.0;
+        item.status
+            .warnings
+            .push("Its damaged files were repaired when MeedyaDL next started.".to_string());
+        true
     }
 
     /// Peek at what a smart-retry plan *would* produce for `download_id`

@@ -10,16 +10,17 @@
  */
 
 import { useDependencyStore } from './dependencyStore';
+import { useGamdlConsentStore } from './gamdlConsentStore';
 import { useSettingsStore } from './settingsStore';
 
-const installGamdl = vi.fn().mockResolvedValue('3.9.1');
+const installGamdl = vi.fn().mockResolvedValue({ status: 'installed', version: '3.9.1' });
 const checkGamdlStatus = vi
   .fn()
   .mockResolvedValue({ name: 'GAMDL', installed: true, version: '3.9.1' });
 const installVotify = vi.fn().mockResolvedValue('1.0.0');
 
 vi.mock('@/lib/tauri-commands', () => ({
-  installGamdl: () => installGamdl(),
+  installGamdl: (...args: unknown[]) => installGamdl(...args),
   checkGamdlStatus: () => checkGamdlStatus(),
   installVotify: () => installVotify(),
 }));
@@ -46,5 +47,23 @@ describe('installBundledEngines', () => {
     await useDependencyStore.getState().installBundledEngines();
     expect(installGamdl).toHaveBeenCalledTimes(1);
     expect(installVotify).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('installing GAMDL after the person said yes', () => {
+  beforeEach(() => installGamdl.mockClear());
+
+  it('installs the version that was asked about', async () => {
+    installGamdl.mockResolvedValueOnce({
+      status: 'needs_consent',
+      version: '3.9.1',
+      reason: 'no list',
+      current: null,
+    });
+    const run = useDependencyStore.getState().installGamdl();
+    await vi.waitFor(() => expect(useGamdlConsentStore.getState().question).not.toBeNull());
+    useGamdlConsentStore.getState().answer(true);
+    await run;
+    expect(installGamdl).toHaveBeenLastCalledWith(true, '3.9.1');
   });
 });

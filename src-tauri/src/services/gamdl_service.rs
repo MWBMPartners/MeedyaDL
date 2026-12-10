@@ -15,7 +15,8 @@
 // `python -m gamdl` using the portable Python managed by `python_manager.rs`.
 //
 // The service has three main responsibilities:
-// 1. **Installation** - `install_gamdl()` runs `pip install --upgrade gamdl`
+// 1. **Installation** - `install_gamdl()` hands the install to
+//    `gamdl_install`, which installs from a checked file list
 // 2. **Version detection** - `get_gamdl_version()` parses `pip show gamdl` output
 // 3. **Building the command** - `build_gamdl_command_public()` assembles
 //    the program, the addresses and every option, ready to be run
@@ -62,7 +63,9 @@ use crate::models::gamdl_options::GamdlOptions;
 use crate::services::download_queue::run_folder::RunFolder;
 // dependency_manager provides paths to managed tool binaries (FFmpeg, mp4decrypt, etc.)
 use crate::services::dependency_manager;
+use crate::services::gamdl_install::{self, InstallOutcome, Route};
 // `platform` provides cross-platform path resolution; `process` provides GAMDL output parsing.
+use crate::utils::python_env::python_command;
 use crate::utils::{platform, process};
 
 // ============================================================
@@ -197,286 +200,118 @@ pub fn refuse_unsupported_target(target: &str, platform_id: &str) -> Result<(), 
     Ok(())
 }
 
-/// The pip version spec for the plain "Install GAMDL" route (setup wizard,
-/// Tools screen), which names no version.
+/// The version the plain "Install GAMDL" route (setup wizard, Tools screen),
+/// which names no version, installs.
 ///
-/// Normally the tested range (`pip_version_spec`). But if the GAMDL
-/// already installed is a newer major version a person chose on purpose —
-/// today, a GAMDL 4.x they opted into as an "Untested" upgrade — the tested
-/// range (3.x) would quietly move them back down. So that version is
-/// reinstalled instead, provided it is still one this build accepts — or,
-/// if it is on the refused list (4.0.0 or 4.0.1), the release that fixes it (4.0.2).
-/// Pure, so it can be tested.
+/// Normally the newest tested one for this computer. But if the GAMDL already
+/// installed is a newer major version a person chose on purpose — today, a
+/// GAMDL 4.x they opted into as an "Untested" upgrade — that would quietly
+/// move them back down. So that version is installed again instead, provided
+/// it is still one this build accepts — or, if it is on the refused list
+/// (4.0.0 or 4.0.1), the release that fixes it (4.0.2). Pure, so it can be
+/// tested.
 #[must_use]
-pub fn routine_install_spec(installed: Option<&str>, platform_id: &str) -> String {
+pub fn routine_install_target(installed: Option<&str>, platform_id: &str) -> String {
     use super::gamdl_capabilities::{
-        cli_generation_of, known_bad_upgrade_target_for_platform, pip_target_spec,
-        GamdlCliGeneration,
+        cli_generation_of, effective_maximum_tested, known_bad_upgrade_target_for_platform,
+        uses_rip_command,
     };
     if let Some(v) = installed.map(str::trim).filter(|v| !v.is_empty()) {
-        if cli_generation_of(v) == GamdlCliGeneration::V4 {
+        // Both questions are "rip-style", not "exactly 4": the point is to
+        // keep a newer major version somebody chose on purpose. A 5.x is
+        // refused just below while this build cannot drive it.
+        if uses_rip_command(cli_generation_of(v)) {
             // A GAMDL 4 on the refused list (4.0.0 or 4.0.1) moves to the release that
             // fixes it, staying on the GAMDL 4 trial the person chose.
             let target = known_bad_upgrade_target_for_platform(v, platform_id)
                 .unwrap_or_else(|| v.to_string());
-            if cli_generation_of(&target) == GamdlCliGeneration::V4
+            if uses_rip_command(cli_generation_of(&target))
                 && refuse_unsupported_target(&target, platform_id).is_ok()
             {
-                return pip_target_spec(&target);
+                return target;
             }
         }
     }
-    super::gamdl_capabilities::pip_version_spec()
+    effective_maximum_tested(platform_id)
 }
 
-/// Builds the pip version spec for an explicit-target GAMDL install
-/// (`gamdl==<target>`), after refusing any target this platform cannot
-/// or must not install.
-///
-/// Pulled out of [`install_gamdl`] as its own pure, string-only helper
-/// specifically so the trimming behaviour here is unit-testable without
-/// spawning a real pip subprocess — see the mod tests below.
-///
-/// **The defect this fixes**: `target` is trimmed exactly once, up
-/// front, and the SAME trimmed value is used both for the refusal
-/// check and for the pip spec that gets built. Before this split,
-/// [`refuse_unsupported_target`] trimmed its own internal copy of the
-/// string (so the refusal check itself was always correct), but the
-/// original, UNTRIMMED argument was what actually went into
-/// [`super::gamdl_capabilities::pip_target_spec`] — so a version string
-/// with stray surrounding whitespace (e.g. `" 3.9.1 "`, plausible from
-/// a pasted value or a trailing newline) would pass the refusal check
-/// on its trimmed form, then build a pip spec containing the literal
-/// whitespace, which pip could reject even though nothing was actually
-/// wrong with the version itself.
+/// The target of an explicit-version install, trimmed once and refused when
+/// this computer cannot or must not have it. The same trimmed value is what
+/// gets installed, so a pasted space can never pass the check on one form and
+/// reach pip in another.
 ///
 /// # Errors
 ///
-/// Returns `Err` when [`refuse_unsupported_target`] turns the target
-/// away — a release on the known-bad list, or one above this
-/// platform's own ceiling.
-fn explicit_target_pip_spec(target: &str, platform_id: &str) -> Result<String, String> {
+/// Returns `Err` when [`refuse_unsupported_target`] turns the target away.
+fn explicit_target(target: &str, platform_id: &str) -> Result<String, String> {
     let trimmed = target.trim();
     refuse_unsupported_target(trimmed, platform_id)?;
-    Ok(super::gamdl_capabilities::pip_target_spec(trimmed))
+    Ok(trimmed.to_string())
 }
 
-/// Installs GAMDL into the portable Python environment via pip.
+/// Installs GAMDL into MeedyaDL's own Python: the setup wizard, the Tools
+/// screen's Install button, and the Updates page's upgrade.
 ///
-/// Runs `python -m pip install gamdl` using the managed Python runtime.
-/// The installed GAMDL version is returned on success.
+/// The install is made from a checked file list (`gamdl_install`). Where
+/// there is none, nothing is changed and the answer is
+/// [`InstallOutcome::NeedsConsent`], unless `accept_unchecked` says the person
+/// already agreed to install without the check.
 ///
 /// # Arguments
 /// * `app` - The Tauri app handle
-/// * `target_version` - When `Some`, pin pip to install exactly this
-///   version (e.g. an above-ceiling "Untested" upgrade the user has
-///   explicitly opted into). When `None`, use [`routine_install_spec`]:
-///   normally the bounded support-window spec (pip resolves to the newest
-///   release inside `[minimum, maximum_tested]`), but an installed GAMDL 4
-///   someone chose is reinstalled as is. See [`super::gamdl_capabilities::pip_target_spec`]
-///   for the rationale on explicit targeting.
+/// * `target_version` - `Some` installs exactly this version (an upgrade the
+///   person chose). `None` installs [`routine_install_target`].
+/// * `accept_unchecked` - Only ever `true` after the person said yes.
 ///
 /// # Errors
 ///
-/// Returns `Err(String)` if Python is not installed, the pip command fails,
-/// or GAMDL version verification fails after installation — or if an
-/// explicit `target_version` is turned away by
-/// [`refuse_unsupported_target`] (a release known to be broken, or one
-/// this machine cannot install).
-///
-/// # Returns
-/// * `Ok(version)` - The installed GAMDL version (e.g., "2.8.4")
-/// * `Err(message)` - If installation failed (Python not found, pip error, etc.)
+/// Returns `Err(String)` if Python is not installed, the version is refused,
+/// or the install fails (the previous GAMDL is then as it was).
 pub async fn install_gamdl(
     app: &AppHandle,
     target_version: Option<&str>,
-) -> Result<String, String> {
-    log::info!("Installing GAMDL via pip...");
-
-    // Resolve the Python binary path
-    let python_dir = platform::get_python_dir(app);
-    let python_bin = platform::resolve_managed_python_binary(&python_dir);
-
-    // Verify Python is installed before attempting pip install
-    if !python_bin.exists() {
-        return Err(
-            "Cannot install GAMDL: Python is not installed. Run the setup wizard first."
-                .to_string(),
-        );
-    }
-
-    // Pip spec selection:
-    // * `target_version = None` → `routine_install_spec`: the bounded
-    //   support-window spec (e.g. `gamdl>=2.9.1,<=3.3`), or the installed
-    //   GAMDL 4 if someone chose one. This is the routine path used by
-    //   the setup wizard and by `Upgrade` clicks on tested updates.
-    //   `--upgrade` + the bounded spec means "pick the newest release
-    //   inside the tested range, even if an older one is installed".
-    //   Without the ceiling, `--upgrade` silently pulls future majors
-    //   that remove CLI flags MeedyaDL depends on — GAMDL v3.0
-    //   dropped `--fetch-extra-tags` and caused exactly this class of
-    //   fire.
-    // * `target_version = Some(v)` → exact pin (`gamdl==v`). Used when
-    //   the user has consciously opted into installing an above-ceiling
-    //   "Untested" release from the Updates page (amber warning badge).
-    //   Pinning bypasses the ceiling so the install actually lands on
-    //   the version the banner advertised, instead of silently
-    //   resolving down to `maximum_tested`.
-    //
-    // `-m pip` invokes pip as a module of our managed Python, so we
-    // always use the correct pip instance (not any system pip).
-    //
-    // GAMDL's PyPI page: https://pypi.org/project/gamdl/
-    //
-    // An explicit target goes through `refuse_unsupported_target`
-    // first. The bounded spec on the `None` branch already keeps
-    // routine installs inside this platform's range, but an exact pin
-    // walks straight past it — that is the whole point of a pin — so
-    // without this check the "install the exact version shown" button
-    // on the Updates page could still land a user on a release their
-    // machine cannot build, or on one we know to be broken.
-    let pip_spec = match target_version {
-        Some(v) => explicit_target_pip_spec(v, super::gamdl_capabilities::current_platform_id())?,
+    accept_unchecked: bool,
+) -> Result<InstallOutcome, String> {
+    let platform = super::gamdl_capabilities::current_platform_id();
+    let version = match target_version {
+        Some(v) => explicit_target(v, platform)?,
         None => {
             // Ask the installed GAMDL directly rather than trusting the
             // remembered version alone: that is only filled in once a
             // version check has run, and if it were empty here a GAMDL 4
-            // someone chose would be "reinstalled" as the tested 3.x
-            // range, which `--upgrade` would then move them back to.
+            // someone chose would be moved back to the tested 3.x.
             let installed = match get_gamdl_version(app).await {
                 Ok(Some(v)) => Some(v),
                 _ => super::gamdl_capabilities::detected_version(),
             };
-            routine_install_spec(
-                installed.as_deref(),
-                super::gamdl_capabilities::current_platform_id(),
-            )
+            routine_install_target(installed.as_deref(), platform)
         }
     };
-    log::info!("Installing GAMDL with version spec: {pip_spec}");
-    let output = Command::new(&python_bin)
-        // `--only-binary=gamdl,cryptography` restricts those two
-        // packages (not the whole dependency tree) to ready-built
-        // packages, refusing to build either from source.
-        //
-        // `gamdl` is on the list because 3.8.2 started shipping a
-        // compiled Rust extension. Where no ready-built package exists
-        // for the machine's Python, pip would otherwise quietly fall
-        // back to building it, which needs a Rust toolchain the bundled
-        // runtime does not have. This turns a slow, confusing failure
-        // into a fast, clear "no matching distribution" error.
-        //
-        // `cryptography` is on the list as a safety net behind the
-        // per-platform ceiling, not as a replacement for it. GAMDL 3.9+
-        // requires it (indirectly, through `pyplayready`) at a version
-        // range that has no Windows ARM64 build. With this flag, that
-        // whole branch becomes unsatisfiable on Windows ARM64 and pip
-        // steps back to an older GAMDL by itself, instead of trying to
-        // compile. That is worth having — but it is silent and slow,
-        // and leaves the user on an older version with no explanation,
-        // which is exactly why the ceiling check above exists and does
-        // the refusing properly.
-        //
-        // What this cannot do: if a platform has no ready-built
-        // `cryptography` at all, the install now stops rather than
-        // compiling one. That is the intended trade — a clear failure
-        // beats a source build in an environment with no compiler —
-        // but it does mean a platform that quietly relied on building
-        // it would notice. Checked when this was added: ready-built
-        // packages exist for every platform MeedyaDL ships to,
-        // including 32-bit ARM Linux.
-        .args([
-            "-m",
-            "pip",
-            "install",
-            "--upgrade",
-            "--only-binary=gamdl,cryptography",
-            &pip_spec,
-        ])
-        .output()
-        .await
-        .map_err(|e| format!("Failed to run pip install: {e}"))?;
-
-    // Check if pip install succeeded
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("pip install gamdl failed: {}", stderr.trim()));
-    }
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    log::info!("pip install output: {}", stdout.trim());
-
-    // Get the installed version by parsing `pip show gamdl` output.
-    // We do this after install to confirm the exact version that was installed
-    // and return it to the frontend for display. `get_gamdl_version` also
-    // refreshes the shared capability cache so every consumer (CLI-arg
-    // builder, config.ini writer, download queue) sees the new version
-    // immediately — critical for upgrades that add or remove CLI flags
-    // (e.g. v2.x → v3.0 which dropped `--fetch-extra-tags`).
-    let version = get_gamdl_version(app)
-        .await?
-        .unwrap_or_else(|| "unknown".to_string());
-
-    // Log where pip installed GAMDL, for troubleshooting. This is NOT an
-    // integrity check: no checksum is computed or compared here, so it
-    // cannot detect a tampered package. Installs checked against known file
-    // fingerprints are tracked in #397.
-    if let Ok(location_output) = Command::new(&python_bin)
-        .env("PYTHONSAFEPATH", "1")
-        .args(["-m", "pip", "show", "gamdl", "--verbose"])
-        .output()
-        .await
-    {
-        let show_output = String::from_utf8_lossy(&location_output.stdout);
-        // Extract the Location field to log the install path
-        if let Some(loc_line) = show_output.lines().find(|l| l.starts_with("Location:")) {
-            let location = loc_line.trim_start_matches("Location:").trim();
-            log::info!(
-                "GAMDL {version} installed at: {location} (details: pip show gamdl --verbose)"
-            );
-        }
-    }
-
-    log::info!("GAMDL {version} installed successfully");
-    Ok(version)
+    log::info!("Installing GAMDL {version}");
+    finish(
+        app,
+        gamdl_install::install(app, &version, Route::Upgrade, accept_unchecked).await?,
+    )
+    .await
 }
 
-/// Installs a **specific** GAMDL version using `--force-reinstall`.
+/// Installs a **specific** GAMDL version, older or newer (#522).
 ///
-/// Unlike [`install_gamdl`] (which uses `--upgrade`), this function
-/// works for **downgrades** as well as upgrades. Pip's resolver only
-/// goes higher under `--upgrade`; to land on an explicit version
-/// regardless of what's currently installed we have to combine
-/// `--force-reinstall` with the exact `gamdl==X.Y.Z` pin.
-///
-/// Use cases (per #522):
-///   - User auto-installed GAMDL v3.0, v3.0 has a regression they ran
-///     into, they want to pin v2.9.3 until a fix ships.
-///   - Power user on a MeedyaDL pre-release wants to validate v3.0.1
-///     manually before the support ceiling moves.
-///   - Support engineer asking "downgrade GAMDL to $version and see if
-///     the bug reproduces" — needs a CLI-free path for non-technical
-///     reporters.
-///
-/// The target version is **not** validated against the support window
-/// here — the caller is expected to surface a warning to the user when
-/// they pick an Unsupported / Untested version, and the user is
-/// expected to confirm. We only sanity-check that the version string
-/// parses as `MAJOR.MINOR.PATCH` (with optional suffix) so a typo
-/// can't trigger an unbounded pip resolve.
-///
-/// After install we re-probe via `get_gamdl_version` which also
-/// refreshes the capability cache, so every consumer sees the new
-/// version immediately (critical when crossing a feature-gate
-/// boundary, e.g. downgrading below v3.1 flips `WrapperM3u8Ip`).
+/// The target version is **not** validated against the support window here —
+/// the caller surfaces a warning for an Unsupported or Untested one. It is
+/// only checked to look like a version, and refused when it must not be
+/// installed. Like [`install_gamdl`], it installs from a checked file list,
+/// and asks before installing without one.
 ///
 /// # Errors
 ///
 /// * `target` doesn't parse as a recognisable version string.
-/// * Python isn't installed.
-/// * `pip install --force-reinstall` exits non-zero.
-/// * Post-install version probe fails.
-pub async fn install_gamdl_version(app: &AppHandle, target: &str) -> Result<String, String> {
+/// * The version is refused, Python isn't installed, or the install fails.
+pub async fn install_gamdl_version(
+    app: &AppHandle,
+    target: &str,
+    accept_unchecked: bool,
+) -> Result<InstallOutcome, String> {
     // Cheap sanity check on the version string. We accept anything pip
     // will accept (X.Y, X.Y.Z, X.Y.Z.devN, X.Y.ZrcN, …) — the bar is
     // just "no shell metacharacters, no whitespace, starts with a
@@ -502,58 +337,26 @@ pub async fn install_gamdl_version(app: &AppHandle, target: &str) -> Result<Stri
     // through would mean honouring the request by producing a failure.
     refuse_unsupported_target(trimmed, super::gamdl_capabilities::current_platform_id())?;
 
-    log::info!("Installing GAMDL version {trimmed} via pip --force-reinstall (per #522)…");
+    log::info!("Installing GAMDL version {trimmed} (per #522)…");
+    finish(
+        app,
+        gamdl_install::install(app, trimmed, Route::Reinstall, accept_unchecked).await?,
+    )
+    .await
+}
 
-    let python_dir = platform::get_python_dir(app);
-    let python_bin = platform::resolve_managed_python_binary(&python_dir);
-
-    if !python_bin.exists() {
-        return Err(
-            "Cannot install GAMDL: Python is not installed. Run the setup wizard first."
-                .to_string(),
-        );
-    }
-
-    let pip_spec = super::gamdl_capabilities::pip_target_spec(trimmed);
-    log::info!("Pip spec: {pip_spec} (force-reinstall)");
-
-    let output = Command::new(&python_bin)
-        // Same list, and for the same reasons, as the `install_gamdl`
-        // call above: keep pip from building either `gamdl` or
-        // `cryptography` from source in a Python environment that has
-        // no compiler toolchain for it. Kept identical on purpose — if
-        // one call refused source builds and the other allowed them,
-        // the same version would install here and fail there.
-        .args([
-            "-m",
-            "pip",
-            "install",
-            "--force-reinstall",
-            "--only-binary=gamdl,cryptography",
-            &pip_spec,
-        ])
-        .output()
-        .await
-        .map_err(|e| format!("Failed to run pip install: {e}"))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!(
-            "pip install --force-reinstall {pip_spec} failed: {}",
-            stderr.trim()
-        ));
-    }
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    log::info!("pip install output: {}", stdout.trim());
-
-    // Re-probe and refresh the capability cache.
-    let version = get_gamdl_version(app)
-        .await?
-        .unwrap_or_else(|| "unknown".to_string());
-
-    log::info!("GAMDL {version} installed (force-reinstall) and capability cache refreshed");
-    Ok(version)
+/// After an install, reads the version again, which also refreshes the
+/// capability cache: every consumer (CLI-arg builder, config.ini writer,
+/// download queue) then sees the new version at once.
+async fn finish(app: &AppHandle, outcome: InstallOutcome) -> Result<InstallOutcome, String> {
+    Ok(match outcome {
+        InstallOutcome::Installed { version } => {
+            let version = get_gamdl_version(app).await?.unwrap_or(version);
+            log::info!("GAMDL {version} installed");
+            InstallOutcome::Installed { version }
+        }
+        asked @ InstallOutcome::NeedsConsent { .. } => asked,
+    })
 }
 
 /// Checks whether GAMDL is installed and returns its version.
@@ -593,8 +396,7 @@ pub async fn get_gamdl_version(app: &AppHandle) -> Result<Option<String>, String
     // so a stall here would block all queue operations.
     let output = tokio::time::timeout(
         std::time::Duration::from_secs(10),
-        Command::new(&python_bin)
-            .env("PYTHONSAFEPATH", "1")
+        python_command(&python_bin)
             .args(["-m", "pip", "show", "gamdl"])
             .output(),
     )
@@ -704,6 +506,27 @@ pub(crate) fn build_gamdl_command_public(
     build_gamdl_command(app, urls, options, folder)
 }
 
+/// The plain message shown instead of starting a GAMDL this build cannot
+/// run, or `None` when the installed version can be run (or is not known).
+///
+/// That is any GAMDL 5 or later, whose command is not built yet, and any
+/// major version above `HIGHEST_DRIVABLE_MAJOR`. Installing one is refused
+/// (`refuse_unsupported_target`), but one can still be found installed (a
+/// reused Python environment, or pip used by hand), and it must never be
+/// given a 4.x command.
+fn undrivable_gamdl_refusal(version: Option<&str>) -> Option<String> {
+    use super::gamdl_capabilities::{
+        cli_generation_of, is_beyond_drivable_major, GamdlCliGeneration,
+    };
+    let version = version?;
+    (cli_generation_of(version) == GamdlCliGeneration::V5 || is_beyond_drivable_major(version))
+        .then(|| {
+            "This GAMDL is newer than this MeedyaDL can use; reinstall the recommended version \
+             in Settings > Tools"
+                .to_string()
+        })
+}
+
 /// Builds the complete GAMDL command with all arguments.
 ///
 /// Constructs a `tokio::process::Command` that runs:
@@ -722,6 +545,13 @@ fn build_gamdl_command(
     options: &GamdlOptions,
     folder: &RunFolder,
 ) -> Result<Command, String> {
+    // First, so that no later step can build or start anything for it.
+    if let Some(why) =
+        undrivable_gamdl_refusal(super::gamdl_capabilities::detected_version().as_deref())
+    {
+        return Err(why);
+    }
+
     // Resolve the portable Python binary path from app data directory.
     // This is the same Python installed by python_manager::install_python().
     let python_dir = platform::get_python_dir(app);
@@ -740,6 +570,8 @@ fn build_gamdl_command(
     // GAMDL 4.x is started, configured and spoken to differently, so it
     // gets its own builder. Nothing below this point runs for it, and
     // nothing in that builder runs for 3.x. See `GamdlCliGeneration`.
+    // Exactly 4, not "rip-style": that builder sends options 5.x removed
+    // (a 5.x is refused at the top of this function).
     if generation == super::gamdl_capabilities::GamdlCliGeneration::V4 {
         return build_gamdl_v4_command(&python_bin, urls, options);
     }
@@ -748,8 +580,7 @@ fn build_gamdl_command(
     // The `-m gamdl` flag runs GAMDL as a Python module, equivalent to running
     // the `gamdl` command-line entry point but ensuring we use our managed Python.
     // Ref: https://github.com/glomatico/gamdl#usage
-    let mut cmd = Command::new(&python_bin);
-    cmd.env("PYTHONSAFEPATH", "1");
+    let mut cmd = python_command(&python_bin);
     cmd.args(["-m", "gamdl"]);
 
     // Add the Apple Music URLs as positional arguments.
@@ -856,18 +687,43 @@ pub(crate) fn gamdl_v4_args(
     urls: &[String],
     options: &GamdlOptions,
 ) -> Result<Vec<String>, String> {
+    gamdl_rip_args("GAMDL 4", urls, options, GamdlOptions::to_cli_args_v4)
+}
+
+/// [`gamdl_v4_args`] for GAMDL 5, with the file GAMDL keeps the Apple
+/// Account sign-in in. The checks are the same.
+///
+/// Nothing in the app calls this while GAMDL 5 is refused (D-114):
+/// [`build_gamdl_command`] refuses first.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn gamdl_v5_args(
+    urls: &[String],
+    options: &GamdlOptions,
+    apple_auth_path: &str,
+) -> Result<Vec<String>, String> {
+    gamdl_rip_args("GAMDL 5", urls, options, |options| {
+        options.to_cli_args_v5(apple_auth_path)
+    })
+}
+
+/// The checks and the shape shared by GAMDL 4 and 5 (`rip`).
+fn gamdl_rip_args(
+    gamdl: &str,
+    urls: &[String],
+    options: &GamdlOptions,
+    cli_args: impl FnOnce(&GamdlOptions) -> Vec<String>,
+) -> Result<Vec<String>, String> {
     // 4.x has no lyrics-only mode. The builder cannot express the request,
     // and dropping it would turn "fetch the lyrics" into "download the
     // whole album again". Refused here so that no caller — today's or a
     // future one — can make that mistake (review round 4 found two that
     // would have). Callers already skip on an error from the builder.
     if options.synced_lyrics_only == Some(true) {
-        return Err(
-            "GAMDL 4 cannot download lyrics on their own (the \"Synced Lyrics Only\" setting \
+        return Err(format!(
+            "{gamdl} cannot download lyrics on their own (the \"Synced Lyrics Only\" setting \
              and MeedyaDL's extra lyrics steps need that); it would download the whole album \
              instead, so nothing was started"
-                .to_string(),
-        );
+        ));
     }
     // Released 4.0.0 asks, on first use, where to save music, and when
     // nobody can answer (as here) it stops with an error before
@@ -913,7 +769,7 @@ pub(crate) fn gamdl_v4_args(
         "--no-config".to_string(),
         "rip".to_string(),
     ];
-    args.extend(options.to_cli_args_v4());
+    args.extend(cli_args(options));
     for url in urls {
         if !url.starts_with("https://") && !url.starts_with("http://") {
             return Err(format!(
@@ -951,8 +807,7 @@ fn build_gamdl_v4_command(
     options: &GamdlOptions,
 ) -> Result<Command, String> {
     let args = gamdl_v4_args(urls, options)?;
-    let mut cmd = Command::new(python_bin);
-    cmd.env("PYTHONSAFEPATH", "1");
+    let mut cmd = python_command(python_bin);
     cmd.args(&args);
     cmd.stdin(std::process::Stdio::null());
     cmd.env("COLUMNS", "4096");
@@ -1669,25 +1524,23 @@ mod tests {
     fn a_plain_reinstall_keeps_a_gamdl_4_that_was_chosen() {
         // Someone who opted into 4.0.0 and presses Install/Reinstall must
         // not be moved back to 3.x without being asked.
-        assert_eq!(
-            routine_install_spec(Some("4.0.2"), "macos"),
-            "gamdl[widevine]==4.0.2"
-        );
+        assert_eq!(routine_install_target(Some("4.0.2"), "macos"), "4.0.2");
         // 4.0.0 and 4.0.1 are refused; installing again moves to the fix.
         for refused in ["4.0.0", "4.0.1"] {
-            assert_eq!(
-                routine_install_spec(Some(refused), "macos"),
-                "gamdl[widevine]==4.0.2"
-            );
+            assert_eq!(routine_install_target(Some(refused), "macos"), "4.0.2");
             let err = refuse_unsupported_target(refused, "macos").unwrap_err();
             assert!(err.contains("4.0.2"), "{err}");
         }
         // 3.x, nothing installed, or a platform that cannot take 4.x: the
-        // ordinary tested range.
-        let tested = crate::services::gamdl_capabilities::pip_version_spec();
-        assert_eq!(routine_install_spec(Some("3.9.1"), "macos"), tested);
-        assert_eq!(routine_install_spec(None, "macos"), tested);
-        assert_eq!(routine_install_spec(Some("4.0.2"), "linux-armv7"), tested);
+        // newest tested version for that platform.
+        use crate::services::gamdl_capabilities::effective_maximum_tested;
+        let tested = effective_maximum_tested("macos");
+        assert_eq!(routine_install_target(Some("3.9.1"), "macos"), tested);
+        assert_eq!(routine_install_target(None, "macos"), tested);
+        assert_eq!(
+            routine_install_target(Some("4.0.2"), "linux-armv7"),
+            effective_maximum_tested("linux-armv7")
+        );
     }
 
     #[test]
@@ -1971,49 +1824,269 @@ mod tests {
     }
 
     // ----------------------------------------------------------------
-    // Explicit-target pip spec — trim-once, use-everywhere (review fix)
+    // Explicit target — trim-once, use-everywhere (review fix)
     // ----------------------------------------------------------------
 
     #[test]
-    fn explicit_target_pip_spec_trims_before_building_the_spec() {
-        // The actual defect: surrounding whitespace on the version
-        // string must not survive into the pip spec. Before the fix,
-        // `refuse_unsupported_target` correctly checked the trimmed
-        // form (so this particular case never errored), but the pip
-        // spec itself was built from the raw, untrimmed argument —
-        // so `pip install gamdl==" 3.9.1 "` (or with a trailing
-        // newline) is what pip would actually have received.
-        let spec = explicit_target_pip_spec("  3.9.1  ", "macos")
-            .expect("3.9.1 is a clean, installable release");
-        assert_eq!(spec, "gamdl==3.9.1");
-    }
-
-    #[test]
-    fn explicit_target_pip_spec_trims_before_refusing_a_known_bad_release() {
-        // Whitespace must not smuggle a known-bad release past the
-        // refusal either — the trim has to happen before BOTH the
-        // check and the spec-building use it, not just one.
-        let err = explicit_target_pip_spec("  3.9  ", "macos")
-            .expect_err("whitespace-padded 3.9 must still be refused");
+    fn an_explicit_target_is_trimmed_once_and_checked() {
+        // Surrounding whitespace must neither survive into the install nor
+        // smuggle a refused release past the check.
+        assert_eq!(explicit_target("  3.9.1  ", "macos").unwrap(), "3.9.1");
+        let err = explicit_target("  3.9  ", "macos").expect_err("3.9 is refused");
         assert!(err.contains("3.9.1"), "got: {err}");
-    }
-
-    #[test]
-    fn explicit_target_pip_spec_refuses_what_refuse_unsupported_target_refuses() {
-        // The held-back-platform case, exercised through the same
-        // helper the real install path calls — a version above
-        // windows-aarch64's own ceiling must never reach a pip spec.
         use crate::services::gamdl_capabilities::support_window;
         let window = support_window();
         if window.platform_ceilings.contains_key("windows-aarch64") {
-            assert!(explicit_target_pip_spec(&window.maximum_tested, "windows-aarch64").is_err());
+            assert!(explicit_target(&window.maximum_tested, "windows-aarch64").is_err());
         }
+        assert_eq!(explicit_target("3.0", "macos").unwrap(), "3.0");
+    }
+}
 
-        // And an ordinary, installable version still produces a normal
-        // exact-pin spec.
-        assert_eq!(
-            explicit_target_pip_spec("3.0", "macos").unwrap(),
-            "gamdl==3.0"
-        );
+#[cfg(test)]
+mod newer_gamdl_tests {
+    use super::*;
+
+    #[test]
+    fn build_refuses_v5_while_not_drivable() {
+        for v in ["5.0", "5.0.0", "5.0.0.dev0", "0!5.0", "6.1"] {
+            let why = undrivable_gamdl_refusal(Some(v)).expect(v);
+            assert!(why.contains("Settings > Tools"), "{why}");
+            // Not sorted as something worth trying another way.
+            let kind = crate::utils::process::classify_error(&why);
+            assert!(!matches!(kind, "codec" | "network"), "{kind}");
+        }
+        for v in [
+            None,
+            Some("3.9.1"),
+            Some("4.0.2"),
+            Some("4.1.3"),
+            Some("garbage"),
+        ] {
+            assert_eq!(undrivable_gamdl_refusal(v), None, "{v:?}");
+        }
+        // The one function that builds a download command asks first.
+        let source = include_str!("gamdl_service.rs").replace("\r\n", "\n");
+        let body = source
+            .split_once("\nfn build_gamdl_command(")
+            .expect("build_gamdl_command")
+            .1;
+        let asks = body.find("undrivable_gamdl_refusal(").expect("asks");
+        let starts = body.find("python_command(").expect("starts");
+        assert!(asks < starts);
+    }
+}
+
+/// Step 1.1 of the GAMDL 5 preparation plan: the full GAMDL 4 command and
+/// the install choices, pinned before anything else changes.
+#[cfg(test)]
+mod golden_tests {
+    use super::*;
+    use crate::services::gamdl_capabilities::{
+        capability_cache_test_lock, pip_target_spec, pip_version_spec_for_platform,
+        set_detected_version,
+    };
+    use crate::utils::golden::{args_block, assert_golden};
+
+    #[test]
+    fn golden_v4_args() {
+        let _lock = capability_cache_test_lock();
+        let usual = crate::services::config_service::get_default_output_path().ok();
+        let link = "https://music.apple.com/gb/album/x/1".to_string();
+        let mut cases = crate::models::gamdl_options::golden_tests::cases();
+        cases.push((
+            "blank download folder",
+            GamdlOptions {
+                output_path: Some("   ".to_string()),
+                ..GamdlOptions::default()
+            },
+        ));
+        cases.push((
+            "refused download folder",
+            GamdlOptions {
+                output_path: Some("/music/../other".to_string()),
+                ..GamdlOptions::default()
+            },
+        ));
+        let mut out = String::new();
+        for version in ["4.0.2", "4.1.3"] {
+            set_detected_version(Some(version.to_string()));
+            let mut run = |name: &str, urls: &[String], options: &GamdlOptions| {
+                out.push_str(&format!("## {version}: {name}\n"));
+                match gamdl_v4_args(urls, options) {
+                    Ok(mut args) => {
+                        // The usual Music folder differs between machines.
+                        for arg in &mut args {
+                            if usual.as_deref() == Some(arg.as_str()) {
+                                *arg = "<usual Music folder>".to_string();
+                            }
+                        }
+                        out.push_str(&args_block(&args));
+                    }
+                    Err(why) => out.push_str(&format!("  refused: {why}\n")),
+                }
+            };
+            for (name, options) in &cases {
+                run(name, std::slice::from_ref(&link), options);
+            }
+            run(
+                "two links",
+                &[
+                    link.clone(),
+                    "http://music.apple.com/gb/song/y/2".to_string(),
+                ],
+                &GamdlOptions::default(),
+            );
+            run(
+                "a link that is not a web address",
+                &["--wrapper".to_string()],
+                &GamdlOptions::default(),
+            );
+        }
+        set_detected_version(None);
+        assert_golden("services/golden/v4_args.txt", &out);
+    }
+
+    #[test]
+    fn golden_install_specs() {
+        const PLATFORMS: [&str; 6] = [
+            "macos",
+            "windows-x86_64",
+            "windows-aarch64",
+            "linux-x86_64",
+            "linux-aarch64",
+            "linux-armv7",
+        ];
+        const VERSIONS: [&str; 7] = [
+            "3.9.1",
+            "4.0.0",
+            "4.0.2",
+            "4.1.3",
+            "5.0",
+            "5.0.0.dev0",
+            "0!5.0",
+        ];
+        let mut out = String::new();
+        for version in VERSIONS {
+            out.push_str(&format!(
+                "pip_target_spec {version}: {}\n",
+                pip_target_spec(version)
+            ));
+        }
+        for platform in PLATFORMS {
+            out.push_str(&format!("## {platform}\n"));
+            out.push_str(&format!(
+                "  range: {}\n",
+                pip_version_spec_for_platform(platform)
+            ));
+            for installed in std::iter::once(None).chain(VERSIONS.map(Some)) {
+                let spec = routine_install_target(installed, platform);
+                out.push_str(&format!(
+                    "  routine install, {} installed: {spec}\n",
+                    installed.unwrap_or("nothing")
+                ));
+            }
+            for version in VERSIONS {
+                let verdict = match refuse_unsupported_target(version, platform) {
+                    Ok(()) => "allowed".to_string(),
+                    Err(why) => format!("refused: {why}"),
+                };
+                out.push_str(&format!("  target {version}: {verdict}\n"));
+            }
+        }
+        assert_golden("services/golden/install_specs.txt", &out);
+    }
+}
+
+/// The GAMDL 5 command (preparation plan step 1.5). It is not reachable in
+/// the app while GAMDL 5 is refused.
+#[cfg(test)]
+mod gamdl5_command_tests {
+    use super::*;
+    use crate::services::gamdl_capabilities::{capability_cache_test_lock, set_detected_version};
+
+    /// Every `rip` option of GAMDL 5, copied from `cli/options.py` on the
+    /// `5.x` branch at commit 6b6514d, with each on/off spelling.
+    const V5_OPTIONS: &str = "--select --artist-auto-select --output-dir --temp-path \
+        --overwrite --no-overwrite --segment-concurrency --concurrent-downloads --song-codec \
+        --use-album-date --no-use-album-date --song-codec-priority --music-video-codec \
+        --music-video-codec-priority --music-video-container --max-height \
+        --uploaded-video-quality --ask-song-codec --ask-music-video-streams \
+        --ask-uploaded-video-quality --save-cover --no-save-cover --cover-format \
+        --embedded-cover-size --file-cover-size --no-tag --tag --exclude-tags --no-lyrics-file \
+        --lyrics-file-format --embedded-lyrics-format --date-tag-template --save-playlist \
+        --no-save-playlist --fail-fast --database --no-database --database-path \
+        --save-metadata --no-save-metadata --no-progress --max-visible-tracks \
+        --no-tracebacks --apple-auth-path --apple-auth-state-dir --storefront --language \
+        --drm-fallback --disable-kotone --no-disable-kotone --widevine-device-path \
+        --playready-device-path --album-folder-template --compilation-folder-template \
+        --no-album-folder-template --playlist-folder-template --single-disc-file-template \
+        --multi-disc-file-template --no-album-file-template --playlist-file-template \
+        --truncate";
+
+    #[test]
+    fn v5_args_have_no_removed_option() {
+        let _lock = capability_cache_test_lock();
+        set_detected_version(Some("5.0".to_string()));
+        let known: Vec<&str> = V5_OPTIONS.split_whitespace().collect();
+        let link = "https://music.apple.com/gb/album/x/1".to_string();
+        let mut built = 0;
+        for (name, options) in crate::models::gamdl_options::golden_tests::cases() {
+            let Ok(args) = gamdl_v5_args(std::slice::from_ref(&link), &options, "/a/auth.json")
+            else {
+                continue;
+            };
+            built += 1;
+            assert_eq!(
+                args[..6],
+                [
+                    "-c",
+                    GAMDL_V4_LAUNCHER,
+                    "--no-config",
+                    "rip",
+                    "--apple-auth-path",
+                    "/a/auth.json"
+                ],
+                "{name}"
+            );
+            assert_eq!(args.last(), Some(&link), "{name}");
+            for flag in args[4..].iter().filter(|a| a.starts_with("--")) {
+                assert!(known.contains(&flag.as_str()), "{name}: {flag}");
+            }
+        }
+        assert!(built > 0);
+        set_detected_version(None);
+    }
+
+    #[test]
+    fn v5_args_name_the_device_file_the_new_way_and_keep_the_checks() {
+        let _lock = capability_cache_test_lock();
+        set_detected_version(Some("5.0".to_string()));
+        let link = "https://music.apple.com/gb/album/x/1".to_string();
+        let options = GamdlOptions {
+            wvd_path: Some("/d/device.wvd".to_string()),
+            language: Some("fr-FR".to_string()),
+            use_wrapper: Some(true),
+            output_path: Some("/music".to_string()),
+            ..GamdlOptions::default()
+        };
+        let args = gamdl_v5_args(std::slice::from_ref(&link), &options, "/a/auth.json").unwrap();
+        for pair in [
+            ["--widevine-device-path", "/d/device.wvd"],
+            ["--language", "fr-FR"],
+            ["--output-dir", "/music"],
+        ] {
+            assert!(args.windows(2).any(|w| w == pair), "{pair:?} in {args:?}");
+        }
+        let lyrics_only = GamdlOptions {
+            synced_lyrics_only: Some(true),
+            ..options.clone()
+        };
+        let why =
+            gamdl_v5_args(std::slice::from_ref(&link), &lyrics_only, "/a/auth.json").unwrap_err();
+        assert!(why.starts_with("GAMDL 5 cannot"), "{why}");
+        let bad = ["--wrapper".to_string()];
+        assert!(gamdl_v5_args(&bad, &options, "/a/auth.json").is_err());
+        set_detected_version(None);
     }
 }

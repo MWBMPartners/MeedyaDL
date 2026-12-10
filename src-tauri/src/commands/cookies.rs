@@ -95,7 +95,7 @@ pub async fn import_cookies_from_browser(
     crate::utils::rate_limiter::check_rate_limit("import_cookies_from_browser", 3, 60)?;
 
     log::info!("Importing cookies from browser: {browser_id}");
-    emit_app_log(&app, &format!("Importing cookies from {browser_id}..."));
+    emit_app_log(&app, &format!("Importing cookies from {browser_id}…"));
     let result = cookie_service::extract_and_save(&app, &browser_id)?;
     emit_app_log(
         &app,

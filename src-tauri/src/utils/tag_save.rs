@@ -23,6 +23,7 @@
 // failure type is large; failures are rare, so its size does not matter.
 #![allow(clippy::result_large_err)]
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, OnceLock};
@@ -34,12 +35,15 @@ use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
 use crate::models::settings::AppSettings;
-use crate::utils::atomic_write::atomic_write_private;
+use crate::utils::atomic_write::atomic_write_private_io;
 use crate::utils::{platform, working_folders};
 
 /// Temporary files an earlier save left behind are removed only once they are
 /// at least this old.
 const LEFTOVER_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
+
+/// A change kept for a later try is dropped after this long.
+const CHANGE_KEEP: Duration = Duration::from_secs(90 * 24 * 3600);
 
 /// How many file names one reported line spells out.
 const NAMES_SHOWN: usize = 5;
@@ -49,7 +53,7 @@ const NAMES_SHOWN: usize = 5;
 // ============================================================
 
 /// What a save was putting into a file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SaveWhat {
     /// The track and album details.
     Details,
@@ -115,6 +119,8 @@ pub enum ProblemKind {
 /// One thing to tell the person about a save.
 #[derive(Debug, Clone)]
 pub struct SaveProblem {
+    /// When it was recorded.
+    pub at: std::time::Instant,
     pub path: PathBuf,
     pub what: SaveWhat,
     pub kind: ProblemKind,
@@ -177,6 +183,44 @@ pub fn take_problems() -> Vec<SaveProblem> {
     std::mem::take(&mut *locked(&PROBLEMS))
 }
 
+/// How long a problem nobody claims waits before it is shown on its own.
+const UNCLAIMED_AFTER: Duration = Duration::from_secs(2 * 3600);
+
+/// Hands over the problems for files under `roots` (a download's own folders),
+/// and leaves the rest for whoever they belong to. A problem nobody has
+/// claimed in two hours (an abandoned save, or a stuck download that finished
+/// late) is shown in the activity log instead of waiting for ever.
+pub fn take_problems_under(roots: &[PathBuf]) -> Vec<SaveProblem> {
+    let mut list = locked(&PROBLEMS);
+    let (mine, stale, keep) = share_out(std::mem::take(&mut *list), roots);
+    *list = keep;
+    drop(list);
+    if !stale.is_empty() {
+        for line in describe(&stale) {
+            log::warn!("{line}");
+            if let Some((app, _)) = APP.get() {
+                crate::utils::activity_log::emit_app_log(app, &line);
+            }
+        }
+    }
+    mine
+}
+
+/// Splits `all` into the problems for files under `roots`, the others that
+/// have waited too long to be claimed, and the rest.
+fn share_out(
+    all: Vec<SaveProblem>,
+    roots: &[PathBuf],
+) -> (Vec<SaveProblem>, Vec<SaveProblem>, Vec<SaveProblem>) {
+    let (mine, others): (Vec<_>, Vec<_>) = all
+        .into_iter()
+        .partition(|p| roots.iter().any(|root| p.path.starts_with(root)));
+    let (stale, keep) = others
+        .into_iter()
+        .partition(|p| p.at.elapsed() >= UNCLAIMED_AFTER);
+    (mine, stale, keep)
+}
+
 /// The library's failure as the problem to report.
 fn not_saved(path: &Path, what: SaveWhat, failure: mm::SaveFailure) -> NotSaved {
     let kind = match &failure {
@@ -197,6 +241,7 @@ fn not_saved(path: &Path, what: SaveWhat, failure: mm::SaveFailure) -> NotSaved 
         },
     };
     let problem = SaveProblem {
+        at: std::time::Instant::now(),
         path: path.into(),
         what,
         kind,
@@ -268,7 +313,7 @@ pub fn describe(problems: &[SaveProblem]) -> Vec<String> {
         lines.push(match kind {
             K::NoSpace => format!(
                 "Not enough free disk space to save {what} into {files}; they were left as \
-                 they were. Free up space; MeedyaDL tries again next time it saves them."
+                 they were. Free up space; MeedyaDL tries again when it next starts, or next saves them."
             ),
             K::NamesNotFound => format!(
                 "Could not save {what} into {files}: they have other names (hard links) \
@@ -286,7 +331,7 @@ pub fn describe(problems: &[SaveProblem]) -> Vec<String> {
             ),
             K::Busy => format!(
                 "Could not save {what} into {files}: busy or the drive did not answer. They \
-                 were left as they were; MeedyaDL tries again next time it saves them."
+                 were left as they were; MeedyaDL tries again when it next starts, or next saves them."
             ),
             K::CloudOnly => format!(
                 "Did not save {what} into {files}: they are only in the cloud, so they were \
@@ -464,20 +509,238 @@ fn write_json<T: Serialize>(path: &Path, value: &T, context: &str) -> std::io::R
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)?;
     }
-    atomic_write_private(path, &bytes, context).map_err(std::io::Error::other)
+    // The system's own error is handed back: the library tells a full disk
+    // from other failures by its kind.
+    atomic_write_private_io(path, &bytes, context)
+}
+
+// ------------------------------------------------------------
+// The change a failed save was making (#1516, #1524)
+// ------------------------------------------------------------
+
+/// The name of one detail in an MP4-family file, in a form that is kept on
+/// disk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+enum StoredIdent {
+    /// A four-character code.
+    Code([u8; 4]),
+    /// A detail with its own group and name.
+    Freeform { mean: String, name: String },
+}
+
+impl StoredIdent {
+    fn of(ident: &mp4ameta::DataIdent) -> Self {
+        match ident {
+            mp4ameta::DataIdent::Fourcc(code) => Self::Code(code.0),
+            mp4ameta::DataIdent::Freeform { mean, name } => Self::Freeform {
+                mean: mean.to_string(),
+                name: name.to_string(),
+            },
+        }
+    }
+
+    fn to_ident(&self) -> mp4ameta::DataIdent {
+        match self {
+            Self::Code(bytes) => mp4ameta::DataIdent::fourcc(*bytes),
+            Self::Freeform { mean, name } => {
+                mp4ameta::DataIdent::freeform(mean.clone(), name.clone())
+            }
+        }
+    }
+}
+
+/// One value of a detail. Bytes are kept as base64 text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+enum StoredData {
+    Reserved(String),
+    Utf8(String),
+    Utf16(String),
+    Jpeg(String),
+    Png(String),
+    Bmp(String),
+    BeSigned(String),
+    Unknown { code: u32, data: String },
+}
+
+fn to_base64(bytes: &[u8]) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+fn from_base64(text: &str) -> Option<Vec<u8>> {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.decode(text).ok()
+}
+
+impl StoredData {
+    fn of(data: &mp4ameta::Data) -> Self {
+        use mp4ameta::Data as D;
+        match data {
+            D::Reserved(b) => Self::Reserved(to_base64(b)),
+            D::Utf8(s) => Self::Utf8(s.clone()),
+            D::Utf16(s) => Self::Utf16(s.clone()),
+            D::Jpeg(b) => Self::Jpeg(to_base64(b)),
+            D::Png(b) => Self::Png(to_base64(b)),
+            D::Bmp(b) => Self::Bmp(to_base64(b)),
+            D::BeSigned(b) => Self::BeSigned(to_base64(b)),
+            D::Unknown { code, data } => Self::Unknown {
+                code: *code,
+                data: to_base64(data),
+            },
+        }
+    }
+
+    /// `None` when the stored bytes cannot be read back.
+    fn to_data(&self) -> Option<mp4ameta::Data> {
+        use mp4ameta::Data as D;
+        Some(match self {
+            Self::Reserved(b) => D::Reserved(from_base64(b)?),
+            Self::Utf8(s) => D::Utf8(s.clone()),
+            Self::Utf16(s) => D::Utf16(s.clone()),
+            Self::Jpeg(b) => D::Jpeg(from_base64(b)?),
+            Self::Png(b) => D::Png(from_base64(b)?),
+            Self::Bmp(b) => D::Bmp(from_base64(b)?),
+            Self::BeSigned(b) => D::BeSigned(from_base64(b)?),
+            Self::Unknown { code, data } => D::Unknown {
+                code: *code,
+                data: from_base64(data)?,
+            },
+        })
+    }
+}
+
+/// What one save changed in an MP4-family file: details given these values
+/// (replacing any others of the same name), and details taken away.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Mp4Change {
+    #[serde(default)]
+    set: Vec<(StoredIdent, Vec<StoredData>)>,
+    #[serde(default)]
+    remove: Vec<StoredIdent>,
+}
+
+impl Mp4Change {
+    fn is_empty(&self) -> bool {
+        self.set.is_empty() && self.remove.is_empty()
+    }
+}
+
+/// What `after` has that `before` has not, as a change that turns one into
+/// the other. Only the details are compared (pictures are details too);
+/// chapters are not.
+fn diff_tags(before: &mp4ameta::Tag, after: &mp4ameta::Tag) -> Mp4Change {
+    let mut names: Vec<mp4ameta::DataIdent> = Vec::new();
+    for (ident, _) in before.data().chain(after.data()) {
+        if !names.contains(ident) {
+            names.push(ident.clone());
+        }
+    }
+    let mut change = Mp4Change::default();
+    for ident in names {
+        let was: Vec<&mp4ameta::Data> = before.data_of(&ident).collect();
+        let now: Vec<&mp4ameta::Data> = after.data_of(&ident).collect();
+        if was == now {
+            continue;
+        }
+        if now.is_empty() {
+            change.remove.push(StoredIdent::of(&ident));
+        } else {
+            change.set.push((
+                StoredIdent::of(&ident),
+                now.into_iter().map(StoredData::of).collect(),
+            ));
+        }
+    }
+    change
+}
+
+/// Makes `change` to `tag`.
+fn apply_change(tag: &mut mp4ameta::Tag, change: &Mp4Change) {
+    for ident in &change.remove {
+        tag.remove_data_of(&ident.to_ident());
+    }
+    for (ident, values) in &change.set {
+        let ident = ident.to_ident();
+        let values: Option<Vec<mp4ameta::Data>> = values.iter().map(StoredData::to_data).collect();
+        // A value that cannot be read back is left out with all the others of
+        // that name: a half-written list would be worse than none.
+        let Some(values) = values else {
+            log::warn!("A stored change to {ident} could not be read, so it was skipped");
+            continue;
+        };
+        tag.remove_data_of(&ident);
+        for value in values {
+            tag.add_data(ident.clone(), value);
+        }
+    }
+}
+
+/// Everything a failed save was going to put into a file.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct StoredChange {
+    /// Changes to the file's own details, in the order they were made.
+    #[serde(default)]
+    mp4: Vec<Mp4Change>,
+    /// Common tags, in the order they were asked for.
+    #[serde(default)]
+    common: Vec<(mm::CommonTag, String)>,
+    /// What the saves were for.
+    #[serde(default)]
+    whats: Vec<SaveWhat>,
+}
+
+impl StoredChange {
+    fn is_empty(&self) -> bool {
+        self.mp4.iter().all(Mp4Change::is_empty) && self.common.is_empty()
+    }
+
+    /// This change, then `later`.
+    fn then(mut self, later: StoredChange) -> StoredChange {
+        self.mp4.extend(later.mp4);
+        self.common.extend(later.common);
+        for what in later.whats {
+            if !self.whats.contains(&what) {
+                self.whats.push(what);
+            }
+        }
+        self
+    }
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// A file to try again, and the run of MeedyaDL that noted it.
+///
+/// The fields after `run` were added later: a note written before them has
+/// none, and is only counted (it cannot be redone).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct StoredRetry {
     pending: mm::PendingRetry,
     run: String,
+    /// The file as it was after the failure. A redo writes only if the file
+    /// still matches.
+    #[serde(default)]
+    facts: Option<FileFacts>,
+    /// The name of the file in `changes/` holding the change.
+    #[serde(default)]
+    change_file: Option<String>,
+    /// The folders searched for other names when the save failed.
+    #[serde(default)]
+    link_folders: Vec<PathBuf>,
+    /// When it was first noted, in Unix seconds (0: not known).
+    #[serde(default)]
+    created: u64,
 }
 
 /// The records and the files to try again, both in one folder.
 pub struct Store {
     journal: FileJournal,
     retries: PathBuf,
+    changes: PathBuf,
     retry_lock: Mutex<()>,
     run: String,
 }
@@ -488,6 +751,7 @@ impl Store {
         Self {
             journal: FileJournal::new(folder.join("records.json")),
             retries: folder.join("retries.json"),
+            changes: folder.join("changes"),
             retry_lock: Mutex::new(()),
             run: uuid::Uuid::new_v4().to_string(),
         }
@@ -509,6 +773,31 @@ impl Store {
         .ok()
     }
 
+    fn write_retries(&self, list: &[StoredRetry]) {
+        if let Err(e) = write_json(&self.retries, &list, "the files to save again") {
+            log::warn!("{e}");
+        }
+    }
+
+    fn change_path(&self, name: &str) -> PathBuf {
+        self.changes.join(name)
+    }
+
+    fn read_change(&self, name: &str) -> Option<StoredChange> {
+        // A name that could point outside the folder is never followed.
+        if name.contains(['/', '\\']) || name.contains("..") {
+            return None;
+        }
+        let bytes = std::fs::read(self.change_path(name)).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    fn delete_change(&self, name: &str) {
+        if !name.contains(['/', '\\']) && !name.contains("..") {
+            let _ = std::fs::remove_file(self.change_path(name));
+        }
+    }
+
     /// The note about `path` from an earlier run, if there is one. A note made
     /// in this run is not handed back: one run counts once.
     fn previous(&self, path: &Path) -> Option<mm::PendingRetry> {
@@ -519,45 +808,456 @@ impl Store {
             .map(|r| r.pending)
     }
 
-    /// Replaces the note about `path` with `pending`, or removes it.
+    /// The note about `path`, whatever run made it.
+    fn record_of(&self, path: &Path) -> Option<StoredRetry> {
+        let _held = locked(&self.retry_lock);
+        self.read_retries()?
+            .into_iter()
+            .find(|r| r.pending.path == path)
+    }
+
+    /// Removes the note about `path`, and the change kept with it.
     fn note(&self, path: &Path, pending: Option<mm::PendingRetry>) {
+        debug_assert!(pending.is_none(), "use note_failure to store a failure");
         let _held = locked(&self.retry_lock);
         let Some(mut list) = self.read_retries() else {
             return;
         };
-        let at = list.iter().position(|r| r.pending.path == path);
-        if at.is_none() && pending.is_none() {
+        let Some(at) = list.iter().position(|r| r.pending.path == path) else {
             return;
+        };
+        let gone = list.remove(at);
+        if let Some(name) = &gone.change_file {
+            self.delete_change(name);
         }
-        let earlier = at.map(|at| list.remove(at));
-        if let Some(mut pending) = pending {
-            // A second failure in the same run must not give the file more
-            // tries than the first one left it.
-            if let Some(earlier) = earlier.filter(|e| e.run == self.run) {
-                pending.runs_left = pending.runs_left.min(earlier.pending.runs_left);
+        self.write_retries(&list);
+    }
+
+    /// Writes `body` for a record, reusing `reuse` as its file name. `None`
+    /// when there is no body or it could not be written.
+    fn store_body(&self, reuse: Option<&String>, body: Option<StoredChange>) -> Option<String> {
+        let body = body.filter(|b| !b.is_empty());
+        let Some(body) = body else {
+            if let Some(name) = reuse {
+                self.delete_change(name);
             }
-            list.push(StoredRetry {
-                pending,
-                run: self.run.clone(),
-            });
-        }
-        if let Err(e) = write_json(&self.retries, &list, "the files to save again") {
-            log::warn!("{e}");
+            return None;
+        };
+        let name = reuse
+            .cloned()
+            .unwrap_or_else(|| format!("{}.json", uuid::Uuid::new_v4()));
+        match write_json(&self.change_path(&name), &body, "a change to save again") {
+            Ok(()) => Some(name),
+            Err(e) => {
+                log::warn!("{e}");
+                None
+            }
         }
     }
 
-    /// Updates the notes after a save of `path`.
-    fn after<T>(&self, path: &Path, result: &Result<T, mm::SaveFailure>) {
+    /// Notes a failed save of `path`: `pending` says when to try again,
+    /// `change` what was being saved, `facts` how the file was just after.
+    ///
+    /// An earlier note for the file keeps its change: when the file is still
+    /// as that note found it, the new change is added after it; otherwise the
+    /// new change replaces it, because the old one no longer fits the file.
+    fn note_failure(
+        &self,
+        path: &Path,
+        mut pending: mm::PendingRetry,
+        change: Option<StoredChange>,
+        facts: Option<FileFacts>,
+        folders: &[PathBuf],
+    ) {
+        let _held = locked(&self.retry_lock);
+        let Some(mut list) = self.read_retries() else {
+            return;
+        };
+        let earlier = list
+            .iter()
+            .position(|r| r.pending.path == path)
+            .map(|at| list.remove(at));
+        let mut body = change;
+        let mut created = unix_now();
+        let mut reuse = None;
+        if let Some(earlier) = &earlier {
+            // A second failure in the same run must not give the file more
+            // tries than the first one left it.
+            if earlier.run == self.run {
+                pending.runs_left = pending.runs_left.min(earlier.pending.runs_left);
+            }
+            reuse = earlier.change_file.clone();
+            let old = earlier
+                .change_file
+                .as_deref()
+                .and_then(|n| self.read_change(n));
+            let same_file = facts.is_some() && earlier.facts == facts;
+            match (old, body.take()) {
+                (Some(old), Some(new)) if same_file => body = Some(old.then(new)),
+                (Some(old), None) if same_file => body = Some(old),
+                (old, new) => {
+                    if old.is_some() && new.is_some() {
+                        log::debug!(
+                            "The file {} changed since an earlier save of it failed, so \
+                             that earlier change is dropped",
+                            path.display()
+                        );
+                    }
+                    body = new;
+                }
+            }
+            if same_file && earlier.created > 0 {
+                created = earlier.created;
+            }
+        }
+        let change_file = self.store_body(reuse.as_ref(), body);
+        list.push(StoredRetry {
+            pending,
+            run: self.run.clone(),
+            facts,
+            change_file,
+            link_folders: folders.to_vec(),
+            created,
+        });
+        self.write_retries(&list);
+    }
+
+    /// Replaces the note about `path` after a redo: `left` is what is still to
+    /// do, and the note counts as made in this run.
+    fn keep(
+        &self,
+        path: &Path,
+        pending: mm::PendingRetry,
+        left: StoredChange,
+        facts: Option<FileFacts>,
+        earlier: &StoredRetry,
+    ) {
+        let _held = locked(&self.retry_lock);
+        let Some(mut list) = self.read_retries() else {
+            return;
+        };
+        list.retain(|r| r.pending.path != path);
+        let change_file = self.store_body(earlier.change_file.as_ref(), Some(left));
+        list.push(StoredRetry {
+            pending,
+            run: self.run.clone(),
+            facts,
+            change_file,
+            link_folders: earlier.link_folders.clone(),
+            created: earlier.created,
+        });
+        self.write_retries(&list);
+    }
+
+    /// Updates the notes after a save of `path`. `capture` works out what the
+    /// save was changing; it is called only when the save is to be tried again.
+    fn after<T>(
+        &self,
+        path: &Path,
+        folders: &[PathBuf],
+        result: &Result<T, mm::SaveFailure>,
+        capture: impl FnOnce() -> Option<StoredChange>,
+    ) {
         match result {
             Ok(_) | Err(mm::SaveFailure::Final { .. }) => self.note(path, None),
             Err(mm::SaveFailure::RetryLater { pending, .. }) => {
-                self.note(path, Some(pending.clone()));
+                self.note_failure(
+                    path,
+                    pending.clone(),
+                    capture(),
+                    file_facts(path).ok(),
+                    folders,
+                );
             }
             // Stopped by the app, or a kind this build does not know: an
             // earlier note stays as it is.
             Err(_) => {}
         }
     }
+
+    /// Notes that the file at `old` is now at `new`. Only a note whose file
+    /// is still exactly as `facts_before` says follows it; the new place's
+    /// facts are taken here.
+    fn moved(&self, old: &Path, new: &Path, facts_before: &FileFacts) {
+        let _held = locked(&self.retry_lock);
+        let Some(mut list) = self.read_retries() else {
+            return;
+        };
+        let Some(record) = list.iter_mut().find(|r| r.pending.path == old) else {
+            return;
+        };
+        if record.facts.as_ref() != Some(facts_before) || facts_before.changed.is_none() {
+            return;
+        }
+        record.pending.path = new.to_path_buf();
+        record.facts = file_facts(new).ok();
+        self.write_retries(&list);
+    }
+
+    /// Notes that the folder `old` is now `new`: every note for a file under
+    /// it follows. The facts are kept (a folder's own name is not a file's
+    /// change time).
+    fn moved_folder(&self, old: &Path, new: &Path) {
+        let _held = locked(&self.retry_lock);
+        let Some(mut list) = self.read_retries() else {
+            return;
+        };
+        let mut any = false;
+        for record in &mut list {
+            if let Ok(rest) = record.pending.path.strip_prefix(old) {
+                record.pending.path = new.join(rest);
+                any = true;
+            }
+        }
+        if any {
+            self.write_retries(&list);
+        }
+    }
+
+    /// The notes that hold a change that can be redone.
+    fn redoable(&self) -> Vec<StoredRetry> {
+        let _held = locked(&self.retry_lock);
+        self.read_retries()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|r| r.change_file.is_some() && r.facts.is_some())
+            .collect()
+    }
+
+    fn last_cleanup_path(&self) -> PathBuf {
+        self.retries.with_file_name("last-cleanup")
+    }
+
+    /// Whether the search for leftover temporary files is due again. A time
+    /// that cannot be read, or that is in the future, counts as due.
+    fn cleanup_due(&self, now: u64) -> bool {
+        std::fs::read_to_string(self.last_cleanup_path())
+            .ok()
+            .and_then(|text| text.trim().parse::<u64>().ok())
+            .is_none_or(|last| last > now || now - last >= LEFTOVER_AGE.as_secs())
+    }
+
+    /// Notes that the search for leftover temporary files ran at `now`.
+    fn cleaned(&self, now: u64) {
+        if let Err(e) = write_json(&self.last_cleanup_path(), &now, "the last tidy-up time") {
+            log::warn!("{e}");
+        }
+    }
+
+    /// Removes change files that no note names.
+    fn remove_unowned_changes(&self) {
+        let _held = locked(&self.retry_lock);
+        let Some(list) = self.read_retries() else {
+            return;
+        };
+        let Ok(entries) = std::fs::read_dir(&self.changes) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".json")
+                && !list
+                    .iter()
+                    .any(|r| r.change_file.as_deref() == Some(name.as_str()))
+            {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------
+// Doing a failed save again
+// ------------------------------------------------------------
+
+/// How a redo of one stored change ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Redo {
+    /// The change was saved.
+    Saved,
+    /// It could not be saved yet; it stays noted.
+    Left,
+    /// The file is not as it was when the save failed, so nothing was written
+    /// and the change was dropped.
+    ChangedSince,
+    /// It could not be saved after the tries allowed, or the stored change
+    /// was too old or unreadable. Dropped.
+    GaveUp,
+    /// The file is gone. Dropped.
+    Missing,
+    /// The note holds no change to redo.
+    Nothing,
+}
+
+/// How the parts of one redo ended.
+#[derive(Default)]
+struct Tally {
+    saved: bool,
+    cancelled: bool,
+    retry: Option<mm::PendingRetry>,
+}
+
+impl Tally {
+    /// Records one part's result; `true` when the part is still to do.
+    fn judge(&mut self, path: &Path, what: &str, result: Result<(), mm::SaveFailure>) -> bool {
+        match result {
+            Ok(()) => {
+                self.saved = true;
+                false
+            }
+            Err(mm::SaveFailure::RetryLater { pending, .. }) => {
+                self.retry = Some(match self.retry.take() {
+                    Some(first) if first.runs_left <= pending.runs_left => first,
+                    _ => pending,
+                });
+                true
+            }
+            Err(mm::SaveFailure::Final { error, .. }) => {
+                log::warn!("Saving {what} into {} again: {error}", path.display());
+                false
+            }
+            Err(_) => {
+                self.cancelled = true;
+                true
+            }
+        }
+    }
+}
+
+/// Tries one noted change again, to the file as it is now.
+///
+/// **Nothing is written unless the file still matches the facts taken when the
+/// save failed**, and never in answer to a mismatch are new facts taken
+/// (`ChangedSinceChecked` is final). The caller holds the file's write lock.
+fn redo_record(
+    config: &SaveConfig,
+    store: &Store,
+    cancel: Option<&AtomicBool>,
+    record: &StoredRetry,
+) -> Redo {
+    let path = record.pending.path.as_path();
+    let (Some(name), Some(facts)) = (record.change_file.as_deref(), record.facts) else {
+        return Redo::Nothing;
+    };
+    let age = unix_now().saturating_sub(record.created);
+    if record.created > 0 && age > CHANGE_KEEP.as_secs() {
+        log::info!(
+            "A change to {} was kept for more than 90 days and is dropped",
+            path.display()
+        );
+        store.note(path, None);
+        return Redo::GaveUp;
+    }
+    if crate::services::library_check::read::is_cloud_only(path) {
+        return Redo::Left;
+    }
+    match std::fs::metadata(path) {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // A drive that is not connected leaves the folder missing too:
+            // the change waits. A folder that is there with the file gone
+            // means it was moved or deleted.
+            if path.parent().is_some_and(Path::exists) {
+                log::debug!("{} is gone; its stored change is dropped", path.display());
+                store.note(path, None);
+                return Redo::Missing;
+            }
+            return Redo::Left;
+        }
+        Err(_) => return Redo::Left,
+    }
+    let Some(change) = store.read_change(name) else {
+        log::warn!("The stored change for {} cannot be read", path.display());
+        store.note(path, None);
+        return Redo::GaveUp;
+    };
+    match file_facts(path) {
+        Ok(now) if now.changed.is_some() && now == facts => {}
+        Ok(_) => {
+            log::info!(
+                "{} changed since the save failed, so the stored change was not \
+                 written and is dropped",
+                path.display()
+            );
+            store.note(path, None);
+            return Redo::ChangedSince;
+        }
+        Err(_) => return Redo::Left,
+    }
+
+    let warned = |warning: &mm::SaveWarning| log::warn!("Saving again: {warning}");
+    let settings = config.library_settings(cancel, &store.journal, Some(&warned));
+    // A note from an earlier run counts this run once; one made in this run
+    // does not count again.
+    let previous = (record.run != store.run).then(|| record.pending.clone());
+
+    let mut left = StoredChange {
+        whats: change.whats.clone(),
+        ..Default::default()
+    };
+    let mut tally = Tally::default();
+    if !change.mp4.is_empty() {
+        let result = in_library(|| {
+            mm::edit_tags_with(path, &settings, previous.as_ref(), |tag| {
+                for step in &change.mp4 {
+                    apply_change(tag, step);
+                }
+            })
+        })
+        .map(|_| ());
+        if tally.judge(path, "details", result) {
+            left.mp4 = change.mp4.clone();
+        }
+    }
+    if !change.common.is_empty() {
+        if tally.cancelled {
+            left.common = change.common.clone();
+        } else {
+            let result = in_library(|| {
+                mm::write_tags_with(path, &change.common, &settings, previous.as_ref())
+            });
+            if tally.judge(path, "tags", result) {
+                left.common = change.common.clone();
+            }
+        }
+    }
+    let Tally {
+        saved,
+        cancelled,
+        retry,
+        ..
+    } = tally;
+
+    if left.is_empty() {
+        store.note(path, None);
+        return if saved { Redo::Saved } else { Redo::GaveUp };
+    }
+    if cancelled && !saved {
+        return Redo::Left;
+    }
+    let mut pending = retry.unwrap_or_else(|| record.pending.clone());
+    if record.run == store.run {
+        // Asked again in the same run: it has not used up another run.
+        pending.runs_left = pending.runs_left.min(record.pending.runs_left);
+    }
+    store.keep(path, pending, left, file_facts(path).ok(), record);
+    Redo::Left
+}
+
+/// Redoes whatever is noted for `path`, before a new save of it. The caller
+/// holds the file's write lock.
+fn redo_before_save(config: &SaveConfig, store: &Store, cancel: Option<&AtomicBool>, path: &Path) {
+    let Some(record) = store.record_of(path) else {
+        return;
+    };
+    if record.change_file.is_none() {
+        return;
+    }
+    let ended = redo_record(config, store, cancel, &record);
+    log::debug!(
+        "Saving an earlier change to {} again: {ended:?}",
+        path.display()
+    );
 }
 
 // ============================================================
@@ -572,9 +1272,11 @@ fn save<T>(
     path: &Path,
     what: SaveWhat,
     run: impl FnOnce(&mm::SaveSettings<'_>, Option<&mm::PendingRetry>) -> Result<T, mm::SaveFailure>,
+    capture: impl FnOnce() -> Option<StoredChange>,
 ) -> Result<T, NotSaved> {
     if crate::services::library_check::read::is_cloud_only(path) {
         let problem = SaveProblem {
+            at: std::time::Instant::now(),
             path: path.into(),
             what,
             kind: ProblemKind::CloudOnly,
@@ -588,16 +1290,20 @@ fn save<T>(
     }
     let on_warning = |warning: &mm::SaveWarning| {
         record_problem(SaveProblem {
+            at: std::time::Instant::now(),
             path: warning.path().into(),
             what,
             kind: ProblemKind::DriveNote,
             detail: warning.to_string(),
         });
     };
+    // A change that failed to save earlier is redone first, so the new one
+    // goes on top of it. The caller holds the file's write lock.
+    redo_before_save(config, store, cancel, path);
     let settings = config.library_settings(cancel, &store.journal, Some(&on_warning));
     let previous = store.previous(path);
     let result = run(&settings, previous.as_ref());
-    store.after(path, &result);
+    store.after(path, &config.link_folders, &result, capture);
     result.map_err(|failure| not_saved(path, what, failure))
 }
 
@@ -608,11 +1314,36 @@ pub fn edit_mp4_with(
     cancel: Option<&AtomicBool>,
     path: &Path,
     what: SaveWhat,
-    mut edit: impl FnMut(&mut mp4ameta::Tag),
+    edit: impl FnMut(&mut mp4ameta::Tag),
 ) -> Result<mm::MigrationReport, NotSaved> {
-    save(config, store, cancel, path, what, |settings, previous| {
-        mm::edit_tags_with(path, settings, previous, &mut edit)
-    })
+    let edit = std::cell::RefCell::new(edit);
+    save(
+        config,
+        store,
+        cancel,
+        path,
+        what,
+        |settings, previous| {
+            in_library(|| {
+                mm::edit_tags_with(path, settings, previous, |tag: &mut mp4ameta::Tag| {
+                    (edit.borrow_mut())(tag)
+                })
+            })
+        },
+        // Only for a save to be tried again: the file is as it was, so the
+        // change is what `edit` does to a fresh reading of it.
+        || {
+            let before = mp4ameta::Tag::read_from_path(path).ok()?;
+            let mut after = before.clone();
+            (edit.borrow_mut())(&mut after);
+            let change = diff_tags(&before, &after);
+            (!change.is_empty()).then(|| StoredChange {
+                mp4: vec![change],
+                common: Vec::new(),
+                whats: vec![what],
+            })
+        },
+    )
 }
 
 /// [`write_common`] with the settings and store given, and no start-up gate.
@@ -624,9 +1355,21 @@ pub fn write_common_with(
     what: SaveWhat,
     tags: &[(mm::CommonTag, String)],
 ) -> Result<(), NotSaved> {
-    save(config, store, cancel, path, what, |settings, previous| {
-        mm::write_tags_with(path, tags, settings, previous)
-    })
+    save(
+        config,
+        store,
+        cancel,
+        path,
+        what,
+        |settings, previous| in_library(|| mm::write_tags_with(path, tags, settings, previous)),
+        || {
+            Some(StoredChange {
+                mp4: Vec::new(),
+                common: tags.to_vec(),
+                whats: vec![what],
+            })
+        },
+    )
 }
 
 /// Changes the tags of an MP4-family file. `edit` may be run more than once,
@@ -682,11 +1425,13 @@ pub fn copy_all_tags_with(
         .map_err(|e| format!("the damaged file's tags cannot be read: {e}"))?;
     let warned = |warning: &mm::SaveWarning| log::warn!("Repair: {warning}");
     let settings = config.library_settings(cancel, &store.journal, Some(&warned));
-    mm::edit_tags_with(to, &settings, None, |tag: &mut mp4ameta::Tag| {
-        tag.clear_meta_items();
-        for (ident, data) in source.data() {
-            tag.add_data(ident.clone(), data.clone());
-        }
+    in_library(|| {
+        mm::edit_tags_with(to, &settings, None, |tag: &mut mp4ameta::Tag| {
+            tag.clear_meta_items();
+            for (ident, data) in source.data() {
+                tag.add_data(ident.clone(), data.clone());
+            }
+        })
     })
     .map(|_| ())
     .map_err(|failure| match failure.error() {
@@ -716,7 +1461,7 @@ pub fn replace_damaged_with(
     }
     let warned = |warning: &mm::SaveWarning| log::warn!("Repair: {warning}");
     let settings = config.library_settings(cancel, &store.journal, Some(&warned));
-    mm::replace_with_checked(path, new_copy, expected, &settings, previous)
+    in_library(|| mm::replace_with_checked(path, new_copy, expected, &settings, previous))
         .map_err(NotReplaced::Failed)
 }
 
@@ -789,6 +1534,7 @@ struct Ready {
 
 fn not_ready(path: &Path, what: SaveWhat) -> NotSaved {
     let problem = SaveProblem {
+        at: std::time::Instant::now(),
         path: path.into(),
         what,
         kind: ProblemKind::Failed,
@@ -872,6 +1618,7 @@ pub fn start(app: &AppHandle) {
         .name("finish-saves".into())
         .spawn(|| {
             let opened = OpenGate;
+            let began = std::time::Instant::now();
             let Some((app, closing)) = APP.get() else {
                 return;
             };
@@ -879,7 +1626,7 @@ pub fn start(app: &AppHandle) {
             let mut trouble = Vec::new();
             let warned = |warning: &mm::SaveWarning| log::warn!("{warning}");
             let settings = config.library_settings(Some(closing), &STORE.journal, Some(&warned));
-            match mm::finish_interrupted_saves(&settings) {
+            match in_library(|| mm::finish_interrupted_saves(&settings)) {
                 Ok(results) => {
                     for (record, result) in results {
                         match result {
@@ -901,11 +1648,21 @@ pub fn start(app: &AppHandle) {
             }
             drop(opened);
 
-            let report = mm::remove_leftover_save_files(
-                &config.link_folders,
-                LEFTOVER_AGE,
-                Some(&STORE.journal),
-            );
+            // Walking the whole download folder is slow on a cloud or network
+            // drive, so it is done at most once in the time a leftover file
+            // must be old before it is removed.
+            if !STORE.cleanup_due(unix_now()) {
+                wait_for_the_page(began, closing);
+                tell_the_person(app, &trouble);
+                return;
+            }
+            let report = in_library(|| {
+                mm::remove_leftover_save_files(
+                    &config.link_folders,
+                    LEFTOVER_AGE,
+                    Some(&STORE.journal),
+                )
+            });
             for removed in &report.removed {
                 log::info!("Removed a leftover save file: {}", removed.display());
             }
@@ -932,11 +1689,23 @@ pub fn start(app: &AppHandle) {
                     path.display()
                 );
             }
+            STORE.cleaned(unix_now());
+            wait_for_the_page(began, closing);
             tell_the_person(app, &trouble);
         });
     if let Err(e) = spawned {
         log::error!("Could not start finishing earlier saves: {e}");
         set_gate(Gate::Open);
+    }
+}
+
+/// How long after start-up the screen is taken to be listening.
+const PAGE_READY_AFTER: Duration = Duration::from_secs(10);
+
+/// Holds a start-up notice back until the screen can receive it.
+fn wait_for_the_page(began: std::time::Instant, closing: &AtomicBool) {
+    while began.elapsed() < PAGE_READY_AFTER && !closing.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(200));
     }
 }
 
@@ -964,8 +1733,180 @@ fn tell_the_person(app: &AppHandle, trouble: &[String]) {
 }
 
 // ============================================================
+// Doing failed saves again, in the running app (#1516, #1524)
+// ============================================================
+
+/// What makes MeedyaDL go through the changes that could not be saved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RedoWhen {
+    /// At start, after any repairs.
+    Start,
+    /// The folders searched for other names of a file were changed: only the
+    /// files that were waiting for that are tried.
+    FoldersChanged,
+}
+
+/// How many files each kind of end came to.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct RedoCounts {
+    saved: usize,
+    changed: usize,
+    waiting: usize,
+    gave_up: usize,
+}
+
+impl RedoCounts {
+    fn add(&mut self, ended: Redo) {
+        match ended {
+            Redo::Saved => self.saved += 1,
+            Redo::ChangedSince => self.changed += 1,
+            Redo::Left => self.waiting += 1,
+            Redo::GaveUp => self.gave_up += 1,
+            Redo::Missing | Redo::Nothing => {}
+        }
+    }
+
+    /// The plain lines to show, one for each kind that happened.
+    fn lines(self) -> Vec<String> {
+        let mut lines = Vec::new();
+        if self.saved > 0 {
+            lines.push(format!(
+                "MeedyaDL finished saving changes to {} file(s) that could not be saved earlier.",
+                self.saved
+            ));
+        }
+        if self.changed > 0 {
+            lines.push(format!(
+                "Changes to {} file(s) were not saved because the file changed since; they \
+                 were left as they are.",
+                self.changed
+            ));
+        }
+        if self.waiting > 0 {
+            lines.push(format!(
+                "{} file(s) still could not be saved; MeedyaDL will try again next time it \
+                 starts.",
+                self.waiting
+            ));
+        }
+        if self.gave_up > 0 {
+            lines.push(format!(
+                "{} file(s) could not be saved after several tries and were left as they are.",
+                self.gave_up
+            ));
+        }
+        lines
+    }
+}
+
+/// Whether anything noted could be redone.
+pub fn has_changes_to_redo() -> bool {
+    !STORE.redoable().is_empty()
+}
+
+/// Waits for the start-up gate. `false` when MeedyaDL is closing or saving
+/// never started.
+fn wait_for_gate(closing: &AtomicBool) -> bool {
+    let mut gate = locked(&GATE.0);
+    while *gate != Gate::Open {
+        if *gate == Gate::NotStarted || closing.load(Ordering::Relaxed) {
+            return false;
+        }
+        gate = GATE
+            .1
+            .wait_timeout(gate, Duration::from_millis(200))
+            .unwrap_or_else(|e| e.into_inner())
+            .0;
+    }
+    true
+}
+
+/// Tries again each change that could not be saved. Local files only, so it
+/// works offline. Runs on a blocking thread, one file at a time, each under
+/// its own write lock and never two at once.
+pub async fn run_pending_saves(app: AppHandle, when: RedoWhen) {
+    let _ = tauri::async_runtime::spawn_blocking(move || redo_all(&app, when)).await;
+}
+
+fn redo_all(app: &AppHandle, when: RedoWhen) {
+    let Some((_, closing)) = APP.get() else {
+        return;
+    };
+    if !wait_for_gate(closing) {
+        return;
+    }
+    if when == RedoWhen::Start {
+        STORE.remove_unowned_changes();
+    }
+    let config = current_config();
+    let mut counts = RedoCounts::default();
+    for record in STORE.redoable() {
+        if closing.load(Ordering::Relaxed) {
+            break;
+        }
+        if when == RedoWhen::FoldersChanged
+            && (record.pending.class != mm::FailureClass::NamesNotFound
+                || record.link_folders == config.link_folders)
+        {
+            continue;
+        }
+        let _held = crate::utils::file_locks::global().lock_blocking(&record.pending.path);
+        // The note may have changed while this one waited for the lock.
+        let Some(now) = STORE.record_of(&record.pending.path) else {
+            continue;
+        };
+        counts.add(redo_record(&config, &STORE, Some(closing), &now));
+    }
+    for line in counts.lines() {
+        log::info!("{line}");
+        crate::utils::activity_log::emit_app_log(app, &line);
+    }
+}
+
+/// A file noted for a later try was renamed from `old` to `new`; `facts_before`
+/// are the file's facts just before. Call right after the rename, while the
+/// file's write lock is held.
+pub fn moved(old: &Path, new: &Path, facts_before: Option<&FileFacts>) {
+    if let (Some(facts), Some(_)) = (facts_before, APP.get()) {
+        STORE.moved(old, new, facts);
+    }
+}
+
+/// A folder was renamed from `old` to `new`.
+pub fn moved_folder(old: &Path, new: &Path) {
+    // Without a running app (tests) there is nothing noted to follow.
+    if APP.get().is_some() {
+        STORE.moved_folder(old, new);
+    }
+}
+
+// ============================================================
 // Faults inside the tag library
 // ============================================================
+
+thread_local! {
+    /// Set while this thread is inside one of the shared library's save
+    /// functions, which catches a fault in the tag library itself.
+    static IN_LIBRARY_SAVE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs `call`, a shared-library save, marked as such for the panic filter.
+fn in_library<T>(call: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            IN_LIBRARY_SAVE.set(self.0);
+        }
+    }
+    let _restore = Restore(IN_LIBRARY_SAVE.replace(true));
+    call()
+}
+
+/// Whether a fault there is one the shared library catches and handles. A
+/// fault from MeedyaDL's own reading of a file is not, so it is still filed.
+fn is_handled_panic(file: &str) -> bool {
+    IN_LIBRARY_SAVE.get() && is_tag_library_panic(file)
+}
 
 /// Whether a fault at this source location is inside the MP4 tag library.
 fn is_tag_library_panic(file: &str) -> bool {
@@ -974,14 +1915,14 @@ fn is_tag_library_panic(file: &str) -> bool {
         .any(|part| part == "mp4ameta" || part.starts_with("mp4ameta-"))
 }
 
-/// A damaged file can make the MP4 tag library panic. The shared library
-/// catches that and refuses the save, so it must not also be filed as a crash
-/// of MeedyaDL. Call after crash reporting has set up its own handlers.
+/// A damaged file can make the MP4 tag library panic. During a save the shared
+/// library catches that and refuses the save, so it must not also be filed as
+/// a crash of MeedyaDL. Any other fault goes to the earlier handlers. Call after crash reporting has set up its own handlers.
 pub fn install_panic_filter() {
     let earlier = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         if let Some(at) = info.location() {
-            if is_tag_library_panic(at.file()) {
+            if is_handled_panic(at.file()) {
                 log::error!(
                     "The MP4 tag library stopped on a file at {}:{}",
                     at.file(),
@@ -999,7 +1940,7 @@ mod tests {
     use super::*;
     use crate::services::metadata_tag_service::test_support::minimal_m4a;
     use mm::LinkJournal;
-    use mp4ameta::{Data, FreeformIdent, Tag};
+    use mp4ameta::{Data, DataIdent, FreeformIdent, Tag};
 
     /// A detail only these tests write.
     macro_rules! atom {
@@ -1129,8 +2070,10 @@ mod tests {
         assert_eq!(runs_left(&third), Some(1));
 
         let fourth = Store::at(data.path());
+        // The first change has used up its tries and is given up when this
+        // run redoes it. The new change is a new save, with tries of its own.
         assert!(mark(&cfg, &fourth, &file).is_err());
-        assert_eq!(runs_left(&fourth), None);
+        assert_eq!(runs_left(&fourth), Some(3));
     }
 
     /// #1513: the old tag writer could damage a FLAC file that has no spare
@@ -1242,6 +2185,50 @@ mod tests {
     }
 
     #[test]
+    fn a_tag_library_fault_is_filtered_only_during_a_library_save() {
+        let inside = "vendor/mp4ameta/src/lib.rs";
+        assert!(!is_handled_panic(inside));
+        assert!(in_library(|| is_handled_panic(inside)));
+        assert!(!in_library(|| is_handled_panic("src/utils/tag_save.rs")));
+        assert!(!is_handled_panic(inside));
+    }
+
+    #[test]
+    fn problems_go_to_the_download_they_belong_to() {
+        let mut old = problem(ProblemKind::Busy, "old.m4a");
+        old.path = PathBuf::from("/other/old.m4a");
+        old.at = std::time::Instant::now()
+            .checked_sub(UNCLAIMED_AFTER)
+            .unwrap_or(old.at);
+        let mut new = problem(ProblemKind::Busy, "new.m4a");
+        new.path = PathBuf::from("/other/new.m4a");
+        let mine = problem(ProblemKind::Busy, "mine.m4a");
+        let aged = old.at.elapsed() >= UNCLAIMED_AFTER;
+
+        let (taken, stale, keep) = share_out(vec![old, new, mine], &[PathBuf::from("/music")]);
+
+        assert_eq!(taken.len(), 1);
+        assert!(taken[0].path.ends_with("mine.m4a"));
+        // On a machine started less than two hours ago no earlier moment can
+        // be named, so nothing is old there.
+        assert_eq!(stale.len(), usize::from(aged));
+        assert_eq!(keep.len(), 2 - usize::from(aged));
+    }
+
+    #[test]
+    fn leftover_files_are_looked_for_at_most_once_a_week() {
+        let data = tempfile::tempdir().unwrap();
+        let store = Store::at(data.path());
+        let week = LEFTOVER_AGE.as_secs();
+        assert!(store.cleanup_due(week * 10));
+        store.cleaned(week * 10);
+        assert!(!store.cleanup_due(week * 10));
+        assert!(!store.cleanup_due(week * 11 - 1));
+        assert!(store.cleanup_due(week * 11));
+        assert!(store.cleanup_due(week * 9), "a time in the future");
+    }
+
+    #[test]
     fn only_faults_inside_the_tag_library_are_filtered() {
         for inside in [
             "/Users/x/.cargo/registry/src/index.crates.io-1/mp4ameta-0.13.0/src/atom/mod.rs",
@@ -1256,6 +2243,7 @@ mod tests {
 
     fn problem(kind: ProblemKind, name: &str) -> SaveProblem {
         SaveProblem {
+            at: std::time::Instant::now(),
             path: Path::new("/music").join(name),
             what: SaveWhat::Loudness,
             kind,
@@ -1308,6 +2296,472 @@ mod tests {
             "{}",
             lines[0]
         );
+    }
+
+    // ----------------------------------------------------------
+    // Redoing a failed save (#1516, #1524)
+    // ----------------------------------------------------------
+
+    fn tag_with(values: &[(DataIdent, Data)]) -> Tag {
+        let mut tag = Tag::default();
+        for (ident, data) in values {
+            tag.add_data(ident.clone(), data.clone());
+        }
+        tag
+    }
+
+    fn freeform(name: &'static str) -> DataIdent {
+        DataIdent::freeform("MeedyaMeta", name)
+    }
+
+    fn pending(path: &Path, runs_left: u32, class: mm::FailureClass) -> mm::PendingRetry {
+        mm::PendingRetry {
+            path: path.to_path_buf(),
+            runs_left,
+            class,
+            last_error: "x".into(),
+        }
+    }
+
+    fn some_facts(len: u64) -> FileFacts {
+        FileFacts {
+            len,
+            modified: None,
+            identity: (1, 2),
+            changed: Some(std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(5)),
+        }
+    }
+
+    fn change_of(mark: &'static str) -> StoredChange {
+        StoredChange {
+            mp4: vec![diff_tags(
+                &Tag::default(),
+                &tag_with(&[(freeform(mark), Data::Utf8("v".into()))]),
+            )],
+            common: Vec::new(),
+            whats: vec![SaveWhat::Details],
+        }
+    }
+
+    #[test]
+    fn a_change_found_by_comparing_turns_the_old_tag_into_the_new_one() {
+        let title = DataIdent::fourcc(*b"\xa9nam");
+        let before = tag_with(&[
+            (title.clone(), Data::Utf8("Old".into())),
+            (freeform("Gone"), Data::Utf8("x".into())),
+            (freeform("Kept"), Data::Utf8("same".into())),
+            (freeform("Many"), Data::Utf8("one".into())),
+        ]);
+        let mut after = before.clone();
+        after.set_data(title.clone(), Data::Utf8("New".into()));
+        after.remove_data_of(&freeform("Gone"));
+        after.set_data(freeform("Fresh"), Data::Utf8("f".into()));
+        after.remove_data_of(&freeform("Many"));
+        after.add_data(freeform("Many"), Data::Utf8("a".into()));
+        after.add_data(freeform("Many"), Data::Utf8("b".into()));
+        after.set_data(
+            DataIdent::fourcc(*b"covr"),
+            Data::Jpeg(vec![0xff, 0xd8, 0, 1, 2]),
+        );
+        let change = diff_tags(&before, &after);
+        assert!(!change.is_empty());
+
+        let mut rebuilt = before.clone();
+        apply_change(&mut rebuilt, &change);
+        let all = |t: &Tag| -> Vec<(String, Data)> {
+            let mut v: Vec<(String, Data)> =
+                t.data().map(|(i, d)| (i.to_string(), d.clone())).collect();
+            v.sort_by(|a, b| a.0.cmp(&b.0));
+            v
+        };
+        assert_eq!(all(&rebuilt), all(&after));
+        assert!(diff_tags(&after, &after).is_empty());
+    }
+
+    #[test]
+    fn every_kind_of_value_survives_being_stored() {
+        let values = [
+            Data::Reserved(vec![0, 1, 2]),
+            Data::Utf8("é".into()),
+            Data::Utf16("ü".into()),
+            Data::Jpeg(vec![1, 2, 3]),
+            Data::Png(vec![4]),
+            Data::Bmp(vec![5, 6]),
+            Data::BeSigned(vec![7]),
+            Data::Unknown {
+                code: 99,
+                data: vec![8, 9],
+            },
+        ];
+        for value in values {
+            let text = serde_json::to_string(&StoredData::of(&value)).unwrap();
+            let back: StoredData = serde_json::from_str(&text).unwrap();
+            assert_eq!(back.to_data(), Some(value));
+        }
+        for ident in [DataIdent::fourcc(*b"\xa9nam"), freeform("Name")] {
+            let text = serde_json::to_string(&StoredIdent::of(&ident)).unwrap();
+            let back: StoredIdent = serde_json::from_str(&text).unwrap();
+            assert_eq!(back.to_ident(), ident);
+        }
+        assert_eq!(StoredData::Jpeg("!!not base64".into()).to_data(), None);
+    }
+
+    #[test]
+    fn a_note_written_before_changes_were_kept_still_loads() {
+        let data = tempfile::tempdir().unwrap();
+        let store = Store::at(data.path());
+        std::fs::write(
+            &store.retries,
+            br#"[{"pending":{"path":"/m/a.m4a","runs_left":2,"class":"NamesNotFound",
+                "last_error":"e"},"run":"old"}]"#,
+        )
+        .unwrap();
+        let list = store.read_retries().unwrap();
+        assert_eq!(list.len(), 1);
+        assert!(list[0].facts.is_none() && list[0].change_file.is_none());
+        assert_eq!(list[0].created, 0);
+        // It cannot be redone, and nothing is lost by asking.
+        assert!(store.redoable().is_empty());
+        let cfg = config(&[]);
+        assert_eq!(redo_record(&cfg, &store, None, &list[0]), Redo::Nothing);
+    }
+
+    #[test]
+    fn a_second_failure_is_added_after_the_first_while_the_file_is_the_same() {
+        let data = tempfile::tempdir().unwrap();
+        let store = Store::at(data.path());
+        let path = Path::new("/m/a.m4a");
+        let facts = Some(some_facts(10));
+        let class = mm::FailureClass::NamesNotFound;
+        store.note_failure(
+            path,
+            pending(path, 3, class),
+            Some(change_of("A")),
+            facts,
+            &[],
+        );
+        store.note_failure(
+            path,
+            pending(path, 3, class),
+            Some(change_of("B")),
+            facts,
+            &[],
+        );
+        let list = store.read_retries().unwrap();
+        assert_eq!(list.len(), 1);
+        let body = store
+            .read_change(list[0].change_file.as_ref().unwrap())
+            .unwrap();
+        assert_eq!(body.mp4.len(), 2);
+        assert_eq!(body.mp4[0], change_of("A").mp4[0]);
+        assert_eq!(body.mp4[1], change_of("B").mp4[0]);
+        // Only one body file is kept for the one note.
+        assert_eq!(std::fs::read_dir(&store.changes).unwrap().count(), 1);
+
+        // A file that is different now gets only the new change.
+        store.note_failure(
+            path,
+            pending(path, 3, class),
+            Some(change_of("C")),
+            Some(some_facts(11)),
+            &[],
+        );
+        let list = store.read_retries().unwrap();
+        let body = store
+            .read_change(list[0].change_file.as_ref().unwrap())
+            .unwrap();
+        assert_eq!(body.mp4, change_of("C").mp4);
+
+        // A failure with no change worked out keeps the earlier one.
+        store.note_failure(
+            path,
+            pending(path, 3, class),
+            None,
+            Some(some_facts(11)),
+            &[],
+        );
+        let list = store.read_retries().unwrap();
+        let body = store
+            .read_change(list[0].change_file.as_ref().unwrap())
+            .unwrap();
+        assert_eq!(body.mp4, change_of("C").mp4);
+
+        store.note(path, None);
+        assert!(store.read_retries().unwrap().is_empty());
+        assert_eq!(std::fs::read_dir(&store.changes).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_change_is_dropped_when_the_facts_do_not_match_or_cannot_be_trusted() {
+        let data = tempfile::tempdir().unwrap();
+        let music = tempfile::tempdir().unwrap();
+        let store = Store::at(data.path());
+        let cfg = config(&[music.path()]);
+        let file = music.path().join("a.m4a");
+        minimal_m4a(&file, 1, 1, false);
+        let real = file_facts(&file).unwrap();
+        let before = std::fs::read(&file).unwrap();
+        let class = mm::FailureClass::NamesNotFound;
+
+        for facts in [
+            // The file is not as it was.
+            FileFacts {
+                len: real.len + 1,
+                ..real
+            },
+            // The drive gives no change time: it can never be shown unchanged.
+            FileFacts {
+                changed: None,
+                ..real
+            },
+        ] {
+            store.note_failure(
+                &file,
+                pending(&file, 3, class),
+                Some(change_of("A")),
+                Some(facts),
+                &[],
+            );
+            let record = store.record_of(&file).unwrap();
+            assert_eq!(redo_record(&cfg, &store, None, &record), Redo::ChangedSince);
+            assert!(store.record_of(&file).is_none());
+            assert_eq!(std::fs::read(&file).unwrap(), before);
+        }
+        // Even equal facts with no change time are refused.
+        let no_time = FileFacts {
+            changed: None,
+            ..real
+        };
+        assert_ne!(Some(real), Some(no_time));
+    }
+
+    #[test]
+    fn a_missing_file_waits_if_its_drive_is_missing_and_is_dropped_if_not() {
+        let data = tempfile::tempdir().unwrap();
+        let music = tempfile::tempdir().unwrap();
+        let store = Store::at(data.path());
+        let cfg = config(&[]);
+        let class = mm::FailureClass::Temporary;
+
+        let gone = music.path().join("gone.m4a");
+        store.note_failure(
+            &gone,
+            pending(&gone, 3, class),
+            Some(change_of("A")),
+            Some(some_facts(1)),
+            &[],
+        );
+        let record = store.record_of(&gone).unwrap();
+        assert_eq!(redo_record(&cfg, &store, None, &record), Redo::Missing);
+        assert!(store.record_of(&gone).is_none());
+
+        let unplugged = music.path().join("no-such-drive").join("a.m4a");
+        store.note_failure(
+            &unplugged,
+            pending(&unplugged, 3, class),
+            Some(change_of("A")),
+            Some(some_facts(1)),
+            &[],
+        );
+        let record = store.record_of(&unplugged).unwrap();
+        assert_eq!(redo_record(&cfg, &store, None, &record), Redo::Left);
+        assert!(store.record_of(&unplugged).is_some());
+    }
+
+    #[test]
+    fn a_noted_file_follows_a_rename_only_if_it_is_unchanged() {
+        let data = tempfile::tempdir().unwrap();
+        let music = tempfile::tempdir().unwrap();
+        let store = Store::at(data.path());
+        let old = music.path().join("a.m4a");
+        let new = music.path().join("a [Explicit].m4a");
+        minimal_m4a(&old, 1, 1, false);
+        let facts = file_facts(&old).unwrap();
+        let class = mm::FailureClass::NamesNotFound;
+        store.note_failure(
+            &old,
+            pending(&old, 3, class),
+            Some(change_of("A")),
+            Some(facts),
+            &[],
+        );
+        std::fs::rename(&old, &new).unwrap();
+
+        // Facts that do not match: the note stays where it was.
+        store.moved(
+            &old,
+            &new,
+            &FileFacts {
+                len: facts.len + 1,
+                ..facts
+            },
+        );
+        assert!(store.record_of(&old).is_some() && store.record_of(&new).is_none());
+
+        store.moved(&old, &new, &facts);
+        assert!(store.record_of(&old).is_none());
+        let record = store.record_of(&new).unwrap();
+        assert_eq!(record.facts, file_facts(&new).ok());
+
+        // A folder rename rewrites the front of the path and keeps the facts.
+        let renamed = music.path().with_file_name("moved-folder");
+        store.moved_folder(music.path(), &renamed);
+        let record = store.record_of(&renamed.join("a [Explicit].m4a")).unwrap();
+        assert_eq!(Some(record.facts), Some(file_facts(&new).ok()));
+    }
+
+    #[test]
+    fn old_changes_expire_and_unowned_change_files_are_removed() {
+        let data = tempfile::tempdir().unwrap();
+        let music = tempfile::tempdir().unwrap();
+        let store = Store::at(data.path());
+        let cfg = config(&[]);
+        let file = music.path().join("a.m4a");
+        minimal_m4a(&file, 1, 1, false);
+        let class = mm::FailureClass::NamesNotFound;
+        store.note_failure(
+            &file,
+            pending(&file, 3, class),
+            Some(change_of("A")),
+            file_facts(&file).ok(),
+            &[],
+        );
+
+        let mut list = store.read_retries().unwrap();
+        list[0].created = unix_now() - CHANGE_KEEP.as_secs() - 10;
+        store.write_retries(&list);
+        let record = store.record_of(&file).unwrap();
+        assert_eq!(redo_record(&cfg, &store, None, &record), Redo::GaveUp);
+        assert!(store.record_of(&file).is_none());
+
+        std::fs::create_dir_all(&store.changes).unwrap();
+        std::fs::write(store.changes.join("stray.json"), b"{}").unwrap();
+        store.remove_unowned_changes();
+        assert_eq!(std::fs::read_dir(&store.changes).unwrap().count(), 0);
+    }
+
+    #[cfg(unix)]
+    fn failed_for_other_names() -> (
+        tempfile::TempDir,
+        tempfile::TempDir,
+        tempfile::TempDir,
+        Store,
+        PathBuf,
+        PathBuf,
+    ) {
+        let music = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let store = Store::at(data.path());
+        let file = music.path().join("a.m4a");
+        let other = elsewhere.path().join("b.m4a");
+        minimal_m4a(&file, 1, 1, false);
+        std::fs::hard_link(&file, &other).unwrap();
+        assert_eq!(
+            kind_of(mark(&config(&[music.path()]), &store, &file)),
+            ProblemKind::NamesNotFound
+        );
+        (music, elsewhere, data, store, file, other)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_save_that_failed_for_other_names_is_redone_once_their_folder_is_added() {
+        let (music, elsewhere, _data, store, file, other) = failed_for_other_names();
+        let record = store.record_of(&file).unwrap();
+        assert!(record.change_file.is_some() && record.facts.is_some());
+        assert_eq!(record.link_folders, vec![music.path().to_path_buf()]);
+        assert!(!marked(&file) && !marked(&other));
+
+        let cfg = config(&[music.path(), elsewhere.path()]);
+        assert_eq!(redo_record(&cfg, &store, None, &record), Redo::Saved);
+
+        assert!(marked(&file) && marked(&other));
+        assert!(store.read_retries().unwrap().is_empty());
+        assert_eq!(std::fs::read_dir(&store.changes).unwrap().count(), 0);
+        assert_eq!(leftovers(music.path()), Vec::<String>::new());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_touched_after_the_failure_is_left_exactly_as_it_is() {
+        let (music, elsewhere, _data, store, file, _other) = failed_for_other_names();
+        let record = store.record_of(&file).unwrap();
+        {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&file)
+                .unwrap();
+            f.write_all(&[0]).unwrap();
+        }
+        let touched = std::fs::read(&file).unwrap();
+
+        let cfg = config(&[music.path(), elsewhere.path()]);
+        assert_eq!(redo_record(&cfg, &store, None, &record), Redo::ChangedSince);
+
+        assert_eq!(std::fs::read(&file).unwrap(), touched);
+        assert!(store.record_of(&file).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_redo_that_still_cannot_save_stays_noted_and_counts_one_run() {
+        let (music, _elsewhere, data, store, file, _other) = failed_for_other_names();
+        // The same folders as before: it fails the same way, in a later run.
+        let later = Store::at(data.path());
+        let record = later.record_of(&file).unwrap();
+        let cfg = config(&[music.path()]);
+        assert_eq!(redo_record(&cfg, &later, None, &record), Redo::Left);
+        assert_eq!(runs_left(&later), Some(2));
+        // The same run asking again does not count again.
+        let record = later.record_of(&file).unwrap();
+        assert_eq!(redo_record(&cfg, &later, None, &record), Redo::Left);
+        assert_eq!(runs_left(&later), Some(2));
+        assert!(later.record_of(&file).unwrap().change_file.is_some());
+        drop(store);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_save_of_the_same_file_redoes_the_earlier_change_first() {
+        let (music, elsewhere, _data, store, file, other) = failed_for_other_names();
+        let cfg = config(&[music.path(), elsewhere.path()]);
+        edit_mp4_with(&cfg, &store, None, &file, SaveWhat::Details, |tag| {
+            tag.set_data(
+                FreeformIdent::new_static("MeedyaMeta", "SaveTest2"),
+                Data::Utf8("second".into()),
+            );
+        })
+        .unwrap();
+        assert!(marked(&file) && marked(&other));
+        assert!(store.read_retries().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_plain_lines_for_a_redo_say_only_what_happened() {
+        assert!(RedoCounts::default().lines().is_empty());
+        let lines = RedoCounts {
+            saved: 2,
+            changed: 1,
+            waiting: 3,
+            gave_up: 4,
+        }
+        .lines();
+        assert_eq!(lines.len(), 4);
+        assert!(lines[0].contains("finished saving changes to 2 file(s)"));
+        assert!(lines[1].contains("changed since"));
+        assert!(lines[2].contains("try again next time it starts"));
+        assert!(lines[3].contains("after several tries"));
+    }
+
+    #[test]
+    fn a_stored_name_that_points_outside_the_folder_is_never_read() {
+        let data = tempfile::tempdir().unwrap();
+        let store = Store::at(data.path());
+        std::fs::write(data.path().join("secret.json"), b"{}").unwrap();
+        assert!(store.read_change("../secret.json").is_none());
+        assert!(store.read_change("..\\secret.json").is_none());
     }
 
     // ----------------------------------------------------------

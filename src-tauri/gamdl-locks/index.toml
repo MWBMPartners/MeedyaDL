@@ -1,0 +1,159 @@
+# Which GAMDL versions MeedyaDL has a checked file list for.
+# Written by scripts/gamdl-lock/make_lock.py -- do not edit by hand.
+
+
+[[lock]]
+version = "3.5.2"
+extras = []
+exclude_newer = "2026-12-09"
+uv_version = "0.13.13"
+download_bytes = 17251560
+attestation = "glomatico/gamdl python-publish.yml"
+[lock.covers]
+macos = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+windows-x86_64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+windows-aarch64 = ["3.12", "3.13", "3.14"]
+linux-x86_64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+linux-aarch64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+linux-armv7 = ["3.11", "3.13"]
+[lock.gaps]
+"windows-aarch64 3.10" = "no file for backports-datetime-fromisoformat 2.0.3, pyyaml 6.0.4"
+"windows-aarch64 3.11" = "no file for pyyaml 6.0.4"
+"linux-armv7 3.10" = "no file for backports-datetime-fromisoformat 2.0.3, pillow 12.3.0, pyyaml 6.0.4"
+"linux-armv7 3.12" = "no file for pillow 13.0.0, pyyaml 6.0.4"
+"linux-armv7 3.14" = "no file for pillow 13.0.0, pyyaml 6.0.4"
+
+[[lock]]
+version = "3.8.1"
+extras = []
+exclude_newer = "2026-12-09"
+uv_version = "0.13.13"
+download_bytes = 17265985
+attestation = "glomatico/gamdl python-publish.yml"
+[lock.covers]
+macos = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+windows-x86_64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+windows-aarch64 = ["3.12", "3.13", "3.14"]
+linux-x86_64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+linux-aarch64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+linux-armv7 = ["3.11", "3.13"]
+[lock.gaps]
+"windows-aarch64 3.10" = "no file for backports-datetime-fromisoformat 2.0.3, pyyaml 6.0.4"
+"windows-aarch64 3.11" = "no file for pyyaml 6.0.4"
+"linux-armv7 3.10" = "no file for backports-datetime-fromisoformat 2.0.3, pillow 12.3.0, pyyaml 6.0.4"
+"linux-armv7 3.12" = "no file for pillow 13.0.0, pyyaml 6.0.4"
+"linux-armv7 3.14" = "no file for pillow 13.0.0, pyyaml 6.0.4"
+
+[[lock]]
+version = "3.8.5"
+extras = []
+exclude_newer = "2026-12-09"
+uv_version = "0.13.13"
+download_bytes = 17680245
+attestation = "glomatico/gamdl python-publish.yml"
+[lock.covers]
+macos = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+windows-x86_64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+windows-aarch64 = ["3.12", "3.13", "3.14"]
+linux-x86_64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+linux-aarch64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+[lock.gaps]
+"windows-aarch64 3.10" = "no file for backports-datetime-fromisoformat 2.0.3, pyyaml 6.0.4"
+"windows-aarch64 3.11" = "no file for pyyaml 6.0.4"
+"linux-armv7" = "held at GAMDL 3.8.1 or older"
+
+[[lock]]
+version = "3.9.1"
+extras = []
+exclude_newer = "2026-12-09"
+uv_version = "0.13.13"
+download_bytes = 25781799
+attestation = "glomatico/gamdl python-publish.yml"
+[lock.covers]
+macos = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+windows-x86_64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+linux-x86_64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+linux-aarch64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+[lock.gaps]
+"windows-aarch64" = "held at GAMDL 3.8.5 or older"
+"linux-armv7" = "held at GAMDL 3.8.1 or older"
+
+[[lock]]
+version = "4.0.2"
+extras = ["widevine"]
+exclude_newer = "2026-12-09"
+uv_version = "0.13.13"
+download_bytes = 12654475
+attestation = "glomatico/gamdl python-publish.yml"
+[lock.covers]
+macos = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+windows-x86_64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+linux-x86_64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+linux-aarch64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+[lock.gaps]
+"windows-aarch64" = "held at GAMDL 3.8.5 or older"
+"linux-armv7" = "held at GAMDL 3.8.1 or older"
+
+[[lock]]
+version = "4.1.0"
+extras = ["widevine"]
+exclude_newer = "2026-12-09"
+uv_version = "0.13.13"
+download_bytes = 12870418
+attestation = "glomatico/gamdl python-publish.yml"
+[lock.covers]
+macos = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+windows-x86_64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+linux-x86_64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+linux-aarch64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+[lock.gaps]
+"windows-aarch64" = "held at GAMDL 3.8.5 or older"
+"linux-armv7" = "held at GAMDL 3.8.1 or older"
+
+[[lock]]
+version = "4.1.1"
+extras = ["widevine"]
+exclude_newer = "2026-12-09"
+uv_version = "0.13.13"
+download_bytes = 12870248
+attestation = "glomatico/gamdl python-publish.yml"
+[lock.covers]
+macos = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+windows-x86_64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+linux-x86_64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+linux-aarch64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+[lock.gaps]
+"windows-aarch64" = "held at GAMDL 3.8.5 or older"
+"linux-armv7" = "held at GAMDL 3.8.1 or older"
+
+[[lock]]
+version = "4.1.2"
+extras = ["widevine"]
+exclude_newer = "2026-12-09"
+uv_version = "0.13.13"
+download_bytes = 12870434
+attestation = "glomatico/gamdl python-publish.yml"
+[lock.covers]
+macos = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+windows-x86_64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+linux-x86_64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+linux-aarch64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+[lock.gaps]
+"windows-aarch64" = "held at GAMDL 3.8.5 or older"
+"linux-armv7" = "held at GAMDL 3.8.1 or older"
+
+[[lock]]
+version = "4.1.3"
+extras = ["widevine"]
+exclude_newer = "2026-12-09"
+uv_version = "0.13.13"
+download_bytes = 12869143
+attestation = "glomatico/gamdl python-publish.yml"
+[lock.covers]
+macos = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+windows-x86_64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+linux-x86_64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+linux-aarch64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+[lock.gaps]
+"windows-aarch64" = "held at GAMDL 3.8.5 or older"
+"linux-armv7" = "held at GAMDL 3.8.1 or older"

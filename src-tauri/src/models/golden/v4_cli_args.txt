@@ -1,0 +1,340 @@
+## 4.0.0: nothing set
+  "--auth-mode" "cookies"
+  "--no-progress"
+  "--no-database"
+  "--no-tracebacks"
+## 4.0.0: everything, wrapper on
+  "--auth-mode" "wrapper"
+  "--wrapper-url" "http://10.0.0.5:8081"
+  "--wrapper-decrypt-host" "10.0.0.5"
+  "--wrapper-decrypt-port" "10020"
+  "--cookies-path" "/music/cookies.txt"
+  "--language" "en-GB"
+  "--device-path" "/music/device.wvd"
+  "--song-codec-priority" "alac,atmos,ac3,aac-binaural,aac,aac-web"
+  "--music-video-codec-priority" "h265,h264"
+  "--max-height" "2160"
+  "--music-video-container" "m4v"
+  "--cover-format" "jpg"
+  "--exclude-tags" "track_number,disc_number,release_date,genre"
+  "--lyrics-file-format" "ttml"
+  "--output-dir" "/music/out"
+  "--temp-path" "/music/temp"
+  "--overwrite"
+  "--truncate" "120"
+  "--album-folder-template" "{album_artist}/{album}"
+  "--compilation-folder-template" "Compilations/{album}"
+  "--no-album-folder-template" "{artist}/Unknown Album"
+  "--playlist-folder-template" "Playlists/{playlist_artist}"
+  "--single-disc-file-template" "{track:02d} {title}"
+  "--multi-disc-file-template" "{disc}-{track:02d} {title}"
+  "--no-album-file-template" "{title}"
+  "--playlist-file-template" "{playlist_title}"
+  "--save-playlist"
+  "--artist-auto-select" "all-albums"
+  "--no-progress"
+  "--no-database"
+  "--no-tracebacks"
+## 4.0.0: everything, wrapper off
+  "--auth-mode" "cookies"
+  "--cookies-path" "/music/cookies.txt"
+  "--language" "en-GB"
+  "--device-path" "/music/device.wvd"
+  "--song-codec-priority" "alac,atmos,ac3,aac-binaural,aac,aac-web"
+  "--music-video-codec-priority" "h265,h264"
+  "--max-height" "2160"
+  "--music-video-container" "m4v"
+  "--cover-format" "jpg"
+  "--exclude-tags" "track_number,disc_number,release_date,genre"
+  "--lyrics-file-format" "ttml"
+  "--output-dir" "/music/out"
+  "--temp-path" "/music/temp"
+  "--overwrite"
+  "--truncate" "120"
+  "--album-folder-template" "{album_artist}/{album}"
+  "--compilation-folder-template" "Compilations/{album}"
+  "--no-album-folder-template" "{artist}/Unknown Album"
+  "--playlist-folder-template" "Playlists/{playlist_artist}"
+  "--single-disc-file-template" "{track:02d} {title}"
+  "--multi-disc-file-template" "{disc}-{track:02d} {title}"
+  "--no-album-file-template" "{title}"
+  "--playlist-file-template" "{playlist_title}"
+  "--save-playlist"
+  "--artist-auto-select" "all-albums"
+  "--no-progress"
+  "--no-database"
+  "--no-tracebacks"
+## 4.0.0: every switch off
+  "--auth-mode" "cookies"
+  "--no-progress"
+  "--no-database"
+  "--no-tracebacks"
+## 4.0.0: single codec, old AAC name
+  "--auth-mode" "cookies"
+  "--song-codec-priority" "aac-web"
+  "--no-progress"
+  "--no-database"
+  "--no-tracebacks"
+## 4.0.0: unknown codecs and values
+  "--auth-mode" "cookies"
+  "--song-codec-priority" "aac-he-web,alac-hires"
+  "--music-video-codec-priority" "h264"
+  "--no-progress"
+  "--no-database"
+  "--no-tracebacks"
+## 4.0.0: wrapper, automatic addresses
+  "--auth-mode" "wrapper"
+  "--wrapper-url" "http://127.0.0.1"
+  "--wrapper-decrypt-host" "127.0.0.1"
+  "--wrapper-decrypt-port" "10020"
+  "--no-progress"
+  "--no-database"
+  "--no-tracebacks"
+## 4.0.0: wrapper, decryption address without a port
+  "--auth-mode" "wrapper"
+  "--no-progress"
+  "--no-database"
+  "--no-tracebacks"
+## 4.0.0: wrapper, decryption port out of range
+  "--auth-mode" "wrapper"
+  "--wrapper-url" "http://10.0.0.5"
+  "--no-progress"
+  "--no-database"
+  "--no-tracebacks"
+## 4.0.0: word-timed lyrics file
+  "--auth-mode" "cookies"
+  "--lyrics-file-format" "ttml"
+  "--no-progress"
+  "--no-database"
+  "--no-tracebacks"
+## 4.0.0: no lyrics file wins over word-timed
+  "--auth-mode" "cookies"
+  "--no-lyrics-file"
+  "--no-progress"
+  "--no-database"
+  "--no-tracebacks"
+## 4.0.0: lyrics only
+  "--auth-mode" "cookies"
+  "--lyrics-file-format" "srt"
+  "--no-progress"
+  "--no-database"
+  "--no-tracebacks"
+## 4.0.0: leave out all tags, save cover at default size
+  "--auth-mode" "cookies"
+  "--cover-format" "png"
+  "--no-tag"
+  "--no-progress"
+  "--no-database"
+  "--no-tracebacks"
+## 4.0.0: other choices
+  "--auth-mode" "cookies"
+  "--max-height" "480"
+  "--music-video-container" "mp4"
+  "--artist-auto-select" "music-videos"
+  "--no-progress"
+  "--no-database"
+  "--no-tracebacks"
+## 4.0.2: nothing set
+  (same as 4.0.0)
+## 4.0.2: everything, wrapper on
+  "--auth-mode" "wrapper"
+  "--wrapper-url" "http://10.0.0.5:8081"
+  "--wrapper-decrypt-host" "10.0.0.5"
+  "--wrapper-decrypt-port" "10020"
+  "--cookies-path" "/music/cookies.txt"
+  "--language" "en-GB"
+  "--device-path" "/music/device.wvd"
+  "--song-codec-priority" "alac,atmos,ac3,aac-binaural,aac,aac-web"
+  "--music-video-codec-priority" "h265,h264"
+  "--max-height" "2160"
+  "--music-video-container" "m4v"
+  "--cover-format" "jpg"
+  "--embedded-cover-size" "10000"
+  "--use-album-date"
+  "--date-tag-template" "%Y-%m-%d"
+  "--save-cover"
+  "--file-cover-size" "10000"
+  "--exclude-tags" "track_number,disc_number,release_date,genre"
+  "--lyrics-file-format" "ttml"
+  "--output-dir" "/music/out"
+  "--temp-path" "/music/temp"
+  "--overwrite"
+  "--truncate" "120"
+  "--album-folder-template" "{album_artist}/{album}"
+  "--compilation-folder-template" "Compilations/{album}"
+  "--no-album-folder-template" "{artist}/Unknown Album"
+  "--playlist-folder-template" "Playlists/{playlist_artist}"
+  "--single-disc-file-template" "{track:02d} {title}"
+  "--multi-disc-file-template" "{disc}-{track:02d} {title}"
+  "--no-album-file-template" "{title}"
+  "--playlist-file-template" "{playlist_title}"
+  "--save-playlist"
+  "--artist-auto-select" "all-albums"
+  "--no-progress"
+  "--no-database"
+  "--no-tracebacks"
+## 4.0.2: everything, wrapper off
+  "--auth-mode" "cookies"
+  "--cookies-path" "/music/cookies.txt"
+  "--language" "en-GB"
+  "--device-path" "/music/device.wvd"
+  "--song-codec-priority" "alac,atmos,ac3,aac-binaural,aac,aac-web"
+  "--music-video-codec-priority" "h265,h264"
+  "--max-height" "2160"
+  "--music-video-container" "m4v"
+  "--cover-format" "jpg"
+  "--embedded-cover-size" "10000"
+  "--use-album-date"
+  "--date-tag-template" "%Y-%m-%d"
+  "--save-cover"
+  "--file-cover-size" "10000"
+  "--exclude-tags" "track_number,disc_number,release_date,genre"
+  "--lyrics-file-format" "ttml"
+  "--output-dir" "/music/out"
+  "--temp-path" "/music/temp"
+  "--overwrite"
+  "--truncate" "120"
+  "--album-folder-template" "{album_artist}/{album}"
+  "--compilation-folder-template" "Compilations/{album}"
+  "--no-album-folder-template" "{artist}/Unknown Album"
+  "--playlist-folder-template" "Playlists/{playlist_artist}"
+  "--single-disc-file-template" "{track:02d} {title}"
+  "--multi-disc-file-template" "{disc}-{track:02d} {title}"
+  "--no-album-file-template" "{title}"
+  "--playlist-file-template" "{playlist_title}"
+  "--save-playlist"
+  "--artist-auto-select" "all-albums"
+  "--no-progress"
+  "--no-database"
+  "--no-tracebacks"
+## 4.0.2: every switch off
+  (same as 4.0.0)
+## 4.0.2: single codec, old AAC name
+  (same as 4.0.0)
+## 4.0.2: unknown codecs and values
+  "--auth-mode" "cookies"
+  "--song-codec-priority" "aac-he-web,alac-hires"
+  "--music-video-codec-priority" "h264"
+  "--save-cover"
+  "--no-progress"
+  "--no-database"
+  "--no-tracebacks"
+## 4.0.2: wrapper, automatic addresses
+  (same as 4.0.0)
+## 4.0.2: wrapper, decryption address without a port
+  (same as 4.0.0)
+## 4.0.2: wrapper, decryption port out of range
+  (same as 4.0.0)
+## 4.0.2: word-timed lyrics file
+  "--auth-mode" "cookies"
+  "--lyrics-file-format" "enhanced-ttml"
+  "--no-progress"
+  "--no-database"
+  "--no-tracebacks"
+## 4.0.2: no lyrics file wins over word-timed
+  (same as 4.0.0)
+## 4.0.2: lyrics only
+  (same as 4.0.0)
+## 4.0.2: leave out all tags, save cover at default size
+  "--auth-mode" "cookies"
+  "--cover-format" "png"
+  "--save-cover"
+  "--no-tag"
+  "--no-progress"
+  "--no-database"
+  "--no-tracebacks"
+## 4.0.2: other choices
+  (same as 4.0.0)
+## 4.1.0: nothing set
+  (same as 4.0.0)
+## 4.1.0: everything, wrapper on
+  "--auth-mode" "wrapper"
+  "--wrapper-url" "http://10.0.0.5:8081"
+  "--cookies-path" "/music/cookies.txt"
+  "--language" "en-GB"
+  "--device-path" "/music/device.wvd"
+  "--song-codec-priority" "alac,atmos,ac3,aac-binaural,aac,aac-web"
+  "--music-video-codec-priority" "h265,h264"
+  "--max-height" "2160"
+  "--music-video-container" "m4v"
+  "--cover-format" "jpg"
+  "--embedded-cover-size" "10000"
+  "--use-album-date"
+  "--date-tag-template" "%Y-%m-%d"
+  "--save-cover"
+  "--file-cover-size" "10000"
+  "--exclude-tags" "track_number,disc_number,release_date,genre"
+  "--lyrics-file-format" "ttml"
+  "--output-dir" "/music/out"
+  "--temp-path" "/music/temp"
+  "--overwrite"
+  "--truncate" "120"
+  "--album-folder-template" "{album_artist}/{album}"
+  "--compilation-folder-template" "Compilations/{album}"
+  "--no-album-folder-template" "{artist}/Unknown Album"
+  "--playlist-folder-template" "Playlists/{playlist_artist}"
+  "--single-disc-file-template" "{track:02d} {title}"
+  "--multi-disc-file-template" "{disc}-{track:02d} {title}"
+  "--no-album-file-template" "{title}"
+  "--playlist-file-template" "{playlist_title}"
+  "--save-playlist"
+  "--artist-auto-select" "all-albums"
+  "--no-progress"
+  "--no-database"
+  "--no-tracebacks"
+## 4.1.0: everything, wrapper off
+  (same as 4.0.2)
+## 4.1.0: every switch off
+  (same as 4.0.0)
+## 4.1.0: single codec, old AAC name
+  (same as 4.0.0)
+## 4.1.0: unknown codecs and values
+  (same as 4.0.2)
+## 4.1.0: wrapper, automatic addresses
+  "--auth-mode" "wrapper"
+  "--wrapper-url" "http://127.0.0.1:8080"
+  "--no-progress"
+  "--no-database"
+  "--no-tracebacks"
+## 4.1.0: wrapper, decryption address without a port
+  (same as 4.0.0)
+## 4.1.0: wrapper, decryption port out of range
+  (same as 4.0.0)
+## 4.1.0: word-timed lyrics file
+  (same as 4.0.2)
+## 4.1.0: no lyrics file wins over word-timed
+  (same as 4.0.0)
+## 4.1.0: lyrics only
+  (same as 4.0.0)
+## 4.1.0: leave out all tags, save cover at default size
+  (same as 4.0.2)
+## 4.1.0: other choices
+  (same as 4.0.0)
+## 4.1.3: nothing set
+  (same as 4.0.0)
+## 4.1.3: everything, wrapper on
+  (same as 4.1.0)
+## 4.1.3: everything, wrapper off
+  (same as 4.0.2)
+## 4.1.3: every switch off
+  (same as 4.0.0)
+## 4.1.3: single codec, old AAC name
+  (same as 4.0.0)
+## 4.1.3: unknown codecs and values
+  (same as 4.0.2)
+## 4.1.3: wrapper, automatic addresses
+  (same as 4.1.0)
+## 4.1.3: wrapper, decryption address without a port
+  (same as 4.0.0)
+## 4.1.3: wrapper, decryption port out of range
+  (same as 4.0.0)
+## 4.1.3: word-timed lyrics file
+  (same as 4.0.2)
+## 4.1.3: no lyrics file wins over word-timed
+  (same as 4.0.0)
+## 4.1.3: lyrics only
+  (same as 4.0.0)
+## 4.1.3: leave out all tags, save cover at default size
+  (same as 4.0.2)
+## 4.1.3: other choices
+  (same as 4.0.0)

@@ -200,7 +200,7 @@ pub async fn download_file(url: &str, dest: &Path) -> Result<(u64, String), Stri
         .map_err(|e| format!("Failed to flush file {}: {}", dest.display(), e))?;
 
     // Finalize the SHA-256 hash and format as lowercase hex string
-    let sha256_hex = format!("{:x}", hasher.finalize());
+    let sha256_hex = hex_lower(&hasher.finalize());
 
     log::info!(
         "Download complete: {:.1} MB (SHA-256: {})",
@@ -708,6 +708,17 @@ pub fn normalise_sha256(value: &str) -> Result<String, String> {
     } else {
         Err("The published fingerprint for this download is missing or damaged, so MeedyaDL did not use it.".to_string())
     }
+}
+
+/// Lower-case hexadecimal text for a hash (sha2 0.11 no longer prints one itself).
+pub fn hex_lower(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut out, b| {
+            let _ = write!(out, "{b:02x}");
+            out
+        })
 }
 
 /// Is this error the "fingerprint did not match" one from [`check_sha256`]?

@@ -575,12 +575,12 @@ async fn being_offline_uses_no_try_and_other_trouble_uses_one_a_run() {
     // Three later runs, then it is given up.
     for left in [2, 1, 0] {
         world.fake.script.lock().unwrap().extend([Fetch::Fail; 3]);
-        let lines = world.env.run_pending(true).await;
+        let lines = world.env.run_pending(true).await.lines;
         assert!(lines[0].contains("next time it starts"), "{lines:?}");
         assert_eq!(world.pending().repairs[0].runs_left, left);
     }
     world.fake.script.lock().unwrap().extend([Fetch::Fail; 3]);
-    let lines = world.env.run_pending(true).await;
+    let lines = world.env.run_pending(true).await.lines;
     assert!(lines[0].contains("after several tries"), "{lines:?}");
     assert!(world.pending().repairs.is_empty());
     assert!(is_damaged(&damaged));
@@ -763,7 +763,7 @@ fn verified(world: &World, damaged: &Path) -> RepairTarget {
         facts: file_facts(&copy).unwrap(),
         path: copy,
     });
-    note_repair(&world.env.data_dir, damaged, Some(&target));
+    note_repair(&world.env.data_dir, &target);
     target
 }
 
@@ -773,7 +773,7 @@ async fn after_a_crash_a_checked_copy_is_checked_again_and_swapped_in() {
     let world = World::new(&[]);
     let damaged = world.damaged("01 Song.m4a");
     verified(&world, &damaged);
-    let lines = world.env.run_pending(true).await;
+    let lines = world.env.run_pending(true).await.lines;
     assert!(lines[0].contains("put the good copy"), "{lines:?}");
     assert_eq!((world.fetches(), world.swaps()), (0, 1));
     assert!(!is_damaged(&damaged));
@@ -787,7 +787,7 @@ async fn after_a_crash_a_checked_copy_is_checked_again_and_swapped_in() {
     let damaged = world.damaged("01 Song.m4a");
     let target = verified(&world, &damaged);
     std::fs::copy(&target.copy.as_ref().unwrap().path, &damaged).unwrap();
-    let lines = world.env.run_pending(true).await;
+    let lines = world.env.run_pending(true).await.lines;
     assert!(lines[0].contains("put the good copy"), "{lines:?}");
     assert_eq!((world.fetches(), world.swaps()), (0, 0));
     assert!(world.pending().repairs.is_empty());
@@ -827,7 +827,7 @@ fn private_folders_with_no_record_are_removed_and_the_record_is_never_overwritte
     let store = world.env.data_dir.join(STORE_FILE);
     std::fs::write(&store, b"not json").unwrap();
     remove_unowned_folders(&world.env.data_dir, &world.env.cache_dir);
-    note_repair(&world.env.data_dir, &damaged, None);
+    finish_file(&world.env.data_dir, &damaged, "download-1", true);
     assert_eq!(std::fs::read(&store).unwrap(), b"not json");
     assert!(private_folder(&world.env.cache_dir, &target.id).exists());
 }
@@ -914,7 +914,7 @@ async fn an_unchecked_file_is_checked_at_a_later_start_and_repaired_if_it_fails(
     );
 
     world.fake.cannot_run.store(false, Ordering::Relaxed);
-    let lines = world.env.run_pending(true).await;
+    let lines = world.env.run_pending(true).await.lines;
     assert!(!is_damaged(&damaged), "{lines:?}");
     assert!(lines.iter().any(|l| l.contains("02 Sound.m4a\" passed")));
     let pending = world.pending();
@@ -1378,11 +1378,8 @@ fn aac_kinds_are_the_recorded_one_then_the_others_of_the_files_profile() {
         aac_search(&AacHeLegacy, None).to_try,
         [AacHeLegacy, AacHe, AacHeBinaural, AacHeDownmix]
     );
-    // A wrongly recorded kind still counts as one of the four.
-    assert_eq!(
-        aac_search(&Aac, Some(true)).to_try,
-        [Aac, AacHe, AacHeLegacy, AacHeBinaural]
-    );
+    // A wrongly recorded kind of the other profile is left out.
+    assert_eq!(aac_search(&Aac, Some(true)).to_try, HIGH_EFFICIENCY);
     // The recorded kind comes from the label, else the tags, else plain.
     let world = World::new(&[]);
     for (name, kind) in [
@@ -1495,7 +1492,8 @@ async fn matching_packets_never_replace_the_other_checks() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn sound_that_cannot_be_compared_confirms_nothing() {
-    // The damaged file's: nothing is even downloaded.
+    // The damaged file's cannot be read: nothing is downloaded, and it is
+    // looked at again later.
     let world = World::new(&[]);
     let damaged = world.library.join("a/01 Song.m4a");
     make(
@@ -1508,12 +1506,12 @@ async fn sound_that_cannot_be_compared_confirms_nothing() {
     let before = tree(&world.library);
     assert_eq!(
         world.repair(vec![world.target(&damaged)]).await,
-        [Repaired::Unconfirmed]
+        [Repaired::Later { used_a_try: true }]
     );
     assert_eq!(world.fetches(), 0);
     assert_eq!(tree(&world.library), before);
 
-    // Too little sound in the damaged file: the same.
+    // Too little sound in the damaged file: that is final.
     let world = World::new(&[]);
     let damaged = world.library.join("a/01 Song.m4a");
     make(
@@ -1550,7 +1548,7 @@ async fn sound_that_cannot_be_compared_confirms_nothing() {
     let before = tree(&world.library);
     assert_eq!(
         world.repair(vec![world.target(&damaged)]).await,
-        [Repaired::Unconfirmed]
+        [Repaired::Later { used_a_try: true }]
     );
     assert_eq!((world.fetches(), world.swaps()), (1, 0));
     assert_eq!(tree(&world.library), before);
@@ -1576,15 +1574,21 @@ async fn the_aac_search_is_remembered_over_offline_cancelled_and_later_runs() {
     assert_eq!(world.pending().repairs[0].aac, kept.aac);
     world.env.cancel.store(false, Ordering::Relaxed);
 
-    // Failures use downloads; four in all, whatever the later runs allow.
+    // A download that fails uses a later run, but no download.
     world.fake.script.lock().unwrap().extend([Fetch::Fail; 3]);
-    let lines = world.env.run_pending(true).await;
-    assert!(lines[0].contains("after several tries"), "{lines:?}");
-    assert_eq!(
-        world.fetches(),
-        6,
-        "one offline, one cancelled, four counted"
-    );
+    world.env.run_pending(true).await;
+    let kept = world.pending().repairs.remove(0);
+    assert_eq!((kept.runs_left, kept.aac.unwrap().downloads), (2, 1));
+
+    // Real answers count: four in all, whatever the later runs allow.
+    world
+        .fake
+        .script
+        .lock()
+        .unwrap()
+        .extend([Fetch::Give(OTHER_AAC); 3]);
+    world.env.run_pending(true).await;
+    assert_eq!(world.fetches(), 9);
     assert!(world.pending().repairs.is_empty());
     assert!(is_damaged(&damaged));
 }
@@ -1635,4 +1639,337 @@ async fn the_last_looks_are_made_while_holding_the_files_lock() {
         assert_eq!(world.swaps(), 0);
         assert_eq!(tree(&world.library), before);
     }
+}
+
+// ------------------------------------------------------------
+// Nothing still to be checked is lost
+// ------------------------------------------------------------
+
+fn report(path: &Path, outcome: Option<Outcome>) -> CheckReport {
+    let mut report = not_checked(path, Part::Sound, CannotRun::TimedOut { after_secs: 1 });
+    if let Some(outcome) = outcome {
+        report.outcome = outcome;
+    }
+    report
+}
+
+fn note_source(world: &World) -> crate::services::download_queue::checking::NoteSource {
+    crate::services::download_queue::checking::NoteSource {
+        data_dir: world.env.data_dir.clone(),
+        download: "download-1".to_string(),
+        urls: vec![ALBUM.to_string()],
+        overrides: None,
+        root: world.library.clone(),
+        runs: 3,
+    }
+}
+
+fn facts_of(files: &[PathBuf]) -> HashMap<PathBuf, FileFacts> {
+    files
+        .iter()
+        .map(|p| (p.clone(), file_facts(p).unwrap()))
+        .collect()
+}
+
+fn pending_check_paths(world: &World) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = world.pending().checks.into_iter().map(|c| c.path).collect();
+    paths.sort();
+    paths
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_stopped_and_the_unchecked_files_stay_to_be_checked() {
+    let world = World::new(&[]);
+    let files: Vec<PathBuf> = (1..=4)
+        .map(|n| world.damaged(&format!("0{n} Song [Lossless].m4a")))
+        .collect();
+    let facts = facts_of(&files);
+    note_source(&world).note(&facts, &HashSet::new());
+    assert_eq!(pending_check_paths(&world), files);
+
+    let reports = vec![
+        report(&files[0], Some(Outcome::Passed)),
+        report(
+            &files[1],
+            Some(Outcome::Failed {
+                part: Part::Sound,
+                reason: "broken".into(),
+            }),
+        ),
+        report(&files[2], Some(Outcome::Cancelled)),
+        report(&files[3], None),
+    ];
+    let urls = vec![ALBUM.to_string()];
+    let not_ours = HashSet::new();
+    let download = CheckedDownload {
+        source: Source {
+            download: "download-1",
+            urls: &urls,
+            overrides: None,
+            root: &world.library,
+            runs: 3,
+        },
+        facts: &facts,
+        not_ours: &not_ours,
+        repair: false,
+    };
+    world.env.handle_check(&download, reports, |_| {}).await;
+    assert_eq!(
+        pending_check_paths(&world),
+        vec![files[2].clone(), files[3].clone()]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_noted_before_a_crash_is_checked_and_repaired_at_the_next_start() {
+    let world = World::new(&[Fetch::Give(GOOD)]);
+    let damaged = world.damaged("01 Song [Lossless].m4a");
+    let not_ours = world.damaged("02 Other [Lossless].m4a");
+    note_source(&world).note(
+        &facts_of(&[damaged.clone(), not_ours.clone()]),
+        &HashSet::from([not_ours.clone()]),
+    );
+    // The app stops here: `handle_check` is never called.
+    assert_eq!(pending_check_paths(&world), vec![damaged.clone()]);
+    world.env.run_pending(true).await;
+    assert!(!is_damaged(&damaged));
+    assert!(is_damaged(&not_ours));
+    assert!(world.pending().checks.is_empty() && world.pending().repairs.is_empty());
+}
+
+// ------------------------------------------------------------
+// Everything is said, and a repaired download stops being failed
+// ------------------------------------------------------------
+
+fn note_one(world: &World, files: &[PathBuf]) {
+    note_source(world).note(&facts_of(files), &HashSet::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_is_not_checked_after_all_is_said_so() {
+    let world = World::new(&[]);
+    let files: Vec<PathBuf> = ["changed", "gone", "never"]
+        .iter()
+        .map(|n| {
+            let path = world.library.join(format!("Artist/Album/{n}.m4a"));
+            make(&path, GOOD);
+            path
+        })
+        .collect();
+    note_one(&world, &files);
+    make(&files[0], BAD);
+    std::fs::remove_file(&files[1]).unwrap();
+    world.fake.cannot_run.store(true, Ordering::Relaxed);
+    let mut lines = Vec::new();
+    for _ in 0..3 {
+        lines.extend(world.env.run_pending(true).await.lines);
+    }
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert!(lines.iter().any(|l| l.contains("was changed after")));
+    assert!(lines.iter().any(|l| l.contains("is no longer there")));
+    assert!(lines
+        .iter()
+        .any(|l| l.contains("could not be checked after several tries")));
+    assert!(world.pending().checks.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn turning_repair_off_drops_waiting_repairs_and_says_so() {
+    let world = World::new(&[]);
+    let one = world.damaged("01 Song [Lossless].m4a");
+    let two = world.damaged("02 Song [Lossless].m4a");
+    let dropped = world.target(&one);
+    let mut kept = world.target(&two);
+    kept.pending = Some(PendingRetry {
+        path: two.clone(),
+        runs_left: 1,
+        class: meedya_core::metadata::FailureClass::Temporary,
+        last_error: "busy".into(),
+    });
+    for target in [&dropped, &kept] {
+        std::fs::create_dir_all(private_folder(&world.env.cache_dir, &target.id)).unwrap();
+        note_repair(&world.env.data_dir, target);
+    }
+    note_failed(&world.env.data_dir, failed_download());
+    let run = world.env.run_pending(false).await;
+    assert_eq!(run.lines, vec![off_message("01 Song [Lossless].m4a")]);
+    assert!(run.repaired.is_empty());
+    assert!(is_damaged(&one));
+    let pending = world.pending();
+    assert_eq!(pending.repairs.len(), 1);
+    assert_eq!(pending.repairs[0].path, two);
+    assert!(pending.failed_items.is_empty());
+    assert!(private_folder(&world.env.cache_dir, &kept.id).is_dir());
+    assert!(!private_folder(&world.env.cache_dir, &dropped.id).exists());
+}
+
+fn failed_download() -> FailedItem {
+    FailedItem {
+        download: "download-1".to_string(),
+        url: ALBUM.to_string(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_download_is_returned_only_when_every_file_was_repaired() {
+    // Offline: still to come, so the download is remembered as failed.
+    let world = World::new(&[Fetch::Offline]);
+    let one = world.damaged("01 Song [Lossless].m4a");
+    let handled = world.handle(std::slice::from_ref(&one), true, &[]).await;
+    assert!(handled.all_failures_pending);
+    // Not ours: a final answer, so it is not.
+    let other = World::new(&[]);
+    let two = other.damaged("01 Song [Lossless].m4a");
+    let handled = other
+        .handle(std::slice::from_ref(&two), true, std::slice::from_ref(&two))
+        .await;
+    assert!(!handled.all_failures_pending);
+
+    note_failed(&world.env.data_dir, failed_download());
+    world
+        .fake
+        .script
+        .lock()
+        .unwrap()
+        .push_back(Fetch::Give(GOOD));
+    let run = world.env.run_pending(true).await;
+    assert_eq!(run.repaired, vec![failed_download()]);
+    assert!(world.pending().failed_items.is_empty());
+
+    // One file repaired, one given up on: it stays failed.
+    let world = World::new(&[Fetch::Give(GOOD), Fetch::NotOffered]);
+    let files = [
+        world.damaged("01 Song [Lossless].m4a"),
+        world.damaged("02 Song [Lossless].m4a"),
+    ];
+    for file in &files {
+        let mut target = world.target(file);
+        target.runs_left = 0;
+        note_repair(&world.env.data_dir, &target);
+    }
+    note_failed(&world.env.data_dir, failed_download());
+    world
+        .fake
+        .script
+        .lock()
+        .unwrap()
+        .extend([Fetch::NotOffered; 2]);
+    let run = world.env.run_pending(true).await;
+    assert!(run.repaired.is_empty(), "{:?}", run.lines);
+    assert!(world.pending().failed_items.is_empty());
+}
+
+#[test]
+fn a_record_without_failed_downloads_still_loads() {
+    let pending: Pending = serde_json::from_str(r#"{"repairs":[],"checks":[]}"#).unwrap();
+    assert!(pending.failed_items.is_empty());
+}
+
+// ------------------------------------------------------------
+// Repairing what can be repaired
+// ------------------------------------------------------------
+
+#[test]
+fn a_playlist_song_with_no_album_is_asked_for_on_its_own() {
+    let world = World::new(&[]);
+    let path = world.damaged("01 Song [Lossless].m4a");
+    let identity = world.target(&path).identity;
+    let playlist = vec![
+        "https://music.apple.com/gb/playlist/x/pl.0123456789abcdef0123456789abcdef".to_string(),
+    ];
+    assert_eq!(
+        item_link(&path, &identity, &playlist).unwrap(),
+        "https://music.apple.com/gb/song/_/7"
+    );
+    assert_eq!(
+        item_link(&path, &identity, &[ALBUM.to_string()]).unwrap(),
+        "https://music.apple.com/gb/album/_/100?i=7"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_download_that_only_fails_uses_none_of_the_aac_downloads() {
+    let other = Fetch::Give(OTHER_AAC);
+    let world = World::new(&[
+        Fetch::Fail,
+        Fetch::Fail,
+        Fetch::Fail,
+        other,
+        other,
+        other,
+        other,
+    ]);
+    let path = damaged_aac(&world, "01 Song.m4a");
+    let mut target = world.target(&path);
+    // The first run fails three times and uses a later run, no download.
+    assert_eq!(
+        world.env.repair(&mut target).await,
+        Repaired::Later { used_a_try: true }
+    );
+    assert_eq!(target.aac.as_ref().unwrap().downloads, 0);
+    // The next one tries all four kinds.
+    assert_eq!(world.env.repair(&mut target).await, Repaired::Unconfirmed);
+    assert_eq!(world.fetches(), 7);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_comparison_that_fails_waits_for_a_later_run() {
+    let world = World::new(&[]);
+    let path = world.library.join("Artist/Album/01 Song.m4a");
+    make(
+        &path,
+        Make {
+            sound: "unreadable",
+            ..BAD_AAC
+        },
+    );
+    let mut target = world.target(&path);
+    assert_eq!(
+        world.env.repair(&mut target).await,
+        Repaired::Later { used_a_try: true }
+    );
+    target.runs_left = 0;
+    assert_eq!(world.env.repair(&mut target).await, Repaired::Unconfirmed);
+    assert_eq!(world.fetches(), 0);
+}
+
+#[test]
+fn a_recorded_kind_of_the_other_profile_is_left_out() {
+    assert_eq!(
+        aac_search(&SongCodec::AacHe, Some(false)).to_try,
+        LOW_COMPLEXITY
+    );
+    assert_eq!(
+        aac_search(&SongCodec::Aac, Some(true)).to_try,
+        HIGH_EFFICIENCY
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stopped_before_planning_the_file_stays_to_be_checked() {
+    let world = World::new(&[]);
+    let path = world.damaged("01 Song [Lossless].m4a");
+    world.env.cancel.store(true, Ordering::Relaxed);
+    world.handle(std::slice::from_ref(&path), true, &[]).await;
+    assert_eq!(pending_check_paths(&world), vec![path]);
+}
+
+#[test]
+fn a_subtitle_to_try_again_is_used_up_and_dropped() {
+    let pending: Pending = serde_json::from_str(r#"{"repairs":[]}"#).unwrap();
+    assert!(pending.subtitles.is_empty());
+    let dir = tempfile::tempdir().unwrap();
+    let video = dir.path().join("V.mp4");
+    note_subtitle(dir.path(), &video, 2);
+    assert_eq!(subtitle_tried(dir.path(), &video, true), None);
+    assert_eq!(load(dir.path()).unwrap().subtitles[0].runs_left, 1);
+    let line = subtitle_tried(dir.path(), &video, true).unwrap();
+    assert!(
+        line.contains("\"V.mp4\"") && !line.contains("delet"),
+        "{line}"
+    );
+    assert!(load(dir.path()).unwrap().subtitles.is_empty());
+    note_subtitle(dir.path(), &video, 2);
+    assert_eq!(subtitle_tried(dir.path(), &video, false), None);
+    assert!(load(dir.path()).unwrap().subtitles.is_empty());
 }

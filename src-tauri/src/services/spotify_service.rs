@@ -41,6 +41,7 @@ use tokio::process::Command;
 use crate::models::votify_options::VotifyOptions;
 use crate::services::dependency_manager;
 use crate::utils::platform;
+use crate::utils::python_env::{pip_command, python_command};
 
 // ============================================================
 // pip — install
@@ -94,9 +95,12 @@ pub async fn install_votify(
     };
     log::info!("Installing votify with version spec: {pip_spec}");
 
-    let output = Command::new(&python_bin)
-        .env("PYTHONSAFEPATH", "1")
-        .args(["-m", "pip", "install", "--upgrade", &pip_spec])
+    // The same Python as GAMDL: see `pip_engine_service::install_pip_engine`.
+    let _one = crate::services::gamdl_install::one_install_at_a_time().await;
+    crate::services::gamdl_install::mark_unchecked(app);
+
+    let output = pip_command(&python_bin)
+        .args(["install", "--upgrade", &pip_spec])
         .output()
         .await
         .map_err(|e| format!("Failed to run pip install: {e}"))?;
@@ -150,10 +154,7 @@ pub async fn get_votify_version(app: &AppHandle) -> Result<Option<String>, Strin
 
     let output = tokio::time::timeout(
         std::time::Duration::from_secs(10),
-        Command::new(&python_bin)
-            .env("PYTHONSAFEPATH", "1")
-            .args(["-m", "pip", "show", "votify"])
-            .output(),
+        pip_command(&python_bin).args(["show", "votify"]).output(),
     )
     .await
     .map_err(|_| {
@@ -259,8 +260,7 @@ fn build_votify_command(
         return Err("Python is not installed. Run the setup wizard first.".to_string());
     }
 
-    let mut cmd = Command::new(&python_bin);
-    cmd.env("PYTHONSAFEPATH", "1");
+    let mut cmd = python_command(&python_bin);
     cmd.args(["-m", "votify"]);
 
     // URLs are positional arguments. Validate the `https?://` prefix —

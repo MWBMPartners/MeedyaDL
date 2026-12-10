@@ -1,0 +1,21 @@
+# D-109 — The points settled on 9 December 2026 from the maintainer's principles
+
+- **Date:** 2026-12-09
+- **Question:** A round of smaller open items had no recorded answer. How are they settled?
+- **Answer:** From the recorded principles (D-095, D-098 and D-100: never lose the only good copy; when unsure change nothing or keep both and report; preferences become settings with the safe default; no manual step for the person), without a new question to the maintainer, except the last point, which is the maintainer's own. Each point says which kind it is.
+  1. **#1513, applied from the principle.** A FLAC file with no room for tags stays untagged and the item finishes with a warning. Making room would mean rewriting the file, which risks the only good copy (D-100).
+  2. **#1523, applied from the principle.** No record is ever edited. A forward link to a later record that replaces part of an earlier one is kept in the register's index (its status and its "Forward links" section), and `tools/audit-checks/check_decision_register.py` accepts the index as the place for it.
+  3. **#1510, applied from the principle.** Crash reports sent to the reporting service are cleaned of personal details in the same way as the reports sent to GitHub.
+  4. **#1505, applied from the principle.** The crash-reporting privacy rules stay exactly as they are. Dependabot also watches GitHub Actions, in one group, with its pull requests going to `alpha`.
+  5. **#1539, applied from the principle.** The next `alpha` build is the trial run for `npm ci --ignore-scripts`. If it fails, the old command is put back and the cause becomes an issue.
+  6. **#1550 and #1554, applied from the principle.** MeedyaDL copies and converts nothing about picture shape or speaker layout today (GAMDL packages the files; MeedyaDL only reads them), so there is no work now. The rule is written down in `docs/media-preservation-integration.md`; the two issues are closed, to be reopened if a feature that converts or re-packages audio or video is planned.
+  7. **#1555, applied from the principle.** Wait for the shared picture rules in MeedyaSuite-core rather than write a second copy here.
+  8. **#1564, applied from the principle.** When it can be done, a `.meedyameta` file is written beside `manifest.meedyadl`; it never replaces it.
+  9. **#1515, applied from the principle.** A folder is skipped by the library check only when it really is an app package (a `.app` or `.photoslibrary` folder that holds the package's own parts), not by its name alone, so an artist whose name ends that way is still searched.
+  10. **#1516, applied from the principle.** A failed file save is tried again by itself, but only on a file that has not changed since the failure. This refines point (3) of D-100 (a failed save is tried again only when the same file is next saved).
+  11. **#1451, applied from the principle.** One rule for every service: a stuck download is left running (the maintainer's earlier rule for Apple Music, written in the project instructions), Spotify is marked complete, and the 20-minute and one-hour limits stay fixed defaults, not settings.
+  12. **#1512, the maintainer's own decision, 9 December 2026.** MeedyaDL always names the destination folder to GAMDL 3, taken from MeedyaDL's own download-folder setting, for every service. The maintainer's words: this applies to MeedyaDL downloads in general, not only Apple Music or GAMDL. It builds on the earlier decisions already in this register on where downloads are saved.
+- **Rules out:** Editing an existing record to add a back-link; rewriting a file to make room for tags; sending unredacted reports; a second copy of the shared picture rules; skipping a folder by its name alone; a setting for the stuck-download limits for now.
+- **Implemented in:** Points 2 and 6: `docs/decisions/README.md`, `tools/audit-checks/check_decision_register.py` and `docs/media-preservation-integration.md` (this branch). The others are recorded here and carried out under their own issues.
+- **Issue:** #1513, #1523, #1510, #1505, #1539, #1550, #1554, #1555, #1564, #1515, #1516, #1451, #1512
+- **Supersedes:** D-100, only in point (3) of its answer (a failed save is tried again on its own, but only on a file unchanged since).

@@ -1079,7 +1079,7 @@ RATCHET_WHAT = {
     "px_font_size": "hard-coded text-[Npx] font size (use the type scale)",
     "non_token_rounding": "corner rounding that bypasses rounded-platform",
     "failed_to_toast": 'toast whose message is the raw error ("Failed to X: ${error}", "${err}", "err.message")',
-    "ascii_ellipsis": 'three full stops "..." in on-screen text or a translation (use the one character "…")',
+    "ascii_ellipsis": 'three full stops "..." in on-screen text, a translation or a backend message a person sees (use the one character "…")',
 }
 
 
@@ -1117,10 +1117,38 @@ RAW_ERROR_TOAST = re.compile(
 # line in comment-free code (the JSX-text helper misses a line that starts with
 # a tag), skipping spread syntax: "..." followed by a name, "[", "{" or "("
 # (`...rest`, `[...items]`, `{...props}`, `...(x ? a : b)`) is code, not text.
-# Backend messages (the activity log, setup progress lines) are not counted:
-# they were outside the audit's count, about 80 still use "...", and some only
-# reach the log file, so each needs a look before it changes.
+# Backend text a person sees (the activity log, progress captions, setup
+# progress lines) is counted too (#1308): a quoted string that is an argument
+# of one of the calls in ON_SCREEN_CALLS, found in the statement before it.
+# A string that only goes to the log file (`log::info!`, `log::debug!`, ...) is
+# not on screen and is not counted, nor is test code or a regex.
 ASCII_ELLIPSIS = re.compile(r"\.\.\.(?![\w$\[{(])")
+ON_SCREEN_CALLS = re.compile(
+    r"\b(?:emit_app_log|emit_download_log|emit_download_warn|emit_download_error"
+    r"|emit_verbose_app_log|emit_verbose_download_log|emit_subprocess_line"
+    r"|set_label|set_label_only|set_label_only_for|set_stage_with_label"
+    r"|set_stage_with_label_for|log_event)\s*\("
+)
+
+
+def backend_screen_strings(path: Path) -> list[tuple[int, int, int, str]]:
+    """(line, start, end, contents) of each quoted string in a Rust file that
+    is an argument of an on-screen call (start and end are offsets into
+    `clean_rust(path)`, quotes included)."""
+    code = clean_rust(path)
+    lines = Lines(code)
+    out = []
+    for m in STRING_RE.finditer(code):
+        if m.group(0)[0] != '"':
+            continue
+        before = code[: m.start()]
+        cut = max(before.rfind(";"), before.rfind("{"), before.rfind("}"))
+        statement = before[cut + 1 :]
+        if "log::" in statement or "tracing::" in statement:
+            continue
+        if ON_SCREEN_CALLS.search(statement):
+            out.append((lines.at(m.start()), m.start(), m.end(), m.group(0)[1:-1]))
+    return out
 
 
 def _count_ratchets() -> dict[str, int]:
@@ -1140,6 +1168,9 @@ def _count_ratchets() -> dict[str, int]:
         counts["ascii_ellipsis"] += len(ASCII_ELLIPSIS.findall(code))
     for _p, _n, value in locale_values():
         counts["ascii_ellipsis"] += len(ASCII_ELLIPSIS.findall(value))
+    for p in backend_sources():
+        for _line, _start, _end, value in backend_screen_strings(p):
+            counts["ascii_ellipsis"] += len(ASCII_ELLIPSIS.findall(value))
     return counts
 
 

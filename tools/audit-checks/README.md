@@ -33,6 +33,8 @@ targeted regex, so no `tomllib`/`tomli`/venv is needed).
 | `check_updater_manifest_keys.py` | No workflow file names an updater platform key (`linux-x86_64-deb`, `darwin-aarch64`, …) in code. The one and only list of them is `manifest_rows()` in `scripts/release/updater-manifest.sh`, which both the release workflow and the manual repair tool call. **Every** key found in a workflow is reported, not only unfamiliar ones — and an empty or unreadable `manifest_rows()` is itself a finding, so the check says when it has stopped being able to check anything. | The list of machines the app can offer an update to was typed out by hand in three places at once. Six Linux `.deb`/`.rpm` entries were added to one of them; the repair tool would have deleted those six working update paths from any release it was pointed at, and the checker beside it would have called the result "complete" — because that checker's idea of complete came from the same six hand-written names as the thing it was checking. A machine missing from that file is never offered an update, quietly, with nothing failing anywhere. |
 | `check_polish.py` | The maintainer's rule "nothing may look unfinished, careless or AI-made", as far as a script can see it without a browser: no placeholder addresses, "coming soon", issue numbers or old version notes where people can see them; one name and version across the build files, and the installer's publisher (MeedyaSuite), homepage (the repository) and one description across `package.json`, `Cargo.toml`, `tauri.conf.json` and the Linux desktop entry; each screen names the native window; icons at every size; a fallback for an unknown page; a crash screen with plain words and a Reload button; exactly one `<h1>` per screen, no heading inside a button, a name on every icon-only button; no `console.log`/`console.debug`/`debugger`/`dbg!`/`println!` in shipped code; no drafts, backups, Word or test files in `public/`, `help/` or bundled resources, and no file in `public/` that nothing uses; the bundle-size warning not silenced, and the Help, Updates and Settings pages still loaded on demand; no `href="#"` or empty handlers; every "Settings > Tab > Section" names a real place (read from the tab files themselves); no claim of a feature whose code is missing (a short hand-kept map: BPM, cloud upload, Spotify for everyone); no message naming the hidden developer unlock; and ratchets -- counts that may only go down -- on hand-made `<button>`/`<select>`/`<input>`, pixel font sizes, non-token corner rounding, toasts whose message is the raw error ("Failed to X: ${error}") and three full stops ("...") in on-screen text. It runs before every push (see "The pre-push hook" below). **It quotes the patterns it hunts for, and so do its test, this README and the hook; it lists all four in `EXEMPT_FILES` so it can never report itself.** | Text, settings places and claims that look finished in the code and read as unfinished, false or broken to the person using the app -- the 2026-10 polish audit found about forty, and none was caught by any other check. |
 | `check_capabilities_open_path.py` | `src-tauri/capabilities/*.json` grants the page no permission to open arbitrary files (`opener:allow-open-path`, `opener:default`, any `opener:` open-path permission) and no notification permission other than `notification:allow-is-permission-granted`. Only the `permissions` lists are read, string or object form. An unreadable capabilities file is itself a finding. | The page used to hold `opener:allow-open-path` scoped to `**`, which on Windows meant anything running in the page could run any file. Opening now goes through the `open_downloaded_file` command; nothing else stopped the grant being quietly added back. |
+| `check_decision_register.py` | The decision register in `docs/decisions/`: file names `D-NNN-slug.md`, no number used twice, each record's title number and required fields, one well-formed index row per record linking to the right file, and supersessions that point both ways. Records are never edited, so a forward link may live in the earlier record, in the index row's status, or in the index's "Forward links" section. Shape only; whether a decision is still true needs a person. | A record said to replace another that nothing points back to, an index missing a record, or a number reused. The shared starter check expects other file names and a different title and so cannot run here (#1484, #1523). |
+| `check_gamdl_locks.py` | The GAMDL file lists in `src-tauri/gamdl-locks/`: every version the app installs by itself has one; none exists for a refused release; the index and the files match; lists hold only exact pins and fingerprints; each covers its computers for the Python MeedyaDL downloads; the wheel MeedyaDL ships matches its fingerprint. | A new recommended version released without a list (every install of it would then stop and ask), or a list edited by hand so it no longer pins what is installed. |
 
 ## Running locally
 
@@ -52,6 +54,8 @@ python3 tools/audit-checks/check_settings_defaults.py
 python3 tools/audit-checks/check_updater_manifest_keys.py
 python3 tools/audit-checks/check_polish.py
 python3 tools/audit-checks/check_capabilities_open_path.py
+python3 tools/audit-checks/check_decision_register.py
+python3 tools/audit-checks/check_gamdl_locks.py
 
 # Strict (exits 1 on a high-severity finding) — handy in a pre-push hook
 python3 tools/audit-checks/check_ipc_commands.py --strict
@@ -68,13 +72,16 @@ python3 tools/audit-checks/check_settings_defaults.py --strict
 python3 tools/audit-checks/check_updater_manifest_keys.py --strict
 python3 tools/audit-checks/check_polish.py --strict
 python3 tools/audit-checks/check_capabilities_open_path.py --strict
+python3 tools/audit-checks/check_decision_register.py --strict
+python3 tools/audit-checks/check_gamdl_locks.py --strict
 ```
 
 ## The pre-push hook
 
-`tools/hooks/pre-push` runs ten checks, all with `--strict`, before each
+`tools/hooks/pre-push` runs eleven checks, all with `--strict`, before each
 `git push`, and refuses the push if any finds something: `check_polish.py`,
-`check_build_secrets.py`, `check_codec_registry.py`, `check_help_topics.py`,
+`check_build_secrets.py`, `check_codec_registry.py`, `check_gamdl_locks.py`,
+`check_help_topics.py`,
 `check_i18n.py`, `check_ipc_commands.py`, `check_settings_defaults.py`,
 `check_tauri_version_sync.py`, `check_updater_manifest_keys.py` and
 `check_user_agent.py`. The three slower checks (`check_comment_paths.py`,

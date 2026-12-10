@@ -1,0 +1,109 @@
+pip_target_spec 3.9.1: gamdl==3.9.1
+pip_target_spec 4.0.0: gamdl[widevine]==4.0.0
+pip_target_spec 4.0.2: gamdl[widevine]==4.0.2
+pip_target_spec 4.1.3: gamdl[widevine]==4.1.3
+pip_target_spec 5.0: gamdl[widevine]==5.0
+pip_target_spec 5.0.0.dev0: gamdl[widevine]==5.0.0.dev0
+pip_target_spec 0!5.0: gamdl[widevine]==0!5.0
+## macos
+  range: gamdl>=3.0,<=3.9.1,!=3.9
+  routine install, nothing installed: 3.9.1
+  routine install, 3.9.1 installed: 3.9.1
+  routine install, 4.0.0 installed: 4.0.2
+  routine install, 4.0.2 installed: 4.0.2
+  routine install, 4.1.3 installed: 4.1.3
+  routine install, 5.0 installed: 3.9.1
+  routine install, 5.0.0.dev0 installed: 3.9.1
+  routine install, 0!5.0 installed: 3.9.1
+  target 3.9.1: allowed
+  target 4.0.0: refused: MeedyaDL will not install GAMDL 4.0.0. GAMDL 4.0.0 cannot save downloads to drives that do not support hard links, which includes most portable drives and many network or cloud folders, so downloads to them fail. It can also save some short songs still locked, so they will not play, while reporting them as downloaded. Install GAMDL 4.0.2, which fixes this (it is not tested yet either), or use the recommended GAMDL 3.9.1 instead.
+  target 4.0.2: allowed
+  target 4.1.3: allowed
+  target 5.0: refused: MeedyaDL will not install GAMDL 5.0 yet. GAMDL 5 is a new major version that this version of MeedyaDL does not know how to work with, so downloads would most likely fail. A MeedyaDL update will add support for it. Until then, the GAMDL you have keeps working.
+  target 5.0.0.dev0: refused: MeedyaDL will not install GAMDL 5.0.0.dev0 yet. GAMDL 5 is a new major version that this version of MeedyaDL does not know how to work with, so downloads would most likely fail. A MeedyaDL update will add support for it. Until then, the GAMDL you have keeps working.
+  target 0!5.0: refused: MeedyaDL will not install GAMDL 0!5.0 yet. GAMDL 5 is a new major version that this version of MeedyaDL does not know how to work with, so downloads would most likely fail. A MeedyaDL update will add support for it. Until then, the GAMDL you have keeps working.
+## windows-x86_64
+  range: gamdl>=3.0,<=3.9.1,!=3.9
+  routine install, nothing installed: 3.9.1
+  routine install, 3.9.1 installed: 3.9.1
+  routine install, 4.0.0 installed: 4.0.2
+  routine install, 4.0.2 installed: 4.0.2
+  routine install, 4.1.3 installed: 4.1.3
+  routine install, 5.0 installed: 3.9.1
+  routine install, 5.0.0.dev0 installed: 3.9.1
+  routine install, 0!5.0 installed: 3.9.1
+  target 3.9.1: allowed
+  target 4.0.0: refused: MeedyaDL will not install GAMDL 4.0.0. GAMDL 4.0.0 cannot save downloads to drives that do not support hard links, which includes most portable drives and many network or cloud folders, so downloads to them fail. It can also save some short songs still locked, so they will not play, while reporting them as downloaded. Install GAMDL 4.0.2, which fixes this (it is not tested yet either), or use the recommended GAMDL 3.9.1 instead.
+  target 4.0.2: allowed
+  target 4.1.3: allowed
+  target 5.0: refused: MeedyaDL will not install GAMDL 5.0 yet. GAMDL 5 is a new major version that this version of MeedyaDL does not know how to work with, so downloads would most likely fail. A MeedyaDL update will add support for it. Until then, the GAMDL you have keeps working.
+  target 5.0.0.dev0: refused: MeedyaDL will not install GAMDL 5.0.0.dev0 yet. GAMDL 5 is a new major version that this version of MeedyaDL does not know how to work with, so downloads would most likely fail. A MeedyaDL update will add support for it. Until then, the GAMDL you have keeps working.
+  target 0!5.0: refused: MeedyaDL will not install GAMDL 0!5.0 yet. GAMDL 5 is a new major version that this version of MeedyaDL does not know how to work with, so downloads would most likely fail. A MeedyaDL update will add support for it. Until then, the GAMDL you have keeps working.
+## windows-aarch64
+  range: gamdl>=3.0,<=3.8.5
+  routine install, nothing installed: 3.8.5
+  routine install, 3.9.1 installed: 3.8.5
+  routine install, 4.0.0 installed: 3.8.5
+  routine install, 4.0.2 installed: 3.8.5
+  routine install, 4.1.3 installed: 3.8.5
+  routine install, 5.0 installed: 3.8.5
+  routine install, 5.0.0.dev0 installed: 3.8.5
+  routine install, 0!5.0 installed: 3.8.5
+  target 3.9.1: refused: MeedyaDL will not install GAMDL 3.9.1 on Windows on ARM. The newest version that can be installed there is 3.8.5 — newer releases need something that is not published for Windows on ARM, so the install would fail part-way through. Install GAMDL 3.8.5 or older instead.
+  target 4.0.0: refused: MeedyaDL will not install GAMDL 4.0.0. GAMDL 4.0.0 cannot save downloads to drives that do not support hard links, which includes most portable drives and many network or cloud folders, so downloads to them fail. It can also save some short songs still locked, so they will not play, while reporting them as downloaded. Windows on ARM can only install GAMDL up to 3.8.5 — move back to that version. GAMDL 4.0.2 fixes this, but no version of it that works on Windows on ARM has been published.
+  target 4.0.2: refused: MeedyaDL will not install GAMDL 4.0.2 on Windows on ARM. The newest version that can be installed there is 3.8.5 — newer releases need something that is not published for Windows on ARM, so the install would fail part-way through. Install GAMDL 3.8.5 or older instead.
+  target 4.1.3: refused: MeedyaDL will not install GAMDL 4.1.3 on Windows on ARM. The newest version that can be installed there is 3.8.5 — newer releases need something that is not published for Windows on ARM, so the install would fail part-way through. Install GAMDL 3.8.5 or older instead.
+  target 5.0: refused: MeedyaDL will not install GAMDL 5.0 yet. GAMDL 5 is a new major version that this version of MeedyaDL does not know how to work with, so downloads would most likely fail. A MeedyaDL update will add support for it. Until then, the GAMDL you have keeps working.
+  target 5.0.0.dev0: refused: MeedyaDL will not install GAMDL 5.0.0.dev0 yet. GAMDL 5 is a new major version that this version of MeedyaDL does not know how to work with, so downloads would most likely fail. A MeedyaDL update will add support for it. Until then, the GAMDL you have keeps working.
+  target 0!5.0: refused: MeedyaDL will not install GAMDL 0!5.0 yet. GAMDL 5 is a new major version that this version of MeedyaDL does not know how to work with, so downloads would most likely fail. A MeedyaDL update will add support for it. Until then, the GAMDL you have keeps working.
+## linux-x86_64
+  range: gamdl>=3.0,<=3.9.1,!=3.9
+  routine install, nothing installed: 3.9.1
+  routine install, 3.9.1 installed: 3.9.1
+  routine install, 4.0.0 installed: 4.0.2
+  routine install, 4.0.2 installed: 4.0.2
+  routine install, 4.1.3 installed: 4.1.3
+  routine install, 5.0 installed: 3.9.1
+  routine install, 5.0.0.dev0 installed: 3.9.1
+  routine install, 0!5.0 installed: 3.9.1
+  target 3.9.1: allowed
+  target 4.0.0: refused: MeedyaDL will not install GAMDL 4.0.0. GAMDL 4.0.0 cannot save downloads to drives that do not support hard links, which includes most portable drives and many network or cloud folders, so downloads to them fail. It can also save some short songs still locked, so they will not play, while reporting them as downloaded. Install GAMDL 4.0.2, which fixes this (it is not tested yet either), or use the recommended GAMDL 3.9.1 instead.
+  target 4.0.2: allowed
+  target 4.1.3: allowed
+  target 5.0: refused: MeedyaDL will not install GAMDL 5.0 yet. GAMDL 5 is a new major version that this version of MeedyaDL does not know how to work with, so downloads would most likely fail. A MeedyaDL update will add support for it. Until then, the GAMDL you have keeps working.
+  target 5.0.0.dev0: refused: MeedyaDL will not install GAMDL 5.0.0.dev0 yet. GAMDL 5 is a new major version that this version of MeedyaDL does not know how to work with, so downloads would most likely fail. A MeedyaDL update will add support for it. Until then, the GAMDL you have keeps working.
+  target 0!5.0: refused: MeedyaDL will not install GAMDL 0!5.0 yet. GAMDL 5 is a new major version that this version of MeedyaDL does not know how to work with, so downloads would most likely fail. A MeedyaDL update will add support for it. Until then, the GAMDL you have keeps working.
+## linux-aarch64
+  range: gamdl>=3.0,<=3.9.1,!=3.9
+  routine install, nothing installed: 3.9.1
+  routine install, 3.9.1 installed: 3.9.1
+  routine install, 4.0.0 installed: 4.0.2
+  routine install, 4.0.2 installed: 4.0.2
+  routine install, 4.1.3 installed: 4.1.3
+  routine install, 5.0 installed: 3.9.1
+  routine install, 5.0.0.dev0 installed: 3.9.1
+  routine install, 0!5.0 installed: 3.9.1
+  target 3.9.1: allowed
+  target 4.0.0: refused: MeedyaDL will not install GAMDL 4.0.0. GAMDL 4.0.0 cannot save downloads to drives that do not support hard links, which includes most portable drives and many network or cloud folders, so downloads to them fail. It can also save some short songs still locked, so they will not play, while reporting them as downloaded. Install GAMDL 4.0.2, which fixes this (it is not tested yet either), or use the recommended GAMDL 3.9.1 instead.
+  target 4.0.2: allowed
+  target 4.1.3: allowed
+  target 5.0: refused: MeedyaDL will not install GAMDL 5.0 yet. GAMDL 5 is a new major version that this version of MeedyaDL does not know how to work with, so downloads would most likely fail. A MeedyaDL update will add support for it. Until then, the GAMDL you have keeps working.
+  target 5.0.0.dev0: refused: MeedyaDL will not install GAMDL 5.0.0.dev0 yet. GAMDL 5 is a new major version that this version of MeedyaDL does not know how to work with, so downloads would most likely fail. A MeedyaDL update will add support for it. Until then, the GAMDL you have keeps working.
+  target 0!5.0: refused: MeedyaDL will not install GAMDL 0!5.0 yet. GAMDL 5 is a new major version that this version of MeedyaDL does not know how to work with, so downloads would most likely fail. A MeedyaDL update will add support for it. Until then, the GAMDL you have keeps working.
+## linux-armv7
+  range: gamdl>=3.0,<=3.8.1
+  routine install, nothing installed: 3.8.1
+  routine install, 3.9.1 installed: 3.8.1
+  routine install, 4.0.0 installed: 3.8.1
+  routine install, 4.0.2 installed: 3.8.1
+  routine install, 4.1.3 installed: 3.8.1
+  routine install, 5.0 installed: 3.8.1
+  routine install, 5.0.0.dev0 installed: 3.8.1
+  routine install, 0!5.0 installed: 3.8.1
+  target 3.9.1: refused: MeedyaDL will not install GAMDL 3.9.1 on Linux on 32-bit ARM. The newest version that can be installed there is 3.8.1 — newer releases need something that is not published for Linux on 32-bit ARM, so the install would fail part-way through. Install GAMDL 3.8.1 or older instead.
+  target 4.0.0: refused: MeedyaDL will not install GAMDL 4.0.0. GAMDL 4.0.0 cannot save downloads to drives that do not support hard links, which includes most portable drives and many network or cloud folders, so downloads to them fail. It can also save some short songs still locked, so they will not play, while reporting them as downloaded. Linux on 32-bit ARM can only install GAMDL up to 3.8.1 — move back to that version. GAMDL 4.0.2 fixes this, but no version of it that works on Linux on 32-bit ARM has been published.
+  target 4.0.2: refused: MeedyaDL will not install GAMDL 4.0.2 on Linux on 32-bit ARM. The newest version that can be installed there is 3.8.1 — newer releases need something that is not published for Linux on 32-bit ARM, so the install would fail part-way through. Install GAMDL 3.8.1 or older instead.
+  target 4.1.3: refused: MeedyaDL will not install GAMDL 4.1.3 on Linux on 32-bit ARM. The newest version that can be installed there is 3.8.1 — newer releases need something that is not published for Linux on 32-bit ARM, so the install would fail part-way through. Install GAMDL 3.8.1 or older instead.
+  target 5.0: refused: MeedyaDL will not install GAMDL 5.0 yet. GAMDL 5 is a new major version that this version of MeedyaDL does not know how to work with, so downloads would most likely fail. A MeedyaDL update will add support for it. Until then, the GAMDL you have keeps working.
+  target 5.0.0.dev0: refused: MeedyaDL will not install GAMDL 5.0.0.dev0 yet. GAMDL 5 is a new major version that this version of MeedyaDL does not know how to work with, so downloads would most likely fail. A MeedyaDL update will add support for it. Until then, the GAMDL you have keeps working.
+  target 0!5.0: refused: MeedyaDL will not install GAMDL 0!5.0 yet. GAMDL 5 is a new major version that this version of MeedyaDL does not know how to work with, so downloads would most likely fail. A MeedyaDL update will add support for it. Until then, the GAMDL you have keeps working.

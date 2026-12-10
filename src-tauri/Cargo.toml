@@ -261,7 +261,15 @@ tokio = { version = "1", features = ["full"] }
 #     into serde structs (used for GitHub API responses, Apple Music API).
 #
 # @see https://docs.rs/reqwest/ -- reqwest API reference
-reqwest = { version = "0.12", features = ["stream", "json"] }
+#   - "query": the .query() method; 0.13 made it optional.
+#   - TLS: 0.13's own default is rustls, so default-features is off and the
+#     system TLS stack MeedyaDL has always used is named, WITHOUT ALPN and
+#     without "http2": the 0.12 build only ever spoke HTTP/1.1 over it.
+#   - "rustls-no-provider": tauri-plugin-updater shares this copy of reqwest
+#     and used rustls. Naming "native-tls" makes the system stack the default
+#     for the whole copy, so commands/updates.rs asks for rustls again.
+#   - "charset" and "system-proxy" are the other defaults 0.12 had.
+reqwest = { version = "0.13", default-features = false, features = ["native-tls-no-alpn", "rustls-no-provider", "charset", "system-proxy", "stream", "json", "query"] }
 
 # ---- Archive Extraction ----
 # These three crates work together to extract downloaded tool archives.
@@ -303,7 +311,7 @@ lzma-rs = "0.3"
 # verified against an expected checksum to detect corrupted or tampered
 # downloads before extraction.
 # @see https://docs.rs/sha2/ -- sha2 crate documentation
-sha2 = "0.10"
+sha2 = "0.11"
 
 # ---- Configuration ----
 
@@ -495,20 +503,20 @@ meedya-lyrics      = { git = "https://github.com/MWBMPartners/MeedyaSuite-core",
 # MusicKit JWT + web-player developer token. The GCM authentication
 # tag detects tamper / corruption on import.
 # Pure-Rust, audited as part of the RustCrypto Crates set.
-aes-gcm = "0.10"
+aes-gcm = "0.11"
 
 # pbkdf2 -- PBKDF2-HMAC-SHA256 key derivation. 600,000 iterations
 # per OWASP 2026 recommendation; salt + iteration count are stored
 # alongside the ciphertext in `credentials.kdf-params.json` so
 # imports can derive the same key from the user's password.
-pbkdf2 = { version = "0.12", features = ["hmac"] }
+pbkdf2 = { version = "0.13", features = ["hmac"] }
 
 # rand -- Cryptographically secure random number generator. Used to
 # produce salt (32 bytes) + GCM nonce (12 bytes) on every encrypt.
 # `OsRng` reads from the OS entropy pool — no userspace state to
 # leak. Also gives the random part of temporary subtitle file names
 # (64 bits from `OsRng`), so a name is never handed out twice.
-rand = "0.8"
+rand = "0.10"
 
 # ---- Platform Directories ----
 
@@ -548,7 +556,7 @@ regex = "1"
 #
 # @see https://docs.rs/jsonwebtoken/ -- jsonwebtoken API reference
 # @see https://developer.apple.com/documentation/applemusicapi/generating_developer_tokens
-jsonwebtoken = { version = "10", features = ["aws_lc_rs"] }
+jsonwebtoken = { version = "12", features = ["aws_lc_rs"] }
 
 # ---- Clipboard Access ----
 

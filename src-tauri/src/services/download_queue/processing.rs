@@ -187,7 +187,7 @@ pub fn process_queue(
                 // the activity log a clear question-and-answer shape.
                 emit_app_log(
                     &app,
-                    "Checking internet connection, output folder, and account...",
+                    "Checking internet connection, output folder, and account…",
                 );
 
                 // The wrapper checks below pick the newer or older wrapper
@@ -1112,6 +1112,13 @@ pub fn process_queue(
             // the extra-format copies are pointed at that folder too.
             let primary_gamdl_version = gamdl_capabilities::detected_version();
             let run_folder = RunFolder::resolve(&app_clone, &download_options);
+            if let Ok(folder) = &run_folder {
+                if let Some(line) =
+                    folder.old_default_folder_note(gamdl_capabilities::detected_cli_generation())
+                {
+                    emit_download_log(&app_clone, &dl_id, &line);
+                }
+            }
             let primary_download_folder: Option<String> = run_folder
                 .as_ref()
                 .ok()
@@ -1302,7 +1309,15 @@ pub fn process_queue(
                 let mut q = queue_clone.lock().await;
                 if let Some(ended) = stop_if_ended_outside(&mut q, &attempt) {
                     drop(q);
-                    finish_ended_outside(&app_clone, &queue_clone, &attempt, ended, false).await;
+                    finish_ended_outside(
+                        &app_clone,
+                        &queue_clone,
+                        &attempt,
+                        ended,
+                        RunEnd::not_finished(),
+                        || {},
+                    )
+                    .await;
                     return;
                 }
                 q.begin_run(&attempt);
@@ -1421,7 +1436,8 @@ pub fn process_queue(
                                 &queue_clone,
                                 &attempt,
                                 ended,
-                                saved_files,
+                                RunEnd::downloaded(saved_files),
+                                || {},
                             )
                             .await;
                             return;
@@ -1491,7 +1507,7 @@ pub fn process_queue(
                                                  downloaded, {skip_count} skipped \
                                                  (experimental codec without wrapper). \
                                                  Re-downloading skipped tracks in a \
-                                                 format that does not need the wrapper..."
+                                                 format that does not need the wrapper…"
                                             ),
                                         );
 
@@ -1552,7 +1568,8 @@ pub fn process_queue(
                                                         &queue_clone,
                                                         &attempt,
                                                         ended,
-                                                        false,
+                                                        RunEnd::not_finished(),
+                                                        || {},
                                                     )
                                                     .await;
                                                     return;
@@ -1587,7 +1604,8 @@ pub fn process_queue(
                                                 &queue_clone,
                                                 &attempt,
                                                 ended,
-                                                true,
+                                                RunEnd::downloaded(true),
+                                                || {},
                                             )
                                             .await;
                                             return;
@@ -1808,7 +1826,8 @@ pub fn process_queue(
                                         &queue_clone,
                                         &attempt,
                                         ended,
-                                        false,
+                                        RunEnd::not_finished(),
+                                        || {},
                                     )
                                     .await;
                                     return;
@@ -2010,8 +2029,15 @@ pub fn process_queue(
                         // land, so a stalled one counts as finished.
                         if let Some(ended) = stop_if_ended_outside(&mut q, &attempt) {
                             drop(q);
-                            finish_ended_outside(&app_clone, &queue_clone, &attempt, ended, true)
-                                .await;
+                            finish_ended_outside(
+                                &app_clone,
+                                &queue_clone,
+                                &attempt,
+                                ended,
+                                RunEnd::downloaded(true),
+                                || {},
+                            )
+                            .await;
                             return;
                         }
 
@@ -2433,10 +2459,7 @@ pub fn process_queue(
                             ),
                         );
 
-                            set_label(
-                                "Enriching metadata tags...",
-                                ProgressStage::Metadata.weight(),
-                            );
+                            set_label("Enriching metadata tags…", ProgressStage::Metadata.weight());
                             emit_download_log(
                                 &enrich_app,
                                 &enrich_dl_id,
@@ -2667,7 +2690,7 @@ pub fn process_queue(
                                     emit_download_log(
                                         &enrich_app,
                                         &enrich_dl_id,
-                                        "iTunes API: fetching supplementary metadata...",
+                                        "iTunes API: fetching supplementary metadata…",
                                     );
                                     // Always the link's own country store; the
                                     // library check's song list is used when it
@@ -2835,7 +2858,7 @@ pub fn process_queue(
                             emit_download_log(
                             &enrich_app,
                             &enrich_dl_id,
-                            "Enriching metadata (codec tags, source tags, channel detection, Apple Music API)...",
+                            "Enriching metadata (codec tags, source tags, channel detection, Apple Music API)…",
                         );
                             // Each album's last-updated date goes on this
                             // download's own files only. With one album that is
@@ -3448,7 +3471,7 @@ pub fn process_queue(
                             // they were known (above); it is cleared after
                             // Step 2g, before the renames.
                             set_label(
-                                "Converting lyrics (Enhanced LRC)...",
+                                "Converting lyrics (Enhanced LRC)…",
                                 ProgressStage::LyricsConversion.weight(),
                             );
                             emit_download_log(
@@ -3470,7 +3493,7 @@ pub fn process_queue(
                                 emit_download_log(
                                     &enrich_app,
                                     &enrich_dl_id,
-                                    "Converting TTML lyrics to Enhanced LRC (word-by-word sync)...",
+                                    "Converting TTML lyrics to Enhanced LRC (word-by-word sync)…",
                                 );
                                 // Offload Enhanced LRC processing to a blocking thread.
                                 // The function is pure sync I/O (std::fs + mp4ameta Tag)
@@ -3558,7 +3581,7 @@ pub fn process_queue(
                                 emit_download_log(
                                     &enrich_app,
                                     &enrich_dl_id,
-                                    "Generating WebVTT subtitles...",
+                                    "Generating WebVTT subtitles…",
                                 );
                                 let vtt_files = lyrics_targets.clone();
                                 match super::lyrics_steps::run_blocking_held(
@@ -3615,7 +3638,7 @@ pub fn process_queue(
                                 emit_download_log(
                                     &enrich_app,
                                     &enrich_dl_id,
-                                    "Generating rich SRT subtitles from TTML...",
+                                    "Generating rich SRT subtitles from TTML…",
                                 );
                                 let srt_files = lyrics_targets.clone();
                                 match super::lyrics_steps::run_blocking_held(
@@ -3667,7 +3690,7 @@ pub fn process_queue(
                                 emit_download_log(
                                     &enrich_app,
                                     &enrich_dl_id,
-                                    "Embedding subtitles in media files...",
+                                    "Embedding subtitles in media files…",
                                 );
                                 let embed_files = lyrics_targets.clone();
                                 match super::lyrics_steps::run_blocking_held(
@@ -3715,7 +3738,7 @@ pub fn process_queue(
                                 emit_download_log(
                                     &enrich_app,
                                     &enrich_dl_id,
-                                    "Generating ASS subtitles...",
+                                    "Generating ASS subtitles…",
                                 );
                                 let ass_files = lyrics_targets.clone();
                                 match super::lyrics_steps::run_blocking_held(
@@ -3776,7 +3799,7 @@ pub fn process_queue(
                                 emit_download_log(
                                     &enrich_app,
                                     &enrich_dl_id,
-                                    "Generating Lyricsfile (.lyrics) sidecars...",
+                                    "Generating Lyricsfile (.lyrics) sidecars…",
                                 );
                                 let lf_files = lyrics_targets.clone();
                                 let lf_default_title = album_metadata
@@ -4032,7 +4055,7 @@ pub fn process_queue(
                             );
 
                             set_label(
-                                "Downloading animated artwork...",
+                                "Downloading animated artwork…",
                                 ProgressStage::AnimatedArtwork.weight(),
                             );
                             emit_download_log(
@@ -4048,7 +4071,7 @@ pub fn process_queue(
                                 emit_download_log(
                                     &enrich_app,
                                     &enrich_dl_id,
-                                    "Downloading animated artwork...",
+                                    "Downloading animated artwork…",
                                 );
                                 let artwork_result = if let Some(ref metadata) = album_metadata {
                                     super::animated_artwork_service::process_album_artwork_from_metadata(
@@ -4250,7 +4273,7 @@ pub fn process_queue(
                                         emit_download_log(
                                             &enrich_app,
                                             &enrich_dl_id,
-                                            "Downloading artist promo video...",
+                                            "Downloading artist promo video…",
                                         );
                                         match super::animated_artwork_service::download_artist_promo_video(
                                             &enrich_app,
@@ -4463,7 +4486,7 @@ pub fn process_queue(
                                 emit_download_log(
                                     &enrich_app,
                                     &enrich_dl_id,
-                                    "Running AcoustID fingerprinting...",
+                                    "Running AcoustID fingerprinting…",
                                 );
                                 match super::acoustid_service::process_acoustid_for_directory(
                                     &album_dir,
@@ -4531,7 +4554,7 @@ pub fn process_queue(
                                     &enrich_app,
                                     &enrich_dl_id,
                                     &format!(
-                                        "MusicBrainz: looking up {} track(s) via ISRC...",
+                                        "MusicBrainz: looking up {} track(s) via ISRC…",
                                         lookup_tracks.len()
                                     ),
                                 );
@@ -4621,7 +4644,7 @@ pub fn process_queue(
                                     &enrich_app,
                                     &enrich_dl_id,
                                     &format!(
-                                        "Analysing loudness (ReplayGain, ref={:.1} LUFS, clipping prevention={}, album gain={})...",
+                                        "Analysing loudness (ReplayGain, ref={:.1} LUFS, clipping prevention={}, album gain={})…",
                                         enrich_settings.replaygain_reference_level,
                                         if enrich_settings.replaygain_prevent_clipping { "on" } else { "off" },
                                         if enrich_settings.replaygain_album_gain { "on" } else { "off" }
@@ -4695,7 +4718,7 @@ pub fn process_queue(
                             );
 
                             set_label(
-                                "Music video discovery...",
+                                "Music video discovery…",
                                 ProgressStage::MusicVideoDiscovery.weight(),
                             );
 
@@ -4775,7 +4798,7 @@ pub fn process_queue(
                                         &enrich_app,
                                         &enrich_dl_id,
                                         &format!(
-                                            "MusicBrainz: downloading {} Apple Music video(s)...",
+                                            "MusicBrainz: downloading {} Apple Music video(s)…",
                                             am_videos.len(),
                                         ),
                                     );
@@ -5137,6 +5160,7 @@ pub fn process_queue(
                                 .map(std::time::SystemTime::from),
                             overwrite: download_options.overwrite == Some(true),
                         };
+                        let completion_folder_root = completion_run_files.folder.clone();
                         let completion_advisory_scope = advisory_scope.clone();
                         let completion_pending_main = pending_main_lyrics.clone();
                         let completion_in_flight = in_flight_writes.clone();
@@ -5649,10 +5673,20 @@ pub fn process_queue(
 
                             // Changes that could not be saved into this
                             // download's files: the item finishes with
-                            // warnings. The queue runs one item at a time, so
-                            // what was recorded since the last item finished
-                            // belongs to this one.
-                            let save_problems = crate::utils::tag_save::take_problems();
+                            // warnings. Only problems for this download's own
+                            // folders are taken; a stuck run finishing late
+                            // cannot take another item's, and a problem nobody
+                            // claims is shown on its own after two hours.
+                            let save_roots = {
+                                let q = completion_queue.lock().await;
+                                let mut roots = q.output_roots_of(&completion_dl_id);
+                                if roots.is_empty() {
+                                    roots.extend(completion_folder_root.clone().map(PathBuf::from));
+                                }
+                                roots
+                            };
+                            let save_problems =
+                                crate::utils::tag_save::take_problems_under(&save_roots);
                             for problem in &save_problems {
                                 emit_download_warn(
                                     &completion_app,
@@ -5690,19 +5724,29 @@ pub fn process_queue(
                                     if let Some(guard) = active_guard {
                                         guard.disarm();
                                     }
-                                    // "Finished after all" only when the
-                                    // tidying-up reached its normal end and not
-                                    // every file failed its check (#1432
-                                    // review); see `tidying_up_finished`.
+                                    // The files are already on disk here (the
+                                    // run got past the "saved files" check, or
+                                    // found them on disk), so only the end of
+                                    // the tidying-up is in question. "Nothing
+                                    // left to do" only when it reached its
+                                    // normal end; a run whose every file failed
+                                    // its check did not end cleanly (#1432).
+                                    let mut warnings =
+                                        crate::utils::tag_save::describe(&save_problems);
+                                    warnings.extend(check_lines.iter().cloned());
                                     finish_ended_outside(
                                         &completion_app,
                                         &completion_queue,
                                         &completion_attempt,
                                         ended,
-                                        tidying_up_finished(
-                                            tidy_up_cut_short,
-                                            check_failure.is_some(),
-                                        ),
+                                        RunEnd {
+                                            clean_exit: check_failure.is_none(),
+                                            saved_files: true,
+                                            cut_short: tidy_up_cut_short,
+                                            work_left: tidy_up_cut_short,
+                                            warnings,
+                                        },
+                                        || {},
                                     )
                                     .await;
                                     return;
@@ -5835,8 +5879,15 @@ pub fn process_queue(
                         if let Some(ended) = stop_if_ended_outside(&mut q, &attempt) {
                             drop(q);
                             log::info!("Download {dl_id} errored after it had ended — not retrying: {error_msg}");
-                            finish_ended_outside(&app_clone, &queue_clone, &attempt, ended, false)
-                                .await;
+                            finish_ended_outside(
+                                &app_clone,
+                                &queue_clone,
+                                &attempt,
+                                ended,
+                                RunEnd::not_finished(),
+                                || {},
+                            )
+                            .await;
                             return;
                         }
                     }
@@ -6266,8 +6317,15 @@ pub fn process_queue(
                         let mut q = queue_clone.lock().await;
                         if let Some(ended) = stop_if_ended_outside(&mut q, &attempt) {
                             drop(q);
-                            finish_ended_outside(&app_clone, &queue_clone, &attempt, ended, false)
-                                .await;
+                            finish_ended_outside(
+                                &app_clone,
+                                &queue_clone,
+                                &attempt,
+                                ended,
+                                RunEnd::not_finished(),
+                                || {},
+                            )
+                            .await;
                             return;
                         }
                     }
@@ -6621,7 +6679,10 @@ pub(super) fn recover_clean_exit_output(
 /// downloads without it), so a copy in another format may still succeed.
 pub(super) fn wrapper_copies_skip_line(category: &str) -> Option<&'static str> {
     match category {
-        "wrapper_version_mismatch" | "wrapper_session_failed" | "wrapper_sign_in_needed" => {
+        "wrapper_version_mismatch"
+        | "wrapper_session_failed"
+        | "wrapper_unreachable"
+        | "wrapper_sign_in_needed" => {
             Some("Companion downloads skipped — the same wrapper problem would stop them")
         }
         _ => None,
@@ -6884,14 +6945,29 @@ pub(crate) async fn run_spotify_dispatch_arm(
     // running votify. Mirrors the GAMDL primary-path snapshot
     // (#831) — used to detect partial / total failure via the
     // post-run count delta.
-    let output_path = super::run_folder::spotify_count_folder(&settings);
+    // The destination comes from the same place as every other run
+    // (#1512): the saved folder, else the usual Music folder. votify is told
+    // it as well, so it never decides for itself.
+    let spotify_folder = match super::run_folder::RunFolder::resolve(
+        &app,
+        &crate::models::gamdl_options::GamdlOptions::default(),
+    ) {
+        Ok(f) => f,
+        Err(e) => {
+            emit_download_log(&app, &download_id, &e);
+            spotify_arm_terminate_error(&app, &queue, &attempt, guard, &e).await;
+            return;
+        }
+    };
+    let output_path = spotify_folder.dir_text().unwrap_or_default().to_string();
     let pre_run_audio_count = count_audio_files_in_directory(std::path::Path::new(&output_path));
 
     // Build VotifyOptions from settings (per-download overrides are
     // M9-9 work — today's queue items dispatch with global settings).
-    let votify_options = crate::models::votify_options::VotifyOptions::from_settings(
+    let mut votify_options = crate::models::votify_options::VotifyOptions::from_settings(
         &settings.service_settings.spotify,
     );
+    votify_options.output_path = spotify_folder.dir_text().map(str::to_string);
 
     // Build the actual command. Spawn failures (Python missing, etc.)
     // are surfaced inline rather than wrapped in the spawned task —
@@ -6944,69 +7020,53 @@ pub(crate) async fn run_spotify_dispatch_arm(
 
         // The item may have ended from outside this attempt while votify
         // ran (#1432 review): cancelled, retried, removed, or marked failed
-        // as stuck. Cancelled, retried or removed: leave it as it is -- no
-        // daily-cap count and no manifest from a run that is no longer the
-        // item's.
-        //
-        // Marked failed as stuck: Spotify is never retried automatically
-        // (maintainer decision B, 17 Nov 2026) -- there is no tidying-up to
-        // redo. If the run finished cleanly with new files, the download
-        // really happened, so the item becomes Complete and gets what a
-        // normal Spotify completion gets (once); otherwise it stays failed.
+        // as stuck. The one rule in `stuck_runs.rs` says what happens (the
+        // same for every service). votify has no tidying-up, so nothing is
+        // left to do: a run that really finished makes the item complete, and
+        // it then gets what a normal Spotify completion gets (once).
         {
             let mut q = queue_clone.lock().await;
             if let Some(ended) = stop_if_ended_outside(&mut q, &attempt) {
-                let finished = spotify_late_run_finished(result.is_ok(), new_files);
-                if ended == EndedOutside::StoppedAsStuck {
-                    let outcome = q.finish_stalled_spotify_run(&attempt, finished);
-                    if let SpotifyLateFinish::Completed { summarised } = outcome {
-                        // Counted once in the queue summary: the stall's
-                        // failure is taken back and this counts as
-                        // downloaded -- unless a "Queue finished" summary
-                        // already went out with the failure in it, in which
-                        // case the next run's counts are left alone.
-                        if !summarised {
-                            crate::services::notification_service::withdraw_counted_failure();
-                            crate::services::notification_service::count_result(
-                                crate::services::notification_service::NotifyKind::DownloadComplete,
-                            );
-                        }
-                    }
-                    let history = matches!(outcome, SpotifyLateFinish::Completed { .. })
-                        .then(|| finished_history_entry(&q, &attempt))
-                        .flatten();
-                    drop(q);
-                    guard.disarm();
-                    if matches!(outcome, SpotifyLateFinish::Completed { .. }) {
-                        emit_download_log(&app_clone, &dl_id, SPOTIFY_LATE_FINISH_LINE);
+                drop(q);
+                guard.disarm();
+                let run = RunEnd {
+                    clean_exit: result.is_ok(),
+                    saved_files: new_files > 0,
+                    cut_short: false,
+                    work_left: false,
+                    warnings: Vec::new(),
+                };
+                let on_marked_complete = {
+                    let app = app_clone.clone();
+                    let dl_id = dl_id.clone();
+                    move || {
                         emit_download_log(
-                            &app_clone,
+                            &app,
                             &dl_id,
                             &crate::services::download_check::not_checked_service_line("Spotify"),
                         );
-                        record_spotify_daily_cap(&app_clone, &dl_id, &settings, new_files);
+                        record_spotify_daily_cap(&app, &dl_id, &settings, new_files);
                         write_spotify_manifest_best_effort(
-                            &app_clone,
+                            &app,
                             &dl_id,
                             &urls,
                             &output_path,
                             &settings,
                             &download_started_at,
                         );
-                        // Replaces the "failed" History row the stall check
-                        // wrote (History keeps one row per link).
-                        if let Some(entry) = history {
-                            history_service::save_history_entry(&app_clone, entry);
-                        }
-                        notify_item_complete(&app_clone, &queue_clone, &dl_id).await;
                     }
-                    save_queue_to_disk(&app_clone, &queue_clone).await;
-                    process_queue(app_clone, queue_clone).await;
-                    return;
-                }
-                drop(q);
-                guard.disarm();
-                finish_ended_outside(&app_clone, &queue_clone, &attempt, ended, finished).await;
+                };
+                // The closure took copies of what it needs; the rest of the
+                // task is not reached.
+                finish_ended_outside(
+                    &app_clone,
+                    &queue_clone,
+                    &attempt,
+                    ended,
+                    run,
+                    on_marked_complete,
+                )
+                .await;
                 return;
             }
         }
@@ -7204,11 +7264,6 @@ pub(crate) async fn spotify_arm_terminate_error(
     });
 }
 
-/// What the activity log says when a Spotify download that was marked
-/// failed as stuck finishes after all (#1432, maintainer decision B).
-pub(crate) const SPOTIFY_LATE_FINISH_LINE: &str = "This Spotify download had been marked as \
-     stuck, but it finished after all and its files are on disk. It is now marked as complete.";
-
 /// Adds a Spotify download's new files to the daily-cap count, warning in
 /// the activity log when the cap is now exceeded. The cap-check at the IPC
 /// gate ran ONCE per batch and can be overshot by hundreds of tracks on a
@@ -7248,31 +7303,6 @@ fn record_spotify_daily_cap(
             log::warn!("Failed to persist daily-cap counter: {e}");
         }
     }
-}
-
-/// The History "success" row for a Spotify download that finished after
-/// being marked stuck (#1432). A normal Spotify completion writes no
-/// History row, but the stall check wrote a "failed" one for this link;
-/// this replaces it, so History does not say a completed download failed.
-/// `None` if the item is gone.
-fn finished_history_entry(
-    q: &DownloadQueue,
-    attempt: &Attempt,
-) -> Option<history_service::HistoryEntry> {
-    let status = q.get_status().into_iter().find(|s| s.id == attempt.id)?;
-    Some(history_service::HistoryEntry {
-        id: uuid::Uuid::new_v4().to_string(),
-        url: status.urls.first().cloned().unwrap_or_default(),
-        title: None,
-        artist: status.artist_name.clone(),
-        album: status.album_name.clone(),
-        codec: None,
-        file_path: status.output_path.clone(),
-        started_at: status.created_at.clone(),
-        completed_at: crate::utils::time_compat::now_rfc3339(),
-        status: "success".to_string(),
-        error_message: None,
-    })
 }
 
 /// Best-effort manifest write for a Spotify item.
@@ -7372,12 +7402,34 @@ fn guidance_for_installed_gamdl(category: &str) -> String {
 /// otherwise a title could decide which retry runs (review round 5).
 /// 3.x messages are read exactly as before.
 fn classify_error_for_installed_gamdl(error_msg: &str, use_wrapper: bool) -> &'static str {
+    // GAMDL 5 is refused, so no download runs on it yet.
+    if crate::services::gamdl_capabilities::detected_cli_generation()
+        == crate::services::gamdl_capabilities::GamdlCliGeneration::V5
+    {
+        return classify_error_for_gamdl_5(error_msg);
+    }
     classify_error_for_generation(
         error_msg,
         use_wrapper,
-        crate::services::gamdl_capabilities::detected_cli_generation()
-            == crate::services::gamdl_capabilities::GamdlCliGeneration::V4,
+        // 5.x puts the title first in the same way.
+        crate::services::gamdl_capabilities::uses_rip_command(
+            crate::services::gamdl_capabilities::detected_cli_generation(),
+        ),
     )
+}
+
+/// The sorting for GAMDL 5. It has no wrapper, so the wrapper setting plays
+/// no part; the sign-in failures are looked for first.
+pub(super) fn classify_error_for_gamdl_5(error_msg: &str) -> &'static str {
+    if error_msg.contains(process::DOWNLOAD_FOLDER_REFUSAL_MARK) {
+        return "io";
+    }
+    let core = process::gamdl_v5_error_core(error_msg);
+    if process::is_gamdl_v4_drm_setup_error(core) {
+        return "unknown";
+    }
+    process::classify_gamdl_v5_session_failure(error_msg, core)
+        .unwrap_or_else(|| process::classify_error(core))
 }
 
 /// The sorting itself, with the facts passed in so it can be tested without
@@ -7670,9 +7722,11 @@ pub(crate) async fn run_download_with_events(
         &format!(
             "GAMDL CLI args: {:?}",
             crate::utils::process::redact_cli_args(
-                &if crate::services::gamdl_capabilities::detected_cli_generation()
-                    == crate::services::gamdl_capabilities::GamdlCliGeneration::V4
-                {
+                // Log only. (A 5.x never gets this far: building its
+                // command is refused above.)
+                &if crate::services::gamdl_capabilities::uses_rip_command(
+                    crate::services::gamdl_capabilities::detected_cli_generation(),
+                ) {
                     options.to_cli_args_v4()
                 } else {
                     options.to_cli_args()
@@ -8337,8 +8391,10 @@ pub(crate) async fn run_download_with_events(
     // the format fallback would then download again in full (review
     // round 5). Never consulted for 3.x.
     let v4_partial_success = !status.success()
-        && crate::services::gamdl_capabilities::detected_cli_generation()
-            == crate::services::gamdl_capabilities::GamdlCliGeneration::V4
+        // 5.x has the same summary line, error list and exit code.
+        && crate::services::gamdl_capabilities::uses_rip_command(
+            crate::services::gamdl_capabilities::detected_cli_generation(),
+        )
         && {
             let raw = raw_output_lines.lock().await.snapshot();
             process::gamdl_v4_run_was_partial_success(raw.iter().map(String::as_str))

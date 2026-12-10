@@ -104,6 +104,67 @@ pub(crate) fn redact_single_url(url: &str) -> String {
     truncated.to_string()
 }
 
+/// Cleans free text for ANY report that leaves the machine: user names
+/// inside file paths, then the query string and sign-in details of every
+/// web address. The same two steps as the "Report this problem" button
+/// (`commands::crash_reports::redact_for_public_report`), kept here as
+/// one function so the GitHub route and the crash-reporting route cannot
+/// drift apart (#1510).
+pub(crate) fn redact_text_for_report(text: &str) -> String {
+    redact_urls_in_text(&crate::services::diagnostic_bundle::redact_path_usernames(
+        text,
+    ))
+}
+
+/// Cleans a crash-reporting event (`before_send` of the Sentry client)
+/// just before it is sent. Every piece of text a person's own details
+/// could be in is run through [`redact_text_for_report`]: the message, the
+/// exception texts, the file names in stack frames, the notes left before
+/// the fault (breadcrumbs) and the extra text on threads. The event is
+/// always returned, so the report is still sent; only those texts change.
+pub(crate) fn scrub_sentry_event(
+    mut event: sentry::protocol::Event<'static>,
+) -> sentry::protocol::Event<'static> {
+    fn clean_opt(text: &mut Option<String>) {
+        if let Some(t) = text.as_mut() {
+            *t = redact_text_for_report(t);
+        }
+    }
+    fn clean_stack(stack: &mut Option<sentry::protocol::Stacktrace>) {
+        if let Some(st) = stack.as_mut() {
+            for frame in st.frames.iter_mut() {
+                clean_opt(&mut frame.filename);
+                clean_opt(&mut frame.abs_path);
+                // Variables captured in a frame can hold anything.
+                frame.vars.clear();
+            }
+        }
+    }
+
+    clean_opt(&mut event.message);
+    if let Some(entry) = event.logentry.as_mut() {
+        entry.message = redact_text_for_report(&entry.message);
+        // Parameters are separate values and can carry addresses or paths.
+        entry.params.clear();
+    }
+    for exc in event.exception.values.iter_mut() {
+        clean_opt(&mut exc.value);
+        clean_stack(&mut exc.stacktrace);
+    }
+    for thread in event.threads.values.iter_mut() {
+        clean_opt(&mut thread.name);
+        clean_stack(&mut thread.stacktrace);
+    }
+    for crumb in event.breadcrumbs.values.iter_mut() {
+        clean_opt(&mut crumb.message);
+        // Structured data on a breadcrumb is free-form; drop it rather than guess.
+        crumb.data.clear();
+    }
+    // The computer's name is personal and not needed to read a fault.
+    event.server_name = None;
+    event
+}
+
 /// Returns the path to the crash reports directory.
 /// Creates the directory if it does not exist.
 fn crashes_dir(app: &AppHandle) -> PathBuf {
@@ -609,5 +670,43 @@ mod tests {
     fn plain_text_without_url_is_unchanged() {
         let input = "TypeError: Task was destroyed but it is pending!";
         assert_eq!(redact_urls_in_text(input), input);
+    }
+
+    /// #1510 -- crash-reporting events are cleaned like GitHub reports.
+    #[test]
+    fn crash_reporting_event_is_cleaned_before_sending() {
+        use sentry::protocol::{Breadcrumb, Event, Exception, Frame, LogEntry, Stacktrace};
+        let mut event = Event {
+            message: Some("failed for url 'http://pi.local:30020/a?token=SECRET'".to_string()),
+            logentry: Some(LogEntry {
+                message: "read /Users/alice/Music/x.m4a".to_string(),
+                params: vec!["secret".into()],
+            }),
+            server_name: Some("alices-macbook".into()),
+            ..Default::default()
+        };
+        let frame = Frame {
+            filename: Some("/home/bob/src/a.rs".to_string()),
+            ..Default::default()
+        };
+        event.exception.values.push(Exception {
+            value: Some("bad C:\\Users\\Carol\\x https://u:p@h/p?k=v".to_string()),
+            stacktrace: Some(Stacktrace {
+                frames: vec![frame],
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        event.breadcrumbs.values.push(Breadcrumb {
+            message: Some("opened /Users/alice/y".to_string()),
+            ..Default::default()
+        });
+        let out = scrub_sentry_event(event);
+        let all = format!("{out:?}");
+        for leak in ["SECRET", "alice", "bob", "Carol", "u:p", "k=v", "secret"] {
+            assert!(!all.contains(leak), "{leak} leaked: {all}");
+        }
+        assert!(out.message.unwrap().contains("pi.local:30020/a"));
+        assert!(out.server_name.is_none());
     }
 }

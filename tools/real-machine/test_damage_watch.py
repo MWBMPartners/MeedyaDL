@@ -300,6 +300,40 @@ class Damage(Base):
         self.run_to_settled(self.watcher(count=5))
         self.assertFalse(self.changed(outside))
 
+    def test_a_part_written_copy_is_removed_and_retries_stop(self):
+        path = self.song("01 Song.m4a")
+        watcher = self.watcher()
+        real_open = open
+
+        def failing(file, mode="r", *a, **k):
+            if "x" in mode:
+                handle = real_open(file, mode, *a, **k)
+                handle.write(b"part")
+                handle.flush()
+                raise OSError("the drive is full")
+            return real_open(file, mode, *a, **k)
+
+        with mock.patch("builtins.open", failing):
+            for step in range(2 * dw.MAX_FAILURES + 2):
+                watcher.poll(100.0 + step * 10)
+        self.assertEqual(watcher.done, [])
+        self.assertFalse(self.changed(path))
+        left = [n for _, _, names in os.walk(self.keep) for n in names if n != dw.KEEP_MARKER]
+        self.assertEqual(left, [])
+        self.assertIn(path, watcher.never)
+        self.assertTrue(any("could not be copied" in line for line in self.said))
+
+    def test_untouched_copies_are_never_damaged_by_another_run(self):
+        write(os.path.join(self.keep, "Artist", "01 Saved.m4a"), fake_mp4())
+        # A second run may not watch a folder that holds, or is inside, copies.
+        for folder in (self.keep, os.path.join(self.keep, "Artist")):
+            with self.assertRaises(dw.Refused):
+                self.check(folder)
+        # And a watcher over a folder that holds a copy folder skips it.
+        outer = dw.Watcher(os.path.dirname(self.keep), self.keep, wait="none", say=self.said.append)
+        self.assertEqual(list(dw.media_files(os.path.dirname(self.keep))), [])
+        self.assertEqual(outer.done, [])
+
     def test_a_file_with_a_second_name_elsewhere_is_left_alone(self):
         outside = os.path.join(self.temp, "mine.m4a")
         write(outside, fake_mp4())

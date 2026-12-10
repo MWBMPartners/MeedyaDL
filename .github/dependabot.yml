@@ -8,9 +8,10 @@
 # Only proposes semver-compatible updates (patch + minor) — major version
 # jumps are NOT included (those require manual migration, tracked in #117).
 #
-# Two ecosystems monitored:
+# Three ecosystems monitored (the third, GitHub Actions, is alpha-only):
 #   1. npm (package.json / package-lock.json) — frontend + build tools
 #   2. cargo (Cargo.toml / Cargo.lock) — Rust backend
+#   3. github-actions (.github/workflows) — SHA-pinned actions
 #
 # Minor/patch updates are grouped into a single PR per ecosystem to reduce
 # noise. Security updates are always created immediately (not batched).
@@ -264,6 +265,37 @@ updates:
     cooldown:
       default-days: 7
     target-branch: "main"
+    labels:
+      - "dependencies"
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+
+  # ---------------------------------------------------------------------------
+  # GitHub Actions (workflow files) — `alpha` only. Every action here is pinned
+  # to a full commit SHA with the version in a trailing comment; Dependabot
+  # updates both together. Major versions are ignored like the other
+  # ecosystems (the auto-merge workflow would otherwise merge a new major once
+  # CI is green); newer majors are taken by hand. The other channels receive
+  # workflow changes when `alpha` is promoted.
+  # ---------------------------------------------------------------------------
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    groups:
+      actions-minor-patch:
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    target-branch: "alpha"
     labels:
       - "dependencies"
     commit-message:
