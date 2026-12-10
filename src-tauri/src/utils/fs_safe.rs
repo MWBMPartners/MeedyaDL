@@ -1254,12 +1254,23 @@ pub fn check_name_against_handle(path: &Path, handle: &std::fs::File) -> NameChe
 /// # Errors
 /// When the system cannot supply random bits.
 pub fn random_name_part() -> std::io::Result<String> {
-    use rand::RngCore;
-    let mut bytes = [0u8; 8];
-    rand::rngs::OsRng.try_fill_bytes(&mut bytes).map_err(|e| {
+    let bytes = os_random_bytes::<8>()?;
+    Ok(format!("{:016x}", u64::from_le_bytes(bytes)))
+}
+
+/// `N` random bytes straight from the operating system's random source
+/// (`SysRng`), used for salts and nonces as well as names. Never a seeded or
+/// thread-local generator.
+///
+/// # Errors
+/// When the system cannot supply random bits.
+pub fn os_random_bytes<const N: usize>() -> std::io::Result<[u8; N]> {
+    use rand::TryRng;
+    let mut bytes = [0u8; N];
+    rand::rngs::SysRng.try_fill_bytes(&mut bytes).map_err(|e| {
         std::io::Error::other(format!("could not get random bits from the system: {e}"))
     })?;
-    Ok(format!("{:016x}", u64::from_le_bytes(bytes)))
+    Ok(bytes)
 }
 
 /// A point in [`remove_if_still_ours`] at which a test can act. The app
@@ -1672,6 +1683,23 @@ fn delete_through_handle(file: &std::fs::File) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn random_name_part_is_16_hex_digits_from_the_os_source() {
+        // #1505: shape is unchanged and the OS random source is still the one used.
+        let a = random_name_part().unwrap();
+        let b = random_name_part().unwrap();
+        assert_eq!(a.len(), 16);
+        assert!(a.bytes().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a, b);
+        let src = include_str!("fs_safe.rs");
+        let body = &src[src.find("pub fn random_name_part").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        assert!(body.contains("os_random_bytes") && !body.contains("thread_rng"));
+        let inner = &src[src.find("pub fn os_random_bytes").unwrap()..];
+        let inner = &inner[..inner.find("\n}\n").unwrap()];
+        assert!(inner.contains("SysRng") && !inner.contains("thread_rng"));
+    }
     use std::fs;
 
     #[test]

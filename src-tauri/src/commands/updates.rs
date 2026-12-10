@@ -522,6 +522,10 @@ pub async fn download_and_install_app_update(
         .updater_builder()
         .endpoints(vec![endpoint])
         .map_err(|e| format!("Failed to set updater endpoints: {e}"))?
+        // The plugin shares MeedyaDL's copy of reqwest, whose default is the
+        // system TLS stack. Keep the updater on rustls, as it has always been.
+        // Applies to the manifest check and the download.
+        .configure_client(reqwest::ClientBuilder::tls_backend_rustls)
         .build()
         .map_err(|e| format!("Failed to build updater: {e}"))?;
 
@@ -782,5 +786,31 @@ mod unbounded_upgrade_tests {
         for name in ["votify", "yt-dlp", "gamdl-extra"] {
             assert!(!refuses_unbounded_upgrade(name), "{name}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tls_stack_tests {
+    /// Sharing reqwest with the updater plugin must not move it off rustls.
+    #[test]
+    fn the_updater_asks_for_rustls() {
+        let source = include_str!("updates.rs");
+        let code = source.split("mod tls_stack_tests").next().unwrap_or("");
+        assert_eq!(code.matches(".updater_builder()").count(), 1);
+        assert!(code.contains(".configure_client(reqwest::ClientBuilder::tls_backend_rustls)"));
+    }
+
+    /// Our own requests stay on the system TLS stack over HTTP/1.1.
+    #[test]
+    fn reqwest_features_keep_the_old_protocol_choices() {
+        let manifest = include_str!("../../Cargo.toml");
+        let line = manifest
+            .lines()
+            .find(|l| l.starts_with("reqwest = "))
+            .unwrap_or("");
+        assert!(line.contains("default-features = false"));
+        assert!(line.contains("\"native-tls-no-alpn\""));
+        assert!(!line.contains("\"http2\""));
+        assert!(!line.contains("\"native-tls\""));
     }
 }
