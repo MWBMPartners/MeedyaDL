@@ -226,6 +226,7 @@ pub async fn process_replaygain_for_directory(
             result.true_peak,
             album_gain_db,
             album_peak,
+            reference_level,
             file_locks,
             in_flight,
         )
@@ -279,6 +280,32 @@ pub async fn process_replaygain_for_directory(
 // Internal: Per-File Analysis and Tagging
 // ============================================================
 
+/// The values saved into one file, with the loudness they are steered
+/// towards (so that another program knows what the gains mean).
+fn loudness_tags(
+    track_gain_db: f64,
+    track_peak: f64,
+    album: Option<(f64, f64)>,
+    reference_level: f64,
+) -> Vec<(CommonTag, String)> {
+    let mut tags = vec![
+        (
+            CommonTag::ReplayGainTrackGain,
+            format!("{track_gain_db:.2} dB"),
+        ),
+        (CommonTag::ReplayGainTrackPeak, format!("{track_peak:.6}")),
+        (
+            CommonTag::ReplayGainReferenceLoudness,
+            format!("{reference_level:.2} LUFS"),
+        ),
+    ];
+    if let Some((gain, peak)) = album {
+        tags.push((CommonTag::ReplayGainAlbumGain, format!("{gain:.2} dB")));
+        tags.push((CommonTag::ReplayGainAlbumPeak, format!("{peak:.6}")));
+    }
+    tags
+}
+
 /// Why one file's loudness values were not saved.
 #[derive(Debug)]
 struct Unwritten {
@@ -299,12 +326,14 @@ struct Unwritten {
 ///
 /// Blocking file I/O is offloaded to `spawn_blocking` to prevent starving
 /// the tokio runtime on slow filesystems (FUSE mounts, NFS, cloud storage).
+#[allow(clippy::too_many_arguments)] // the values, then the two shared handles
 async fn write_replaygain_tags(
     file_path: &Path,
     track_gain_db: f64,
     track_peak: f64,
     album_gain_db: Option<f64>,
     album_peak: Option<f64>,
+    reference_level: f64,
     file_locks: Option<&std::sync::Arc<crate::utils::file_locks::FileWriteLocks>>,
     in_flight: Option<&std::sync::Arc<tokio::sync::RwLock<()>>>,
 ) -> Result<(), Unwritten> {
@@ -318,17 +347,12 @@ async fn write_replaygain_tags(
         });
     }
 
-    let mut tags = vec![
-        (
-            CommonTag::ReplayGainTrackGain,
-            format!("{track_gain_db:.2} dB"),
-        ),
-        (CommonTag::ReplayGainTrackPeak, format!("{track_peak:.6}")),
-    ];
-    if let (Some(ag), Some(ap)) = (album_gain_db, album_peak) {
-        tags.push((CommonTag::ReplayGainAlbumGain, format!("{ag:.2} dB")));
-        tags.push((CommonTag::ReplayGainAlbumPeak, format!("{ap:.6}")));
-    }
+    let tags = loudness_tags(
+        track_gain_db,
+        track_peak,
+        album_gain_db.zip(album_peak),
+        reference_level,
+    );
 
     // The per-file write lock (#779 Option 2) and the download's in-flight
     // hold are taken inside the blocking write and last until it really
@@ -678,6 +702,22 @@ mod tests {
     }
 
     #[test]
+    fn the_loudness_values_say_what_they_are_measured_against() {
+        for (level, text) in [
+            (DEFAULT_REFERENCE_LEVEL, "-18.00 LUFS"),
+            (-23.0, "-23.00 LUFS"),
+        ] {
+            let tags = loudness_tags(-6.5, 0.5, None, level);
+            assert!(tags.contains(&(CommonTag::ReplayGainReferenceLoudness, text.to_string())));
+            assert_eq!(tags.len(), 3);
+        }
+        assert_eq!(
+            loudness_tags(-6.5, 0.5, Some((-5.0, 0.9)), DEFAULT_REFERENCE_LEVEL).len(),
+            5
+        );
+    }
+
+    #[test]
     fn detect_mp4_family() {
         assert_eq!(
             detect_format(Path::new("track.m4a")),
@@ -772,7 +812,17 @@ mod tests {
         let original: &[u8] = include_bytes!("../../tests/fixtures/tone-nopad.flac");
         std::fs::write(&path, original).unwrap();
 
-        let result = write_replaygain_tags(&path, -6.5, 0.5, None, None, None, None).await;
+        let result = write_replaygain_tags(
+            &path,
+            -6.5,
+            0.5,
+            None,
+            None,
+            DEFAULT_REFERENCE_LEVEL,
+            None,
+            None,
+        )
+        .await;
 
         assert!(result.is_err());
         assert_eq!(std::fs::read(&path).unwrap(), original);
