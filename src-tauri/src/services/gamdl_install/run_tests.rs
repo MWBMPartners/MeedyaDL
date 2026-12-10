@@ -12,6 +12,8 @@ use super::*;
 struct Fake {
     site: PathBuf,
     minor: &'static str,
+    /// `sysconfig.get_platform()` of the pretend Python.
+    built_for: &'static str,
     fail_download: bool,
     /// The install writes half the new packages, then fails.
     fail_install: bool,
@@ -72,7 +74,8 @@ impl Runner for Fake {
                 ok(serde_json::json!({"checked": ["gamdl"], "problems": problems}).to_string())
             }
             Call::Script { .. } => ok(serde_json::json!({
-                "minor": self.minor, "purelib": self.site, "gamdl": self.version()
+                "minor": self.minor, "purelib": self.site, "gamdl": self.version(),
+                "platform": self.built_for, "machine": std::env::consts::ARCH, "bits": 64
             })
             .to_string()),
             Call::Python { .. } => {
@@ -117,6 +120,7 @@ fn setup() -> (tempfile::TempDir, Paths, Fake) {
     let fake = Fake {
         site,
         minor: "3.12",
+        built_for: "macosx-14.0-universal2",
         fail_download: false,
         fail_install: false,
         wrong_location: false,
@@ -188,6 +192,7 @@ async fn a_listed_install_is_strict_and_records_the_check() {
 async fn a_raspberry_pi_also_asks_piwheels() {
     let (_dir, paths, mut fake) = setup();
     fake.minor = "3.11";
+    fake.built_for = "linux-armv7l";
     let Decision::Go(plan) = plan(&fake, "3.8.1", "linux-armv7", false).await.unwrap() else {
         panic!("listed");
     };
@@ -343,4 +348,48 @@ async fn packages_outside_meedyadls_own_python_are_not_touched() {
         .unwrap_err();
     assert!(why.contains("outside its own folder"), "{why}");
     assert!(fake.pip_calls().is_empty());
+}
+
+/// An Intel Python on Apple Silicon (or the like) is not what the lists are
+/// made for: the person is asked, instead of pip failing.
+#[tokio::test]
+async fn a_python_built_for_another_kind_of_computer_is_asked_about() {
+    let (_dir, _paths, mut fake) = setup();
+    fake.built_for = "linux-riscv64";
+    let Decision::Ask { reason, .. } = plan(&fake, "3.9.1", "macos", false).await.unwrap() else {
+        panic!("must be asked about");
+    };
+    assert!(reason.contains("linux-riscv64"), "{reason}");
+    let Decision::Go(plan) = plan(&fake, "3.9.1", "macos", true).await.unwrap() else {
+        panic!("a yes installs");
+    };
+    assert!(plan.lock.is_none());
+}
+
+#[test]
+fn a_swap_that_fails_part_way_leaves_the_live_folder_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let live = dir.path().join("live");
+    std::fs::create_dir_all(&live).unwrap();
+    std::fs::write(live.join("a"), "live").unwrap();
+    // The copy cannot be renamed into place: it is not there.
+    let why = swap_in(&dir.path().join("copy"), &live, &dir.path().join("aside")).unwrap_err();
+    assert!(why.contains("Could not put back"), "{why}");
+    assert_eq!(std::fs::read_to_string(live.join("a")).unwrap(), "live");
+    assert!(!dir.path().join("aside").exists());
+}
+
+/// "4.1" typed by a person is the "4.1.0" Python reports.
+#[tokio::test]
+async fn an_unlisted_version_typed_short_passes_the_check_after_installing() {
+    let (_dir, paths, mut fake) = setup();
+    fake.minor = "3.99";
+    // The pretend install writes this as the installed version.
+    let Decision::Go(mut plan) = plan(&fake, "3.9.1", "macos", true).await.unwrap() else {
+        panic!("a yes installs");
+    };
+    plan.version = "3.9.1.0".into();
+    execute(&fake, &paths, &plan, Route::Reinstall, "macos")
+        .await
+        .unwrap();
 }

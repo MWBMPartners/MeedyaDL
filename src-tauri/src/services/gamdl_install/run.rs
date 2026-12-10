@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use super::lock::{self, Lock, VENDORED_WHEELS};
+use super::lock::{self, Lock, NotListed, VENDORED_WHEELS};
 use crate::utils::python_env::{pip_command, python_command};
 
 /// Longest a single pip step may take before it is given up on.
@@ -36,14 +36,16 @@ const PIWHEELS: &str = "https://www.piwheels.org/simple";
 
 /// What Python is told to report about itself.
 const FACTS_SCRIPT: &str = r#"
-import json, sys, sysconfig
+import json, platform, sys, sysconfig
 from importlib import metadata
 try:
     gamdl = metadata.version("gamdl")
 except metadata.PackageNotFoundError:
     gamdl = None
 print(json.dumps({"minor": "%d.%d" % sys.version_info[:2],
-                  "purelib": sysconfig.get_paths()["purelib"], "gamdl": gamdl}))
+                  "purelib": sysconfig.get_paths()["purelib"], "gamdl": gamdl,
+                  "platform": sysconfig.get_platform(), "machine": platform.machine(),
+                  "bits": 64 if sys.maxsize > 2**32 else 32}))
 "#;
 
 /// Checks every line of the list that applies to this Python: installed, at
@@ -196,6 +198,9 @@ struct Facts {
     minor: String,
     purelib: PathBuf,
     gamdl: Option<String>,
+    platform: String,
+    machine: String,
+    bits: u8,
 }
 
 #[derive(Deserialize)]
@@ -251,9 +256,23 @@ pub(crate) async fn plan<R: Runner>(
     accept_unchecked: bool,
 ) -> Result<Decision, String> {
     let facts = facts(runner).await?;
-    match lock::choose(version, platform, &facts.minor) {
+    let listed = if lock::python_fits(
+        platform,
+        std::env::consts::ARCH,
+        &facts.platform,
+        &facts.machine,
+        facts.bits,
+    ) {
+        lock::choose(version, platform, &facts.minor)
+    } else {
+        Err(NotListed::OtherPlatform {
+            platform: facts.platform.clone(),
+        })
+    };
+    match listed {
         Ok(lock) => Ok(Decision::Go(Plan {
-            version: version.to_string(),
+            // The list's own spelling, for a version typed short.
+            version: lock.version.clone(),
             lock: Some(lock),
             current: facts.gamdl,
         })),
@@ -335,6 +354,24 @@ fn stamp() -> u128 {
         .map_or(0, |d| d.as_nanos())
 }
 
+/// Moves `live` (if there) to `aside` and `copy` to where `live` was. If the
+/// second move fails, `live` goes back, so something is always in place.
+fn swap_in(copy: &Path, live: &Path, aside: &Path) -> Result<(), String> {
+    let had_live = live.exists();
+    if had_live {
+        rename_patiently(live, aside).map_err(|e| io("Could not move", live, e))?;
+    }
+    rename_patiently(copy, live).map_err(|e| {
+        let mut why = io("Could not put back", live, e);
+        if had_live {
+            if let Err(back) = rename_patiently(aside, live) {
+                why = format!("{why}\n{}", io("Could not move back", aside, back));
+            }
+        }
+        why
+    })
+}
+
 /// Puts the copy aside back where the packages were. Never deletes the copy
 /// unless it has become the live folder.
 fn restore(paths: &Paths, stage: &Path) -> Result<(), String> {
@@ -354,11 +391,7 @@ fn restore(paths: &Paths, stage: &Path) -> Result<(), String> {
                 site.display()
             ));
         }
-        if site.exists() {
-            let failed = stage.join(format!("failed-{}", stamp()));
-            rename_patiently(&site, &failed).map_err(|e| io("Could not move", &site, e))?;
-        }
-        rename_patiently(&previous, &site).map_err(|e| io("Could not put back", &site, e))?;
+        swap_in(&previous, &site, &stage.join(format!("failed-{}", stamp())))?;
     }
     // No `previous` folder with a marker means it was already put back.
     std::fs::remove_file(&marker_path).map_err(|e| io("Could not remove", &marker_path, e))?;
@@ -544,7 +577,8 @@ async fn install_and_check<R: Runner>(
         }
     } else {
         let found = facts(runner).await?.gamdl;
-        if found.as_deref() != Some(plan.version.as_str()) {
+        let expected = |v: &str| lock::same_version(v, &plan.version);
+        if !found.as_deref().is_some_and(expected) {
             return Err(format!(
                 "GAMDL {} was expected, but {} is installed",
                 plan.version,

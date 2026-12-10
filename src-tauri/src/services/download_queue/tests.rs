@@ -9317,3 +9317,42 @@ fn only_a_download_failed_by_its_check_becomes_complete_after_a_later_repair() {
         .any(|w| w.contains("were repaired")));
     assert!(!queue.mark_repaired_later(&ids[0]), "only once");
 }
+
+/// #1582: while an install waits, the running download finishes and nothing
+/// new starts; once the wait ends, however it ends, items start again.
+#[test]
+fn a_waiting_install_lets_nothing_new_start() {
+    let s = test_settings();
+    let mut q = DownloadQueue::new();
+    q.enqueue(test_request(), &s);
+    let running = q.next_pending().expect("starts").attempt;
+    q.enqueue(
+        DownloadRequest {
+            urls: vec!["https://music.apple.com/us/album/second/2".into()],
+            ..test_request()
+        },
+        &s,
+    );
+
+    assert!(q.reserve_install().is_none());
+    let waiting = q.install_is_waiting();
+    assert!(q.release_slot(&running));
+    assert!(q.next_pending().is_none(), "nothing starts while it waits");
+    let slot = q.reserve_install().expect("the install gets its turn");
+    drop(waiting);
+    assert!(q.next_pending().is_none(), "the slot keeps downloads out");
+    q.release_maintenance(slot);
+    assert!(q.next_pending().is_some());
+}
+
+#[test]
+fn a_given_up_install_wait_cannot_stick() {
+    let s = test_settings();
+    let mut q = DownloadQueue::new();
+    q.enqueue(test_request(), &s);
+    let (first, second) = (q.install_is_waiting(), q.install_is_waiting());
+    drop(first);
+    assert!(q.next_pending().is_none(), "another is still waiting");
+    drop(second);
+    assert!(q.next_pending().is_some());
+}

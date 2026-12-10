@@ -471,7 +471,9 @@ export const useDependencyStore = create<DependencyState>((set, get) => ({
     set({ isInstalling: true, installingName: 'GAMDL', error: null });
     try {
       // `null`: asked, and the person kept what they had.
-      const version = await installGamdlWithConsent((yes) => commands.installGamdl(yes));
+      const version = await installGamdlWithConsent((yes, asked) =>
+        commands.installGamdl(yes, asked)
+      );
       // Re-check GAMDL status to confirm the installation succeeded.
       const gamdl = await commands.checkGamdlStatus();
       set({ gamdl, isInstalling: false, installingName: null });
@@ -499,7 +501,9 @@ export const useDependencyStore = create<DependencyState>((set, get) => ({
     set({ isInstalling: true, installingName: 'GAMDL', error: null });
     try {
       // Install GAMDL (primary engine, required)
-      const gamdlVersion = await installGamdlWithConsent((yes) => commands.installGamdl(yes));
+      const gamdlVersion = await installGamdlWithConsent((yes, asked) =>
+        commands.installGamdl(yes, asked)
+      );
       const gamdl = await commands.checkGamdlStatus();
       set({ gamdl });
 
