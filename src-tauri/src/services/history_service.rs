@@ -188,6 +188,35 @@ pub fn list_history(app: &AppHandle) -> Vec<HistoryEntry> {
     entries
 }
 
+/// Turns the failed entry for `url` into a success, when it failed only
+/// because its files were damaged. Returns whether anything changed.
+fn mark_repaired_in(entries: &mut [HistoryEntry], url: &str) -> bool {
+    let url = normalize_url_for_history_dedup(url);
+    let mut changed = false;
+    for entry in entries {
+        if entry.status == "failed"
+            && entry
+                .error_message
+                .as_deref()
+                .is_some_and(|e| e.starts_with(crate::services::download_check::ALL_FAILED_PREFIX))
+            && normalize_url_for_history_dedup(&entry.url) == url
+        {
+            entry.status = "success".to_string();
+            entry.error_message = None;
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Records in History that a failed download's damaged files were repaired.
+pub fn mark_repaired(app: &AppHandle, url: &str) {
+    let mut entries = load_history_from_disk(app);
+    if mark_repaired_in(&mut entries, url) {
+        save_history_to_disk(app, &entries);
+    }
+}
+
 /// Appends a new entry to the history file.
 ///
 /// If the total number of entries exceeds `MAX_HISTORY_ENTRIES`, the
@@ -297,6 +326,24 @@ pub fn search_history(app: &AppHandle, query: &str) -> Vec<HistoryEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_failed_by_check_entry_of_that_link_becomes_a_success() {
+        let prefix = crate::services::download_check::ALL_FAILED_PREFIX;
+        let mut by_check = make_entry("one", "failed");
+        by_check.error_message = Some(format!("{prefix}1 file(s)"));
+        let mut other = make_entry("two", "failed");
+        other.error_message = Some("the network went away".to_string());
+        let link = by_check.url.clone();
+        let other_link = other.url.clone();
+        let mut entries = vec![by_check, other, make_entry("three", "success")];
+        assert!(!mark_repaired_in(&mut entries, &other_link));
+        assert!(mark_repaired_in(&mut entries, &link));
+        assert_eq!(entries[0].status, "success");
+        assert_eq!(entries[0].error_message, None);
+        assert_eq!(entries[1].status, "failed");
+        assert!(!mark_repaired_in(&mut entries, &link));
+    }
 
     /// Creates a test `HistoryEntry` with the given title and status.
     fn make_entry(title: &str, status: &str) -> HistoryEntry {

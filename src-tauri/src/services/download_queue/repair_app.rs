@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use meedya_core::metadata::PendingRetry;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 use super::repair::{
     self, FetchError, Packet, RepairEnv, RepairTarget, RepairTools, Signature, Wanted,
@@ -411,8 +411,8 @@ pub async fn run_pending_repairs(app: AppHandle, queue: QueueHandle) {
     let data_dir = crate::utils::platform::get_app_data_dir(&app);
     // Restored downloads go first.
     tokio::time::sleep(Duration::from_secs(10)).await;
-    let no_repairs =
-        repair::load(&data_dir).is_ok_and(|p| p.repairs.is_empty() && p.checks.is_empty());
+    let no_repairs = repair::load(&data_dir)
+        .is_ok_and(|p| p.repairs.is_empty() && p.checks.is_empty() && p.failed_items.is_empty());
     let no_saves = !crate::utils::tag_save::has_changes_to_redo();
     if no_repairs && no_saves {
         repair::remove_unowned_folders(&data_dir, &cache_dir(&app));
@@ -454,8 +454,16 @@ pub async fn run_pending_repairs(app: AppHandle, queue: QueueHandle) {
     };
     if let Some(env) = app_env(&app, cancel) {
         let repair_on = load_settings_for_queue(&app).repair_damaged_downloads;
-        for line in env.run_pending(repair_on).await {
+        let run = env.run_pending(repair_on).await;
+        for line in run.lines {
             emit_app_log(&app, &line);
+        }
+        for item in run.repaired {
+            crate::services::history_service::mark_repaired(&app, &item.url);
+            if queue.lock().await.mark_repaired_later(&item.download) {
+                save_queue_to_disk(&app, &queue).await;
+                let _ = app.emit("queue-updated", ());
+            }
         }
     }
     watcher.abort();

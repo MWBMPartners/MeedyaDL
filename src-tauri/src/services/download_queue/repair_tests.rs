@@ -575,12 +575,12 @@ async fn being_offline_uses_no_try_and_other_trouble_uses_one_a_run() {
     // Three later runs, then it is given up.
     for left in [2, 1, 0] {
         world.fake.script.lock().unwrap().extend([Fetch::Fail; 3]);
-        let lines = world.env.run_pending(true).await;
+        let lines = world.env.run_pending(true).await.lines;
         assert!(lines[0].contains("next time it starts"), "{lines:?}");
         assert_eq!(world.pending().repairs[0].runs_left, left);
     }
     world.fake.script.lock().unwrap().extend([Fetch::Fail; 3]);
-    let lines = world.env.run_pending(true).await;
+    let lines = world.env.run_pending(true).await.lines;
     assert!(lines[0].contains("after several tries"), "{lines:?}");
     assert!(world.pending().repairs.is_empty());
     assert!(is_damaged(&damaged));
@@ -763,7 +763,7 @@ fn verified(world: &World, damaged: &Path) -> RepairTarget {
         facts: file_facts(&copy).unwrap(),
         path: copy,
     });
-    note_repair(&world.env.data_dir, damaged, Some(&target));
+    note_repair(&world.env.data_dir, &target);
     target
 }
 
@@ -773,7 +773,7 @@ async fn after_a_crash_a_checked_copy_is_checked_again_and_swapped_in() {
     let world = World::new(&[]);
     let damaged = world.damaged("01 Song.m4a");
     verified(&world, &damaged);
-    let lines = world.env.run_pending(true).await;
+    let lines = world.env.run_pending(true).await.lines;
     assert!(lines[0].contains("put the good copy"), "{lines:?}");
     assert_eq!((world.fetches(), world.swaps()), (0, 1));
     assert!(!is_damaged(&damaged));
@@ -787,7 +787,7 @@ async fn after_a_crash_a_checked_copy_is_checked_again_and_swapped_in() {
     let damaged = world.damaged("01 Song.m4a");
     let target = verified(&world, &damaged);
     std::fs::copy(&target.copy.as_ref().unwrap().path, &damaged).unwrap();
-    let lines = world.env.run_pending(true).await;
+    let lines = world.env.run_pending(true).await.lines;
     assert!(lines[0].contains("put the good copy"), "{lines:?}");
     assert_eq!((world.fetches(), world.swaps()), (0, 0));
     assert!(world.pending().repairs.is_empty());
@@ -827,7 +827,7 @@ fn private_folders_with_no_record_are_removed_and_the_record_is_never_overwritte
     let store = world.env.data_dir.join(STORE_FILE);
     std::fs::write(&store, b"not json").unwrap();
     remove_unowned_folders(&world.env.data_dir, &world.env.cache_dir);
-    note_repair(&world.env.data_dir, &damaged, None);
+    finish_file(&world.env.data_dir, &damaged, "download-1", true);
     assert_eq!(std::fs::read(&store).unwrap(), b"not json");
     assert!(private_folder(&world.env.cache_dir, &target.id).exists());
 }
@@ -914,7 +914,7 @@ async fn an_unchecked_file_is_checked_at_a_later_start_and_repaired_if_it_fails(
     );
 
     world.fake.cannot_run.store(false, Ordering::Relaxed);
-    let lines = world.env.run_pending(true).await;
+    let lines = world.env.run_pending(true).await.lines;
     assert!(!is_damaged(&damaged), "{lines:?}");
     assert!(lines.iter().any(|l| l.contains("02 Sound.m4a\" passed")));
     let pending = world.pending();
@@ -1578,7 +1578,7 @@ async fn the_aac_search_is_remembered_over_offline_cancelled_and_later_runs() {
 
     // Failures use downloads; four in all, whatever the later runs allow.
     world.fake.script.lock().unwrap().extend([Fetch::Fail; 3]);
-    let lines = world.env.run_pending(true).await;
+    let lines = world.env.run_pending(true).await.lines;
     assert!(lines[0].contains("after several tries"), "{lines:?}");
     assert_eq!(
         world.fetches(),
@@ -1731,4 +1731,132 @@ async fn a_file_noted_before_a_crash_is_checked_and_repaired_at_the_next_start()
     assert!(!is_damaged(&damaged));
     assert!(is_damaged(&not_ours));
     assert!(world.pending().checks.is_empty() && world.pending().repairs.is_empty());
+}
+
+// ------------------------------------------------------------
+// Everything is said, and a repaired download stops being failed
+// ------------------------------------------------------------
+
+fn note_one(world: &World, files: &[PathBuf]) {
+    note_source(world).note(&facts_of(files), &HashSet::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_is_not_checked_after_all_is_said_so() {
+    let world = World::new(&[]);
+    let files: Vec<PathBuf> = ["changed", "gone", "never"]
+        .iter()
+        .map(|n| {
+            let path = world.library.join(format!("Artist/Album/{n}.m4a"));
+            make(&path, GOOD);
+            path
+        })
+        .collect();
+    note_one(&world, &files);
+    make(&files[0], BAD);
+    std::fs::remove_file(&files[1]).unwrap();
+    world.fake.cannot_run.store(true, Ordering::Relaxed);
+    let mut lines = Vec::new();
+    for _ in 0..3 {
+        lines.extend(world.env.run_pending(true).await.lines);
+    }
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert!(lines.iter().any(|l| l.contains("was changed after")));
+    assert!(lines.iter().any(|l| l.contains("is no longer there")));
+    assert!(lines
+        .iter()
+        .any(|l| l.contains("could not be checked after several tries")));
+    assert!(world.pending().checks.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn turning_repair_off_drops_waiting_repairs_and_says_so() {
+    let world = World::new(&[]);
+    let one = world.damaged("01 Song [Lossless].m4a");
+    let two = world.damaged("02 Song [Lossless].m4a");
+    let dropped = world.target(&one);
+    let mut kept = world.target(&two);
+    kept.pending = Some(PendingRetry {
+        path: two.clone(),
+        runs_left: 1,
+        class: meedya_core::metadata::FailureClass::Temporary,
+        last_error: "busy".into(),
+    });
+    for target in [&dropped, &kept] {
+        std::fs::create_dir_all(private_folder(&world.env.cache_dir, &target.id)).unwrap();
+        note_repair(&world.env.data_dir, target);
+    }
+    note_failed(&world.env.data_dir, failed_download());
+    let run = world.env.run_pending(false).await;
+    assert_eq!(run.lines, vec![off_message("01 Song [Lossless].m4a")]);
+    assert!(run.repaired.is_empty());
+    assert!(is_damaged(&one));
+    let pending = world.pending();
+    assert_eq!(pending.repairs.len(), 1);
+    assert_eq!(pending.repairs[0].path, two);
+    assert!(pending.failed_items.is_empty());
+    assert!(private_folder(&world.env.cache_dir, &kept.id).is_dir());
+    assert!(!private_folder(&world.env.cache_dir, &dropped.id).exists());
+}
+
+fn failed_download() -> FailedItem {
+    FailedItem {
+        download: "download-1".to_string(),
+        url: ALBUM.to_string(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_download_is_returned_only_when_every_file_was_repaired() {
+    // Offline: still to come, so the download is remembered as failed.
+    let world = World::new(&[Fetch::Offline]);
+    let one = world.damaged("01 Song [Lossless].m4a");
+    let handled = world.handle(std::slice::from_ref(&one), true, &[]).await;
+    assert!(handled.all_failures_pending);
+    // Not ours: a final answer, so it is not.
+    let other = World::new(&[]);
+    let two = other.damaged("01 Song [Lossless].m4a");
+    let handled = other
+        .handle(std::slice::from_ref(&two), true, std::slice::from_ref(&two))
+        .await;
+    assert!(!handled.all_failures_pending);
+
+    note_failed(&world.env.data_dir, failed_download());
+    world
+        .fake
+        .script
+        .lock()
+        .unwrap()
+        .push_back(Fetch::Give(GOOD));
+    let run = world.env.run_pending(true).await;
+    assert_eq!(run.repaired, vec![failed_download()]);
+    assert!(world.pending().failed_items.is_empty());
+
+    // One file repaired, one given up on: it stays failed.
+    let world = World::new(&[Fetch::Give(GOOD), Fetch::NotOffered]);
+    let files = [
+        world.damaged("01 Song [Lossless].m4a"),
+        world.damaged("02 Song [Lossless].m4a"),
+    ];
+    for file in &files {
+        let mut target = world.target(file);
+        target.runs_left = 0;
+        note_repair(&world.env.data_dir, &target);
+    }
+    note_failed(&world.env.data_dir, failed_download());
+    world
+        .fake
+        .script
+        .lock()
+        .unwrap()
+        .extend([Fetch::NotOffered; 2]);
+    let run = world.env.run_pending(true).await;
+    assert!(run.repaired.is_empty(), "{:?}", run.lines);
+    assert!(world.pending().failed_items.is_empty());
+}
+
+#[test]
+fn a_record_without_failed_downloads_still_loads() {
+    let pending: Pending = serde_json::from_str(r#"{"repairs":[],"checks":[]}"#).unwrap();
+    assert!(pending.failed_items.is_empty());
 }

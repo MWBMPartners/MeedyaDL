@@ -418,7 +418,22 @@ pub(crate) async fn check_and_repair(
     for line in &handled.log {
         emit_download_log(app, &attempt.id, line);
     }
-    outcome_of(&handled, checked.record_warnings)
+    let outcome = outcome_of(&handled, checked.record_warnings);
+    if let (Some(_), true, Some(url)) = (
+        outcome.failure.as_ref(),
+        handled.all_failures_pending,
+        urls.first(),
+    ) {
+        // Repaired at a later start, this download is no longer a failure.
+        super::repair::note_failed(
+            &crate::utils::platform::get_app_data_dir(app),
+            super::repair::FailedItem {
+                download: attempt.id.clone(),
+                url: url.clone(),
+            },
+        );
+    }
+    outcome
 }
 
 /// Says in the activity log that this item's service is not checked yet.
