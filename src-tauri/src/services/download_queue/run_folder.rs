@@ -383,6 +383,7 @@ mod tests {
             ("mod.rs", include_str!("mod.rs")),
             ("persistence.rs", include_str!("persistence.rs")),
             ("processing.rs", include_str!("processing.rs")),
+            ("stuck_runs.rs", include_str!("stuck_runs.rs")),
         ];
         for (name, source) in sources {
             // Tests inside a file may build settings as they like.

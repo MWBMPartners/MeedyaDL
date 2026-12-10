@@ -131,76 +131,86 @@ pub(crate) fn stop_if_ended_outside(
     Some(ended)
 }
 
-/// The rest of leaving an item that ended from outside this attempt: log
-/// it, save the queue and move it on. Call after [`stop_if_ended_outside`]
+/// The rest of leaving an item that ended from outside this attempt, the
+/// same for every service (#1451). Call after [`stop_if_ended_outside`]
 /// returned `Some`, with the lock dropped, then return.
 ///
-/// `finished`: this attempt's run has genuinely finished its work -- GAMDL
-/// ended cleanly AND saved files, and (for the tidying-up) nothing was cut
-/// short by a time limit or stopped. Pass `false` for anything less: a run
-/// that timed out or saved nothing is not "finished after all", and
-/// queueing it again could loop for ever on an album that hangs in the same
-/// place (#1432 review).
+/// `run` says how the run ended ([`RunEnd`]); [`decide_late_finish`] says
+/// what to do about it, and this carries that out:
 ///
-/// If the stall check had marked this very attempt failed and it finished,
-/// the person is told in one plain line that the files are there but were
-/// not tidied up, and the item is queued again once so the tidying-up runs
-/// (maintainer decision, 17 Nov 2026). At most once per run the person
-/// started: if this was already that automatic retry, a different line
-/// says so and asks them to use Retry. Nothing is queued if the person has
-/// since retried or removed it.
+/// * marked complete: the stall's counted failure is taken back and the item
+///   counted as downloaded (unless a "Queue finished" summary already had
+///   the failure), a History "success" row replaces the "failed" one, a line
+///   is written, then `on_marked_complete` runs the service's own extra
+///   steps -- before the queue moves on, so a daily download cap is counted
+///   before the next download reads it;
+/// * queued again, or left failed: one line saying so.
 ///
-/// In every case this run comes off the "stalled but still running" list
-/// in the same lock as the retry decision, so the queue can never look
-/// idle (and fire the after-queue action) in between.
+/// In every case this run comes off the "stalled but still running" list in
+/// the same lock as the decision, so the queue can never look idle (and fire
+/// the after-queue action) in between.
 pub(crate) async fn finish_ended_outside(
     app: &AppHandle,
     queue: &QueueHandle,
     attempt: &Attempt,
     ended: EndedOutside,
-    finished: bool,
+    run: RunEnd,
+    on_marked_complete: impl FnOnce() + Send,
 ) {
+    use crate::services::notification_service::NotifyKind;
     let dl_id = attempt.id.as_str();
     log::info!(
         "Download {dl_id} (attempt {}) had already ended ({ended:?}) — leaving it as it is",
         attempt.number
     );
     let settings = load_settings_for_queue(app);
-    let outcome = queue
-        .lock()
-        .await
-        .on_late_finish(attempt, ended, finished, &settings);
-    match outcome {
-        LateFinish::QueuedAgain => {
-            emit_download_log(app, dl_id, LATE_FINISH_LINE);
+    let (action, history) = {
+        let mut q = queue.lock().await;
+        let action = q.on_late_finish(attempt, ended, &run, &settings);
+        let mut history = None;
+        if let LateAction::MarkComplete {
+            summarised,
+            with_warnings,
+        } = action
+        {
+            if !summarised {
+                crate::services::notification_service::withdraw_counted_failure();
+                crate::services::notification_service::count_result(if with_warnings {
+                    NotifyKind::DownloadWarnings
+                } else {
+                    NotifyKind::DownloadComplete
+                });
+            }
+            history = finished_history_entry(&q, attempt);
+        }
+        (action, history)
+    };
+    match action {
+        LateAction::MarkComplete { with_warnings, .. } => {
+            if let Some(entry) = history {
+                history_service::save_history_entry(app, entry);
+            }
+            emit_download_log(app, dl_id, LATE_DONE_LINE);
+            on_marked_complete();
+            let _ = app.emit("download-complete", dl_id);
+            if with_warnings {
+                notify_item_warnings(app, queue, dl_id).await;
+            } else {
+                notify_item_complete(app, queue, dl_id).await;
+            }
+        }
+        LateAction::QueueAgain { .. } => {
+            emit_download_log(app, dl_id, LATE_AGAIN_LINE);
             let _ = app.emit("download-queued", dl_id);
         }
-        LateFinish::NotQueuedAgain => {
-            emit_download_log(app, dl_id, LATE_FINISH_NOT_AGAIN_LINE);
+        LateAction::LeaveFailed => {
+            emit_download_log(app, dl_id, LATE_NOT_AGAIN_LINE);
         }
-        LateFinish::Nothing => {}
+        LateAction::Nothing => {}
     }
     save_queue_to_disk(app, queue).await;
     process_queue(app.clone(), queue.clone()).await;
 }
-
-/// What the activity log says when a download that was marked failed as
-/// stuck finishes after all (#1432). Plain words: what happened, where the
-/// files are, and what MeedyaDL is doing about it.
-pub(crate) const LATE_FINISH_LINE: &str =
-    "This download had been marked as stuck, but it finished \
-     after all. Its files are on disk, but they were not tidied up (tags, lyrics and file names), \
-     so it has been queued again to finish the job. Files already there are kept unless \
-     \"Overwrite Existing Files\" is on.";
-
-/// The same news when the run that finished was already MeedyaDL's one
-/// automatic retry (#1432 review): it is not queued again, so a download
-/// that keeps getting stuck cannot go round for ever.
-pub(crate) const LATE_FINISH_NOT_AGAIN_LINE: &str =
-    "This download had been marked as stuck, but it finished \
-     after all. Its files are on disk, but they were not tidied up (tags, lyrics and file names). \
-     It had already been queued again once after getting stuck, so it was not queued again \
-     automatically. Use Retry if you want MeedyaDL to try once more.";
 
 /// Counts one download result for the "Queue finished" summary, the way
 /// every result of an attempt should be counted (#1431, #1432 review).
@@ -273,16 +283,6 @@ pub(crate) fn finish_item(
     }?;
     count_attempt_result(q, attempt, kind);
     Some(kind)
-}
-
-/// Did an attempt's tidying-up genuinely finish (#1432 review)? Only when
-/// nothing in it was cut short (a time limit, or the attempt being
-/// replaced) and not every file failed its check. Anything less must
-/// not count as a stalled run "finishing after all", or an album that hangs
-/// in the same place every time would be queued again and again.
-#[must_use]
-pub(crate) const fn tidying_up_finished(cut_short: bool, check_failed: bool) -> bool {
-    !cut_short && !check_failed
 }
 
 /// How often a long wait checks whether its attempt should still run

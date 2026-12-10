@@ -212,6 +212,7 @@ mod processing;
 pub(crate) mod repair;
 mod repair_app;
 pub(crate) mod run_folder;
+mod stuck_runs;
 use crate::models::settings::LibraryCheckMode;
 use crate::services::library_check::plan::Links;
 use run_folder::RunFolder;
@@ -224,6 +225,7 @@ pub(crate) use helpers::*;
 pub(crate) use notifications::*;
 pub(crate) use options::*;
 pub(crate) use persistence::*;
+pub(crate) use stuck_runs::*;
 
 // Outside this module, non-test code uses `process_queue` (re-exported `pub`
 // below) and the two helpers here, which the engine runner uses to find a
@@ -375,21 +377,6 @@ impl QueueItem {
             .clone()
             .or_else(|| self.status.output_path.clone())
     }
-}
-
-/// What happens when a run that the stall check marked failed comes to an
-/// end (#1432 review). Decided under the queue lock by
-/// [`DownloadQueue::on_late_finish`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LateFinish {
-    /// Nothing to say or do: the run did not end as "stalled", or it did not
-    /// genuinely finish (it timed out, was stopped, or saved nothing).
-    Nothing,
-    /// It finished after all and the item has been queued again once.
-    QueuedAgain,
-    /// It finished after all, but it was already the one automatic retry, so
-    /// it is not queued again; the person is told to use Retry.
-    NotQueuedAgain,
 }
 
 /// One run of one queue item: which item, and which time round (#1432).
@@ -800,18 +787,6 @@ pub struct DownloadQueue {
     live_stalled_runs: Vec<LiveStalledRun>,
 }
 
-/// How long a run the stall check marked failed, but which is still going,
-/// may hold back "Queue finished" and the after-queue action (#1432,
-/// maintainer decision 17 Nov 2026): one hour from when it was marked stuck.
-///
-/// Long enough for a slow run that is really still working to end and
-/// queue its one retry inside the same queue run; short enough that a run
-/// that hangs for good cannot stop an overnight queue from ever finishing
-/// (and so stop a chosen shut-down or restart from ever happening). After
-/// the hour the queue finishes as normal, with one activity-log line
-/// naming the download that was still running.
-pub(crate) const STALLED_RUN_WAIT: std::time::Duration = std::time::Duration::from_secs(60 * 60);
-
 /// One run the stall check marked failed that has not ended yet (#1432).
 #[derive(Debug, Clone)]
 pub(crate) struct LiveStalledRun {
@@ -835,34 +810,6 @@ pub(crate) struct LiveStalledRun {
 #[must_use]
 pub(crate) fn stalled_wait_over(since: std::time::Instant, now: std::time::Instant) -> bool {
     now.saturating_duration_since(since) >= STALLED_RUN_WAIT
-}
-
-/// What happens when a Spotify run the stall check marked failed comes to
-/// an end (#1432, maintainer decision 17 Nov 2026). Decided under the lock
-/// by [`DownloadQueue::finish_stalled_spotify_run`]. Spotify items are never
-/// retried automatically after a stall: there is no tidying-up to redo, so
-/// a run that really finished simply makes the item complete.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SpotifyLateFinish {
-    /// Nothing changes: the run did not finish cleanly with new files, or
-    /// the item is no longer this run's (retried or removed). It stays
-    /// failed.
-    Nothing,
-    /// The run finished after all; the item is now Complete. `summarised`:
-    /// a "Queue finished" summary already counted it as failed, so it is
-    /// not counted again.
-    Completed {
-        /// See [`LiveStalledRun::summarised`].
-        summarised: bool,
-    },
-}
-
-/// Does a Spotify run that the stall check marked failed count as
-/// "finished after all" (#1432)? Only when votify ended cleanly AND at
-/// least one new audio file landed. Pure, for tests.
-#[must_use]
-pub(crate) const fn spotify_late_run_finished(clean_exit: bool, new_files: usize) -> bool {
-    clean_exit && new_files > 0
 }
 
 /// Thread-safe handle to the download queue, stored as Tauri managed state.
@@ -2925,102 +2872,12 @@ impl DownloadQueue {
         names
     }
 
-    /// Ends a Spotify run the stall check marked failed (#1432, maintainer
-    /// decision 17 Nov 2026: no automatic retry for Spotify). One step
-    /// under the lock: the run comes off the "still running" list, and if
-    /// it `finished` ([`spotify_late_run_finished`]) while still the item's
-    /// latest attempt and the item is still in the Error state the stall
-    /// check set, the item becomes Complete. Otherwise it stays failed.
-    pub(crate) fn finish_stalled_spotify_run(
-        &mut self,
-        attempt: &Attempt,
-        finished: bool,
-    ) -> SpotifyLateFinish {
-        let summarised = self
-            .take_live_stalled_run(attempt.number)
-            .is_some_and(|r| r.summarised);
-        if !finished {
-            return SpotifyLateFinish::Nothing;
-        }
-        let Some(item) = self.items.iter_mut().find(|i| {
-            i.status.id == attempt.id
-                && i.attempt == attempt.number
-                && i.stalled_attempt == Some(attempt.number)
-                && i.status.state == DownloadState::Error
-        }) else {
-            return SpotifyLateFinish::Nothing;
-        };
-        item.status.state = DownloadState::Complete;
-        item.status.error = None;
-        item.status.progress = 100.0;
-        item.status.processing_label = None;
-        item.status.speed = None;
-        item.status.eta = None;
-        // No longer "stopped as stuck": it finished.
-        item.stalled_attempt = None;
-        item.attempt_saved_files = false;
-        SpotifyLateFinish::Completed { summarised }
-    }
-
     /// Is a run the stall check marked failed still going (#1432 review)?
     /// Tests only; the queue reads the list through `is_idle`.
     #[cfg(test)]
     #[must_use]
     pub(crate) fn has_live_stalled_runs(&self) -> bool {
         !self.live_stalled_runs.is_empty()
-    }
-
-    /// What to do now that the run of `attempt` has ended, after the item had
-    /// already ended from outside it (`ended`) (#1432 review). One step under
-    /// the lock, so nothing can find the queue idle in between:
-    ///
-    /// * the run comes off the "stalled but still running" list, so the
-    ///   queue can count as finished again once nothing else is running;
-    /// * if the stall check had marked this very run failed and it
-    ///   `finished` -- genuinely: it ended cleanly, saved files, and its
-    ///   tidying-up was not cut short -- the item is queued again once
-    ///   ([`Self::retry_after_late_finish`]); if it was already that one
-    ///   automatic retry, it is not queued again.
-    ///
-    /// A run that timed out, was stopped, or saved nothing gives `Nothing`:
-    /// no line, no retry, so an album that hangs cannot loop.
-    pub(crate) fn on_late_finish(
-        &mut self,
-        attempt: &Attempt,
-        ended: EndedOutside,
-        finished: bool,
-        settings: &AppSettings,
-    ) -> LateFinish {
-        let summarised = self
-            .take_live_stalled_run(attempt.number)
-            .is_some_and(|r| r.summarised);
-        if ended != EndedOutside::StoppedAsStuck || !finished {
-            return LateFinish::Nothing;
-        }
-        if self.retry_after_late_finish(attempt, settings) {
-            if summarised {
-                // A "Queue finished" summary already counted the stall's
-                // failure; the retry belongs to the next queue run, so its
-                // result must not take back a failure from that run.
-                if let Some(item) = self.items.iter_mut().find(|i| i.status.id == attempt.id) {
-                    item.stall_failure_to_withdraw = false;
-                }
-            }
-            return LateFinish::QueuedAgain;
-        }
-        // Not queued: either the person has since retried or removed it
-        // (then nothing to say), or it was already the automatic retry.
-        let already_retried = self.items.iter().any(|i| {
-            i.status.id == attempt.id
-                && i.attempt == attempt.number
-                && i.stalled_attempt == Some(attempt.number)
-                && i.auto_retried_after_stall
-        });
-        if already_retried {
-            LateFinish::NotQueuedAgain
-        } else {
-            LateFinish::Nothing
-        }
     }
 
     /// Takes back, once, the failure the stall check counted for this item,
