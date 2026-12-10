@@ -261,7 +261,15 @@ tokio = { version = "1", features = ["full"] }
 #     into serde structs (used for GitHub API responses, Apple Music API).
 #
 # @see https://docs.rs/reqwest/ -- reqwest API reference
-reqwest = { version = "0.12", features = ["stream", "json"] }
+#   - "query": the .query() method; 0.13 made it optional.
+#   - TLS: 0.13's own default is rustls, so default-features is off and the
+#     system TLS stack MeedyaDL has always used is named, WITHOUT ALPN and
+#     without "http2": the 0.12 build only ever spoke HTTP/1.1 over it.
+#   - "rustls-no-provider": tauri-plugin-updater shares this copy of reqwest
+#     and used rustls. Naming "native-tls" makes the system stack the default
+#     for the whole copy, so commands/updates.rs asks for rustls again.
+#   - "charset" and "system-proxy" are the other defaults 0.12 had.
+reqwest = { version = "0.13", default-features = false, features = ["native-tls-no-alpn", "rustls-no-provider", "charset", "system-proxy", "stream", "json", "query"] }
 
 # ---- Archive Extraction ----
 # These three crates work together to extract downloaded tool archives.
