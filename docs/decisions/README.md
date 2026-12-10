@@ -115,6 +115,9 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-107](D-107-build-the-three-testing-helpers.md) | 2026-12-01 | Build the three helpers for the real-machine checks | Carried out on a work branch (not merged) |
 | [D-108](D-108-real-machine-checks-after-the-alpha-is-published.md) | 2026-12-01 | The real-machine checks run on the published alpha build; the alpha pull request may be opened (not merged) | In force |
 | [D-109](D-109-settled-on-9-december-from-principles.md) | 2026-12-09 | The points settled on 9 December 2026 from the maintainer's principles (one is the maintainer's own: #1512) | In force |
+| [D-112](D-112-gamdl-5-sign-in-in-meedyadls-own-box.md) | 2026-12-10 | GAMDL 5 sign-in: MeedyaDL shows its own box and hands the answers to GAMDL; password never stored or logged; no terminal window | Chosen, not yet carried out |
+| [D-113](D-113-gamdl-5-offered-only-after-release-and-reaudit.md) | 2026-12-10 | Whether to offer GAMDL 5 is decided after 5.0 is released and audited again; nothing offers it before then | In force |
+| [D-114](D-114-gamdl-5-pieces-built-now-unused.md) | 2026-12-10 | Build the GAMDL 5 command and error pieces now, unused while GAMDL 5 is refused | In force |
 
 ## Forward links
 
