@@ -1,9 +1,9 @@
 # MeedyaDL — Session Handoff
 
-**Last updated:** 2026-12-09 — see the LATEST section below
-**Working branch:** `work/consolidated-2026-12-09` (pushed, NOT yet a pull request; see LATEST). **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
+**Last updated:** 2026-12-10 — see the LATEST section below
+**Working branch:** none in flight (this note: `docs/handoff-after-1587`). **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
 
-**Channel versions:** `alpha` **1.13.0-alpha.107** (the number moves with every push) · `main` **1.10.15** · `beta` **1.9.4-beta.27** · `release-candidate` **1.0.0-rc.54** — as last read on 2 to 9 Dec 2026; re-read before trusting.
+**Channel versions:** `alpha` **1.13.0-alpha.108** · `main` **1.10.15** · `beta` **1.9.4-beta.27** · `release-candidate` **1.0.0-rc.54** — re-read before trusting.
 
 (This line goes stale faster than it looks, and nothing checks it. A push to `alpha` cuts the next version by itself, so the commit that updates this line will often tag the next version moments later — leaving it wrong the instant it was written. It has been wrong twice already: once saying alpha.65 when the writing commit had just produced .66, and once carrying a beta number a release behind. **Re-read each number from that branch's own `package.json` rather than trusting what is written here.**)
 
@@ -11,7 +11,24 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ---
 
-## ★★★★★★★★★★★★★★★★★★★★★★★★★ LATEST — 2026-12-09: big issue batch in progress on ONE consolidated branch; PAUSED mid-build — START HERE
+## ★★★★★★★★★★★★★★★★★★★★★★★★★ LATEST — 2026-12-10: the 9-10 December batch is MERGED and published (alpha.108) — START HERE
+
+**Done and checked on GitHub:** pull request #1587 merged into `alpha` (06544484); `v1.13.0-alpha.108` published with 22 files for every platform, `latest.json` loads, `npm ci --ignore-scripts` and Tauri CLI 2.13 `.rpm` packaging both worked; CI and CodeQL green; no open code-scanning alerts on `alpha` (alert #94, a made-up test password, dismissed as "used in tests" with the maintainer's approval). It holds all bundles, verified hash-checked GAMDL installs (D-117) and the GAMDL 5 groundwork (5.x stays refused). Issues closed or commented on 10 Dec. This note is on branch `docs/handoff-after-1587` only, so as not to cut another alpha release: carry it in the next pull request.
+
+**Needs the maintainer:**
+- Switch **secret scanning** back on (Settings > Code security): it is off since the repository was briefly private.
+- Real-machine sessions (#1522 and the lists on each open issue). Most important new one: **one real verified GAMDL install on each platform** (#1582): nothing has ever installed from the lists for real.
+- Core: merge `feature/bcp47-language-policy` into MeedyaSuite-core `main` (#1527).
+- Decide: should a download that fails its file check show as failed in History (#1583)? Release-cadence questions from 3 Dec are still unanswered. Legal advice for #1509.
+- Plugin repo PR #64.
+
+**Still open work:** #1584 (votify installs unchecked), #1585 (smaller review points), #1581, #1576, #1577, #1504 (real Arch package), #1505 (keyring, Sentry majors, TypeScript 7), #1518/#1520 (listed items), #1517 (two notes), #1580 (GAMDL 5 stage 2 after release), #1448 holding folder. Waiting on core: #1463, #1555, #1564. Forward-port to beta, release-candidate, main: not started (D-045 pattern).
+
+**Disk lesson:** every worktree gets its own `target` of about 7 GB; share `CARGO_TARGET_DIR`, `cargo clean -p meedyadl` before trusting a test count, and delete it afterwards. Give each agent its own worktree: a reviewer once switched the shared one.
+
+---
+
+## ★★★★★★★★★★★★★★★★★★★★★★★★★ Previous — 2026-12-09: big issue batch in progress on ONE consolidated branch; PAUSED mid-build
 
 **STATE ON 10 Dec 2026, later (supersedes the older notes below where they differ):** `work/consolidated-2026-12-09` holds EVERY bundle: B1, B2, B3, B4, B5, B6a, B6b, B6c, B7, the Linux x64 `--bundles` step, the GAMDL 5 preparation, and verified hash-checked GAMDL installs (#1582, D-117, merged f652c082). Two Opus reviews of everything except the verified installs are done; their two serious findings are fixed (0dfdf259: wider library look has its own 8 s limit and never discards the first answer; portable Python update offered only on a new major/minor version); smaller points are #1585. All checks passed on the merged branch from a clean rebuild (3,082 + 8 + 6 backend tests, 1,206 frontend, clippy, deny, format, lint, type-check, build, licences, audit checks). A third Opus review (verified installs + the two fixes) was RUNNING when this was written.
 
