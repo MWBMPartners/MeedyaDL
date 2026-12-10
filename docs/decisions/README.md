@@ -122,6 +122,7 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-114](D-114-gamdl-5-pieces-built-now-unused.md) | 2026-12-10 | Build the GAMDL 5 command and error pieces now, unused while GAMDL 5 is refused | In force |
 | [D-115](D-115-checking-follow-ups-applied-from-principles.md) | 2026-12-10 | Files whose check was cut short, waiting repairs when repair is off, and a failed download once repaired | In force |
 | [D-116](D-116-a-stuck-run-with-nothing-left-to-do-is-marked-complete.md) | 2026-12-10 | A stuck download whose finishing work had already ended is marked complete, not downloaded again | Carried out on a work branch (not merged) |
+| [D-117](D-117-gamdl-is-installed-from-checked-file-lists.md) | 2026-12-10 | GAMDL is installed from checked file lists; a version with no list is never installed unchecked without asking | Carried out on a work branch (not merged) |
 
 ## Forward links
 
