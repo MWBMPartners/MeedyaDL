@@ -1494,6 +1494,20 @@ pub enum GamdlFeature {
     /// set-up, for example). Checked against 4.0.2's own source; earlier
     /// 4.x releases are refused anyway (`KNOWN_BAD_VERSIONS`).
     GamdlFourWordTimedLyricsFile,
+
+    // ---------------------------------------------------------------------
+    // GAMDL 5 (prepared ahead of release; nothing drives a 5.x yet)
+    // ---------------------------------------------------------------------
+    /// GAMDL 5 signs in with the person's own Apple Account. Cookies and the
+    /// wrapper are gone, so nothing needs a wrapper. Read from the 5.x
+    /// branch, which may still change
+    /// (`.github/audits/gamdl-v5.0-preview-audit.md`).
+    AppleAccountSignIn,
+
+    /// GAMDL 5's choice of fallback unlocking (`--drm-fallback`,
+    /// `--disable-kotone`, and separate Widevine and PlayReady device
+    /// options). Nothing sends these yet.
+    FallbackUnlockOptions,
 }
 
 impl GamdlFeature {
@@ -1527,7 +1541,10 @@ impl GamdlFeature {
             }
             // GAMDL v3.6 family (#853):
             // Added in v3.6 — single HTTP URL replacing the three wrapper-v1 sockets.
-            Self::WrapperUrl => is_version_at_least(version, "3.6"),
+            // GAMDL 5 has no wrapper at all.
+            Self::WrapperUrl => {
+                is_version_at_least(version, "3.6") && !is_version_at_least(version, "5.0")
+            }
             // Codec identifier rename in v3.6 (aac-legacy → aac-web).
             Self::AacWebCodecRename => is_version_at_least(version, "3.6"),
             // Native muxing in v3.6 — no external FFmpeg/MP4Box/mp4decrypt path
@@ -1567,8 +1584,11 @@ impl GamdlFeature {
             Self::WrapperDecryptHostPort => {
                 is_version_at_least(version, "3.8.2") && !is_version_at_least(version, "4.1.0")
             }
-            // GAMDL 4.1.0+: Wrapper v2 1.0.0 session interface.
-            Self::WrapperSessionApi => is_version_at_least(version, "4.1.0"),
+            // GAMDL 4.1.0+: Wrapper v2 1.0.0 session interface. Not 5.x,
+            // which has no wrapper at all.
+            Self::WrapperSessionApi => {
+                is_version_at_least(version, "4.1.0") && !is_version_at_least(version, "5.0")
+            }
             // GAMDL v3.8 family (#962, #963, #1002):
             // `/v1/play/assets` unlocked every non-web codec except ALAC
             // for wrapper-less downloads.
@@ -1577,6 +1597,9 @@ impl GamdlFeature {
             Self::GamdlFourRestoredOptions => is_version_at_least(version, "4.0.1"),
             Self::GamdlFourSharedAlbumCover => is_version_at_least(version, "4.0.2"),
             Self::GamdlFourWordTimedLyricsFile => is_version_at_least(version, "4.0.2"),
+            Self::AppleAccountSignIn | Self::FallbackUnlockOptions => {
+                is_version_at_least(version, "5.0")
+            }
         }
     }
 }
@@ -1605,12 +1628,21 @@ pub enum WrapperEra {
     V2Session,
 }
 
+/// Does this GAMDL have anything to do with a wrapper? `false` only for
+/// GAMDL 5 and later, which signs in with an Apple Account instead. A
+/// version whose major number cannot be read is not taken to be a 5.
+#[must_use]
+pub fn gamdl_uses_wrapper(version: &str) -> bool {
+    major_version_of(version).is_none_or(|major| major < 5)
+}
+
 /// The wrapper era a GAMDL version belongs to, or `None` when the version
-/// cannot be read (unknown means "assume nothing").
+/// cannot be read (unknown means "assume nothing") or when that GAMDL uses
+/// no wrapper ([`gamdl_uses_wrapper`]).
 #[must_use]
 pub fn wrapper_era_of(version: &str) -> Option<WrapperEra> {
     // An unreadable version is not guessed at.
-    if !is_parseable_semver(version) {
+    if !is_parseable_semver(version) || !gamdl_uses_wrapper(version) {
         return None;
     }
     Some(if is_version_at_least(version, "4.1.0") {
@@ -4037,6 +4069,23 @@ mod golden_tests {
         F::GamdlFourWordTimedLyricsFile,
     ];
 
+    /// The gates added for GAMDL 5. They stay out of the pinned table, so
+    /// that it needs no editing; the test below keeps them off before 5.
+    const GAMDL_5_FEATURES: [GamdlFeature; 2] = [F::AppleAccountSignIn, F::FallbackUnlockOptions];
+
+    #[test]
+    fn gamdl_5_gates_are_off_before_5() {
+        for gate in GAMDL_5_FEATURES {
+            for v in EARLIER {
+                // An unreadable version is compared as zero here.
+                assert!(!gate.is_available_on(v), "{gate:?} {v}");
+            }
+            for v in FIVE {
+                assert!(gate.is_available_on(v), "{gate:?} {v}");
+            }
+        }
+    }
+
     /// Fails to compile when a gate is added, as a reminder to pin it.
     #[allow(dead_code)]
     fn every_gate_is_pinned(feature: GamdlFeature) {
@@ -4058,7 +4107,9 @@ mod golden_tests {
             | F::PlayReadyDrmBackend
             | F::GamdlFourRestoredOptions
             | F::GamdlFourSharedAlbumCover
-            | F::GamdlFourWordTimedLyricsFile => {}
+            | F::GamdlFourWordTimedLyricsFile
+            | F::AppleAccountSignIn
+            | F::FallbackUnlockOptions => {}
         }
     }
 

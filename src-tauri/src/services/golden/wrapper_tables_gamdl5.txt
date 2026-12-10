@@ -1,5 +1,5 @@
-5.0: era Some(V2Session), takes Some(StableOneX), era's first version Some("1.0.0")
-5.0.0: era Some(V2Session), takes Some(StableOneX), era's first version Some("1.0.0")
+5.0: era None, takes None, era's first version None
+5.0.0: era None, takes None, era's first version None
 5.0.0.dev0: era None, takes None, era's first version None
-5.1: era Some(V2Session), takes Some(StableOneX), era's first version Some("1.0.0")
-6.0: era Some(V2Session), takes Some(StableOneX), era's first version Some("1.0.0")
+5.1: era None, takes None, era's first version None
+6.0: era None, takes None, era's first version None

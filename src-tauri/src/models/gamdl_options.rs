@@ -240,6 +240,9 @@ impl SongCodec {
     /// wrapper-less gap-fill retry doesn't pre-emptively strip Atmos/AC3
     /// out of the chain on 3.8+, where they now succeed.
     ///
+    /// On GAMDL 5 (`GamdlFeature::AppleAccountSignIn`) there is no wrapper,
+    /// so no codec depends on one.
+    ///
     /// Deliberately does **not** change [`Self::display_name`] — the
     /// `(Experimental)` labels stay unconditional across every GAMDL
     /// version (maintainer decision, #965). Version-aware prose belongs
@@ -247,7 +250,9 @@ impl SongCodec {
     #[must_use]
     pub fn is_wrapper_dependent_runtime(&self) -> bool {
         use crate::services::gamdl_capabilities::{supports, GamdlFeature};
-        if supports(GamdlFeature::AssetsApiUnlocksLossyCodecs) {
+        if supports(GamdlFeature::AppleAccountSignIn) {
+            false
+        } else if supports(GamdlFeature::AssetsApiUnlocksLossyCodecs) {
             matches!(self, Self::Alac)
         } else {
             self.is_wrapper_dependent()

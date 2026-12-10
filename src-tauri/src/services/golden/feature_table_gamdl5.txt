@@ -1,24 +1,24 @@
 ## 5.0
-  gates on: NativeCodecPriority PlaylistFolderTemplate WrapperUrl AacWebCodecRename NativeMuxing ClassicalMusicHostRequired StorefrontIniKeyStripped WrapperSessionApi AssetsApiUnlocksLossyCodecs PlayReadyDrmBackend GamdlFourRestoredOptions GamdlFourSharedAlbumCover GamdlFourWordTimedLyricsFile
-  by version number: NativeCodecPriority PlaylistFolderTemplate WrapperUrl AacWebCodecRename NativeMuxing ClassicalMusicHostRequired StorefrontIniKeyStripped WrapperSessionApi AssetsApiUnlocksLossyCodecs PlayReadyDrmBackend GamdlFourRestoredOptions GamdlFourSharedAlbumCover GamdlFourWordTimedLyricsFile
+  gates on: NativeCodecPriority PlaylistFolderTemplate AacWebCodecRename NativeMuxing ClassicalMusicHostRequired StorefrontIniKeyStripped AssetsApiUnlocksLossyCodecs PlayReadyDrmBackend GamdlFourRestoredOptions GamdlFourSharedAlbumCover GamdlFourWordTimedLyricsFile
+  by version number: NativeCodecPriority PlaylistFolderTemplate AacWebCodecRename NativeMuxing ClassicalMusicHostRequired StorefrontIniKeyStripped AssetsApiUnlocksLossyCodecs PlayReadyDrmBackend GamdlFourRestoredOptions GamdlFourSharedAlbumCover GamdlFourWordTimedLyricsFile
   command generation: V5, stall minutes for 5: 30
   helper paths accepted: false, beyond what can be driven: true
-  codecs needing the wrapper: alac
+  codecs needing the wrapper: 
 ## 5.0.0
-  gates on: NativeCodecPriority PlaylistFolderTemplate WrapperUrl AacWebCodecRename NativeMuxing ClassicalMusicHostRequired StorefrontIniKeyStripped WrapperSessionApi AssetsApiUnlocksLossyCodecs PlayReadyDrmBackend GamdlFourRestoredOptions GamdlFourSharedAlbumCover GamdlFourWordTimedLyricsFile
-  by version number: NativeCodecPriority PlaylistFolderTemplate WrapperUrl AacWebCodecRename NativeMuxing ClassicalMusicHostRequired StorefrontIniKeyStripped WrapperSessionApi AssetsApiUnlocksLossyCodecs PlayReadyDrmBackend GamdlFourRestoredOptions GamdlFourSharedAlbumCover GamdlFourWordTimedLyricsFile
+  gates on: NativeCodecPriority PlaylistFolderTemplate AacWebCodecRename NativeMuxing ClassicalMusicHostRequired StorefrontIniKeyStripped AssetsApiUnlocksLossyCodecs PlayReadyDrmBackend GamdlFourRestoredOptions GamdlFourSharedAlbumCover GamdlFourWordTimedLyricsFile
+  by version number: NativeCodecPriority PlaylistFolderTemplate AacWebCodecRename NativeMuxing ClassicalMusicHostRequired StorefrontIniKeyStripped AssetsApiUnlocksLossyCodecs PlayReadyDrmBackend GamdlFourRestoredOptions GamdlFourSharedAlbumCover GamdlFourWordTimedLyricsFile
   command generation: V5, stall minutes for 5: 30
   helper paths accepted: false, beyond what can be driven: true
-  codecs needing the wrapper: alac
+  codecs needing the wrapper: 
 ## 5.0.0.dev0
   gates on: 
-  by version number: NativeCodecPriority PlaylistFolderTemplate WrapperUrl AacWebCodecRename NativeMuxing ClassicalMusicHostRequired StorefrontIniKeyStripped WrapperSessionApi AssetsApiUnlocksLossyCodecs PlayReadyDrmBackend GamdlFourRestoredOptions GamdlFourSharedAlbumCover GamdlFourWordTimedLyricsFile
+  by version number: NativeCodecPriority PlaylistFolderTemplate AacWebCodecRename NativeMuxing ClassicalMusicHostRequired StorefrontIniKeyStripped AssetsApiUnlocksLossyCodecs PlayReadyDrmBackend GamdlFourRestoredOptions GamdlFourSharedAlbumCover GamdlFourWordTimedLyricsFile
   command generation: V5, stall minutes for 5: 30
   helper paths accepted: false, beyond what can be driven: true
   codecs needing the wrapper: alac atmos ac3
 ## 5.1
-  gates on: NativeCodecPriority PlaylistFolderTemplate WrapperUrl AacWebCodecRename NativeMuxing ClassicalMusicHostRequired StorefrontIniKeyStripped WrapperSessionApi AssetsApiUnlocksLossyCodecs PlayReadyDrmBackend GamdlFourRestoredOptions GamdlFourSharedAlbumCover GamdlFourWordTimedLyricsFile
-  by version number: NativeCodecPriority PlaylistFolderTemplate WrapperUrl AacWebCodecRename NativeMuxing ClassicalMusicHostRequired StorefrontIniKeyStripped WrapperSessionApi AssetsApiUnlocksLossyCodecs PlayReadyDrmBackend GamdlFourRestoredOptions GamdlFourSharedAlbumCover GamdlFourWordTimedLyricsFile
+  gates on: NativeCodecPriority PlaylistFolderTemplate AacWebCodecRename NativeMuxing ClassicalMusicHostRequired StorefrontIniKeyStripped AssetsApiUnlocksLossyCodecs PlayReadyDrmBackend GamdlFourRestoredOptions GamdlFourSharedAlbumCover GamdlFourWordTimedLyricsFile
+  by version number: NativeCodecPriority PlaylistFolderTemplate AacWebCodecRename NativeMuxing ClassicalMusicHostRequired StorefrontIniKeyStripped AssetsApiUnlocksLossyCodecs PlayReadyDrmBackend GamdlFourRestoredOptions GamdlFourSharedAlbumCover GamdlFourWordTimedLyricsFile
   command generation: V5, stall minutes for 5: 30
   helper paths accepted: false, beyond what can be driven: true
-  codecs needing the wrapper: alac
+  codecs needing the wrapper: 
