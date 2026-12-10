@@ -210,16 +210,18 @@ pub fn refuse_unsupported_target(target: &str, platform_id: &str) -> Result<(), 
 #[must_use]
 pub fn routine_install_spec(installed: Option<&str>, platform_id: &str) -> String {
     use super::gamdl_capabilities::{
-        cli_generation_of, known_bad_upgrade_target_for_platform, pip_target_spec,
-        GamdlCliGeneration,
+        cli_generation_of, known_bad_upgrade_target_for_platform, pip_target_spec, uses_rip_command,
     };
     if let Some(v) = installed.map(str::trim).filter(|v| !v.is_empty()) {
-        if cli_generation_of(v) == GamdlCliGeneration::V4 {
+        // Both questions are "rip-style", not "exactly 4": the point is to
+        // keep a newer major version somebody chose on purpose. A 5.x is
+        // refused just below while this build cannot drive it.
+        if uses_rip_command(cli_generation_of(v)) {
             // A GAMDL 4 on the refused list (4.0.0 or 4.0.1) moves to the release that
             // fixes it, staying on the GAMDL 4 trial the person chose.
             let target = known_bad_upgrade_target_for_platform(v, platform_id)
                 .unwrap_or_else(|| v.to_string());
-            if cli_generation_of(&target) == GamdlCliGeneration::V4
+            if uses_rip_command(cli_generation_of(&target))
                 && refuse_unsupported_target(&target, platform_id).is_ok()
             {
                 return pip_target_spec(&target);
@@ -704,6 +706,27 @@ pub(crate) fn build_gamdl_command_public(
     build_gamdl_command(app, urls, options, folder)
 }
 
+/// The plain message shown instead of starting a GAMDL this build cannot
+/// run, or `None` when the installed version can be run (or is not known).
+///
+/// That is any GAMDL 5 or later, whose command is not built yet, and any
+/// major version above `HIGHEST_DRIVABLE_MAJOR`. Installing one is refused
+/// (`refuse_unsupported_target`), but one can still be found installed (a
+/// reused Python environment, or pip used by hand), and it must never be
+/// given a 4.x command.
+fn undrivable_gamdl_refusal(version: Option<&str>) -> Option<String> {
+    use super::gamdl_capabilities::{
+        cli_generation_of, is_beyond_drivable_major, GamdlCliGeneration,
+    };
+    let version = version?;
+    (cli_generation_of(version) == GamdlCliGeneration::V5 || is_beyond_drivable_major(version))
+        .then(|| {
+            "This GAMDL is newer than this MeedyaDL can use; reinstall the recommended version \
+             in Settings > Tools"
+                .to_string()
+        })
+}
+
 /// Builds the complete GAMDL command with all arguments.
 ///
 /// Constructs a `tokio::process::Command` that runs:
@@ -722,6 +745,13 @@ fn build_gamdl_command(
     options: &GamdlOptions,
     folder: &RunFolder,
 ) -> Result<Command, String> {
+    // First, so that no later step can build or start anything for it.
+    if let Some(why) =
+        undrivable_gamdl_refusal(super::gamdl_capabilities::detected_version().as_deref())
+    {
+        return Err(why);
+    }
+
     // Resolve the portable Python binary path from app data directory.
     // This is the same Python installed by python_manager::install_python().
     let python_dir = platform::get_python_dir(app);
@@ -740,6 +770,8 @@ fn build_gamdl_command(
     // GAMDL 4.x is started, configured and spoken to differently, so it
     // gets its own builder. Nothing below this point runs for it, and
     // nothing in that builder runs for 3.x. See `GamdlCliGeneration`.
+    // Exactly 4, not "rip-style": that builder sends options 5.x removed
+    // (a 5.x is refused at the top of this function).
     if generation == super::gamdl_capabilities::GamdlCliGeneration::V4 {
         return build_gamdl_v4_command(&python_bin, urls, options);
     }
@@ -2015,6 +2047,40 @@ mod tests {
             explicit_target_pip_spec("3.0", "macos").unwrap(),
             "gamdl==3.0"
         );
+    }
+}
+
+#[cfg(test)]
+mod newer_gamdl_tests {
+    use super::*;
+
+    #[test]
+    fn build_refuses_v5_while_not_drivable() {
+        for v in ["5.0", "5.0.0", "5.0.0.dev0", "0!5.0", "6.1"] {
+            let why = undrivable_gamdl_refusal(Some(v)).expect(v);
+            assert!(why.contains("Settings > Tools"), "{why}");
+            // Not sorted as something worth trying another way.
+            let kind = crate::utils::process::classify_error(&why);
+            assert!(!matches!(kind, "codec" | "network"), "{kind}");
+        }
+        for v in [
+            None,
+            Some("3.9.1"),
+            Some("4.0.2"),
+            Some("4.1.3"),
+            Some("garbage"),
+        ] {
+            assert_eq!(undrivable_gamdl_refusal(v), None, "{v:?}");
+        }
+        // The one function that builds a download command asks first.
+        let source = include_str!("gamdl_service.rs").replace("\r\n", "\n");
+        let body = source
+            .split_once("\nfn build_gamdl_command(")
+            .expect("build_gamdl_command")
+            .1;
+        let asks = body.find("undrivable_gamdl_refusal(").expect("asks");
+        let starts = body.find("Command::new(").expect("starts");
+        assert!(asks < starts);
     }
 }
 

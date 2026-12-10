@@ -852,7 +852,9 @@ pub fn pip_target_spec(target: &str) -> String {
     // added: it pulls in `cryptography` at a range with no Windows ARM64
     // build (see the per-platform ceiling notes), and only the few people
     // who choose PlayReady need it — a follow-up in the 4.0 audit.
-    if cli_generation_of(target) == GamdlCliGeneration::V4 {
+    // "rip-style", not "exactly 4": 5.x keeps Widevine in the same optional
+    // extra. (A 5.x target is still refused before it gets here.)
+    if uses_rip_command(cli_generation_of(target)) {
         return format!("gamdl[widevine]=={target}");
     }
     format!("gamdl=={target}")
@@ -1791,6 +1793,20 @@ pub enum GamdlCliGeneration {
     /// GAMDL 4.x: `gamdl --no-config rip <options> <urls>`, YAML settings,
     /// renamed options. See `GamdlOptions::to_cli_args_v4`.
     V4,
+    /// GAMDL 5.x: still the `rip` command, but several options are gone and
+    /// a person signs in with an Apple Account instead. **No command is
+    /// built for it yet**: `gamdl_service::build_gamdl_command` refuses it
+    /// (`.github/audits/gamdl-v5.0-preview-audit.md`).
+    V5,
+}
+
+/// Is this a GAMDL that is run as `gamdl ... rip` and prints GAMDL 4's
+/// result lines (4.x and 5.x)? Use this where the question is about that
+/// shared shape; compare with [`GamdlCliGeneration::V4`] only for
+/// something that is true of 4.x alone.
+#[must_use]
+pub const fn uses_rip_command(generation: GamdlCliGeneration) -> bool {
+    matches!(generation, GamdlCliGeneration::V4 | GamdlCliGeneration::V5)
 }
 
 /// The highest GAMDL major version this MeedyaDL build will install and
@@ -1856,7 +1872,8 @@ pub fn numeric_version(version: &str) -> Option<(u32, u32, u32)> {
 #[must_use]
 pub fn cli_generation_of(version: &str) -> GamdlCliGeneration {
     match major_version_of(version) {
-        Some(major) if major >= 4 => GamdlCliGeneration::V4,
+        Some(major) if major >= 5 => GamdlCliGeneration::V5,
+        Some(4) => GamdlCliGeneration::V4,
         _ => GamdlCliGeneration::V3,
     }
 }
@@ -1890,7 +1907,11 @@ pub fn idle_minutes_for(configured_minutes: u32, generation: GamdlCliGeneration)
     let configured = configured_minutes.max(1);
     match generation {
         GamdlCliGeneration::V3 => configured,
-        GamdlCliGeneration::V4 => configured.max(GAMDL_V4_MIN_IDLE_MINUTES),
+        // 5.x prints the same lines as 4.x and is just as silent while an
+        // item downloads (its output code is unchanged), so the same floor.
+        GamdlCliGeneration::V4 | GamdlCliGeneration::V5 => {
+            configured.max(GAMDL_V4_MIN_IDLE_MINUTES)
+        }
     }
 }
 
@@ -3911,11 +3932,28 @@ v2_htp = "0.0.1"
     }
 
     #[test]
-    fn generation_is_v4_only_from_major_four() {
+    fn v5_is_its_own_generation() {
+        for v in ["5.0", "5.0.0", "5.1", "6.0"] {
+            assert_eq!(cli_generation_of(v), GamdlCliGeneration::V5, "{v}");
+        }
+        assert!(uses_rip_command(GamdlCliGeneration::V4));
+        assert!(uses_rip_command(GamdlCliGeneration::V5));
+        assert!(!uses_rip_command(GamdlCliGeneration::V3));
+    }
+
+    #[test]
+    fn dev_version_reads_as_v5() {
+        for v in ["5.0.0.dev0", "5.0.0rc1", "0!5.0"] {
+            assert_eq!(cli_generation_of(v), GamdlCliGeneration::V5, "{v}");
+        }
+    }
+
+    #[test]
+    fn generation_is_v4_only_for_major_four() {
         for v in ["3.0", "3.9.1", "3.10", "garbage", ""] {
             assert_eq!(cli_generation_of(v), GamdlCliGeneration::V3, "{v}");
         }
-        for v in ["4.0", "4.0.0a0", "4.2.1", "5.0"] {
+        for v in ["4.0", "4.0.0a0", "4.2.1"] {
             assert_eq!(cli_generation_of(v), GamdlCliGeneration::V4, "{v}");
         }
     }

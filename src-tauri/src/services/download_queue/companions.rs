@@ -2437,9 +2437,10 @@ pub(crate) async fn run_lyrics_fallback(
     // is nothing for this step to do (found in review round 4). Checked
     // only once lyrics really are missing, so the line is not written on
     // every download (review round 5).
-    if crate::services::gamdl_capabilities::detected_cli_generation()
-        == crate::services::gamdl_capabilities::GamdlCliGeneration::V4
-    {
+    // 5.x has no lyrics-only mode either (its other options are 4.x's).
+    if crate::services::gamdl_capabilities::uses_rip_command(
+        crate::services::gamdl_capabilities::detected_cli_generation(),
+    ) {
         emit_download_log(
             app,
             dl_id,
@@ -4517,8 +4518,10 @@ pub(crate) fn spawn_companion_downloads(
     // become a full re-download of the album (found in review round 4).
     // Skipped, with one line saying why; 4.x writes `.lrc` / `.txt`
     // during the main download.
-    let lyrics_only_unavailable = crate::services::gamdl_capabilities::detected_cli_generation()
-        == crate::services::gamdl_capabilities::GamdlCliGeneration::V4;
+    // True of 5.x as well as 4.x.
+    let lyrics_only_unavailable = crate::services::gamdl_capabilities::uses_rip_command(
+        crate::services::gamdl_capabilities::detected_cli_generation(),
+    );
     if lyrics_only_unavailable
         && !lyrics_settings.companion_lyrics_formats.is_empty()
         && (!lyrics_settings.no_synced_lyrics || lyrics_settings.embed_lyrics_and_sidecar)

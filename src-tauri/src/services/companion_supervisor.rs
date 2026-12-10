@@ -242,8 +242,10 @@ pub async fn run_supervised(
     let exit_success = matches!(exit_status, Ok(s) if s.success())
         || (exit_status.is_ok()
             && !watchdog_killed
-            && crate::services::gamdl_capabilities::detected_cli_generation()
-                == crate::services::gamdl_capabilities::GamdlCliGeneration::V4
+            // 4.x and 5.x share the result lines and exit codes read here.
+            && crate::services::gamdl_capabilities::uses_rip_command(
+                crate::services::gamdl_capabilities::detected_cli_generation(),
+            )
             && crate::utils::process::gamdl_v4_run_was_partial_success(combined.lines()));
 
     let error_count = parse_gamdl_error_count(&combined).unwrap_or(0);

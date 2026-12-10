@@ -713,9 +713,11 @@ fn wrapper_era_name(era: crate::services::gamdl_capabilities::WrapperEra) -> &'s
 #[tauri::command]
 pub fn get_gamdl_capabilities() -> GamdlCapabilities {
     use crate::services::gamdl_capabilities::{
-        detected_cli_generation, supports, GamdlCliGeneration, GamdlFeature,
+        detected_cli_generation, supports, uses_rip_command, GamdlFeature,
     };
-    let gamdl_v4 = detected_cli_generation() == GamdlCliGeneration::V4;
+    // What the page does with this ("this setting is not used") is true of
+    // 5.x as much as 4.x, so it means "rip-style", not "exactly 4".
+    let gamdl_v4 = uses_rip_command(detected_cli_generation());
     let era = crate::services::gamdl_capabilities::detected_wrapper_era();
     let requirement = crate::services::gamdl_capabilities::detected_wrapper_requirement();
     GamdlCapabilities {

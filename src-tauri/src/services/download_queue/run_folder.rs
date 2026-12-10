@@ -181,7 +181,8 @@ impl RunFolder {
         shown: &std::sync::atomic::AtomicBool,
     ) -> Option<String> {
         use std::sync::atomic::Ordering;
-        if generation == GamdlCliGeneration::V4
+        // "Not 3": only GAMDL 3 had that old default folder.
+        if generation != GamdlCliGeneration::V3
             || self.source != Source::Usual
             || !old_default.is_dir()
             || old_default == self.dir
