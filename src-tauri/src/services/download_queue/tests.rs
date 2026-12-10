@@ -9288,3 +9288,32 @@ fn stuck_runs_has_the_only_decision_and_plain_lines() {
         "the queue moves on last"
     );
 }
+
+#[test]
+fn only_a_download_failed_by_its_check_becomes_complete_after_a_later_repair() {
+    let mut queue = DownloadQueue::new();
+    let ids = enqueue_n(&mut queue, 3);
+    let prefix = crate::services::download_check::ALL_FAILED_PREFIX;
+    let first = queue.next_pending().unwrap().attempt;
+    queue.set_error(&first, &format!("{prefix}1 file(s)"));
+    queue.release_slot(&first);
+    let second = queue.next_pending().unwrap().attempt;
+    queue.set_error(&second, "the network went away");
+    queue.release_slot(&second);
+
+    assert!(
+        !queue.mark_repaired_later(&ids[1]),
+        "failed for another reason"
+    );
+    assert!(!queue.mark_repaired_later(&ids[2]), "still queued");
+    assert!(!queue.mark_repaired_later("nothing"));
+    assert!(queue.mark_repaired_later(&ids[0]));
+    let status = queue.get_status();
+    assert_eq!(status[0].state, DownloadState::Complete);
+    assert_eq!(status[0].error, None);
+    assert!(status[0]
+        .warnings
+        .iter()
+        .any(|w| w.contains("were repaired")));
+    assert!(!queue.mark_repaired_later(&ids[0]), "only once");
+}

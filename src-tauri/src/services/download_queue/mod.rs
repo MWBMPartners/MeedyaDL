@@ -3043,6 +3043,26 @@ impl DownloadQueue {
             .any(|i| i.status.id == download_id && failed_by_check(i))
     }
 
+    /// The one way back to Complete: a download that failed only because its
+    /// files were damaged, all of which MeedyaDL has since repaired (#1520).
+    /// Refused for anything else, and for an item retried or running.
+    pub(crate) fn mark_repaired_later(&mut self, download_id: &str) -> bool {
+        let Some(item) = self
+            .items
+            .iter_mut()
+            .find(|i| i.status.id == download_id && failed_by_check(i))
+        else {
+            return false;
+        };
+        item.status.state = DownloadState::Complete;
+        item.status.error = None;
+        item.status.progress = 100.0;
+        item.status
+            .warnings
+            .push("Its damaged files were repaired when MeedyaDL next started.".to_string());
+        true
+    }
+
     /// Peek at what a smart-retry plan *would* produce for `download_id`
     /// without mutating queue state (#667). Returns `None` when the item
     /// doesn't exist or has no output path — those cases just fall

@@ -1649,6 +1649,13 @@ pub(crate) async fn extract_music_video_subtitles_for_new_files(
                 for notice in &report.notices {
                     emit_download_warn(app, dl_id, notice);
                 }
+                if report.retry_later {
+                    super::repair::note_subtitle(
+                        &crate::utils::platform::get_app_data_dir(app),
+                        video_path,
+                        load_settings_for_queue(app).save_retries_later_runs.min(10),
+                    );
+                }
                 if report.written == 0 {
                     log::debug!("No new subtitle sidecars for {}", video_path.display());
                 } else {

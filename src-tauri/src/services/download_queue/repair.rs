@@ -177,7 +177,8 @@ pub(crate) struct AacSearch {
 
 /// The kinds to try: the recorded one first, then the others of the file's
 /// own profile (`high_efficiency` as read from the file; the recorded kind's
-/// when that cannot be read), at most [`MOST_AAC_DOWNLOADS`] in all.
+/// when that cannot be read), at most [`MOST_AAC_DOWNLOADS`] in all. A
+/// recorded kind of the other profile cannot be the file's and is left out.
 fn aac_search(recorded: &SongCodec, high_efficiency: Option<bool>) -> AacSearch {
     let high = high_efficiency.unwrap_or_else(|| HIGH_EFFICIENCY.contains(recorded));
     let others = if high {
@@ -185,7 +186,10 @@ fn aac_search(recorded: &SongCodec, high_efficiency: Option<bool>) -> AacSearch 
     } else {
         LOW_COMPLEXITY
     };
-    let mut to_try = vec![recorded.clone()];
+    let mut to_try = Vec::new();
+    if others.contains(recorded) {
+        to_try.push(recorded.clone());
+    }
     to_try.extend(others.into_iter().filter(|kind| kind != recorded));
     to_try.truncate(MOST_AAC_DOWNLOADS as usize);
     AacSearch {
@@ -470,6 +474,24 @@ pub(crate) struct PendingCheck {
     pub runs_left: u32,
 }
 
+/// A download that failed because all its files were damaged, with every one
+/// of them still to be repaired (#1520). Once they all are, it is no longer
+/// a failure.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct FailedItem {
+    pub download: String,
+    /// The download's first link, to find it in History.
+    pub url: String,
+}
+
+/// A music video whose subtitle could not be saved, to try again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct PendingSubtitle {
+    pub video: PathBuf,
+    /// Later runs of MeedyaDL still allowed.
+    pub runs_left: u32,
+}
+
 /// Everything still to do.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub(crate) struct Pending {
@@ -477,6 +499,89 @@ pub(crate) struct Pending {
     pub repairs: Vec<RepairTarget>,
     #[serde(default)]
     pub checks: Vec<PendingCheck>,
+    #[serde(default)]
+    pub failed_items: Vec<FailedItem>,
+    #[serde(default)]
+    pub subtitles: Vec<PendingSubtitle>,
+}
+
+impl Pending {
+    /// A file of `download` is now past repairing, or no longer its own: the
+    /// download stays as it ended.
+    fn stays_failed(&mut self, download: &str) {
+        self.failed_items.retain(|f| f.download != download);
+    }
+
+    /// Takes off every record of `path`. When another download than `by`
+    /// owned one, that download's file has been replaced under it, so it can
+    /// no longer be shown to be repaired.
+    fn take_over(&mut self, path: &Path, by: &str) {
+        let others: Vec<String> = (self.repairs.iter().map(|r| (&r.path, &r.download)))
+            .chain(self.checks.iter().map(|c| (&c.path, &c.download)))
+            .filter(|(p, download)| p.as_path() == path && download.as_str() != by)
+            .map(|(_, download)| download.clone())
+            .collect();
+        for download in others {
+            self.stays_failed(&download);
+        }
+        self.repairs.retain(|r| r.path != path);
+        self.checks.retain(|c| c.path != path);
+    }
+}
+
+/// Remembers a download that failed with every file waiting to be repaired.
+pub(crate) fn note_failed(data_dir: &Path, item: FailedItem) {
+    update(data_dir, |pending| {
+        pending.stays_failed(&item.download);
+        pending.failed_items.push(item);
+    });
+}
+
+/// Remembers a video whose subtitle is to be tried again.
+pub(crate) fn note_subtitle(data_dir: &Path, video: &Path, runs: u32) {
+    update(data_dir, |pending| {
+        pending.subtitles.retain(|s| s.video != video);
+        pending.subtitles.push(PendingSubtitle {
+            video: video.to_path_buf(),
+            runs_left: runs,
+        });
+    });
+}
+
+/// Records one later try of a video's subtitle, and says so when it was the
+/// last and failed.
+pub(crate) fn subtitle_tried(data_dir: &Path, video: &Path, failed: bool) -> Option<String> {
+    let mut gave_up = false;
+    update(data_dir, |pending| {
+        for s in &mut pending.subtitles {
+            if s.video == video && failed {
+                s.runs_left = s.runs_left.saturating_sub(1);
+                gave_up = s.runs_left == 0;
+            }
+        }
+        pending
+            .subtitles
+            .retain(|s| s.video != video || (failed && !gave_up));
+    });
+    gave_up.then(|| {
+        format!(
+            "MeedyaDL could not save the subtitle of \"{}\" after several tries. The video \
+             itself is fine.",
+            download_check::file_label(video)
+        )
+    })
+}
+
+/// Forgets the records of one file. `for_good` says it was not repaired and
+/// will not be, so its download stays failed; both change as one step.
+fn finish_file(data_dir: &Path, path: &Path, download: &str, for_good: bool) {
+    update(data_dir, |pending| {
+        pending.repairs.retain(|r| r.path != path);
+        pending.checks.retain(|c| c.path != path);
+        if for_good {
+            pending.stays_failed(download);
+        }
+    });
 }
 
 static STORE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -517,13 +622,11 @@ pub(crate) fn update(data_dir: &Path, change: impl FnOnce(&mut Pending)) {
     }
 }
 
-/// Puts `target` in the record, in place of any entry for the same file, or
-/// removes that entry (`None`).
-fn note_repair(data_dir: &Path, path: &Path, target: Option<&RepairTarget>) {
+/// Puts `target` in the record, in place of any entry for the same file.
+fn note_repair(data_dir: &Path, target: &RepairTarget) {
     update(data_dir, |pending| {
-        pending.repairs.retain(|r| r.path != path);
-        pending.checks.retain(|c| c.path != path);
-        pending.repairs.extend(target.cloned());
+        pending.take_over(&target.path, &target.download);
+        pending.repairs.push(target.clone());
     });
 }
 
@@ -603,12 +706,22 @@ fn item_link(path: &Path, identity: &Identity, urls: &[String]) -> Option<String
         .strings_of(&ident)
         .next()
         .map(str::to_string)
-        .or_else(|| (parsed.content_type == "album").then(|| parsed.album_id.clone()))?;
-    crate::services::duplicate_detector::build_track_url(
-        &parsed.storefront,
-        &album,
-        &identity.song_id,
-    )
+        .or_else(|| (parsed.content_type == "album").then(|| parsed.album_id.clone()));
+    match album {
+        Some(album) => crate::services::duplicate_detector::build_track_url(
+            &parsed.storefront,
+            &album,
+            &identity.song_id,
+        ),
+        // A playlist song: ask for the song on its own. GAMDL 3.9.1 and 4.x
+        // both take `/{storefront}/song/{any name}/{id}`.
+        None => (!parsed.storefront.is_empty() && !identity.song_id.is_empty()).then(|| {
+            format!(
+                "https://music.apple.com/{}/song/_/{}",
+                parsed.storefront, identity.song_id
+            )
+        }),
+    }
 }
 
 /// What a download tells about a file to repair.
@@ -867,6 +980,8 @@ enum Copy {
     OtherKind(String),
     /// The sound cannot be compared, so nothing can be confirmed.
     Unconfirmed(String),
+    /// The comparing tool could not read a file's sound: try later.
+    CompareFailed(String),
     Offline,
     Stopped,
 }
@@ -931,7 +1046,6 @@ impl RepairEnv {
         self.blocking(move |env| env.tools.packets(&path, &env.cancel))
             .await
             .flatten()
-            .filter(|packets| !packets.is_empty())
     }
 
     /// Downloads a new copy and proves it. A download of an AAC file is
@@ -955,7 +1069,7 @@ impl RepairEnv {
                 Some(_) => {
                     return Copy::Unconfirmed("it has too little sound to compare".to_string())
                 }
-                None => return Copy::Unconfirmed("its sound packets cannot be read".to_string()),
+                None => return Copy::CompareFailed("its sound packets cannot be read".to_string()),
             }
         } else {
             None
@@ -967,8 +1081,12 @@ impl RepairEnv {
         if matches!(fetched, Err(FetchError::Cancelled)) || self.stopped() {
             return Copy::Stopped;
         }
+        // A download that only failed answered nothing, so it uses up none of
+        // the kinds' downloads (the tries and later runs still limit them).
         if let Some(search) = target.aac.as_mut() {
-            search.downloads += 1;
+            if matches!(fetched, Ok(_) | Err(FetchError::NotOffered)) {
+                search.downloads += 1;
+            }
         }
         let new = match fetched {
             Ok(new) => new,
@@ -1005,16 +1123,13 @@ impl RepairEnv {
             }
             // As well as everything above, never instead of it.
             if let Some(damaged) = damaged_packets {
-                let new_packets = env
-                    .tools
-                    .packets(&new, &env.cancel)
-                    .filter(|packets| !packets.is_empty());
+                let new_packets = env.tools.packets(&new, &env.cancel);
                 if env.stopped() {
                     return Copy::Stopped;
                 }
                 match new_packets {
                     None => {
-                        return Copy::Unconfirmed(
+                        return Copy::CompareFailed(
                             "the new copy's sound packets cannot be read".to_string(),
                         )
                     }
@@ -1139,12 +1254,20 @@ impl RepairEnv {
                     let result = self.new_copy(target).await;
                     if target.aac.is_some() {
                         // The downloads used are remembered at once.
-                        note_repair(&self.data_dir, &target.path, Some(target));
+                        note_repair(&self.data_dir, target);
                     }
                     match result {
                         Copy::Good(copy) => copy,
                         Copy::Offline => return WAIT,
                         Copy::Stopped => return Repaired::Stopped,
+                        Copy::CompareFailed(why) => {
+                            log::warn!("Repair of {}: {why}", target.path.display());
+                            return if target.runs_left > 0 {
+                                Repaired::Later { used_a_try: true }
+                            } else {
+                                Repaired::Unconfirmed
+                            };
+                        }
                         Copy::Unconfirmed(why) => {
                             log::warn!("Repair of {}: {why}", target.path.display());
                             return Repaired::Unconfirmed;
@@ -1158,7 +1281,7 @@ impl RepairEnv {
                                     search.to_try.remove(0);
                                 }
                             }
-                            note_repair(&self.data_dir, &target.path, Some(target));
+                            note_repair(&self.data_dir, target);
                             continue;
                         }
                         Copy::Bad(why) | Copy::Trouble(why) if tries < self.immediate => {
@@ -1180,7 +1303,7 @@ impl RepairEnv {
             };
             // Remembered before the swap, so a crash here is picked up.
             target.copy = Some(copy.clone());
-            note_repair(&self.data_dir, &target.path, Some(target));
+            note_repair(&self.data_dir, target);
             return match self.swap(target, &copy).await {
                 Some(Swap::Stopped) => Repaired::Stopped,
                 Some(Swap::CopyTouched) => {
@@ -1248,7 +1371,7 @@ impl RepairEnv {
         let total = targets.len();
         for mut target in targets {
             progress(total - results.len());
-            note_repair(&self.data_dir, &target.path, Some(&target));
+            note_repair(&self.data_dir, &target);
             let held_back = bad.get(&target.download).copied().unwrap_or(0) >= MOST_BAD_FILES;
             let end = if held_back {
                 WAIT
@@ -1277,10 +1400,15 @@ impl RepairEnv {
                 if *end == (Repaired::Later { used_a_try: true }) {
                     target.runs_left = target.runs_left.saturating_sub(1);
                 }
-                note_repair(&self.data_dir, &target.path, Some(target));
+                note_repair(&self.data_dir, target);
             }
             _ => {
-                note_repair(&self.data_dir, &target.path, None);
+                finish_file(
+                    &self.data_dir,
+                    &target.path,
+                    &target.download,
+                    *end != Repaired::Done,
+                );
                 remove_private(&self.cache_dir, &target.id);
                 if *end == Repaired::Done {
                     let lost = forget_checks(
@@ -1376,7 +1504,9 @@ fn not_repairable_message(name: &str, why: &NotRepairable) -> String {
         NotRepairable::Changed => message(name, &Repaired::Changed),
         NotRepairable::CannotShow => message(name, &Repaired::CannotShow),
         NotRepairable::CloudOnly => message(name, &WAIT),
-        NotRepairable::Stopped => message(name, &Repaired::CouldNotReplace),
+        // Planning stopped part-way, which only a fault inside it does (a
+        // badly damaged file can fault the tag reader).
+        NotRepairable::Stopped => unidentified_message(name, Unidentified::Tags),
     }
 }
 
@@ -1384,8 +1514,8 @@ fn not_repairable_message(name: &str, why: &NotRepairable) -> String {
 /// download.
 pub(crate) fn not_ours_message(name: &str) -> String {
     format!(
-        "\"{name}\" failed its check and may be damaged. MeedyaDL did not save it in this \
-         download, so it was kept as it is."
+        "\"{name}\" failed its check and may be damaged. MeedyaDL cannot show it saved this \
+         file in this download, so it kept it as it is."
     )
 }
 
@@ -1398,23 +1528,21 @@ pub(crate) fn will_check_message(count: usize) -> String {
 // After a check, and at start-up
 // ============================================================
 
-/// How many files could not be checked.
-fn could_not_check(reports: &[CheckReport]) -> usize {
-    reports
-        .iter()
-        .filter(|r| matches!(r.outcome, Outcome::CouldNotRun { .. }))
-        .count()
-}
-
-/// Remembers files to check in a later run.
-fn note_checks(data_dir: &Path, source: &Source<'_>, files: Vec<(PathBuf, FileFacts)>) {
-    if files.is_empty() {
+/// Remembers files to check in a later run, after forgetting those in
+/// `done` (checked in this run), as one change.
+pub(crate) fn note_checks(
+    data_dir: &Path,
+    source: &Source<'_>,
+    done: &[PathBuf],
+    files: Vec<(PathBuf, FileFacts)>,
+) {
+    if done.is_empty() && files.is_empty() {
         return;
     }
     update(data_dir, |pending| {
+        pending.checks.retain(|c| !done.contains(&c.path));
         for (path, facts) in files {
-            pending.checks.retain(|c| c.path != path);
-            pending.repairs.retain(|r| r.path != path);
+            pending.take_over(&path, source.download);
             pending.checks.push(PendingCheck {
                 download: source.download.to_string(),
                 path,
@@ -1428,24 +1556,39 @@ fn note_checks(data_dir: &Path, source: &Source<'_>, files: Vec<(PathBuf, FileFa
     });
 }
 
+/// The files a run's checks reached an answer for (or could not check): all
+/// but those stopped before their check ended, which stay noted.
+fn answered(reports: &[CheckReport]) -> Vec<PathBuf> {
+    reports
+        .iter()
+        .filter(|r| r.outcome != Outcome::Cancelled)
+        .map(|r| r.path.clone())
+        .collect()
+}
+
 /// For a download that could not be checked at all (no FFmpeg): remembers
 /// its files, to be checked in a later run.
 pub(crate) fn remember_unchecked(
     data_dir: &Path,
     source: &Source<'_>,
     facts: &HashMap<PathBuf, FileFacts>,
+    not_ours: &std::collections::HashSet<PathBuf>,
     reports: Vec<CheckReport>,
 ) -> Handled {
-    let files = reports
+    let files: Vec<_> = reports
         .iter()
         .filter(|r| matches!(r.outcome, Outcome::CouldNotRun { .. }))
+        // A file MeedyaDL cannot show it saved is never looked at later: a
+        // later check that failed would lead to replacing it.
+        .filter(|r| !not_ours.contains(&r.path))
         .filter_map(|r| facts.get(&r.path).map(|f| (r.path.clone(), *f)))
         .collect();
-    note_checks(data_dir, source, files);
-    let count = could_not_check(&reports);
+    let count = files.len();
+    note_checks(data_dir, source, &answered(&reports), files);
     Handled {
         reports,
         log: Vec::new(),
+        all_failures_pending: false,
         warnings: (count > 0)
             .then(|| will_check_message(count))
             .into_iter()
@@ -1462,6 +1605,8 @@ pub(crate) struct Handled {
     pub log: Vec<String>,
     /// Lines the download keeps as warnings.
     pub warnings: Vec<String>,
+    /// Files failed, and every one of them still has a repair to come.
+    pub all_failures_pending: bool,
 }
 
 /// What is known about a finished check of a download.
@@ -1572,6 +1717,11 @@ impl RepairEnv {
                 warnings.push(message(&name, &Repaired::Changed));
                 continue;
             };
+            // Stopped (cancelled or quitting): plan it at the next start.
+            if self.stopped() {
+                waiting.push((path, facts));
+                continue;
+            }
             match self.plan(source, &path, facts).await {
                 Ok(target) => targets.push(target),
                 Err(why) => {
@@ -1588,7 +1738,11 @@ impl RepairEnv {
 
         let results = self.repair_all(targets, progress).await;
         let mut log_lines = Vec::new();
+        let mut still_to_come = std::collections::HashSet::new();
         for (target, end) in results {
+            if matches!(end, Repaired::Later { .. } | Repaired::Stopped) {
+                still_to_come.insert(target.path.clone());
+            }
             let line = message(&download_check::file_label(&target.path), &end);
             if end == Repaired::Done {
                 log_lines.push(line);
@@ -1603,6 +1757,7 @@ impl RepairEnv {
         let unchecked: Vec<(PathBuf, FileFacts)> = reports
             .iter()
             .filter(|r| matches!(r.outcome, Outcome::CouldNotRun { .. }))
+            .filter(|r| !download.not_ours.contains(&r.path))
             .filter_map(|r| {
                 download
                     .facts
@@ -1610,13 +1765,19 @@ impl RepairEnv {
                     .map(|facts| (r.path.clone(), *facts))
             })
             .collect();
-        let count = could_not_check(&reports);
-        if count > 0 {
-            warnings.push(will_check_message(count));
+        if !unchecked.is_empty() {
+            warnings.push(will_check_message(unchecked.len()));
         }
         waiting.extend(unchecked);
-        note_checks(&self.data_dir, source, waiting);
+        note_checks(&self.data_dir, source, &answered(&reports), waiting);
+        let mut failed = reports
+            .iter()
+            .filter(|r| matches!(r.outcome, Outcome::Failed { .. }))
+            .peekable();
+        let all_failures_pending =
+            failed.peek().is_some() && failed.all(|r| still_to_come.contains(&r.path));
         Handled {
+            all_failures_pending,
             reports,
             log: log_lines,
             warnings,
@@ -1624,15 +1785,25 @@ impl RepairEnv {
     }
 
     /// What earlier runs left to do: checks that could not be made, then
-    /// repairs. Returns the lines for the activity log.
-    pub(crate) async fn run_pending(&self, repair: bool) -> Vec<String> {
+    /// repairs.
+    pub(crate) async fn run_pending(&self, repair: bool) -> PendingRun {
         remove_unowned_folders(&self.data_dir, &self.cache_dir);
+        let mut run = PendingRun::default();
         let pending = match load(&self.data_dir) {
             Ok(pending) => pending,
-            Err(e) => return vec![e],
+            Err(e) => {
+                run.lines.push(e);
+                return run;
+            }
         };
-        let mut lines = Vec::new();
-        let mut targets = pending.repairs.clone();
+        let mut targets = Vec::new();
+        if repair {
+            targets = pending.repairs;
+        } else {
+            for target in pending.repairs {
+                self.drop_repair(target, &mut run.lines).await;
+            }
+        }
         for check in pending.checks {
             if self.stopped() {
                 break;
@@ -1643,29 +1814,58 @@ impl RepairEnv {
                 .blocking(move |env| env.look_at(&probe))
                 .await
                 .unwrap_or(Looked::Keep);
+            let given_up = format!(
+                "\"{name}\" could not be checked after several tries, so MeedyaDL stopped \
+                 trying. It was kept as it is."
+            );
+            let finish = |for_good| {
+                finish_file(&self.data_dir, &check.path, &check.download, for_good);
+            };
             match looked {
                 Looked::Keep => {}
                 Looked::UsedATry => {
+                    let mut last = false;
                     update(&self.data_dir, |pending| {
                         for c in &mut pending.checks {
                             if c.path == check.path {
                                 c.runs_left = c.runs_left.saturating_sub(1);
+                                last = c.runs_left == 0;
                             }
                         }
-                        pending
-                            .checks
-                            .retain(|c| c.path != check.path || c.runs_left > 0);
+                        if last {
+                            pending.checks.retain(|c| c.path != check.path);
+                            pending.stays_failed(&check.download);
+                        }
                     });
+                    if last {
+                        run.lines.push(given_up);
+                    }
                 }
-                Looked::Forget => note_repair(&self.data_dir, &check.path, None),
+                Looked::Unsupported => {
+                    finish(true);
+                    run.lines.push(given_up);
+                }
+                Looked::Changed => {
+                    finish(true);
+                    run.lines.push(format!(
+                        "\"{name}\" was changed after MeedyaDL saved it, so MeedyaDL did not \
+                         check it."
+                    ));
+                }
+                Looked::Gone => {
+                    finish(true);
+                    run.lines.push(format!(
+                        "\"{name}\" is no longer there, so it was not checked."
+                    ));
+                }
                 Looked::Passed => {
                     forget_checks(
                         std::slice::from_ref(&check.path),
                         &check.root,
                         &self.data_dir,
                     );
-                    note_repair(&self.data_dir, &check.path, None);
-                    lines.push(format!("\"{name}\" passed its check."));
+                    finish(false);
+                    run.lines.push(format!("\"{name}\" passed its check."));
                 }
                 Looked::Failed(report) => {
                     record_checks(
@@ -1674,9 +1874,13 @@ impl RepairEnv {
                         &self.data_dir,
                     );
                     if !repair {
-                        note_repair(&self.data_dir, &check.path, None);
-                        lines.push(off_message(&name));
+                        finish(true);
+                        run.lines.push(off_message(&name));
                         continue;
+                    }
+                    // Stopped: the check stays, to be planned next time.
+                    if self.stopped() {
+                        break;
                     }
                     let source = Source {
                         download: &check.download,
@@ -1689,8 +1893,8 @@ impl RepairEnv {
                         Ok(target) => targets.push(target),
                         Err(NotRepairable::CloudOnly) => {}
                         Err(why) => {
-                            note_repair(&self.data_dir, &check.path, None);
-                            lines.push(not_repairable_message(&name, &why));
+                            finish(true);
+                            run.lines.push(not_repairable_message(&name, &why));
                         }
                     }
                 }
@@ -1698,10 +1902,44 @@ impl RepairEnv {
         }
         if repair && !self.stopped() {
             for (target, end) in self.repair_all(targets, |_| {}).await {
-                lines.push(message(&download_check::file_label(&target.path), &end));
+                run.lines
+                    .push(message(&download_check::file_label(&target.path), &end));
             }
         }
-        lines
+        // A failed download with nothing of its own left to do, and nothing
+        // given up on, had every damaged file repaired.
+        update(&self.data_dir, |pending| {
+            let owns = |p: &Pending, download: &str| {
+                p.repairs.iter().any(|r| r.download == download)
+                    || p.checks.iter().any(|c| c.download == download)
+            };
+            let (waiting, repaired): (Vec<_>, Vec<_>) = std::mem::take(&mut pending.failed_items)
+                .into_iter()
+                .partition(|f| owns(pending, &f.download));
+            pending.failed_items = waiting;
+            run.repaired = repaired;
+        });
+        run
+    }
+
+    /// Drops one waiting repair because repair is off, and says so.
+    async fn drop_repair(&self, target: RepairTarget, lines: &mut Vec<String>) {
+        // The library is part-way through trying the swap again: leave it.
+        if target.pending.is_some() {
+            return;
+        }
+        let probe = target.clone();
+        let swapped =
+            self.blocking(move |env| env.as_checked(&probe)).await == Some(Err(Repaired::Done));
+        let name = download_check::file_label(&target.path);
+        // Stopped just after an earlier swap, it is the good copy already.
+        lines.push(if swapped {
+            message(&name, &Repaired::Done)
+        } else {
+            off_message(&name)
+        });
+        finish_file(&self.data_dir, &target.path, &target.download, !swapped);
+        remove_private(&self.cache_dir, &target.id);
     }
 
     /// Looks at a file that could not be checked before.
@@ -1712,18 +1950,18 @@ impl RepairEnv {
         match file_facts(&check.path) {
             // Changed since MeedyaDL saved it: no longer MeedyaDL's to act
             // on. Its record stays.
-            Ok(now) if now != check.facts => return Looked::Forget,
+            Ok(now) if now != check.facts => return Looked::Changed,
             Ok(_) => {}
             Err(e)
                 if e.kind() == std::io::ErrorKind::NotFound
                     && check.path.parent().is_some_and(Path::is_dir) =>
             {
-                return Looked::Forget
+                return Looked::Gone
             }
             Err(_) => return Looked::Keep,
         }
         let Some(report) = self.recheck(&check.path) else {
-            return Looked::Forget;
+            return Looked::Unsupported;
         };
         match &report.outcome {
             Outcome::Passed => Looked::Passed,
@@ -1738,11 +1976,23 @@ impl RepairEnv {
     }
 }
 
+/// What a start-up run over earlier work led to.
+#[derive(Debug, Default)]
+pub(crate) struct PendingRun {
+    /// Lines for the activity log.
+    pub lines: Vec<String>,
+    /// Failed downloads whose damaged files have now all been repaired.
+    pub repaired: Vec<FailedItem>,
+}
+
 /// What a second look at an unchecked file found.
 enum Looked {
     Keep,
     UsedATry,
-    Forget,
+    Changed,
+    Gone,
+    /// This kind of file cannot be checked.
+    Unsupported,
     Passed,
     Failed(Box<CheckReport>),
 }
