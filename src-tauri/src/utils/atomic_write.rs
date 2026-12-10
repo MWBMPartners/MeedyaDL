@@ -172,6 +172,9 @@ fn write_private_steps(
             log::warn!("Could not flush the folder holding {context}: {e}");
         }
     }
+    // Only the folder flush above uses the name, and Windows has no such step.
+    #[cfg(not(unix))]
+    let _ = context;
     Ok(())
 }
 
