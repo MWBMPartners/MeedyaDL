@@ -177,7 +177,8 @@ pub(crate) struct AacSearch {
 
 /// The kinds to try: the recorded one first, then the others of the file's
 /// own profile (`high_efficiency` as read from the file; the recorded kind's
-/// when that cannot be read), at most [`MOST_AAC_DOWNLOADS`] in all.
+/// when that cannot be read), at most [`MOST_AAC_DOWNLOADS`] in all. A
+/// recorded kind of the other profile cannot be the file's and is left out.
 fn aac_search(recorded: &SongCodec, high_efficiency: Option<bool>) -> AacSearch {
     let high = high_efficiency.unwrap_or_else(|| HIGH_EFFICIENCY.contains(recorded));
     let others = if high {
@@ -185,7 +186,10 @@ fn aac_search(recorded: &SongCodec, high_efficiency: Option<bool>) -> AacSearch 
     } else {
         LOW_COMPLEXITY
     };
-    let mut to_try = vec![recorded.clone()];
+    let mut to_try = Vec::new();
+    if others.contains(recorded) {
+        to_try.push(recorded.clone());
+    }
     to_try.extend(others.into_iter().filter(|kind| kind != recorded));
     to_try.truncate(MOST_AAC_DOWNLOADS as usize);
     AacSearch {
@@ -657,12 +661,22 @@ fn item_link(path: &Path, identity: &Identity, urls: &[String]) -> Option<String
         .strings_of(&ident)
         .next()
         .map(str::to_string)
-        .or_else(|| (parsed.content_type == "album").then(|| parsed.album_id.clone()))?;
-    crate::services::duplicate_detector::build_track_url(
-        &parsed.storefront,
-        &album,
-        &identity.song_id,
-    )
+        .or_else(|| (parsed.content_type == "album").then(|| parsed.album_id.clone()));
+    match album {
+        Some(album) => crate::services::duplicate_detector::build_track_url(
+            &parsed.storefront,
+            &album,
+            &identity.song_id,
+        ),
+        // A playlist song: ask for the song on its own. GAMDL 3.9.1 and 4.x
+        // both take `/{storefront}/song/{any name}/{id}`.
+        None => (!parsed.storefront.is_empty() && !identity.song_id.is_empty()).then(|| {
+            format!(
+                "https://music.apple.com/{}/song/_/{}",
+                parsed.storefront, identity.song_id
+            )
+        }),
+    }
 }
 
 /// What a download tells about a file to repair.
@@ -921,6 +935,8 @@ enum Copy {
     OtherKind(String),
     /// The sound cannot be compared, so nothing can be confirmed.
     Unconfirmed(String),
+    /// The comparing tool could not read a file's sound: try later.
+    CompareFailed(String),
     Offline,
     Stopped,
 }
@@ -985,7 +1001,6 @@ impl RepairEnv {
         self.blocking(move |env| env.tools.packets(&path, &env.cancel))
             .await
             .flatten()
-            .filter(|packets| !packets.is_empty())
     }
 
     /// Downloads a new copy and proves it. A download of an AAC file is
@@ -1009,7 +1024,7 @@ impl RepairEnv {
                 Some(_) => {
                     return Copy::Unconfirmed("it has too little sound to compare".to_string())
                 }
-                None => return Copy::Unconfirmed("its sound packets cannot be read".to_string()),
+                None => return Copy::CompareFailed("its sound packets cannot be read".to_string()),
             }
         } else {
             None
@@ -1021,8 +1036,12 @@ impl RepairEnv {
         if matches!(fetched, Err(FetchError::Cancelled)) || self.stopped() {
             return Copy::Stopped;
         }
+        // A download that only failed answered nothing, so it uses up none of
+        // the kinds' downloads (the tries and later runs still limit them).
         if let Some(search) = target.aac.as_mut() {
-            search.downloads += 1;
+            if matches!(fetched, Ok(_) | Err(FetchError::NotOffered)) {
+                search.downloads += 1;
+            }
         }
         let new = match fetched {
             Ok(new) => new,
@@ -1059,16 +1078,13 @@ impl RepairEnv {
             }
             // As well as everything above, never instead of it.
             if let Some(damaged) = damaged_packets {
-                let new_packets = env
-                    .tools
-                    .packets(&new, &env.cancel)
-                    .filter(|packets| !packets.is_empty());
+                let new_packets = env.tools.packets(&new, &env.cancel);
                 if env.stopped() {
                     return Copy::Stopped;
                 }
                 match new_packets {
                     None => {
-                        return Copy::Unconfirmed(
+                        return Copy::CompareFailed(
                             "the new copy's sound packets cannot be read".to_string(),
                         )
                     }
@@ -1199,6 +1215,14 @@ impl RepairEnv {
                         Copy::Good(copy) => copy,
                         Copy::Offline => return WAIT,
                         Copy::Stopped => return Repaired::Stopped,
+                        Copy::CompareFailed(why) => {
+                            log::warn!("Repair of {}: {why}", target.path.display());
+                            return if target.runs_left > 0 {
+                                Repaired::Later { used_a_try: true }
+                            } else {
+                                Repaired::Unconfirmed
+                            };
+                        }
                         Copy::Unconfirmed(why) => {
                             log::warn!("Repair of {}: {why}", target.path.display());
                             return Repaired::Unconfirmed;
@@ -1435,7 +1459,9 @@ fn not_repairable_message(name: &str, why: &NotRepairable) -> String {
         NotRepairable::Changed => message(name, &Repaired::Changed),
         NotRepairable::CannotShow => message(name, &Repaired::CannotShow),
         NotRepairable::CloudOnly => message(name, &WAIT),
-        NotRepairable::Stopped => message(name, &Repaired::CouldNotReplace),
+        // Planning stopped part-way, which only a fault inside it does (a
+        // badly damaged file can fault the tag reader).
+        NotRepairable::Stopped => unidentified_message(name, Unidentified::Tags),
     }
 }
 
@@ -1646,6 +1672,11 @@ impl RepairEnv {
                 warnings.push(message(&name, &Repaired::Changed));
                 continue;
             };
+            // Stopped (cancelled or quitting): plan it at the next start.
+            if self.stopped() {
+                waiting.push((path, facts));
+                continue;
+            }
             match self.plan(source, &path, facts).await {
                 Ok(target) => targets.push(target),
                 Err(why) => {
@@ -1801,6 +1832,10 @@ impl RepairEnv {
                         finish(true);
                         run.lines.push(off_message(&name));
                         continue;
+                    }
+                    // Stopped: the check stays, to be planned next time.
+                    if self.stopped() {
+                        break;
                     }
                     let source = Source {
                         download: &check.download,

@@ -1378,11 +1378,8 @@ fn aac_kinds_are_the_recorded_one_then_the_others_of_the_files_profile() {
         aac_search(&AacHeLegacy, None).to_try,
         [AacHeLegacy, AacHe, AacHeBinaural, AacHeDownmix]
     );
-    // A wrongly recorded kind still counts as one of the four.
-    assert_eq!(
-        aac_search(&Aac, Some(true)).to_try,
-        [Aac, AacHe, AacHeLegacy, AacHeBinaural]
-    );
+    // A wrongly recorded kind of the other profile is left out.
+    assert_eq!(aac_search(&Aac, Some(true)).to_try, HIGH_EFFICIENCY);
     // The recorded kind comes from the label, else the tags, else plain.
     let world = World::new(&[]);
     for (name, kind) in [
@@ -1495,7 +1492,8 @@ async fn matching_packets_never_replace_the_other_checks() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn sound_that_cannot_be_compared_confirms_nothing() {
-    // The damaged file's: nothing is even downloaded.
+    // The damaged file's cannot be read: nothing is downloaded, and it is
+    // looked at again later.
     let world = World::new(&[]);
     let damaged = world.library.join("a/01 Song.m4a");
     make(
@@ -1508,12 +1506,12 @@ async fn sound_that_cannot_be_compared_confirms_nothing() {
     let before = tree(&world.library);
     assert_eq!(
         world.repair(vec![world.target(&damaged)]).await,
-        [Repaired::Unconfirmed]
+        [Repaired::Later { used_a_try: true }]
     );
     assert_eq!(world.fetches(), 0);
     assert_eq!(tree(&world.library), before);
 
-    // Too little sound in the damaged file: the same.
+    // Too little sound in the damaged file: that is final.
     let world = World::new(&[]);
     let damaged = world.library.join("a/01 Song.m4a");
     make(
@@ -1550,7 +1548,7 @@ async fn sound_that_cannot_be_compared_confirms_nothing() {
     let before = tree(&world.library);
     assert_eq!(
         world.repair(vec![world.target(&damaged)]).await,
-        [Repaired::Unconfirmed]
+        [Repaired::Later { used_a_try: true }]
     );
     assert_eq!((world.fetches(), world.swaps()), (1, 0));
     assert_eq!(tree(&world.library), before);
@@ -1576,15 +1574,21 @@ async fn the_aac_search_is_remembered_over_offline_cancelled_and_later_runs() {
     assert_eq!(world.pending().repairs[0].aac, kept.aac);
     world.env.cancel.store(false, Ordering::Relaxed);
 
-    // Failures use downloads; four in all, whatever the later runs allow.
+    // A download that fails uses a later run, but no download.
     world.fake.script.lock().unwrap().extend([Fetch::Fail; 3]);
-    let lines = world.env.run_pending(true).await.lines;
-    assert!(lines[0].contains("after several tries"), "{lines:?}");
-    assert_eq!(
-        world.fetches(),
-        6,
-        "one offline, one cancelled, four counted"
-    );
+    world.env.run_pending(true).await;
+    let kept = world.pending().repairs.remove(0);
+    assert_eq!((kept.runs_left, kept.aac.unwrap().downloads), (2, 1));
+
+    // Real answers count: four in all, whatever the later runs allow.
+    world
+        .fake
+        .script
+        .lock()
+        .unwrap()
+        .extend([Fetch::Give(OTHER_AAC); 3]);
+    world.env.run_pending(true).await;
+    assert_eq!(world.fetches(), 9);
     assert!(world.pending().repairs.is_empty());
     assert!(is_damaged(&damaged));
 }
@@ -1859,4 +1863,93 @@ async fn a_failed_download_is_returned_only_when_every_file_was_repaired() {
 fn a_record_without_failed_downloads_still_loads() {
     let pending: Pending = serde_json::from_str(r#"{"repairs":[],"checks":[]}"#).unwrap();
     assert!(pending.failed_items.is_empty());
+}
+
+// ------------------------------------------------------------
+// Repairing what can be repaired
+// ------------------------------------------------------------
+
+#[test]
+fn a_playlist_song_with_no_album_is_asked_for_on_its_own() {
+    let world = World::new(&[]);
+    let path = world.damaged("01 Song [Lossless].m4a");
+    let identity = world.target(&path).identity;
+    let playlist = vec![
+        "https://music.apple.com/gb/playlist/x/pl.0123456789abcdef0123456789abcdef".to_string(),
+    ];
+    assert_eq!(
+        item_link(&path, &identity, &playlist).unwrap(),
+        "https://music.apple.com/gb/song/_/7"
+    );
+    assert_eq!(
+        item_link(&path, &identity, &[ALBUM.to_string()]).unwrap(),
+        "https://music.apple.com/gb/album/_/100?i=7"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_download_that_only_fails_uses_none_of_the_aac_downloads() {
+    let other = Fetch::Give(OTHER_AAC);
+    let world = World::new(&[
+        Fetch::Fail,
+        Fetch::Fail,
+        Fetch::Fail,
+        other,
+        other,
+        other,
+        other,
+    ]);
+    let path = damaged_aac(&world, "01 Song.m4a");
+    let mut target = world.target(&path);
+    // The first run fails three times and uses a later run, no download.
+    assert_eq!(
+        world.env.repair(&mut target).await,
+        Repaired::Later { used_a_try: true }
+    );
+    assert_eq!(target.aac.as_ref().unwrap().downloads, 0);
+    // The next one tries all four kinds.
+    assert_eq!(world.env.repair(&mut target).await, Repaired::Unconfirmed);
+    assert_eq!(world.fetches(), 7);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_comparison_that_fails_waits_for_a_later_run() {
+    let world = World::new(&[]);
+    let path = world.library.join("Artist/Album/01 Song.m4a");
+    make(
+        &path,
+        Make {
+            sound: "unreadable",
+            ..BAD_AAC
+        },
+    );
+    let mut target = world.target(&path);
+    assert_eq!(
+        world.env.repair(&mut target).await,
+        Repaired::Later { used_a_try: true }
+    );
+    target.runs_left = 0;
+    assert_eq!(world.env.repair(&mut target).await, Repaired::Unconfirmed);
+    assert_eq!(world.fetches(), 0);
+}
+
+#[test]
+fn a_recorded_kind_of_the_other_profile_is_left_out() {
+    assert_eq!(
+        aac_search(&SongCodec::AacHe, Some(false)).to_try,
+        LOW_COMPLEXITY
+    );
+    assert_eq!(
+        aac_search(&SongCodec::Aac, Some(true)).to_try,
+        HIGH_EFFICIENCY
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stopped_before_planning_the_file_stays_to_be_checked() {
+    let world = World::new(&[]);
+    let path = world.damaged("01 Song [Lossless].m4a");
+    world.env.cancel.store(true, Ordering::Relaxed);
+    world.handle(std::slice::from_ref(&path), true, &[]).await;
+    assert_eq!(pending_check_paths(&world), vec![path]);
 }
