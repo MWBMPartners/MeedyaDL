@@ -670,16 +670,21 @@ jobs:
           # Linux x64 (64-bit)
           # Uses the default target triple for ubuntu-latest (x86_64-unknown-linux-gnu).
           # Empty args/rust_target means "build for the host architecture".
-          # Produces: gamdl_x.x.x_amd64.deb and gamdl_x.x.x_amd64.AppImage
+          # Produces: .deb, .rpm and .AppImage packages
           # Linux builds run on ubuntu-24.04, never ubuntu-latest. GitHub moved
           # ubuntu-latest to 26.04 at the end of October 2026: there the ARM
           # cross-compile setup tries to downgrade ~900 runner packages and fails,
           # and an app built on a newer Ubuntu needs that Ubuntu's newer system
           # libraries, so it would stop starting on older Linux (Ubuntu 22.04/24.04,
           # Raspberry Pi OS). Move this only on purpose, with a run checked.
+          # --bundles is spelled out on purpose: since Tauri 2.13 the default
+          # ("all") also builds a "pacman" kit for the Arch user repository,
+          # which is not an installable package, is not signed, and which the
+          # in-app updater cannot install (#1504). This keeps the output exactly
+          # deb, rpm and AppImage, as before.
           - name: Linux (x64)
             os: ubuntu-24.04
-            args: ''
+            args: '--bundles deb rpm appimage'
             rust_target: ''
 
           # ==========================================================
