@@ -1692,7 +1692,8 @@ mod tests {
         assert_eq!(a.len(), 16);
         assert!(a.bytes().all(|c| c.is_ascii_hexdigit()));
         assert_ne!(a, b);
-        let src = include_str!("fs_safe.rs");
+        // A Windows checkout ends lines with CR LF.
+        let src = include_str!("fs_safe.rs").replace("\r\n", "\n");
         let body = &src[src.find("pub fn random_name_part").unwrap()..];
         let body = &body[..body.find("\n}\n").unwrap()];
         assert!(body.contains("os_random_bytes") && !body.contains("thread_rng"));
