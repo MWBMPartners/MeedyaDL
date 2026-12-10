@@ -686,6 +686,11 @@ pub fn short_failure_reason(category: &str) -> &'static str {
         "wrapper_unreachable" => "MeedyaDL could not connect to the wrapper.",
         "wrapper_sign_in_needed" => "The wrapper needs you to sign in to Apple Music again.",
         "wrapper_decrypt_unavailable" => "The wrapper is not ready for this format. Restart it.",
+        "apple_account_sign_in_needed" => {
+            "Apple needs you to sign in with your Apple Account again."
+        }
+        "apple_account_busy" => "Another download was using your Apple Account sign-in.",
+        "apple_account_file_problem" => "The saved Apple Account sign-in could not be used.",
         _ => DEFAULT_FAILURE_REASON,
     }
 }

@@ -7405,12 +7405,34 @@ fn guidance_for_installed_gamdl(category: &str) -> String {
 /// otherwise a title could decide which retry runs (review round 5).
 /// 3.x messages are read exactly as before.
 fn classify_error_for_installed_gamdl(error_msg: &str, use_wrapper: bool) -> &'static str {
+    // GAMDL 5 is refused, so no download runs on it yet.
+    if crate::services::gamdl_capabilities::detected_cli_generation()
+        == crate::services::gamdl_capabilities::GamdlCliGeneration::V5
+    {
+        return classify_error_for_gamdl_5(error_msg);
+    }
     classify_error_for_generation(
         error_msg,
         use_wrapper,
-        crate::services::gamdl_capabilities::detected_cli_generation()
-            == crate::services::gamdl_capabilities::GamdlCliGeneration::V4,
+        // 5.x puts the title first in the same way.
+        crate::services::gamdl_capabilities::uses_rip_command(
+            crate::services::gamdl_capabilities::detected_cli_generation(),
+        ),
     )
+}
+
+/// The sorting for GAMDL 5. It has no wrapper, so the wrapper setting plays
+/// no part; the sign-in failures are looked for first.
+pub(super) fn classify_error_for_gamdl_5(error_msg: &str) -> &'static str {
+    if error_msg.contains(process::DOWNLOAD_FOLDER_REFUSAL_MARK) {
+        return "io";
+    }
+    let core = process::gamdl_v5_error_core(error_msg);
+    if process::is_gamdl_v4_drm_setup_error(core) {
+        return "unknown";
+    }
+    process::classify_gamdl_v5_session_failure(error_msg, core)
+        .unwrap_or_else(|| process::classify_error(core))
 }
 
 /// The sorting itself, with the facts passed in so it can be tested without
@@ -7703,9 +7725,11 @@ pub(crate) async fn run_download_with_events(
         &format!(
             "GAMDL CLI args: {:?}",
             crate::utils::process::redact_cli_args(
-                &if crate::services::gamdl_capabilities::detected_cli_generation()
-                    == crate::services::gamdl_capabilities::GamdlCliGeneration::V4
-                {
+                // Log only. (A 5.x never gets this far: building its
+                // command is refused above.)
+                &if crate::services::gamdl_capabilities::uses_rip_command(
+                    crate::services::gamdl_capabilities::detected_cli_generation(),
+                ) {
                     options.to_cli_args_v4()
                 } else {
                     options.to_cli_args()
@@ -8370,8 +8394,10 @@ pub(crate) async fn run_download_with_events(
     // the format fallback would then download again in full (review
     // round 5). Never consulted for 3.x.
     let v4_partial_success = !status.success()
-        && crate::services::gamdl_capabilities::detected_cli_generation()
-            == crate::services::gamdl_capabilities::GamdlCliGeneration::V4
+        // 5.x has the same summary line, error list and exit code.
+        && crate::services::gamdl_capabilities::uses_rip_command(
+            crate::services::gamdl_capabilities::detected_cli_generation(),
+        )
         && {
             let raw = raw_output_lines.lock().await.snapshot();
             process::gamdl_v4_run_was_partial_success(raw.iter().map(String::as_str))

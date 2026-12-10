@@ -210,16 +210,18 @@ pub fn refuse_unsupported_target(target: &str, platform_id: &str) -> Result<(), 
 #[must_use]
 pub fn routine_install_spec(installed: Option<&str>, platform_id: &str) -> String {
     use super::gamdl_capabilities::{
-        cli_generation_of, known_bad_upgrade_target_for_platform, pip_target_spec,
-        GamdlCliGeneration,
+        cli_generation_of, known_bad_upgrade_target_for_platform, pip_target_spec, uses_rip_command,
     };
     if let Some(v) = installed.map(str::trim).filter(|v| !v.is_empty()) {
-        if cli_generation_of(v) == GamdlCliGeneration::V4 {
+        // Both questions are "rip-style", not "exactly 4": the point is to
+        // keep a newer major version somebody chose on purpose. A 5.x is
+        // refused just below while this build cannot drive it.
+        if uses_rip_command(cli_generation_of(v)) {
             // A GAMDL 4 on the refused list (4.0.0 or 4.0.1) moves to the release that
             // fixes it, staying on the GAMDL 4 trial the person chose.
             let target = known_bad_upgrade_target_for_platform(v, platform_id)
                 .unwrap_or_else(|| v.to_string());
-            if cli_generation_of(&target) == GamdlCliGeneration::V4
+            if uses_rip_command(cli_generation_of(&target))
                 && refuse_unsupported_target(&target, platform_id).is_ok()
             {
                 return pip_target_spec(&target);
@@ -704,6 +706,27 @@ pub(crate) fn build_gamdl_command_public(
     build_gamdl_command(app, urls, options, folder)
 }
 
+/// The plain message shown instead of starting a GAMDL this build cannot
+/// run, or `None` when the installed version can be run (or is not known).
+///
+/// That is any GAMDL 5 or later, whose command is not built yet, and any
+/// major version above `HIGHEST_DRIVABLE_MAJOR`. Installing one is refused
+/// (`refuse_unsupported_target`), but one can still be found installed (a
+/// reused Python environment, or pip used by hand), and it must never be
+/// given a 4.x command.
+fn undrivable_gamdl_refusal(version: Option<&str>) -> Option<String> {
+    use super::gamdl_capabilities::{
+        cli_generation_of, is_beyond_drivable_major, GamdlCliGeneration,
+    };
+    let version = version?;
+    (cli_generation_of(version) == GamdlCliGeneration::V5 || is_beyond_drivable_major(version))
+        .then(|| {
+            "This GAMDL is newer than this MeedyaDL can use; reinstall the recommended version \
+             in Settings > Tools"
+                .to_string()
+        })
+}
+
 /// Builds the complete GAMDL command with all arguments.
 ///
 /// Constructs a `tokio::process::Command` that runs:
@@ -722,6 +745,13 @@ fn build_gamdl_command(
     options: &GamdlOptions,
     folder: &RunFolder,
 ) -> Result<Command, String> {
+    // First, so that no later step can build or start anything for it.
+    if let Some(why) =
+        undrivable_gamdl_refusal(super::gamdl_capabilities::detected_version().as_deref())
+    {
+        return Err(why);
+    }
+
     // Resolve the portable Python binary path from app data directory.
     // This is the same Python installed by python_manager::install_python().
     let python_dir = platform::get_python_dir(app);
@@ -740,6 +770,8 @@ fn build_gamdl_command(
     // GAMDL 4.x is started, configured and spoken to differently, so it
     // gets its own builder. Nothing below this point runs for it, and
     // nothing in that builder runs for 3.x. See `GamdlCliGeneration`.
+    // Exactly 4, not "rip-style": that builder sends options 5.x removed
+    // (a 5.x is refused at the top of this function).
     if generation == super::gamdl_capabilities::GamdlCliGeneration::V4 {
         return build_gamdl_v4_command(&python_bin, urls, options);
     }
@@ -856,18 +888,43 @@ pub(crate) fn gamdl_v4_args(
     urls: &[String],
     options: &GamdlOptions,
 ) -> Result<Vec<String>, String> {
+    gamdl_rip_args("GAMDL 4", urls, options, GamdlOptions::to_cli_args_v4)
+}
+
+/// [`gamdl_v4_args`] for GAMDL 5, with the file GAMDL keeps the Apple
+/// Account sign-in in. The checks are the same.
+///
+/// Nothing in the app calls this while GAMDL 5 is refused (D-114):
+/// [`build_gamdl_command`] refuses first.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn gamdl_v5_args(
+    urls: &[String],
+    options: &GamdlOptions,
+    apple_auth_path: &str,
+) -> Result<Vec<String>, String> {
+    gamdl_rip_args("GAMDL 5", urls, options, |options| {
+        options.to_cli_args_v5(apple_auth_path)
+    })
+}
+
+/// The checks and the shape shared by GAMDL 4 and 5 (`rip`).
+fn gamdl_rip_args(
+    gamdl: &str,
+    urls: &[String],
+    options: &GamdlOptions,
+    cli_args: impl FnOnce(&GamdlOptions) -> Vec<String>,
+) -> Result<Vec<String>, String> {
     // 4.x has no lyrics-only mode. The builder cannot express the request,
     // and dropping it would turn "fetch the lyrics" into "download the
     // whole album again". Refused here so that no caller — today's or a
     // future one — can make that mistake (review round 4 found two that
     // would have). Callers already skip on an error from the builder.
     if options.synced_lyrics_only == Some(true) {
-        return Err(
-            "GAMDL 4 cannot download lyrics on their own (the \"Synced Lyrics Only\" setting \
+        return Err(format!(
+            "{gamdl} cannot download lyrics on their own (the \"Synced Lyrics Only\" setting \
              and MeedyaDL's extra lyrics steps need that); it would download the whole album \
              instead, so nothing was started"
-                .to_string(),
-        );
+        ));
     }
     // Released 4.0.0 asks, on first use, where to save music, and when
     // nobody can answer (as here) it stops with an error before
@@ -913,7 +970,7 @@ pub(crate) fn gamdl_v4_args(
         "--no-config".to_string(),
         "rip".to_string(),
     ];
-    args.extend(options.to_cli_args_v4());
+    args.extend(cli_args(options));
     for url in urls {
         if !url.starts_with("https://") && !url.starts_with("http://") {
             return Err(format!(
@@ -2015,5 +2072,261 @@ mod tests {
             explicit_target_pip_spec("3.0", "macos").unwrap(),
             "gamdl==3.0"
         );
+    }
+}
+
+#[cfg(test)]
+mod newer_gamdl_tests {
+    use super::*;
+
+    #[test]
+    fn build_refuses_v5_while_not_drivable() {
+        for v in ["5.0", "5.0.0", "5.0.0.dev0", "0!5.0", "6.1"] {
+            let why = undrivable_gamdl_refusal(Some(v)).expect(v);
+            assert!(why.contains("Settings > Tools"), "{why}");
+            // Not sorted as something worth trying another way.
+            let kind = crate::utils::process::classify_error(&why);
+            assert!(!matches!(kind, "codec" | "network"), "{kind}");
+        }
+        for v in [
+            None,
+            Some("3.9.1"),
+            Some("4.0.2"),
+            Some("4.1.3"),
+            Some("garbage"),
+        ] {
+            assert_eq!(undrivable_gamdl_refusal(v), None, "{v:?}");
+        }
+        // The one function that builds a download command asks first.
+        let source = include_str!("gamdl_service.rs").replace("\r\n", "\n");
+        let body = source
+            .split_once("\nfn build_gamdl_command(")
+            .expect("build_gamdl_command")
+            .1;
+        let asks = body.find("undrivable_gamdl_refusal(").expect("asks");
+        let starts = body.find("Command::new(").expect("starts");
+        assert!(asks < starts);
+    }
+}
+
+/// Step 1.1 of the GAMDL 5 preparation plan: the full GAMDL 4 command and
+/// the install choices, pinned before anything else changes.
+#[cfg(test)]
+mod golden_tests {
+    use super::*;
+    use crate::services::gamdl_capabilities::{
+        capability_cache_test_lock, pip_target_spec, pip_version_spec_for_platform,
+        set_detected_version,
+    };
+    use crate::utils::golden::{args_block, assert_golden};
+
+    #[test]
+    fn golden_v4_args() {
+        let _lock = capability_cache_test_lock();
+        let usual = crate::services::config_service::get_default_output_path().ok();
+        let link = "https://music.apple.com/gb/album/x/1".to_string();
+        let mut cases = crate::models::gamdl_options::golden_tests::cases();
+        cases.push((
+            "blank download folder",
+            GamdlOptions {
+                output_path: Some("   ".to_string()),
+                ..GamdlOptions::default()
+            },
+        ));
+        cases.push((
+            "refused download folder",
+            GamdlOptions {
+                output_path: Some("/music/../other".to_string()),
+                ..GamdlOptions::default()
+            },
+        ));
+        let mut out = String::new();
+        for version in ["4.0.2", "4.1.3"] {
+            set_detected_version(Some(version.to_string()));
+            let mut run = |name: &str, urls: &[String], options: &GamdlOptions| {
+                out.push_str(&format!("## {version}: {name}\n"));
+                match gamdl_v4_args(urls, options) {
+                    Ok(mut args) => {
+                        // The usual Music folder differs between machines.
+                        for arg in &mut args {
+                            if usual.as_deref() == Some(arg.as_str()) {
+                                *arg = "<usual Music folder>".to_string();
+                            }
+                        }
+                        out.push_str(&args_block(&args));
+                    }
+                    Err(why) => out.push_str(&format!("  refused: {why}\n")),
+                }
+            };
+            for (name, options) in &cases {
+                run(name, std::slice::from_ref(&link), options);
+            }
+            run(
+                "two links",
+                &[
+                    link.clone(),
+                    "http://music.apple.com/gb/song/y/2".to_string(),
+                ],
+                &GamdlOptions::default(),
+            );
+            run(
+                "a link that is not a web address",
+                &["--wrapper".to_string()],
+                &GamdlOptions::default(),
+            );
+        }
+        set_detected_version(None);
+        assert_golden("services/golden/v4_args.txt", &out);
+    }
+
+    #[test]
+    fn golden_install_specs() {
+        const PLATFORMS: [&str; 6] = [
+            "macos",
+            "windows-x86_64",
+            "windows-aarch64",
+            "linux-x86_64",
+            "linux-aarch64",
+            "linux-armv7",
+        ];
+        const VERSIONS: [&str; 7] = [
+            "3.9.1",
+            "4.0.0",
+            "4.0.2",
+            "4.1.3",
+            "5.0",
+            "5.0.0.dev0",
+            "0!5.0",
+        ];
+        let mut out = String::new();
+        for version in VERSIONS {
+            out.push_str(&format!(
+                "pip_target_spec {version}: {}\n",
+                pip_target_spec(version)
+            ));
+        }
+        for platform in PLATFORMS {
+            out.push_str(&format!("## {platform}\n"));
+            out.push_str(&format!(
+                "  range: {}\n",
+                pip_version_spec_for_platform(platform)
+            ));
+            // The range depends on the machine running the test, so a
+            // routine install that falls back to it is named, not copied.
+            let range = crate::services::gamdl_capabilities::pip_version_spec();
+            for installed in std::iter::once(None).chain(VERSIONS.map(Some)) {
+                let spec = routine_install_spec(installed, platform);
+                let spec = if spec == range {
+                    "<this machine's tested range>".to_string()
+                } else {
+                    spec
+                };
+                out.push_str(&format!(
+                    "  routine install, {} installed: {spec}\n",
+                    installed.unwrap_or("nothing")
+                ));
+            }
+            for version in VERSIONS {
+                let verdict = match refuse_unsupported_target(version, platform) {
+                    Ok(()) => "allowed".to_string(),
+                    Err(why) => format!("refused: {why}"),
+                };
+                out.push_str(&format!("  target {version}: {verdict}\n"));
+            }
+        }
+        assert_golden("services/golden/install_specs.txt", &out);
+    }
+}
+
+/// The GAMDL 5 command (preparation plan step 1.5). It is not reachable in
+/// the app while GAMDL 5 is refused.
+#[cfg(test)]
+mod gamdl5_command_tests {
+    use super::*;
+    use crate::services::gamdl_capabilities::{capability_cache_test_lock, set_detected_version};
+
+    /// Every `rip` option of GAMDL 5, copied from `cli/options.py` on the
+    /// `5.x` branch at commit 6b6514d, with each on/off spelling.
+    const V5_OPTIONS: &str = "--select --artist-auto-select --output-dir --temp-path \
+        --overwrite --no-overwrite --segment-concurrency --concurrent-downloads --song-codec \
+        --use-album-date --no-use-album-date --song-codec-priority --music-video-codec \
+        --music-video-codec-priority --music-video-container --max-height \
+        --uploaded-video-quality --ask-song-codec --ask-music-video-streams \
+        --ask-uploaded-video-quality --save-cover --no-save-cover --cover-format \
+        --embedded-cover-size --file-cover-size --no-tag --tag --exclude-tags --no-lyrics-file \
+        --lyrics-file-format --embedded-lyrics-format --date-tag-template --save-playlist \
+        --no-save-playlist --fail-fast --database --no-database --database-path \
+        --save-metadata --no-save-metadata --no-progress --max-visible-tracks \
+        --no-tracebacks --apple-auth-path --apple-auth-state-dir --storefront --language \
+        --drm-fallback --disable-kotone --no-disable-kotone --widevine-device-path \
+        --playready-device-path --album-folder-template --compilation-folder-template \
+        --no-album-folder-template --playlist-folder-template --single-disc-file-template \
+        --multi-disc-file-template --no-album-file-template --playlist-file-template \
+        --truncate";
+
+    #[test]
+    fn v5_args_have_no_removed_option() {
+        let _lock = capability_cache_test_lock();
+        set_detected_version(Some("5.0".to_string()));
+        let known: Vec<&str> = V5_OPTIONS.split_whitespace().collect();
+        let link = "https://music.apple.com/gb/album/x/1".to_string();
+        let mut built = 0;
+        for (name, options) in crate::models::gamdl_options::golden_tests::cases() {
+            let Ok(args) = gamdl_v5_args(std::slice::from_ref(&link), &options, "/a/auth.json")
+            else {
+                continue;
+            };
+            built += 1;
+            assert_eq!(
+                args[..6],
+                [
+                    "-c",
+                    GAMDL_V4_LAUNCHER,
+                    "--no-config",
+                    "rip",
+                    "--apple-auth-path",
+                    "/a/auth.json"
+                ],
+                "{name}"
+            );
+            assert_eq!(args.last(), Some(&link), "{name}");
+            for flag in args[4..].iter().filter(|a| a.starts_with("--")) {
+                assert!(known.contains(&flag.as_str()), "{name}: {flag}");
+            }
+        }
+        assert!(built > 0);
+        set_detected_version(None);
+    }
+
+    #[test]
+    fn v5_args_name_the_device_file_the_new_way_and_keep_the_checks() {
+        let _lock = capability_cache_test_lock();
+        set_detected_version(Some("5.0".to_string()));
+        let link = "https://music.apple.com/gb/album/x/1".to_string();
+        let options = GamdlOptions {
+            wvd_path: Some("/d/device.wvd".to_string()),
+            language: Some("fr-FR".to_string()),
+            use_wrapper: Some(true),
+            output_path: Some("/music".to_string()),
+            ..GamdlOptions::default()
+        };
+        let args = gamdl_v5_args(std::slice::from_ref(&link), &options, "/a/auth.json").unwrap();
+        for pair in [
+            ["--widevine-device-path", "/d/device.wvd"],
+            ["--language", "fr-FR"],
+            ["--output-dir", "/music"],
+        ] {
+            assert!(args.windows(2).any(|w| w == pair), "{pair:?} in {args:?}");
+        }
+        let lyrics_only = GamdlOptions {
+            synced_lyrics_only: Some(true),
+            ..options.clone()
+        };
+        let why =
+            gamdl_v5_args(std::slice::from_ref(&link), &lyrics_only, "/a/auth.json").unwrap_err();
+        assert!(why.starts_with("GAMDL 5 cannot"), "{why}");
+        let bad = ["--wrapper".to_string()];
+        assert!(gamdl_v5_args(&bad, &options, "/a/auth.json").is_err());
+        set_detected_version(None);
     }
 }

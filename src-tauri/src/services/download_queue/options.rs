@@ -97,9 +97,12 @@ pub(crate) fn plan_drm_backend_for_now(settings: &AppSettings) -> DrmPlan {
     // 4 stops the whole run. So on 4.x a PlayReady choice falls back to the
     // built-in (Widevine) unlocking and says so — the same outcome as the
     // 4.x command builder, which never passes PlayReady on.
-    if crate::services::gamdl_capabilities::detected_cli_generation()
-        == crate::services::gamdl_capabilities::GamdlCliGeneration::V4
-    {
+    // 5.x too: the PlayReady extra is not installed there either, and 3.x's
+    // way of asking for it does not exist. (The wording of the line that is
+    // logged belongs to the later 5.x screens step.)
+    if crate::services::gamdl_capabilities::uses_rip_command(
+        crate::services::gamdl_capabilities::detected_cli_generation(),
+    ) {
         return plan_drm_backend_on_gamdl_4(settings);
     }
     let understands = crate::services::gamdl_capabilities::supports(

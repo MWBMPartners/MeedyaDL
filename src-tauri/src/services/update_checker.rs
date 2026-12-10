@@ -1516,6 +1516,21 @@ pub async fn wrapper_note_with_certainty(
     current: &str,
     target: &str,
 ) -> Option<(String, bool)> {
+    // GAMDL 5 drops the wrapper and cookies alike, so people who use either
+    // are told. There is no wrapper version to read, and nothing uncertain.
+    if !gamdl_capabilities::gamdl_uses_wrapper(target) {
+        let uses_cookies = settings
+            .cookies_path
+            .as_deref()
+            .is_some_and(|path| !path.trim().is_empty());
+        return wrapper_note_for(
+            Some(current),
+            target,
+            settings.use_wrapper || uses_cookies,
+            None,
+        )
+        .map(|note| (note, false));
+    }
     if !settings.use_wrapper {
         return None;
     }
@@ -1578,12 +1593,18 @@ fn wrapper_name_for_target(gamdl_version: &str) -> String {
     }
 }
 
+/// What a person who uses the wrapper or cookies is told before moving to
+/// GAMDL 5.
+const GAMDL_5_SIGN_IN_NOTE: &str = "GAMDL 5 does not use the wrapper or cookies; you will sign \
+                                    in with your Apple Account instead.";
+
 /// The warning for a GAMDL update that may not take the wrapper the person
 /// has (`docs/decisions/D-004`). Pure.
 ///
 /// - `installed`: the GAMDL version in use now (`None` = not installed).
 /// - `target`: the GAMDL version the update or install would give.
-/// - `use_wrapper`: whether the person has the wrapper switched on.
+/// - `use_wrapper`: whether the person has the wrapper switched on (for a
+///   GAMDL 5 target: the wrapper or cookies).
 /// - `reported`: the version the person's wrapper reports, if it could be
 ///   read; `None` is said honestly as "could not read".
 ///
@@ -1606,6 +1627,9 @@ pub fn wrapper_note_for(
     }
     let installed = installed?;
     let from = gamdl_capabilities::wrapper_era_of(installed)?;
+    if !gamdl_capabilities::gamdl_uses_wrapper(target) {
+        return Some(GAMDL_5_SIGN_IN_NOTE.to_string());
+    }
     let to = gamdl_capabilities::wrapper_era_of(target)?;
     let from_requirement = gamdl_capabilities::wrapper_requirement_of(installed);
     let to_requirement = gamdl_capabilities::wrapper_requirement_of(target);
@@ -4590,5 +4614,87 @@ mod tests {
             compare_installed_against_latest(Some("2.6.1 (release)"), Some("2.6.2")),
             VersionVerdict::UpdateAvailable
         );
+    }
+}
+
+/// Step 1.1 of the GAMDL 5 preparation plan: every wrapper warning between
+/// 3.x and 4.x releases, pinned before anything else changes.
+#[cfg(test)]
+mod golden_tests {
+    use super::{wrapper_note_for, wrapper_note_with_certainty, GAMDL_5_SIGN_IN_NOTE};
+    use crate::utils::golden::assert_golden;
+
+    #[tokio::test]
+    async fn a_move_to_gamdl_5_tells_wrapper_and_cookie_users() {
+        let mut settings = crate::models::settings::AppSettings {
+            use_wrapper: false,
+            cookies_path: None,
+            ..Default::default()
+        };
+        assert_eq!(
+            wrapper_note_with_certainty(&settings, "4.1.3", "5.0").await,
+            None
+        );
+        let told = Some((GAMDL_5_SIGN_IN_NOTE.to_string(), false));
+        settings.cookies_path = Some("/music/cookies.txt".to_string());
+        for from in ["3.5.2", "3.9.1", "4.1.3"] {
+            for target in ["5.0", "5.0.0.dev0"] {
+                assert_eq!(
+                    wrapper_note_with_certainty(&settings, from, target).await,
+                    told
+                );
+            }
+        }
+        // Cookie users are still not warned about a 3.x or 4.x move.
+        assert_eq!(
+            wrapper_note_with_certainty(&settings, "3.9.1", "4.1.3").await,
+            None
+        );
+        settings.cookies_path = None;
+        settings.use_wrapper = true;
+        assert_eq!(
+            wrapper_note_with_certainty(&settings, "4.1.3", "5.0").await,
+            told
+        );
+        assert_eq!(wrapper_note_for(Some("5.0"), "5.1", true, None), None);
+    }
+
+    #[test]
+    fn golden_wrapper_notes() {
+        const VERSIONS: [&str; 7] = [
+            "3.5.2", "3.8.1", "3.9.1", "4.0.2", "4.1.1", "4.1.2", "4.1.3",
+        ];
+        let mut notes: Vec<String> = Vec::new();
+        let mut rows = String::new();
+        for installed in std::iter::once(None).chain(VERSIONS.map(Some)) {
+            for target in VERSIONS {
+                for reported in [None, Some("0.0.2"), Some("1.0.0"), Some("1.0.1")] {
+                    assert_eq!(
+                        wrapper_note_for(installed, target, false, reported),
+                        None,
+                        "nobody without the wrapper is warned"
+                    );
+                    let cell = match wrapper_note_for(installed, target, true, reported) {
+                        None => "none".to_string(),
+                        Some(note) => {
+                            let i = notes.iter().position(|n| *n == note).unwrap_or_else(|| {
+                                notes.push(note);
+                                notes.len() - 1
+                            });
+                            format!("note {}", i + 1)
+                        }
+                    };
+                    rows.push_str(&format!(
+                        "{} -> {target}, wrapper reports {}: {cell}\n",
+                        installed.unwrap_or("nothing"),
+                        reported.unwrap_or("nothing")
+                    ));
+                }
+            }
+        }
+        for (i, note) in notes.iter().enumerate() {
+            rows.push_str(&format!("note {}: {note}\n", i + 1));
+        }
+        assert_golden("services/golden/wrapper_notes.txt", &rows);
     }
 }

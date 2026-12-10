@@ -852,7 +852,9 @@ pub fn pip_target_spec(target: &str) -> String {
     // added: it pulls in `cryptography` at a range with no Windows ARM64
     // build (see the per-platform ceiling notes), and only the few people
     // who choose PlayReady need it — a follow-up in the 4.0 audit.
-    if cli_generation_of(target) == GamdlCliGeneration::V4 {
+    // "rip-style", not "exactly 4": 5.x keeps Widevine in the same optional
+    // extra. (A 5.x target is still refused before it gets here.)
+    if uses_rip_command(cli_generation_of(target)) {
         return format!("gamdl[widevine]=={target}");
     }
     format!("gamdl=={target}")
@@ -1492,6 +1494,20 @@ pub enum GamdlFeature {
     /// set-up, for example). Checked against 4.0.2's own source; earlier
     /// 4.x releases are refused anyway (`KNOWN_BAD_VERSIONS`).
     GamdlFourWordTimedLyricsFile,
+
+    // ---------------------------------------------------------------------
+    // GAMDL 5 (prepared ahead of release; nothing drives a 5.x yet)
+    // ---------------------------------------------------------------------
+    /// GAMDL 5 signs in with the person's own Apple Account. Cookies and the
+    /// wrapper are gone, so nothing needs a wrapper. Read from the 5.x
+    /// branch, which may still change
+    /// (`.github/audits/gamdl-v5.0-preview-audit.md`).
+    AppleAccountSignIn,
+
+    /// GAMDL 5's choice of fallback unlocking (`--drm-fallback`,
+    /// `--disable-kotone`, and separate Widevine and PlayReady device
+    /// options). Nothing sends these yet.
+    FallbackUnlockOptions,
 }
 
 impl GamdlFeature {
@@ -1525,7 +1541,10 @@ impl GamdlFeature {
             }
             // GAMDL v3.6 family (#853):
             // Added in v3.6 — single HTTP URL replacing the three wrapper-v1 sockets.
-            Self::WrapperUrl => is_version_at_least(version, "3.6"),
+            // GAMDL 5 has no wrapper at all.
+            Self::WrapperUrl => {
+                is_version_at_least(version, "3.6") && !is_version_at_least(version, "5.0")
+            }
             // Codec identifier rename in v3.6 (aac-legacy → aac-web).
             Self::AacWebCodecRename => is_version_at_least(version, "3.6"),
             // Native muxing in v3.6 — no external FFmpeg/MP4Box/mp4decrypt path
@@ -1565,8 +1584,11 @@ impl GamdlFeature {
             Self::WrapperDecryptHostPort => {
                 is_version_at_least(version, "3.8.2") && !is_version_at_least(version, "4.1.0")
             }
-            // GAMDL 4.1.0+: Wrapper v2 1.0.0 session interface.
-            Self::WrapperSessionApi => is_version_at_least(version, "4.1.0"),
+            // GAMDL 4.1.0+: Wrapper v2 1.0.0 session interface. Not 5.x,
+            // which has no wrapper at all.
+            Self::WrapperSessionApi => {
+                is_version_at_least(version, "4.1.0") && !is_version_at_least(version, "5.0")
+            }
             // GAMDL v3.8 family (#962, #963, #1002):
             // `/v1/play/assets` unlocked every non-web codec except ALAC
             // for wrapper-less downloads.
@@ -1575,6 +1597,9 @@ impl GamdlFeature {
             Self::GamdlFourRestoredOptions => is_version_at_least(version, "4.0.1"),
             Self::GamdlFourSharedAlbumCover => is_version_at_least(version, "4.0.2"),
             Self::GamdlFourWordTimedLyricsFile => is_version_at_least(version, "4.0.2"),
+            Self::AppleAccountSignIn | Self::FallbackUnlockOptions => {
+                is_version_at_least(version, "5.0")
+            }
         }
     }
 }
@@ -1603,12 +1628,21 @@ pub enum WrapperEra {
     V2Session,
 }
 
+/// Does this GAMDL have anything to do with a wrapper? `false` only for
+/// GAMDL 5 and later, which signs in with an Apple Account instead. A
+/// version whose major number cannot be read is not taken to be a 5.
+#[must_use]
+pub fn gamdl_uses_wrapper(version: &str) -> bool {
+    major_version_of(version).is_none_or(|major| major < 5)
+}
+
 /// The wrapper era a GAMDL version belongs to, or `None` when the version
-/// cannot be read (unknown means "assume nothing").
+/// cannot be read (unknown means "assume nothing") or when that GAMDL uses
+/// no wrapper ([`gamdl_uses_wrapper`]).
 #[must_use]
 pub fn wrapper_era_of(version: &str) -> Option<WrapperEra> {
     // An unreadable version is not guessed at.
-    if !is_parseable_semver(version) {
+    if !is_parseable_semver(version) || !gamdl_uses_wrapper(version) {
         return None;
     }
     Some(if is_version_at_least(version, "4.1.0") {
@@ -1791,6 +1825,20 @@ pub enum GamdlCliGeneration {
     /// GAMDL 4.x: `gamdl --no-config rip <options> <urls>`, YAML settings,
     /// renamed options. See `GamdlOptions::to_cli_args_v4`.
     V4,
+    /// GAMDL 5.x: still the `rip` command, but several options are gone and
+    /// a person signs in with an Apple Account instead. **No command is
+    /// built for it yet**: `gamdl_service::build_gamdl_command` refuses it
+    /// (`.github/audits/gamdl-v5.0-preview-audit.md`).
+    V5,
+}
+
+/// Is this a GAMDL that is run as `gamdl ... rip` and prints GAMDL 4's
+/// result lines (4.x and 5.x)? Use this where the question is about that
+/// shared shape; compare with [`GamdlCliGeneration::V4`] only for
+/// something that is true of 4.x alone.
+#[must_use]
+pub const fn uses_rip_command(generation: GamdlCliGeneration) -> bool {
+    matches!(generation, GamdlCliGeneration::V4 | GamdlCliGeneration::V5)
 }
 
 /// The highest GAMDL major version this MeedyaDL build will install and
@@ -1856,7 +1904,8 @@ pub fn numeric_version(version: &str) -> Option<(u32, u32, u32)> {
 #[must_use]
 pub fn cli_generation_of(version: &str) -> GamdlCliGeneration {
     match major_version_of(version) {
-        Some(major) if major >= 4 => GamdlCliGeneration::V4,
+        Some(major) if major >= 5 => GamdlCliGeneration::V5,
+        Some(4) => GamdlCliGeneration::V4,
         _ => GamdlCliGeneration::V3,
     }
 }
@@ -1890,7 +1939,11 @@ pub fn idle_minutes_for(configured_minutes: u32, generation: GamdlCliGeneration)
     let configured = configured_minutes.max(1);
     match generation {
         GamdlCliGeneration::V3 => configured,
-        GamdlCliGeneration::V4 => configured.max(GAMDL_V4_MIN_IDLE_MINUTES),
+        // 5.x prints the same lines as 4.x and is just as silent while an
+        // item downloads (its output code is unchanged), so the same floor.
+        GamdlCliGeneration::V4 | GamdlCliGeneration::V5 => {
+            configured.max(GAMDL_V4_MIN_IDLE_MINUTES)
+        }
     }
 }
 
@@ -3911,11 +3964,28 @@ v2_htp = "0.0.1"
     }
 
     #[test]
-    fn generation_is_v4_only_from_major_four() {
+    fn v5_is_its_own_generation() {
+        for v in ["5.0", "5.0.0", "5.1", "6.0"] {
+            assert_eq!(cli_generation_of(v), GamdlCliGeneration::V5, "{v}");
+        }
+        assert!(uses_rip_command(GamdlCliGeneration::V4));
+        assert!(uses_rip_command(GamdlCliGeneration::V5));
+        assert!(!uses_rip_command(GamdlCliGeneration::V3));
+    }
+
+    #[test]
+    fn dev_version_reads_as_v5() {
+        for v in ["5.0.0.dev0", "5.0.0rc1", "0!5.0"] {
+            assert_eq!(cli_generation_of(v), GamdlCliGeneration::V5, "{v}");
+        }
+    }
+
+    #[test]
+    fn generation_is_v4_only_for_major_four() {
         for v in ["3.0", "3.9.1", "3.10", "garbage", ""] {
             assert_eq!(cli_generation_of(v), GamdlCliGeneration::V3, "{v}");
         }
-        for v in ["4.0", "4.0.0a0", "4.2.1", "5.0"] {
+        for v in ["4.0", "4.0.0a0", "4.2.1"] {
             assert_eq!(cli_generation_of(v), GamdlCliGeneration::V4, "{v}");
         }
     }
@@ -3964,5 +4034,177 @@ v2_htp = "0.0.1"
             assert!(!GamdlFeature::FFmpegPath.is_available_on(v), "{v}");
             assert!(!GamdlFeature::NoExceptionsFlag.is_available_on(v), "{v}");
         }
+    }
+}
+
+/// Step 1.1 of the GAMDL 5 preparation plan: every version-dependent answer,
+/// pinned before anything else changes. The GAMDL 5 rows are in files of
+/// their own, so the 3.x and 4.x files never need editing for it.
+#[cfg(test)]
+mod golden_tests {
+    use super::*;
+    use crate::models::gamdl_options::SongCodec;
+    use crate::utils::golden::assert_golden;
+    use GamdlFeature as F;
+
+    /// The gates that existed before GAMDL 5 was looked at.
+    const FEATURES: [GamdlFeature; 18] = [
+        F::NativeCodecPriority,
+        F::WrapperM3u8Ip,
+        F::PlaylistFolderTemplate,
+        F::NoExceptionsFlag,
+        F::WrapperUrl,
+        F::AacWebCodecRename,
+        F::NativeMuxing,
+        F::MusicVideoRemuxMode,
+        F::FFmpegPath,
+        F::ClassicalMusicHostRequired,
+        F::StorefrontIniKeyStripped,
+        F::WrapperDecryptHostPort,
+        F::WrapperSessionApi,
+        F::AssetsApiUnlocksLossyCodecs,
+        F::PlayReadyDrmBackend,
+        F::GamdlFourRestoredOptions,
+        F::GamdlFourSharedAlbumCover,
+        F::GamdlFourWordTimedLyricsFile,
+    ];
+
+    /// The gates added for GAMDL 5. They stay out of the pinned table, so
+    /// that it needs no editing; the test below keeps them off before 5.
+    const GAMDL_5_FEATURES: [GamdlFeature; 2] = [F::AppleAccountSignIn, F::FallbackUnlockOptions];
+
+    #[test]
+    fn gamdl_5_gates_are_off_before_5() {
+        for gate in GAMDL_5_FEATURES {
+            for v in EARLIER {
+                // An unreadable version is compared as zero here.
+                assert!(!gate.is_available_on(v), "{gate:?} {v}");
+            }
+            for v in FIVE {
+                assert!(gate.is_available_on(v), "{gate:?} {v}");
+            }
+        }
+    }
+
+    /// Fails to compile when a gate is added, as a reminder to pin it.
+    #[allow(dead_code)]
+    fn every_gate_is_pinned(feature: GamdlFeature) {
+        match feature {
+            F::NativeCodecPriority
+            | F::WrapperM3u8Ip
+            | F::PlaylistFolderTemplate
+            | F::NoExceptionsFlag
+            | F::WrapperUrl
+            | F::AacWebCodecRename
+            | F::NativeMuxing
+            | F::MusicVideoRemuxMode
+            | F::FFmpegPath
+            | F::ClassicalMusicHostRequired
+            | F::StorefrontIniKeyStripped
+            | F::WrapperDecryptHostPort
+            | F::WrapperSessionApi
+            | F::AssetsApiUnlocksLossyCodecs
+            | F::PlayReadyDrmBackend
+            | F::GamdlFourRestoredOptions
+            | F::GamdlFourSharedAlbumCover
+            | F::GamdlFourWordTimedLyricsFile
+            | F::AppleAccountSignIn
+            | F::FallbackUnlockOptions => {}
+        }
+    }
+
+    const EARLIER: [&str; 12] = [
+        "3.0", "3.5.2", "3.6", "3.8.2", "3.8.5", "3.9.1", "4.0.0", "4.0.2", "4.1.0", "4.1.2",
+        "4.1.3", "garbage",
+    ];
+    const FIVE: [&str; 4] = ["5.0", "5.0.0", "5.0.0.dev0", "5.1"];
+
+    fn feature_block(version: Option<&str>) -> String {
+        set_detected_version(version.map(str::to_string));
+        let on: Vec<String> = FEATURES
+            .iter()
+            .filter(|f| supports(**f))
+            .map(|f| format!("{f:?}"))
+            .collect();
+        let needs_wrapper: Vec<&str> = [
+            SongCodec::Alac,
+            SongCodec::Atmos,
+            SongCodec::Ac3,
+            SongCodec::AacBinaural,
+            SongCodec::Aac,
+            SongCodec::AacLegacy,
+        ]
+        .iter()
+        .filter(|c| c.is_wrapper_dependent_runtime())
+        .map(SongCodec::to_cli_string)
+        .collect();
+        let generation = detected_cli_generation();
+        let mut out = format!("## {}\n", version.unwrap_or("not known"));
+        out.push_str(&format!("  gates on: {}\n", on.join(" ")));
+        if let Some(v) = version {
+            let by_number: Vec<String> = FEATURES
+                .iter()
+                .filter(|f| f.is_available_on(v))
+                .map(|f| format!("{f:?}"))
+                .collect();
+            out.push_str(&format!("  by version number: {}\n", by_number.join(" ")));
+        }
+        out.push_str(&format!(
+            "  command generation: {generation:?}, stall minutes for 5: {}\n",
+            idle_minutes_for(5, generation)
+        ));
+        out.push_str(&format!(
+            "  helper paths accepted: {}, beyond what can be driven: {}\n",
+            tool_path_flags_accepted(),
+            version.is_some_and(is_beyond_drivable_major)
+        ));
+        out.push_str(&format!(
+            "  codecs needing the wrapper: {}\n",
+            needs_wrapper.join(" ")
+        ));
+        set_detected_version(None);
+        out
+    }
+
+    #[test]
+    fn golden_feature_table() {
+        let _lock = capability_cache_test_lock();
+        let mut out = feature_block(None);
+        for v in EARLIER {
+            out.push_str(&feature_block(Some(v)));
+        }
+        assert_golden("services/golden/feature_table.txt", &out);
+        let five: String = FIVE.iter().map(|v| feature_block(Some(v))).collect();
+        assert_golden("services/golden/feature_table_gamdl5.txt", &five);
+    }
+
+    fn wrapper_block(versions: &[&str]) -> String {
+        versions
+            .iter()
+            .map(|v| {
+                let era = wrapper_era_of(v);
+                format!(
+                    "{v}: era {era:?}, takes {:?}, era's first version {:?}\n",
+                    wrapper_requirement_of(v),
+                    era.and_then(required_wrapper_version)
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn golden_wrapper_tables() {
+        let mut versions = vec!["2.9.1", "3.8.1", "4.1.1", "4.1.2rc1", "4.2.0"];
+        versions.extend(EARLIER);
+        assert_golden(
+            "services/golden/wrapper_tables.txt",
+            &wrapper_block(&versions),
+        );
+        let mut five = FIVE.to_vec();
+        five.push("6.0");
+        assert_golden(
+            "services/golden/wrapper_tables_gamdl5.txt",
+            &wrapper_block(&five),
+        );
     }
 }
