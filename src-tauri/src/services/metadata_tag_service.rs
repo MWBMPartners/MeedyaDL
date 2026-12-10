@@ -72,6 +72,10 @@ use crate::services::apple_music_api::AlbumMetadata;
 use crate::services::{apple_music_api, config_service, dependency_manager};
 use crate::utils::tag_save::{self, NotSaved, SaveWhat};
 
+/// What [`apply_codec_metadata_tags`] answers for a single file that could
+/// not be saved because the disk is full.
+pub(crate) const DISK_FULL: &str = "not enough free disk space";
+
 /// Applies codec-specific custom metadata tags to all M4A files in the
 /// given output directory.
 ///
@@ -161,6 +165,7 @@ pub(crate) fn apply_codec_metadata_tags(
         if is_m4a(path) {
             match tag_single_file(path, &tag_writer) {
                 Ok(()) => tagged_count += 1,
+                Err(e) if e.is_no_space() => return Err(DISK_FULL.to_string()),
                 Err(e) => {
                     log::debug!("Failed to tag {}: {}", path.display(), e);
                 }

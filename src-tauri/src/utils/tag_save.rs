@@ -23,6 +23,7 @@
 // failure type is large; failures are rare, so its size does not matter.
 #![allow(clippy::result_large_err)]
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, OnceLock};
@@ -34,7 +35,7 @@ use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
 use crate::models::settings::AppSettings;
-use crate::utils::atomic_write::atomic_write_private;
+use crate::utils::atomic_write::atomic_write_private_io;
 use crate::utils::{platform, working_folders};
 
 /// Temporary files an earlier save left behind are removed only once they are
@@ -191,13 +192,7 @@ const UNCLAIMED_AFTER: Duration = Duration::from_secs(2 * 3600);
 /// late) is shown in the activity log instead of waiting for ever.
 pub fn take_problems_under(roots: &[PathBuf]) -> Vec<SaveProblem> {
     let mut list = locked(&PROBLEMS);
-    let all = std::mem::take(&mut *list);
-    let (mine, others): (Vec<_>, Vec<_>) = all
-        .into_iter()
-        .partition(|p| roots.iter().any(|root| p.path.starts_with(root)));
-    let (stale, keep): (Vec<_>, Vec<_>) = others
-        .into_iter()
-        .partition(|p| p.at.elapsed() >= UNCLAIMED_AFTER);
+    let (mine, stale, keep) = share_out(std::mem::take(&mut *list), roots);
     *list = keep;
     drop(list);
     if !stale.is_empty() {
@@ -209,6 +204,21 @@ pub fn take_problems_under(roots: &[PathBuf]) -> Vec<SaveProblem> {
         }
     }
     mine
+}
+
+/// Splits `all` into the problems for files under `roots`, the others that
+/// have waited too long to be claimed, and the rest.
+fn share_out(
+    all: Vec<SaveProblem>,
+    roots: &[PathBuf],
+) -> (Vec<SaveProblem>, Vec<SaveProblem>, Vec<SaveProblem>) {
+    let (mine, others): (Vec<_>, Vec<_>) = all
+        .into_iter()
+        .partition(|p| roots.iter().any(|root| p.path.starts_with(root)));
+    let (stale, keep) = others
+        .into_iter()
+        .partition(|p| p.at.elapsed() >= UNCLAIMED_AFTER);
+    (mine, stale, keep)
 }
 
 /// The library's failure as the problem to report.
@@ -499,7 +509,9 @@ fn write_json<T: Serialize>(path: &Path, value: &T, context: &str) -> std::io::R
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)?;
     }
-    atomic_write_private(path, &bytes, context).map_err(std::io::Error::other)
+    // The system's own error is handed back: the library tells a full disk
+    // from other failures by its kind.
+    atomic_write_private_io(path, &bytes, context)
 }
 
 // ------------------------------------------------------------
@@ -1012,6 +1024,26 @@ impl Store {
             .collect()
     }
 
+    fn last_cleanup_path(&self) -> PathBuf {
+        self.retries.with_file_name("last-cleanup")
+    }
+
+    /// Whether the search for leftover temporary files is due again. A time
+    /// that cannot be read, or that is in the future, counts as due.
+    fn cleanup_due(&self, now: u64) -> bool {
+        std::fs::read_to_string(self.last_cleanup_path())
+            .ok()
+            .and_then(|text| text.trim().parse::<u64>().ok())
+            .is_none_or(|last| last > now || now - last >= LEFTOVER_AGE.as_secs())
+    }
+
+    /// Notes that the search for leftover temporary files ran at `now`.
+    fn cleaned(&self, now: u64) {
+        if let Err(e) = write_json(&self.last_cleanup_path(), &now, "the last tidy-up time") {
+            log::warn!("{e}");
+        }
+    }
+
     /// Removes change files that no note names.
     fn remove_unowned_changes(&self) {
         let _held = locked(&self.retry_lock);
@@ -1165,10 +1197,12 @@ fn redo_record(
     };
     let mut tally = Tally::default();
     if !change.mp4.is_empty() {
-        let result = mm::edit_tags_with(path, &settings, previous.as_ref(), |tag| {
-            for step in &change.mp4 {
-                apply_change(tag, step);
-            }
+        let result = in_library(|| {
+            mm::edit_tags_with(path, &settings, previous.as_ref(), |tag| {
+                for step in &change.mp4 {
+                    apply_change(tag, step);
+                }
+            })
         })
         .map(|_| ());
         if tally.judge(path, "details", result) {
@@ -1179,7 +1213,9 @@ fn redo_record(
         if tally.cancelled {
             left.common = change.common.clone();
         } else {
-            let result = mm::write_tags_with(path, &change.common, &settings, previous.as_ref());
+            let result = in_library(|| {
+                mm::write_tags_with(path, &change.common, &settings, previous.as_ref())
+            });
             if tally.judge(path, "tags", result) {
                 left.common = change.common.clone();
             }
@@ -1288,8 +1324,10 @@ pub fn edit_mp4_with(
         path,
         what,
         |settings, previous| {
-            mm::edit_tags_with(path, settings, previous, |tag: &mut mp4ameta::Tag| {
-                (edit.borrow_mut())(tag)
+            in_library(|| {
+                mm::edit_tags_with(path, settings, previous, |tag: &mut mp4ameta::Tag| {
+                    (edit.borrow_mut())(tag)
+                })
             })
         },
         // Only for a save to be tried again: the file is as it was, so the
@@ -1323,7 +1361,7 @@ pub fn write_common_with(
         cancel,
         path,
         what,
-        |settings, previous| mm::write_tags_with(path, tags, settings, previous),
+        |settings, previous| in_library(|| mm::write_tags_with(path, tags, settings, previous)),
         || {
             Some(StoredChange {
                 mp4: Vec::new(),
@@ -1387,11 +1425,13 @@ pub fn copy_all_tags_with(
         .map_err(|e| format!("the damaged file's tags cannot be read: {e}"))?;
     let warned = |warning: &mm::SaveWarning| log::warn!("Repair: {warning}");
     let settings = config.library_settings(cancel, &store.journal, Some(&warned));
-    mm::edit_tags_with(to, &settings, None, |tag: &mut mp4ameta::Tag| {
-        tag.clear_meta_items();
-        for (ident, data) in source.data() {
-            tag.add_data(ident.clone(), data.clone());
-        }
+    in_library(|| {
+        mm::edit_tags_with(to, &settings, None, |tag: &mut mp4ameta::Tag| {
+            tag.clear_meta_items();
+            for (ident, data) in source.data() {
+                tag.add_data(ident.clone(), data.clone());
+            }
+        })
     })
     .map(|_| ())
     .map_err(|failure| match failure.error() {
@@ -1421,7 +1461,7 @@ pub fn replace_damaged_with(
     }
     let warned = |warning: &mm::SaveWarning| log::warn!("Repair: {warning}");
     let settings = config.library_settings(cancel, &store.journal, Some(&warned));
-    mm::replace_with_checked(path, new_copy, expected, &settings, previous)
+    in_library(|| mm::replace_with_checked(path, new_copy, expected, &settings, previous))
         .map_err(NotReplaced::Failed)
 }
 
@@ -1578,6 +1618,7 @@ pub fn start(app: &AppHandle) {
         .name("finish-saves".into())
         .spawn(|| {
             let opened = OpenGate;
+            let began = std::time::Instant::now();
             let Some((app, closing)) = APP.get() else {
                 return;
             };
@@ -1585,7 +1626,7 @@ pub fn start(app: &AppHandle) {
             let mut trouble = Vec::new();
             let warned = |warning: &mm::SaveWarning| log::warn!("{warning}");
             let settings = config.library_settings(Some(closing), &STORE.journal, Some(&warned));
-            match mm::finish_interrupted_saves(&settings) {
+            match in_library(|| mm::finish_interrupted_saves(&settings)) {
                 Ok(results) => {
                     for (record, result) in results {
                         match result {
@@ -1607,11 +1648,21 @@ pub fn start(app: &AppHandle) {
             }
             drop(opened);
 
-            let report = mm::remove_leftover_save_files(
-                &config.link_folders,
-                LEFTOVER_AGE,
-                Some(&STORE.journal),
-            );
+            // Walking the whole download folder is slow on a cloud or network
+            // drive, so it is done at most once in the time a leftover file
+            // must be old before it is removed.
+            if !STORE.cleanup_due(unix_now()) {
+                wait_for_the_page(began, closing);
+                tell_the_person(app, &trouble);
+                return;
+            }
+            let report = in_library(|| {
+                mm::remove_leftover_save_files(
+                    &config.link_folders,
+                    LEFTOVER_AGE,
+                    Some(&STORE.journal),
+                )
+            });
             for removed in &report.removed {
                 log::info!("Removed a leftover save file: {}", removed.display());
             }
@@ -1638,11 +1689,23 @@ pub fn start(app: &AppHandle) {
                     path.display()
                 );
             }
+            STORE.cleaned(unix_now());
+            wait_for_the_page(began, closing);
             tell_the_person(app, &trouble);
         });
     if let Err(e) = spawned {
         log::error!("Could not start finishing earlier saves: {e}");
         set_gate(Gate::Open);
+    }
+}
+
+/// How long after start-up the screen is taken to be listening.
+const PAGE_READY_AFTER: Duration = Duration::from_secs(10);
+
+/// Holds a start-up notice back until the screen can receive it.
+fn wait_for_the_page(began: std::time::Instant, closing: &AtomicBool) {
+    while began.elapsed() < PAGE_READY_AFTER && !closing.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(200));
     }
 }
 
@@ -1821,6 +1884,30 @@ pub fn moved_folder(old: &Path, new: &Path) {
 // Faults inside the tag library
 // ============================================================
 
+thread_local! {
+    /// Set while this thread is inside one of the shared library's save
+    /// functions, which catches a fault in the tag library itself.
+    static IN_LIBRARY_SAVE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs `call`, a shared-library save, marked as such for the panic filter.
+fn in_library<T>(call: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            IN_LIBRARY_SAVE.set(self.0);
+        }
+    }
+    let _restore = Restore(IN_LIBRARY_SAVE.replace(true));
+    call()
+}
+
+/// Whether a fault there is one the shared library catches and handles. A
+/// fault from MeedyaDL's own reading of a file is not, so it is still filed.
+fn is_handled_panic(file: &str) -> bool {
+    IN_LIBRARY_SAVE.get() && is_tag_library_panic(file)
+}
+
 /// Whether a fault at this source location is inside the MP4 tag library.
 fn is_tag_library_panic(file: &str) -> bool {
     file.replace('\\', "/")
@@ -1828,14 +1915,14 @@ fn is_tag_library_panic(file: &str) -> bool {
         .any(|part| part == "mp4ameta" || part.starts_with("mp4ameta-"))
 }
 
-/// A damaged file can make the MP4 tag library panic. The shared library
-/// catches that and refuses the save, so it must not also be filed as a crash
-/// of MeedyaDL. Call after crash reporting has set up its own handlers.
+/// A damaged file can make the MP4 tag library panic. During a save the shared
+/// library catches that and refuses the save, so it must not also be filed as
+/// a crash of MeedyaDL. Any other fault goes to the earlier handlers. Call after crash reporting has set up its own handlers.
 pub fn install_panic_filter() {
     let earlier = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         if let Some(at) = info.location() {
-            if is_tag_library_panic(at.file()) {
+            if is_handled_panic(at.file()) {
                 log::error!(
                     "The MP4 tag library stopped on a file at {}:{}",
                     at.file(),
@@ -2095,6 +2182,50 @@ mod tests {
         assert!(journal.records().is_err());
         assert!(journal.remove("x").is_err());
         assert_eq!(std::fs::read(&path).unwrap(), b"not records");
+    }
+
+    #[test]
+    fn a_tag_library_fault_is_filtered_only_during_a_library_save() {
+        let inside = "vendor/mp4ameta/src/lib.rs";
+        assert!(!is_handled_panic(inside));
+        assert!(in_library(|| is_handled_panic(inside)));
+        assert!(!in_library(|| is_handled_panic("src/utils/tag_save.rs")));
+        assert!(!is_handled_panic(inside));
+    }
+
+    #[test]
+    fn problems_go_to_the_download_they_belong_to() {
+        let mut old = problem(ProblemKind::Busy, "old.m4a");
+        old.path = PathBuf::from("/other/old.m4a");
+        old.at = std::time::Instant::now()
+            .checked_sub(UNCLAIMED_AFTER)
+            .unwrap_or(old.at);
+        let mut new = problem(ProblemKind::Busy, "new.m4a");
+        new.path = PathBuf::from("/other/new.m4a");
+        let mine = problem(ProblemKind::Busy, "mine.m4a");
+        let aged = old.at.elapsed() >= UNCLAIMED_AFTER;
+
+        let (taken, stale, keep) = share_out(vec![old, new, mine], &[PathBuf::from("/music")]);
+
+        assert_eq!(taken.len(), 1);
+        assert!(taken[0].path.ends_with("mine.m4a"));
+        // On a machine started less than two hours ago no earlier moment can
+        // be named, so nothing is old there.
+        assert_eq!(stale.len(), usize::from(aged));
+        assert_eq!(keep.len(), 2 - usize::from(aged));
+    }
+
+    #[test]
+    fn leftover_files_are_looked_for_at_most_once_a_week() {
+        let data = tempfile::tempdir().unwrap();
+        let store = Store::at(data.path());
+        let week = LEFTOVER_AGE.as_secs();
+        assert!(store.cleanup_due(week * 10));
+        store.cleaned(week * 10);
+        assert!(!store.cleanup_due(week * 10));
+        assert!(!store.cleanup_due(week * 11 - 1));
+        assert!(store.cleanup_due(week * 11));
+        assert!(store.cleanup_due(week * 9), "a time in the future");
     }
 
     #[test]

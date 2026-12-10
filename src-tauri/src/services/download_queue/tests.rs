@@ -7132,8 +7132,8 @@ fn every_tag_write_site_takes_the_app_wide_lock() {
     assert!(
         locks_before(
             companions,
-            "file_locks::global().lock(video_path).await",
-            "embed_and_remove_sidecar(video_path)"
+            "run_blocking_locked(",
+            "move || embed_and_remove_sidecar(&embed_path)"
         ),
         "T8"
     );

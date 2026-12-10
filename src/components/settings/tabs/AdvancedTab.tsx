@@ -259,11 +259,27 @@ const SAVE_IMMEDIATE_OPTIONS = [0, 1, 2, 3, 4, 5].map((n) => ({
   label: n === 2 ? '2 (default)' : String(n),
 }));
 
-/** Further tries, one each time the same file is next saved. */
+/** Further tries, one each time MeedyaDL starts or next saves the file. */
 const SAVE_LATER_OPTIONS = [0, 1, 2, 3, 5, 10].map((n) => ({
   value: String(n),
   label: n === 3 ? '3 (default)' : String(n),
 }));
+
+/**
+ * `options`, plus the stored value when it is not one of them (a settings file
+ * edited by hand), labelled with the number that is really used: the app never
+ * goes above `most`.
+ */
+function withStoredValue(
+  options: { value: string; label: string }[],
+  stored: number,
+  most: number
+) {
+  const value = String(stored);
+  if (options.some((o) => o.value === value)) return options;
+  const used = Math.min(stored, most);
+  return [...options, { value, label: `${used} (from your settings file)` }];
+}
 
 /**
  * The list of other folders searched for a file's other names: pick a folder,
@@ -838,14 +854,14 @@ export function AdvancedTab() {
         <Select
           label="Tries straight away when a file is busy"
           description="How many more times MeedyaDL tries at once when a file is in use or the drive does not answer."
-          options={SAVE_IMMEDIATE_OPTIONS}
+          options={withStoredValue(SAVE_IMMEDIATE_OPTIONS, saveRetriesImmediate.value, 5)}
           value={String(saveRetriesImmediate.value)}
           onChange={(e) => saveRetriesImmediate.set(Number(e.target.value))}
         />
         <Select
           label="Later tries"
           description="How many more times MeedyaDL tries when it next starts, or next saves that file."
-          options={SAVE_LATER_OPTIONS}
+          options={withStoredValue(SAVE_LATER_OPTIONS, saveRetriesLaterRuns.value, 10)}
           value={String(saveRetriesLaterRuns.value)}
           onChange={(e) => saveRetriesLaterRuns.set(Number(e.target.value))}
         />

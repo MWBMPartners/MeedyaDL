@@ -1503,6 +1503,9 @@ pub(crate) fn preserve_local_only_settings(imported: &mut AppSettings, current: 
     // an imported settings file could point at anything on disk, and it
     // means nothing on another machine anyway. Keep the local value.
     imported.prd_path = current.prd_path.clone();
+    // The folders searched for a file's other names are places on THIS
+    // machine, and saving changes files found in them (#1517).
+    imported.save_link_folders = current.save_link_folders.clone();
 
     // NOT local-only settings, but checked here because this is the one
     // function both import routes (settings file, profile bundle) call,
@@ -1909,6 +1912,18 @@ mod tests {
             output_path: "/Users/them/Music".to_string(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn an_imported_file_cannot_choose_the_folders_searched_for_other_names() {
+        let mut imported = settings_where_everything_is_set();
+        imported.save_link_folders = vec!["/Users/them/Music".to_string()];
+        let current = crate::models::settings::AppSettings {
+            save_link_folders: vec!["/Users/me/Archive".to_string()],
+            ..Default::default()
+        };
+        preserve_local_only_settings(&mut imported, &current);
+        assert_eq!(imported.save_link_folders, current.save_link_folders);
     }
 
     #[test]

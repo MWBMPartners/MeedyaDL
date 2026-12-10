@@ -209,6 +209,17 @@ pub async fn process_replaygain_for_directory(
     // Phase 3: Write tags to each file (4 tags when album gain enabled, 2 when not)
     let mut tagged_count = 0;
     for (file_path, result) in &track_results {
+        if !can_hold_tags(file_path) {
+            // A known limit (#329), not a failure to report.
+            crate::utils::activity_log::emit_verbose_app_log(
+                app,
+                &format!(
+                    "Loudness values are not saved into MKV, WebM or OGV files: {}",
+                    file_path.display()
+                ),
+            );
+            continue;
+        }
         match write_replaygain_tags(
             file_path,
             result.gain_db,
@@ -439,6 +450,16 @@ const SUPPORTED_EXTENSIONS: &[(&str, AudioFormat)] = &[
     ("ogv", AudioFormat::VorbisComment),
 ];
 
+/// Whether loudness values can be saved into this kind of file. The shared
+/// library refuses MKV, WebM and OGV today (#329).
+fn can_hold_tags(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_none_or(|e| {
+        !["mkv", "webm", "ogv"]
+            .iter()
+            .any(|v| e.eq_ignore_ascii_case(v))
+    })
+}
+
 /// Determine the audio format of a file by its extension.
 fn detect_format(path: &Path) -> Option<AudioFormat> {
     let ext = path.extension()?.to_str()?;
@@ -645,6 +666,16 @@ mod tests {
     // ----------------------------------------------------------
     // Format detection tests
     // ----------------------------------------------------------
+
+    #[test]
+    fn matroska_and_ogg_video_are_not_asked_to_hold_loudness() {
+        for no in ["a.mkv", "a.WebM", "a.ogv"] {
+            assert!(!can_hold_tags(Path::new(no)), "{no}");
+        }
+        for yes in ["a.m4a", "a.flac", "a.ogg"] {
+            assert!(can_hold_tags(Path::new(yes)), "{yes}");
+        }
+    }
 
     #[test]
     fn detect_mp4_family() {

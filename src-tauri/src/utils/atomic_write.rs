@@ -86,13 +86,29 @@ pub fn atomic_write_json<T: Serialize + ?Sized>(
 ///
 /// Returns a sentence naming the step that failed. It never includes `bytes`.
 pub fn atomic_write_private(path: &Path, bytes: &[u8], context: &str) -> Result<(), String> {
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
+    let tmp = temporary_beside(path)
         .ok_or_else(|| format!("Failed to write {context}: the path has no file name"))?;
-    let random = uuid::Uuid::new_v4().simple().to_string();
-    let tmp = path.with_file_name(format!("{name}.{}.tmp", &random[..8]));
     write_private_through(&tmp, path, bytes, context)
+}
+
+/// [`atomic_write_private`], handing back the system's own error, for a caller
+/// that must tell one kind of failure (a full disk) from another.
+///
+/// # Errors
+///
+/// The error of the step that failed; the step is only logged.
+pub fn atomic_write_private_io(path: &Path, bytes: &[u8], context: &str) -> std::io::Result<()> {
+    let tmp = temporary_beside(path).ok_or(std::io::ErrorKind::InvalidInput)?;
+    write_private_steps(&tmp, path, bytes, context).map_err(|(step, e)| {
+        log::warn!("Failed to {step} {context}: {e}");
+        e
+    })
+}
+
+fn temporary_beside(path: &Path) -> Option<std::path::PathBuf> {
+    let name = path.file_name()?.to_str()?;
+    let random = uuid::Uuid::new_v4().simple().to_string();
+    Some(path.with_file_name(format!("{name}.{}.tmp", &random[..8])))
 }
 
 /// The work behind [`atomic_write_private`], with the temporary name passed in
@@ -103,6 +119,17 @@ fn write_private_through(
     bytes: &[u8],
     context: &str,
 ) -> Result<(), String> {
+    write_private_steps(tmp, path, bytes, context)
+        .map_err(|(step, e)| format!("Failed to {step} {context}: {e}"))
+}
+
+/// The steps themselves; a failure names the step that failed.
+fn write_private_steps(
+    tmp: &Path,
+    path: &Path,
+    bytes: &[u8],
+    context: &str,
+) -> Result<(), (&'static str, std::io::Error)> {
     use std::io::Write;
 
     let mut options = std::fs::OpenOptions::new();
@@ -114,9 +141,7 @@ fn write_private_through(
     }
     // A failure here leaves nothing of ours behind: if the name was already
     // taken, what is there belongs to someone else and is not removed.
-    let mut file = options
-        .open(tmp)
-        .map_err(|e| format!("Failed to create {context}: {e}"))?;
+    let mut file = options.open(tmp).map_err(|e| ("create", e))?;
 
     let written = (|| {
         // The mode given at creation can only lose bits to the process's
@@ -132,10 +157,8 @@ fn write_private_through(
     drop(file);
 
     let renamed = written
-        .map_err(|e| format!("Failed to write {context}: {e}"))
-        .and_then(|()| {
-            std::fs::rename(tmp, path).map_err(|e| format!("Failed to rename {context}: {e}"))
-        });
+        .map_err(|e| ("write", e))
+        .and_then(|()| std::fs::rename(tmp, path).map_err(|e| ("rename", e)));
     if let Err(e) = renamed {
         let _ = std::fs::remove_file(tmp);
         return Err(e);

@@ -1866,11 +1866,22 @@ impl DownloadQueue {
             .chain(item.run_output.iter())
             .map(PathBuf::from)
             .collect();
-        roots.extend(
-            item.already_there
-                .iter()
-                .filter_map(|p| p.parent().map(PathBuf::from)),
-        );
+        // The folder of an output that is a single file, and of every file
+        // the runs reported (one download can span several album folders).
+        let beside: Vec<PathBuf> = item
+            .reported_paths
+            .iter()
+            .chain(item.already_there.iter())
+            .cloned()
+            .chain(
+                (!item.status.output_is_directory)
+                    .then(|| item.status.output_path.as_ref().map(PathBuf::from))
+                    .flatten(),
+            )
+            .filter_map(|p| p.parent().map(PathBuf::from))
+            .filter(|p| !p.as_os_str().is_empty())
+            .collect();
+        roots.extend(beside);
         roots
     }
 
