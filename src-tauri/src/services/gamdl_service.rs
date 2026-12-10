@@ -2017,3 +2017,132 @@ mod tests {
         );
     }
 }
+
+/// Step 1.1 of the GAMDL 5 preparation plan: the full GAMDL 4 command and
+/// the install choices, pinned before anything else changes.
+#[cfg(test)]
+mod golden_tests {
+    use super::*;
+    use crate::services::gamdl_capabilities::{
+        capability_cache_test_lock, pip_target_spec, pip_version_spec_for_platform,
+        set_detected_version,
+    };
+    use crate::utils::golden::{args_block, assert_golden};
+
+    #[test]
+    fn golden_v4_args() {
+        let _lock = capability_cache_test_lock();
+        let usual = crate::services::config_service::get_default_output_path().ok();
+        let link = "https://music.apple.com/gb/album/x/1".to_string();
+        let mut cases = crate::models::gamdl_options::golden_tests::cases();
+        cases.push((
+            "blank download folder",
+            GamdlOptions {
+                output_path: Some("   ".to_string()),
+                ..GamdlOptions::default()
+            },
+        ));
+        cases.push((
+            "refused download folder",
+            GamdlOptions {
+                output_path: Some("/music/../other".to_string()),
+                ..GamdlOptions::default()
+            },
+        ));
+        let mut out = String::new();
+        for version in ["4.0.2", "4.1.3"] {
+            set_detected_version(Some(version.to_string()));
+            let mut run = |name: &str, urls: &[String], options: &GamdlOptions| {
+                out.push_str(&format!("## {version}: {name}\n"));
+                match gamdl_v4_args(urls, options) {
+                    Ok(mut args) => {
+                        // The usual Music folder differs between machines.
+                        for arg in &mut args {
+                            if usual.as_deref() == Some(arg.as_str()) {
+                                *arg = "<usual Music folder>".to_string();
+                            }
+                        }
+                        out.push_str(&args_block(&args));
+                    }
+                    Err(why) => out.push_str(&format!("  refused: {why}\n")),
+                }
+            };
+            for (name, options) in &cases {
+                run(name, std::slice::from_ref(&link), options);
+            }
+            run(
+                "two links",
+                &[
+                    link.clone(),
+                    "http://music.apple.com/gb/song/y/2".to_string(),
+                ],
+                &GamdlOptions::default(),
+            );
+            run(
+                "a link that is not a web address",
+                &["--wrapper".to_string()],
+                &GamdlOptions::default(),
+            );
+        }
+        set_detected_version(None);
+        assert_golden("services/golden/v4_args.txt", &out);
+    }
+
+    #[test]
+    fn golden_install_specs() {
+        const PLATFORMS: [&str; 6] = [
+            "macos",
+            "windows-x86_64",
+            "windows-aarch64",
+            "linux-x86_64",
+            "linux-aarch64",
+            "linux-armv7",
+        ];
+        const VERSIONS: [&str; 7] = [
+            "3.9.1",
+            "4.0.0",
+            "4.0.2",
+            "4.1.3",
+            "5.0",
+            "5.0.0.dev0",
+            "0!5.0",
+        ];
+        let mut out = String::new();
+        for version in VERSIONS {
+            out.push_str(&format!(
+                "pip_target_spec {version}: {}\n",
+                pip_target_spec(version)
+            ));
+        }
+        for platform in PLATFORMS {
+            out.push_str(&format!("## {platform}\n"));
+            out.push_str(&format!(
+                "  range: {}\n",
+                pip_version_spec_for_platform(platform)
+            ));
+            // The range depends on the machine running the test, so a
+            // routine install that falls back to it is named, not copied.
+            let range = crate::services::gamdl_capabilities::pip_version_spec();
+            for installed in std::iter::once(None).chain(VERSIONS.map(Some)) {
+                let spec = routine_install_spec(installed, platform);
+                let spec = if spec == range {
+                    "<this machine's tested range>".to_string()
+                } else {
+                    spec
+                };
+                out.push_str(&format!(
+                    "  routine install, {} installed: {spec}\n",
+                    installed.unwrap_or("nothing")
+                ));
+            }
+            for version in VERSIONS {
+                let verdict = match refuse_unsupported_target(version, platform) {
+                    Ok(()) => "allowed".to_string(),
+                    Err(why) => format!("refused: {why}"),
+                };
+                out.push_str(&format!("  target {version}: {verdict}\n"));
+            }
+        }
+        assert_golden("services/golden/install_specs.txt", &out);
+    }
+}

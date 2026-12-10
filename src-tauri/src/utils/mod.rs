@@ -222,3 +222,7 @@ pub mod tag_save;
 ///
 /// Used by: `services::key_store`
 pub mod secure_store;
+
+/// Test-only: comparing produced text with checked-in expected files.
+#[cfg(test)]
+pub(crate) mod golden;

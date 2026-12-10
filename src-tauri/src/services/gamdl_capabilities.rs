@@ -3966,3 +3966,156 @@ v2_htp = "0.0.1"
         }
     }
 }
+
+/// Step 1.1 of the GAMDL 5 preparation plan: every version-dependent answer,
+/// pinned before anything else changes. The GAMDL 5 rows are in files of
+/// their own, so the 3.x and 4.x files never need editing for it.
+#[cfg(test)]
+mod golden_tests {
+    use super::*;
+    use crate::models::gamdl_options::SongCodec;
+    use crate::utils::golden::assert_golden;
+    use GamdlFeature as F;
+
+    /// The gates that existed before GAMDL 5 was looked at.
+    const FEATURES: [GamdlFeature; 18] = [
+        F::NativeCodecPriority,
+        F::WrapperM3u8Ip,
+        F::PlaylistFolderTemplate,
+        F::NoExceptionsFlag,
+        F::WrapperUrl,
+        F::AacWebCodecRename,
+        F::NativeMuxing,
+        F::MusicVideoRemuxMode,
+        F::FFmpegPath,
+        F::ClassicalMusicHostRequired,
+        F::StorefrontIniKeyStripped,
+        F::WrapperDecryptHostPort,
+        F::WrapperSessionApi,
+        F::AssetsApiUnlocksLossyCodecs,
+        F::PlayReadyDrmBackend,
+        F::GamdlFourRestoredOptions,
+        F::GamdlFourSharedAlbumCover,
+        F::GamdlFourWordTimedLyricsFile,
+    ];
+
+    /// Fails to compile when a gate is added, as a reminder to pin it.
+    #[allow(dead_code)]
+    fn every_gate_is_pinned(feature: GamdlFeature) {
+        match feature {
+            F::NativeCodecPriority
+            | F::WrapperM3u8Ip
+            | F::PlaylistFolderTemplate
+            | F::NoExceptionsFlag
+            | F::WrapperUrl
+            | F::AacWebCodecRename
+            | F::NativeMuxing
+            | F::MusicVideoRemuxMode
+            | F::FFmpegPath
+            | F::ClassicalMusicHostRequired
+            | F::StorefrontIniKeyStripped
+            | F::WrapperDecryptHostPort
+            | F::WrapperSessionApi
+            | F::AssetsApiUnlocksLossyCodecs
+            | F::PlayReadyDrmBackend
+            | F::GamdlFourRestoredOptions
+            | F::GamdlFourSharedAlbumCover
+            | F::GamdlFourWordTimedLyricsFile => {}
+        }
+    }
+
+    const EARLIER: [&str; 12] = [
+        "3.0", "3.5.2", "3.6", "3.8.2", "3.8.5", "3.9.1", "4.0.0", "4.0.2", "4.1.0", "4.1.2",
+        "4.1.3", "garbage",
+    ];
+    const FIVE: [&str; 4] = ["5.0", "5.0.0", "5.0.0.dev0", "5.1"];
+
+    fn feature_block(version: Option<&str>) -> String {
+        set_detected_version(version.map(str::to_string));
+        let on: Vec<String> = FEATURES
+            .iter()
+            .filter(|f| supports(**f))
+            .map(|f| format!("{f:?}"))
+            .collect();
+        let needs_wrapper: Vec<&str> = [
+            SongCodec::Alac,
+            SongCodec::Atmos,
+            SongCodec::Ac3,
+            SongCodec::AacBinaural,
+            SongCodec::Aac,
+            SongCodec::AacLegacy,
+        ]
+        .iter()
+        .filter(|c| c.is_wrapper_dependent_runtime())
+        .map(SongCodec::to_cli_string)
+        .collect();
+        let generation = detected_cli_generation();
+        let mut out = format!("## {}\n", version.unwrap_or("not known"));
+        out.push_str(&format!("  gates on: {}\n", on.join(" ")));
+        if let Some(v) = version {
+            let by_number: Vec<String> = FEATURES
+                .iter()
+                .filter(|f| f.is_available_on(v))
+                .map(|f| format!("{f:?}"))
+                .collect();
+            out.push_str(&format!("  by version number: {}\n", by_number.join(" ")));
+        }
+        out.push_str(&format!(
+            "  command generation: {generation:?}, stall minutes for 5: {}\n",
+            idle_minutes_for(5, generation)
+        ));
+        out.push_str(&format!(
+            "  helper paths accepted: {}, beyond what can be driven: {}\n",
+            tool_path_flags_accepted(),
+            version.is_some_and(is_beyond_drivable_major)
+        ));
+        out.push_str(&format!(
+            "  codecs needing the wrapper: {}\n",
+            needs_wrapper.join(" ")
+        ));
+        set_detected_version(None);
+        out
+    }
+
+    #[test]
+    fn golden_feature_table() {
+        let _lock = capability_cache_test_lock();
+        let mut out = feature_block(None);
+        for v in EARLIER {
+            out.push_str(&feature_block(Some(v)));
+        }
+        assert_golden("services/golden/feature_table.txt", &out);
+        let five: String = FIVE.iter().map(|v| feature_block(Some(v))).collect();
+        assert_golden("services/golden/feature_table_gamdl5.txt", &five);
+    }
+
+    fn wrapper_block(versions: &[&str]) -> String {
+        versions
+            .iter()
+            .map(|v| {
+                let era = wrapper_era_of(v);
+                format!(
+                    "{v}: era {era:?}, takes {:?}, era's first version {:?}\n",
+                    wrapper_requirement_of(v),
+                    era.and_then(required_wrapper_version)
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn golden_wrapper_tables() {
+        let mut versions = vec!["2.9.1", "3.8.1", "4.1.1", "4.1.2rc1", "4.2.0"];
+        versions.extend(EARLIER);
+        assert_golden(
+            "services/golden/wrapper_tables.txt",
+            &wrapper_block(&versions),
+        );
+        let mut five = FIVE.to_vec();
+        five.push("6.0");
+        assert_golden(
+            "services/golden/wrapper_tables_gamdl5.txt",
+            &wrapper_block(&five),
+        );
+    }
+}

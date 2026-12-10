@@ -3379,3 +3379,310 @@ mod gamdl_v4_args_tests {
         assert!(!args.iter().any(|a| a == "--auth-mode"));
     }
 }
+
+/// Step 1.1 of the GAMDL 5 preparation plan: what is sent to GAMDL 3.x and
+/// 4.x, pinned in checked-in files before anything else changes.
+#[cfg(test)]
+pub(crate) mod golden_tests {
+    use super::*;
+    use crate::services::gamdl_capabilities::{capability_cache_test_lock, set_detected_version};
+    use crate::utils::golden::{args_block, assert_golden};
+
+    fn s(text: &str) -> Option<String> {
+        Some(text.to_string())
+    }
+
+    /// Every field set, so that every option either builder reads appears.
+    fn everything() -> GamdlOptions {
+        GamdlOptions {
+            song_codec: Some(SongCodec::Alac),
+            song_codec_priority: s("alac,atmos,ac3,aac-binaural,aac,aac-legacy"),
+            music_video_codec_priority: s("h265,h264"),
+            music_video_resolution: Some(VideoResolution::P2160),
+            music_video_remux_format: s("m4v"),
+            uploaded_video_quality: s("best"),
+            disable_music_video_skip: Some(true),
+            synced_lyrics_format: Some(LyricsFormat::Ttml),
+            no_synced_lyrics: Some(false),
+            synced_lyrics_only: Some(false),
+            save_cover: Some(true),
+            cover_format: Some(CoverFormat::Jpg),
+            cover_size: Some(10000),
+            output_path: s("/music/out"),
+            temp_path: s("/music/temp"),
+            overwrite: Some(true),
+            truncate: Some(120),
+            cookies_path: s("/music/cookies.txt"),
+            use_wrapper: Some(true),
+            wrapper_account_url: s("http://10.0.0.5:30020"),
+            wrapper_decrypt_ip: s("10.0.0.5:10020"),
+            wrapper_m3u8_ip: s("10.0.0.5:20020"),
+            wrapper_url: s("http://10.0.0.5:8081"),
+            language: s("en-GB"),
+            exclude_tags: s("track,disc,date,genre,not_a_tag,genre"),
+            use_album_date: Some(true),
+            date_tag_template: s("%Y-%m-%d"),
+            album_folder_template: s("{album_artist}/{album}"),
+            compilation_folder_template: s("Compilations/{album}"),
+            no_album_folder_template: s("{artist}/Unknown Album"),
+            playlist_folder_template: s("Playlists/{playlist_artist}"),
+            single_disc_file_template: s("{track:02d} {title}"),
+            multi_disc_file_template: s("{disc}-{track:02d} {title}"),
+            no_album_file_template: s("{title}"),
+            playlist_file_template: s("{playlist_title}"),
+            ffmpeg_path: s("/tools/ffmpeg"),
+            mp4decrypt_path: s("/tools/mp4decrypt"),
+            mp4box_path: s("/tools/MP4Box"),
+            nm3u8dlre_path: s("/tools/N_m3u8DL-RE"),
+            wvd_path: s("/music/device.wvd"),
+            drm_backend: Some(DrmBackend::PlayReady),
+            prd_path: s("/music/device.prd"),
+            download_mode: Some(DownloadMode::Nm3u8dlre),
+            remux_mode: Some(RemuxMode::Mp4box),
+            artist_auto_select: Some(ArtistAutoSelect::AllAlbums),
+            log_level: Some(LogLevel::Debug),
+            no_exceptions: Some(true),
+            save_playlist: Some(true),
+            read_urls_as_txt: Some(true),
+            no_config_file: Some(true),
+            word_timed_lyrics_file: None,
+        }
+    }
+
+    /// The named option sets run through both builders.
+    pub(crate) fn cases() -> Vec<(&'static str, GamdlOptions)> {
+        let d = GamdlOptions::default;
+        let all = everything;
+        vec![
+            ("nothing set", d()),
+            ("everything, wrapper on", all()),
+            (
+                "everything, wrapper off",
+                GamdlOptions {
+                    use_wrapper: Some(false),
+                    ..all()
+                },
+            ),
+            (
+                "every switch off",
+                GamdlOptions {
+                    disable_music_video_skip: Some(false),
+                    no_synced_lyrics: Some(false),
+                    synced_lyrics_only: Some(false),
+                    save_cover: Some(false),
+                    overwrite: Some(false),
+                    use_wrapper: Some(false),
+                    use_album_date: Some(false),
+                    no_exceptions: Some(false),
+                    save_playlist: Some(false),
+                    read_urls_as_txt: Some(false),
+                    no_config_file: Some(false),
+                    word_timed_lyrics_file: Some(false),
+                    ..d()
+                },
+            ),
+            (
+                "single codec, old AAC name",
+                GamdlOptions {
+                    song_codec: Some(SongCodec::AacLegacy),
+                    ..d()
+                },
+            ),
+            (
+                "unknown codecs and values",
+                GamdlOptions {
+                    song_codec_priority: s("ask,aac-he-legacy,nonsense,aac-he-web,alac-hires"),
+                    music_video_codec_priority: s("av1,h264,h264"),
+                    music_video_remux_format: s("mkv"),
+                    exclude_tags: s("not_a_tag"),
+                    date_tag_template: s("  "),
+                    cover_format: Some(CoverFormat::Raw),
+                    cover_size: Some(0),
+                    save_cover: Some(true),
+                    truncate: Some(0),
+                    ..d()
+                },
+            ),
+            (
+                "wrapper, automatic addresses",
+                GamdlOptions {
+                    use_wrapper: Some(true),
+                    wrapper_url: s(""),
+                    wrapper_decrypt_ip: s(""),
+                    wrapper_account_url: s("http://127.0.0.1:30020"),
+                    ..d()
+                },
+            ),
+            (
+                "wrapper, decryption address without a port",
+                GamdlOptions {
+                    use_wrapper: Some(true),
+                    wrapper_decrypt_ip: s("justahost"),
+                    ..d()
+                },
+            ),
+            (
+                "wrapper, decryption port out of range",
+                GamdlOptions {
+                    use_wrapper: Some(true),
+                    wrapper_url: s("http://10.0.0.5"),
+                    wrapper_decrypt_ip: s("10.0.0.5:99999"),
+                    ..d()
+                },
+            ),
+            (
+                "word-timed lyrics file",
+                GamdlOptions {
+                    synced_lyrics_format: Some(LyricsFormat::Ttml),
+                    word_timed_lyrics_file: Some(true),
+                    ..d()
+                },
+            ),
+            (
+                "no lyrics file wins over word-timed",
+                GamdlOptions {
+                    synced_lyrics_format: Some(LyricsFormat::Lrc),
+                    no_synced_lyrics: Some(true),
+                    word_timed_lyrics_file: Some(true),
+                    ..d()
+                },
+            ),
+            (
+                "lyrics only",
+                GamdlOptions {
+                    synced_lyrics_only: Some(true),
+                    synced_lyrics_format: Some(LyricsFormat::Srt),
+                    ..d()
+                },
+            ),
+            (
+                "leave out all tags, save cover at default size",
+                GamdlOptions {
+                    exclude_tags: s("lyrics, all"),
+                    save_cover: Some(true),
+                    cover_format: Some(CoverFormat::Png),
+                    ..d()
+                },
+            ),
+            (
+                "other choices",
+                GamdlOptions {
+                    download_mode: Some(DownloadMode::Ytdlp),
+                    remux_mode: Some(RemuxMode::Ffmpeg),
+                    log_level: Some(LogLevel::Warning),
+                    music_video_resolution: Some(VideoResolution::P480),
+                    music_video_remux_format: s("mp4"),
+                    artist_auto_select: Some(ArtistAutoSelect::MusicVideos),
+                    drm_backend: Some(DrmBackend::Widevine),
+                    ..d()
+                },
+            ),
+        ]
+    }
+
+    /// Runs every case on every version. A block identical to the one for
+    /// the previous version says so, which keeps the differences visible.
+    fn table(versions: &[&str], build: impl Fn(&GamdlOptions) -> Vec<String>) -> String {
+        let _lock = capability_cache_test_lock();
+        let mut out = String::new();
+        let mut previous: Vec<(String, String)> = Vec::new();
+        for version in versions {
+            set_detected_version(Some((*version).to_string()));
+            let mut current = Vec::new();
+            for (i, (name, options)) in cases().iter().enumerate() {
+                let block = args_block(&build(options));
+                out.push_str(&format!("## {version}: {name}\n"));
+                match previous.get(i) {
+                    Some((from, old)) if *old == block => {
+                        out.push_str(&format!("  (same as {from})\n"));
+                        current.push((from.clone(), block));
+                    }
+                    _ => {
+                        out.push_str(&block);
+                        current.push(((*version).to_string(), block));
+                    }
+                }
+            }
+            previous = current;
+        }
+        set_detected_version(None);
+        out
+    }
+
+    /// Every value of the enums whose spelling reaches a command line.
+    fn spellings() -> String {
+        use SongCodec as C;
+        use VideoResolution as R;
+        let _lock = capability_cache_test_lock();
+        let mut out = String::new();
+        for version in ["3.5.2", "3.8.5", "3.9.1", "4.1.3"] {
+            set_detected_version(Some(version.to_string()));
+            let codecs: Vec<&str> = [
+                C::Alac,
+                C::Atmos,
+                C::Ac3,
+                C::AacBinaural,
+                C::Aac,
+                C::AacLegacy,
+                C::AacHeLegacy,
+                C::AacHe,
+                C::AacDownmix,
+                C::AacHeBinaural,
+                C::AacHeDownmix,
+            ]
+            .iter()
+            .map(SongCodec::to_runtime_cli_string)
+            .collect();
+            out.push_str(&format!(
+                "## {version}: song codecs\n  {}\n",
+                codecs.join(" ")
+            ));
+        }
+        set_detected_version(None);
+        let heights: Vec<String> = [
+            R::P2160,
+            R::P1440,
+            R::P1080,
+            R::P720,
+            R::P540,
+            R::P480,
+            R::P360,
+            R::P240,
+        ]
+        .iter()
+        .map(|r| format!("{}={}", r.to_cli_string(), r.height()))
+        .collect();
+        out.push_str(&format!("## resolutions\n  {}\n", heights.join(" ")));
+        use ArtistAutoSelect as A;
+        let modes: Vec<String> = [
+            A::MainAlbums,
+            A::CompilationAlbums,
+            A::LiveAlbums,
+            A::SinglesEps,
+            A::AllAlbums,
+            A::TopSongs,
+            A::MusicVideos,
+        ]
+        .iter()
+        .map(|m| m.to_cli_string().to_string())
+        .collect();
+        out.push_str(&format!("## artist modes\n  {}\n", modes.join(" ")));
+        out
+    }
+
+    #[test]
+    fn golden_v3_cli_args() {
+        let mut out = table(&["3.5.2", "3.8.5", "3.9.1"], GamdlOptions::to_cli_args);
+        out.push_str(&spellings());
+        assert_golden("models/golden/v3_cli_args.txt", &out);
+    }
+
+    #[test]
+    fn golden_v4_cli_args() {
+        let out = table(
+            &["4.0.0", "4.0.2", "4.1.0", "4.1.3"],
+            GamdlOptions::to_cli_args_v4,
+        );
+        assert_golden("models/golden/v4_cli_args.txt", &out);
+    }
+}

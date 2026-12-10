@@ -4592,3 +4592,50 @@ mod tests {
         );
     }
 }
+
+/// Step 1.1 of the GAMDL 5 preparation plan: every wrapper warning between
+/// 3.x and 4.x releases, pinned before anything else changes.
+#[cfg(test)]
+mod golden_tests {
+    use super::wrapper_note_for;
+    use crate::utils::golden::assert_golden;
+
+    #[test]
+    fn golden_wrapper_notes() {
+        const VERSIONS: [&str; 7] = [
+            "3.5.2", "3.8.1", "3.9.1", "4.0.2", "4.1.1", "4.1.2", "4.1.3",
+        ];
+        let mut notes: Vec<String> = Vec::new();
+        let mut rows = String::new();
+        for installed in std::iter::once(None).chain(VERSIONS.map(Some)) {
+            for target in VERSIONS {
+                for reported in [None, Some("0.0.2"), Some("1.0.0"), Some("1.0.1")] {
+                    assert_eq!(
+                        wrapper_note_for(installed, target, false, reported),
+                        None,
+                        "nobody without the wrapper is warned"
+                    );
+                    let cell = match wrapper_note_for(installed, target, true, reported) {
+                        None => "none".to_string(),
+                        Some(note) => {
+                            let i = notes.iter().position(|n| *n == note).unwrap_or_else(|| {
+                                notes.push(note);
+                                notes.len() - 1
+                            });
+                            format!("note {}", i + 1)
+                        }
+                    };
+                    rows.push_str(&format!(
+                        "{} -> {target}, wrapper reports {}: {cell}\n",
+                        installed.unwrap_or("nothing"),
+                        reported.unwrap_or("nothing")
+                    ));
+                }
+            }
+        }
+        for (i, note) in notes.iter().enumerate() {
+            rows.push_str(&format!("note {}: {note}\n", i + 1));
+        }
+        assert_golden("services/golden/wrapper_notes.txt", &rows);
+    }
+}

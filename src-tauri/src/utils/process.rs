@@ -4897,3 +4897,157 @@ mod gamdl_v4_outcome_tests {
         );
     }
 }
+
+/// Step 1.1 of the GAMDL 5 preparation plan: how GAMDL 4 output is read and
+/// sorted, pinned before anything else changes. The lines are written out
+/// here, not taken from the lists the code uses, so that adding to a list
+/// cannot change the input.
+#[cfg(test)]
+mod golden_tests {
+    use super::*;
+    use crate::utils::golden::assert_golden;
+
+    const LINES: &[&str] = &[
+        "  ✗ Login: Interactive selection required",
+        "  ✗ Session: Interactive selection required",
+        "  ✗ Login: Media is not streamable",
+        "  ✗ Session: Media is not streamable",
+        "  ✗ Login: Media is unavailable in this storefront",
+        "  ✗ Session: Media is unavailable in this storefront",
+        "  ✗ Login: No music-video HLS stream available",
+        "  ✗ Session: No music-video HLS stream available",
+        "  ✗ Login: No music-video HLS rendition matches",
+        "  ✗ Session: No music-video HLS rendition matches",
+        "  ✗ Login: Video rendition has no separate audio HLS track",
+        "  ✗ Session: Video rendition has no separate audio HLS track",
+        "  ✗ Login: Library song has no playable catalog equivalent",
+        "  ✗ Session: Library song has no playable catalog equivalent",
+        "  ✗ Login: Requested codec or stream unavailable",
+        "  ✗ Session: Requested codec or stream unavailable",
+        "  ✗ Login: Unsupported or unavailable media",
+        "  ✗ Session: Unsupported or unavailable media",
+        "  ✗ Login: Authentication failed",
+        "  ✗ Session: Authentication failed",
+        "  ✗ Login: Apple Music rate limit reached",
+        "  ✗ Session: Apple Music rate limit reached",
+        "  ✗ Login: Unable to acquire decryption key",
+        "  ✗ Session: Unable to acquire decryption key",
+        "  ✗ Login: Unable to acquire or process decryption key",
+        "  ✗ Session: Unable to acquire or process decryption key",
+        "  ✗ Login: Supply either a CDM or a device path",
+        "  ✗ Session: Supply either a CDM or a device path",
+        "  ✗ Login: PlayReady requires a device path or CDM",
+        "  ✗ Session: PlayReady requires a device path or CDM",
+        "  ✗ Login: Required DRM backend or default device is not available",
+        "  ✗ Session: Required DRM backend or default device is not available",
+        "  ✗ Login: PlayReady backend not installed",
+        "  ✗ Session: PlayReady backend not installed",
+        "  ✗ Login: Widevine backend not installed",
+        "  ✗ Session: Widevine backend not installed",
+        "  ✗ Login: DRM backend configuration failed",
+        "  ✗ Session: DRM backend configuration failed",
+        "  ✗ Login: No usable DRM initialization data for selected backend",
+        "  ✗ Session: No usable DRM initialization data for selected backend",
+        "  ✗ Login: DRM initialization metadata invalid",
+        "  ✗ Session: DRM initialization metadata invalid",
+        "  ✗ Login: Apple Music or wrapper request failed",
+        "  ✗ Session: Apple Music or wrapper request failed",
+        "  ✗ Login: Unexpected Apple Music or wrapper API response",
+        "  ✗ Session: Unexpected Apple Music or wrapper API response",
+        "  ✗ Login: Only completed HLS media playlists are supported",
+        "  ✗ Session: Only completed HLS media playlists are supported",
+        "  ✗ Login: Selected HLS playlist contains no media segments",
+        "  ✗ Session: Selected HLS playlist contains no media segments",
+        "  ✗ Login: AES-128 HLS transport decryption is not supported",
+        "  ✗ Session: AES-128 HLS transport decryption is not supported",
+        "  ✗ Login: HLS discontinuities are not supported",
+        "  ✗ Session: HLS discontinuities are not supported",
+        "  ✗ Login: HLS gap segments are not supported",
+        "  ✗ Session: HLS gap segments are not supported",
+        "  ✗ Login: Invalid HLS manifest",
+        "  ✗ Session: Invalid HLS manifest",
+        "  ✗ Login: Media metadata could not be resolved",
+        "  ✗ Session: Media metadata could not be resolved",
+        "  ✗ Login: Network request failed",
+        "  ✗ Session: Network request failed",
+        "  ✗ Login: Media saved, but couldn't",
+        "  ✗ Session: Media saved, but couldn't",
+        "  ✗ Login: Output already exists",
+        "  ✗ Session: Output already exists",
+        "  ✗ Login: Unexpected download error",
+        "  ✗ Session: Unexpected download error",
+        "  ✗ Login: Unsupported Wrapper v2",
+        "  ✗ Session: Unsupported Wrapper v2",
+        "  ✗ Login: Unsupported wrapper API version",
+        "  ✗ Session: Unsupported wrapper API version",
+        "  ✗ Login: Invalid Wrapper v2 /info response",
+        "  ✗ Session: Invalid Wrapper v2 /info response",
+        "  ✗ Login: Wrapper v2 does not support",
+        "  ✗ Session: Wrapper v2 does not support",
+        "  ✗ Login: Wrapper requires a two-factor",
+        "  ✗ Session: Wrapper requires a two-factor",
+        "  ✗ Login: Wrapper two-factor authentication failed",
+        "  ✗ Session: Wrapper two-factor authentication failed",
+        "  ✗ Login: Wrapper login failed",
+        "  ✗ Session: Wrapper login failed",
+        "  ✗ Login: Wrapper returned an incompatible",
+        "  ✗ Session: Wrapper returned an incompatible",
+        "  ✗ Session: Authentication failed (check cookies or wrapper login)",
+        "  ✗ Session: Apple Music or wrapper request failed (HTTP 404)",
+        "  ✗ Session: Apple Music or wrapper request failed (HTTP 502)",
+        "  ✗ Session: Unexpected Apple Music or wrapper API response (GamdlApiResponseError)",
+        "  ✗ Session: Unsupported Wrapper v2 version: 0.0.2. Gamdl requires Wrapper v2 >=1.0.0,<2.0.0.",
+        "  ✗ Session: Apple ID: requires an interactive terminal",
+        "  ✗ Session: Password: requires an interactive terminal",
+        "  ✗ Session: Two-factor authentication code: requires an interactive terminal",
+        "  ✗ Session: Stream selection requires an interactive terminal",
+        "  ✗ Cookie Jar: Drm failed",
+        "  ✗ Connection: ApiResponse failed (GamdlApiResponseError)",
+        "  ✗ Interlude: Part 2: Requested codec or stream unavailable",
+        "✗ No such option: --foo",
+        "✗ Run 'gamdl rip --help' to see available options.",
+        "✓ Authenticated",
+        "✓ Song Title: downloaded → /Music/A/B/01 Song Title.m4a",
+        "✓ X: overwritten → /m/x.m4a",
+        "✓ X: media saved (finalization incomplete) → /m/x.m4a",
+        "✓ Interlude: Part 2: downloaded → C:\\Music\\x.m4a",
+        "↷ X: skipped → /m/Album (Deluxe)/x.m4a",
+        "↷ X: skipped (Media is not streamable)",
+        "! An active Apple Music subscription was not confirmed",
+        "Errors (2):",
+        "Finished: 12 downloaded, 0 overwritten, 1 skipped, 0 failed, 0 finalization failures (13 discovered)",
+        "No supported media found at this URL.",
+        "Saved to: /path/song.m4a",
+        "[Track 1/12] Downloading \"Song\"",
+        "ERROR: cookie expired",
+    ];
+
+    #[test]
+    fn golden_v4_line_corpus() {
+        let mut out = String::new();
+        for line in LINES {
+            let trimmed = line.trim();
+            let message = trimmed.strip_prefix('✗').map_or(trimmed, str::trim);
+            let core = gamdl_v4_error_core(message);
+            out.push_str(&format!("## {line:?}\n"));
+            out.push_str(&format!("  read as: {:?}\n", parse_gamdl_v4_line(trimmed)));
+            out.push_str(&format!("  error words: {core:?}\n"));
+            out.push_str(&format!(
+                "  sorted: {} (whole message: {})\n",
+                classify_error(core),
+                classify_error(message)
+            ));
+            out.push_str(&format!(
+                "  unlocking set-up: {}, not offered: {}\n",
+                is_gamdl_v4_drm_setup_error(core),
+                is_format_not_offered_line(line)
+            ));
+            out.push_str(&format!(
+                "  session, wrapper on: {:?}, wrapper off: {:?}\n",
+                classify_gamdl_v4_session_failure(message, core, true),
+                classify_gamdl_v4_session_failure(message, core, false)
+            ));
+        }
+        assert_golden("utils/golden/v4_line_corpus.txt", &out);
+    }
+}
