@@ -221,6 +221,11 @@ pub struct ComponentUpdate {
     /// Only a warning: the update is never blocked (`docs/decisions/D-004`).
     #[serde(default)]
     pub wrapper_note: Option<String>,
+    /// True when `wrapper_note` is set but the wrapper's own version could
+    /// not be read, so MeedyaDL does not know whether a change is needed.
+    /// The confirm box then says "may need" instead of "needs".
+    #[serde(default)]
+    pub wrapper_note_uncertain: bool,
 }
 
 /// Combined update status for all components.
@@ -1446,14 +1451,17 @@ async fn check_gamdl_update(app: &AppHandle) -> Result<ComponentUpdate, String> 
     );
 
     // Wrapper warning (`docs/decisions/D-004`), only when there is an update.
-    let wrapper_note = match (&current, &latest) {
+    let (wrapper_note, wrapper_note_uncertain) = match (&current, &latest) {
         (Some(c), Some(l)) if update_available => {
             match crate::services::config_service::load_settings(app) {
-                Ok(settings) => wrapper_note_for_change(&settings, c, l).await,
-                Err(_) => None,
+                Ok(settings) => match wrapper_note_with_certainty(&settings, c, l).await {
+                    Some((note, uncertain)) => (Some(note), uncertain),
+                    None => (None, false),
+                },
+                Err(_) => (None, false),
             }
         }
-        _ => None,
+        _ => (None, false),
     };
 
     Ok(ComponentUpdate {
@@ -1479,6 +1487,7 @@ async fn check_gamdl_update(app: &AppHandle) -> Result<ComponentUpdate, String> 
         managed_by: None,
         manual_update_command: None,
         wrapper_note,
+        wrapper_note_uncertain,
     })
 }
 
@@ -1494,6 +1503,34 @@ pub async fn wrapper_note_for_change(
     current: &str,
     target: &str,
 ) -> Option<String> {
+    wrapper_note_with_certainty(settings, current, target)
+        .await
+        .map(|(note, _)| note)
+}
+
+/// Same as [`wrapper_note_for_change`], and also says whether the warning is
+/// uncertain: `true` when the wrapper's version could not be read, so a
+/// change is only possible, not known.
+pub async fn wrapper_note_with_certainty(
+    settings: &crate::models::settings::AppSettings,
+    current: &str,
+    target: &str,
+) -> Option<(String, bool)> {
+    // GAMDL 5 drops the wrapper and cookies alike, so people who use either
+    // are told. There is no wrapper version to read, and nothing uncertain.
+    if !gamdl_capabilities::gamdl_uses_wrapper(target) {
+        let uses_cookies = settings
+            .cookies_path
+            .as_deref()
+            .is_some_and(|path| !path.trim().is_empty());
+        return wrapper_note_for(
+            Some(current),
+            target,
+            settings.use_wrapper || uses_cookies,
+            None,
+        )
+        .map(|note| (note, false));
+    }
     if !settings.use_wrapper {
         return None;
     }
@@ -1515,6 +1552,7 @@ pub async fn wrapper_note_for_change(
         }
     }
     wrapper_note_for(Some(current), target, true, reported.as_deref())
+        .map(|note| (note, reported.is_none()))
 }
 
 /// The addresses to ask for the wrapper's version, in order (finding 1 of
@@ -1555,12 +1593,18 @@ fn wrapper_name_for_target(gamdl_version: &str) -> String {
     }
 }
 
+/// What a person who uses the wrapper or cookies is told before moving to
+/// GAMDL 5.
+const GAMDL_5_SIGN_IN_NOTE: &str = "GAMDL 5 does not use the wrapper or cookies; you will sign \
+                                    in with your Apple Account instead.";
+
 /// The warning for a GAMDL update that may not take the wrapper the person
 /// has (`docs/decisions/D-004`). Pure.
 ///
 /// - `installed`: the GAMDL version in use now (`None` = not installed).
 /// - `target`: the GAMDL version the update or install would give.
-/// - `use_wrapper`: whether the person has the wrapper switched on.
+/// - `use_wrapper`: whether the person has the wrapper switched on (for a
+///   GAMDL 5 target: the wrapper or cookies).
 /// - `reported`: the version the person's wrapper reports, if it could be
 ///   read; `None` is said honestly as "could not read".
 ///
@@ -1583,6 +1627,9 @@ pub fn wrapper_note_for(
     }
     let installed = installed?;
     let from = gamdl_capabilities::wrapper_era_of(installed)?;
+    if !gamdl_capabilities::gamdl_uses_wrapper(target) {
+        return Some(GAMDL_5_SIGN_IN_NOTE.to_string());
+    }
     let to = gamdl_capabilities::wrapper_era_of(target)?;
     let from_requirement = gamdl_capabilities::wrapper_requirement_of(installed);
     let to_requirement = gamdl_capabilities::wrapper_requirement_of(target);
@@ -1760,6 +1807,7 @@ async fn check_app_update(
                 managed_by: None,
                 manual_update_command: None,
                 wrapper_note: None,
+                wrapper_note_uncertain: false,
             });
         }
         return Err(format!("GitHub API returned HTTP {}", response.status()));
@@ -1808,6 +1856,7 @@ async fn check_app_update(
                 managed_by: None,
                 manual_update_command: None,
                 wrapper_note: None,
+                wrapper_note_uncertain: false,
             });
         };
         release
@@ -1953,6 +2002,7 @@ fn parse_release_from_response(
         managed_by: None,
         manual_update_command: None,
         wrapper_note: None,
+        wrapper_note_uncertain: false,
     }
 }
 
@@ -2196,6 +2246,7 @@ async fn check_github_tool_update(
         managed_by,
         manual_update_command,
         wrapper_note: None,
+        wrapper_note_uncertain: false,
     })
 }
 
@@ -2357,6 +2408,7 @@ fn pm_owned_update_skip(
         managed_by,
         manual_update_command,
         wrapper_note: None,
+        wrapper_note_uncertain: false,
     }
 }
 
@@ -2432,6 +2484,7 @@ fn not_checkable_update(
         managed_by,
         manual_update_command,
         wrapper_note: None,
+        wrapper_note_uncertain: false,
     }
 }
 
@@ -2594,6 +2647,7 @@ async fn check_mirror_only_tool_update(
         managed_by,
         manual_update_command,
         wrapper_note: None,
+        wrapper_note_uncertain: false,
     })
 }
 
@@ -2697,6 +2751,7 @@ async fn check_mp4box_update(app: &AppHandle) -> Result<ComponentUpdate, String>
                 managed_by,
                 manual_update_command,
                 wrapper_note: None,
+                wrapper_note_uncertain: false,
             })
         }
         Some(Mp4boxOrigin::Mirror) => {
@@ -2881,6 +2936,7 @@ async fn check_ffmpeg_update(app: &AppHandle) -> Result<ComponentUpdate, String>
         managed_by,
         manual_update_command,
         wrapper_note: None,
+        wrapper_note_uncertain: false,
     })
 }
 
@@ -2894,6 +2950,19 @@ fn ffmpeg_source_release_url(source: &str) -> String {
         "mirror" => "https://github.com/MeedyaSuite/MeedyaDL-Tools".to_string(),
         _ => "https://ffmpeg.org/".to_string(),
     }
+}
+
+/// Whether to offer a newer portable Python. Only a new major or minor version
+/// counts: nothing in the app can replace an installed Python in place, so
+/// offering a patch release would show an update that cannot be applied
+/// (replacing it also removes the GAMDL installed inside it). A new install
+/// gets the current patch release.
+fn portable_python_needs_update(current: &str, target: &str) -> bool {
+    let series = |v: &str| {
+        let mut parts = v.split('.').map(str::to_string);
+        (parts.next(), parts.next())
+    };
+    is_newer(current, target) && series(current) != series(target)
 }
 
 /// Checks whether the app's own Python runtime should be reinstalled at
@@ -2936,7 +3005,10 @@ async fn check_python_update(app: &AppHandle) -> Result<ComponentUpdate, String>
     // Only show an update if Python is installed AND the installed version is
     // older than the target. If Python is not installed, the setup wizard
     // handles installation — we don't show it as an "update".
-    let update_available = !is_system_venv && current.as_ref().is_some_and(|c| is_newer(c, target));
+    let update_available = !is_system_venv
+        && current
+            .as_ref()
+            .is_some_and(|c| portable_python_needs_update(c, target));
 
     // For a reused system Python, report its own version as the "latest" so the
     // Updates page reads "up to date" rather than dangling the portable version.
@@ -2964,7 +3036,7 @@ async fn check_python_update(app: &AppHandle) -> Result<ComponentUpdate, String>
         },
         // Link to the python-build-standalone releases page for user reference
         release_url: Some(
-            "https://github.com/indygreg/python-build-standalone/releases".to_string(),
+            "https://github.com/astral-sh/python-build-standalone/releases".to_string(),
         ),
         release_body: None,
         // Python updates are local version comparisons, not GitHub Releases
@@ -2977,6 +3049,7 @@ async fn check_python_update(app: &AppHandle) -> Result<ComponentUpdate, String>
         managed_by: None,
         manual_update_command: None,
         wrapper_note: None,
+        wrapper_note_uncertain: false,
     })
 }
 
@@ -3109,6 +3182,7 @@ async fn check_votify_update(app: &AppHandle) -> Result<ComponentUpdate, String>
         managed_by: None,
         manual_update_command: None,
         wrapper_note: None,
+        wrapper_note_uncertain: false,
     })
 }
 
@@ -3171,6 +3245,7 @@ async fn check_pip_engine_update(
         managed_by: None,
         manual_update_command: None,
         wrapper_note: None,
+        wrapper_note_uncertain: false,
     })
 }
 
@@ -3180,6 +3255,14 @@ async fn check_pip_engine_update(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_patch_release_of_python_is_not_offered_as_an_update() {
+        assert!(!super::portable_python_needs_update("3.12.8", "3.12.16"));
+        assert!(super::portable_python_needs_update("3.11.9", "3.12.16"));
+        assert!(!super::portable_python_needs_update("3.12.16", "3.12.16"));
+        assert!(!super::portable_python_needs_update("3.13.0", "3.12.16"));
+    }
+
     use super::*;
 
     /// Finding 1: the wrapper's version is read from the address the
@@ -3303,6 +3386,29 @@ mod tests {
             wrapper_note_for_change(&settings, "4.1.1", "3.9.1").await,
             None
         );
+    }
+
+    /// The confirm box says "may need" only when the wrapper's version could
+    /// not be read (#1484).
+    #[tokio::test]
+    async fn wrapper_note_is_uncertain_only_when_the_version_was_not_read() {
+        // Bind then drop, so nothing is listening at this port.
+        let port = {
+            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let settings = crate::models::settings::AppSettings {
+            use_wrapper: true,
+            wrapper_url: format!("http://127.0.0.1:{port}"),
+            ..Default::default()
+        };
+        let (_, uncertain) = wrapper_note_with_certainty(&settings, "4.0.2", "4.1.1")
+            .await
+            .expect("an unreadable wrapper must still warn");
+        assert!(uncertain);
+        assert!(wrapper_note_with_certainty(&settings, "4.1.1", "4.1.1")
+            .await
+            .is_none());
     }
 
     /// GAMDL 4.1.2 takes any stable 1.x wrapper: moving to it from 4.1.1
@@ -4532,5 +4638,87 @@ mod tests {
             compare_installed_against_latest(Some("2.6.1 (release)"), Some("2.6.2")),
             VersionVerdict::UpdateAvailable
         );
+    }
+}
+
+/// Step 1.1 of the GAMDL 5 preparation plan: every wrapper warning between
+/// 3.x and 4.x releases, pinned before anything else changes.
+#[cfg(test)]
+mod golden_tests {
+    use super::{wrapper_note_for, wrapper_note_with_certainty, GAMDL_5_SIGN_IN_NOTE};
+    use crate::utils::golden::assert_golden;
+
+    #[tokio::test]
+    async fn a_move_to_gamdl_5_tells_wrapper_and_cookie_users() {
+        let mut settings = crate::models::settings::AppSettings {
+            use_wrapper: false,
+            cookies_path: None,
+            ..Default::default()
+        };
+        assert_eq!(
+            wrapper_note_with_certainty(&settings, "4.1.3", "5.0").await,
+            None
+        );
+        let told = Some((GAMDL_5_SIGN_IN_NOTE.to_string(), false));
+        settings.cookies_path = Some("/music/cookies.txt".to_string());
+        for from in ["3.5.2", "3.9.1", "4.1.3"] {
+            for target in ["5.0", "5.0.0.dev0"] {
+                assert_eq!(
+                    wrapper_note_with_certainty(&settings, from, target).await,
+                    told
+                );
+            }
+        }
+        // Cookie users are still not warned about a 3.x or 4.x move.
+        assert_eq!(
+            wrapper_note_with_certainty(&settings, "3.9.1", "4.1.3").await,
+            None
+        );
+        settings.cookies_path = None;
+        settings.use_wrapper = true;
+        assert_eq!(
+            wrapper_note_with_certainty(&settings, "4.1.3", "5.0").await,
+            told
+        );
+        assert_eq!(wrapper_note_for(Some("5.0"), "5.1", true, None), None);
+    }
+
+    #[test]
+    fn golden_wrapper_notes() {
+        const VERSIONS: [&str; 7] = [
+            "3.5.2", "3.8.1", "3.9.1", "4.0.2", "4.1.1", "4.1.2", "4.1.3",
+        ];
+        let mut notes: Vec<String> = Vec::new();
+        let mut rows = String::new();
+        for installed in std::iter::once(None).chain(VERSIONS.map(Some)) {
+            for target in VERSIONS {
+                for reported in [None, Some("0.0.2"), Some("1.0.0"), Some("1.0.1")] {
+                    assert_eq!(
+                        wrapper_note_for(installed, target, false, reported),
+                        None,
+                        "nobody without the wrapper is warned"
+                    );
+                    let cell = match wrapper_note_for(installed, target, true, reported) {
+                        None => "none".to_string(),
+                        Some(note) => {
+                            let i = notes.iter().position(|n| *n == note).unwrap_or_else(|| {
+                                notes.push(note);
+                                notes.len() - 1
+                            });
+                            format!("note {}", i + 1)
+                        }
+                    };
+                    rows.push_str(&format!(
+                        "{} -> {target}, wrapper reports {}: {cell}\n",
+                        installed.unwrap_or("nothing"),
+                        reported.unwrap_or("nothing")
+                    ));
+                }
+            }
+        }
+        for (i, note) in notes.iter().enumerate() {
+            rows.push_str(&format!("note {}: {note}\n", i + 1));
+        }
+        assert_golden("services/golden/wrapper_notes.txt", &rows);
     }
 }

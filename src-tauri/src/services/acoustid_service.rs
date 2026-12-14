@@ -228,7 +228,8 @@ async fn process_single_file(
             .map_err(|e| format!("Fingerprint task panicked: {e}"))??;
 
     // Step 2: Look up AcoustID
-    let Some(acoustid) = lookup_acoustid(&fingerprint, duration, api_key).await? else {
+    let Some((acoustid, recording_id)) = lookup_acoustid(&fingerprint, duration, api_key).await?
+    else {
         return Ok(false); // No match found
     };
 
@@ -241,15 +242,18 @@ async fn process_single_file(
     crate::utils::file_locks::run_blocking_locked(file_locks, in_flight, file_path, move || {
         // The AcoustID UUID from acoustid.org, and the encoded Chromaprint
         // fingerprint.
-        tag_save::write_common(
-            &tag_path,
-            SaveWhat::Fingerprint,
-            &[
-                (CommonTag::AcoustId, acoustid),
-                (CommonTag::AcoustIdFingerprint, fingerprint),
-            ],
-        )
-        .map_err(|e| Untagged {
+        let mut tags = vec![
+            (CommonTag::AcoustId, acoustid),
+            (CommonTag::AcoustIdFingerprint, fingerprint),
+        ];
+        // The MusicBrainz number of the recording, only when AcoustID names
+        // exactly one and the file has none: another program's choice stays.
+        if let Some(id) = recording_id {
+            if lacks_recording_id(&tag_path) {
+                tags.push((CommonTag::MusicBrainzRecordingId, id));
+            }
+        }
+        tag_save::write_common(&tag_path, SaveWhat::Fingerprint, &tags).map_err(|e| Untagged {
             no_space: e.is_no_space(),
             message: format!("Failed to write tags: {e}"),
         })?;
@@ -264,6 +268,13 @@ async fn process_single_file(
 // ============================================================
 // Internal: Fingerprint Generation (via shared meedya-fingerprint crate)
 // ============================================================
+
+/// Whether the file's details can be read and hold no MusicBrainz recording
+/// number yet.
+fn lacks_recording_id(path: &Path) -> bool {
+    let ident = mp4ameta::FreeformIdent::new_static("com.apple.iTunes", "MusicBrainz Track Id");
+    mp4ameta::Tag::read_from_path(path).is_ok_and(|tag| tag.strings_of(&ident).next().is_none())
+}
 
 /// Generate a Chromaprint fingerprint for an audio file (#353 Phase 3).
 ///
@@ -324,7 +335,7 @@ async fn lookup_acoustid(
     fingerprint: &str,
     duration: u32,
     api_key: &str,
-) -> Result<Option<String>, String> {
+) -> Result<Option<(String, Option<String>)>, String> {
     // #353 Phase 1: AcoustID API client now lives in the shared
     // `meedya-fingerprint` crate (MeedyaSuite-core workspace).
     // MeedyaDL's contract here is unchanged — score < 0.5 → None,
@@ -360,7 +371,7 @@ async fn lookup_acoustid(
 ///   * Any other shared-crate error → `Err("AcoustID lookup failed: …")`.
 fn map_shared_acoustid_result(
     result: Result<meedya_fingerprint::AcoustIdResult, meedya_fingerprint::FingerprintError>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<(String, Option<String>)>, String> {
     match result {
         Ok(r) => {
             if r.score < 0.5 {
@@ -370,10 +381,12 @@ fn map_shared_acoustid_result(
                 );
                 return Ok(None);
             }
-            if let Some(mb_id) = r.recording_ids.first() {
-                log::debug!("AcoustID: MusicBrainz recording ID: {mb_id}");
-            }
-            Ok(Some(r.acoustid))
+            // More than one recording means it cannot be told which this is.
+            let recording_id = match r.recording_ids.as_slice() {
+                [only] => Some(only.clone()),
+                _ => None,
+            };
+            Ok(Some((r.acoustid, recording_id)))
         }
         Err(meedya_fingerprint::FingerprintError::NoMatch) => Ok(None),
         Err(meedya_fingerprint::FingerprintError::NetworkError(msg)) => {
@@ -586,7 +599,7 @@ mod tests {
     #[test]
     fn shared_result_with_high_score_returns_acoustid() {
         let r = map_shared_acoustid_result(Ok(fake_result("abc-123", 0.95, vec!["mb-001".into()])));
-        assert_eq!(r.unwrap(), Some("abc-123".to_string()));
+        assert_eq!(r.unwrap().map(|(id, _)| id), Some("abc-123".to_string()));
     }
 
     #[test]
@@ -594,7 +607,42 @@ mod tests {
         // Score == 0.5 must pass the floor (the local doc says `< 0.5
         // → None`, so 0.5 should be inclusive).
         let r = map_shared_acoustid_result(Ok(fake_result("abc-123", 0.5, vec![])));
-        assert_eq!(r.unwrap(), Some("abc-123".to_string()));
+        assert_eq!(r.unwrap().map(|(id, _)| id), Some("abc-123".to_string()));
+    }
+
+    #[test]
+    fn a_recording_number_is_taken_only_when_there_is_exactly_one() {
+        let one = map_shared_acoustid_result(Ok(fake_result("a", 0.9, vec!["mb-1".into()])));
+        assert_eq!(
+            one.unwrap().and_then(|(_, id)| id),
+            Some("mb-1".to_string())
+        );
+        let two = map_shared_acoustid_result(Ok(fake_result(
+            "a",
+            0.9,
+            vec!["mb-1".into(), "mb-2".into()],
+        )));
+        assert_eq!(two.unwrap().and_then(|(_, id)| id), None);
+        let none = map_shared_acoustid_result(Ok(fake_result("a", 0.9, vec![])));
+        assert_eq!(none.unwrap().and_then(|(_, id)| id), None);
+    }
+
+    #[test]
+    fn a_recording_number_already_in_the_file_is_not_replaced() {
+        use crate::utils::tag_save::{self, SaveWhat};
+        use meedya_core::metadata::CommonTag;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.m4a");
+        crate::services::metadata_tag_service::test_support::minimal_m4a(&path, 1, 1, false);
+        assert!(super::lacks_recording_id(&path));
+        tag_save::write_common(
+            &path,
+            SaveWhat::Fingerprint,
+            &[(CommonTag::MusicBrainzRecordingId, "theirs".to_string())],
+        )
+        .unwrap();
+        assert!(!super::lacks_recording_id(&path));
+        assert!(!super::lacks_recording_id(&dir.path().join("missing.m4a")));
     }
 
     #[test]

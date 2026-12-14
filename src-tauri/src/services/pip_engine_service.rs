@@ -16,9 +16,9 @@
 // their required/optional status, and whether they're enabled.
 
 use tauri::AppHandle;
-use tokio::process::Command;
 
 use crate::utils::platform;
+use crate::utils::python_env::pip_command;
 
 /// True only for a bare PyPI package name (no URLs, VCS refs, paths, or flags).
 ///
@@ -99,9 +99,14 @@ pub async fn install_pip_engine(app: &AppHandle, package: &str) -> Result<String
         ));
     }
 
-    let output = Command::new(&python_bin)
-        .env("PYTHONSAFEPATH", "1")
-        .args(["-m", "pip", "install", "--upgrade", package])
+    // The same Python as GAMDL: one change at a time, and this may replace
+    // packages GAMDL's list pinned, so the record stops saying they were
+    // checked (set before pip runs, so a failure part-way counts too).
+    let _one = crate::services::gamdl_install::one_install_at_a_time().await;
+    crate::services::gamdl_install::mark_unchecked(app);
+
+    let output = pip_command(&python_bin)
+        .args(["install", "--upgrade", package])
         .output()
         .await
         .map_err(|e| format!("Failed to run pip install {package}: {e}"))?;
@@ -121,9 +126,8 @@ pub async fn install_pip_engine(app: &AppHandle, package: &str) -> Result<String
     // Log where pip installed the package, for troubleshooting. This is NOT an
     // integrity check: no checksum is computed or compared, so it cannot detect
     // a tampered package. Installs checked against known file fingerprints are tracked in #397.
-    if let Ok(show_output) = Command::new(&python_bin)
-        .env("PYTHONSAFEPATH", "1")
-        .args(["-m", "pip", "show", package, "--verbose"])
+    if let Ok(show_output) = pip_command(&python_bin)
+        .args(["show", package, "--verbose"])
         .output()
         .await
     {
@@ -164,10 +168,7 @@ pub async fn get_pip_engine_version(
 
     let output = tokio::time::timeout(
         std::time::Duration::from_secs(10),
-        Command::new(&python_bin)
-            .env("PYTHONSAFEPATH", "1")
-            .args(["-m", "pip", "show", package])
-            .output(),
+        pip_command(&python_bin).args(["show", package]).output(),
     )
     .await
     .map_err(|_| {
@@ -215,9 +216,8 @@ pub async fn uninstall_pip_engine(app: &AppHandle, package: &str) -> Result<(), 
         return Err("Python is not installed".to_string());
     }
 
-    let output = Command::new(&python_bin)
-        .env("PYTHONSAFEPATH", "1")
-        .args(["-m", "pip", "uninstall", "-y", package])
+    let output = pip_command(&python_bin)
+        .args(["uninstall", "-y", package])
         .output()
         .await
         .map_err(|e| format!("Failed to run pip uninstall {package}: {e}"))?;

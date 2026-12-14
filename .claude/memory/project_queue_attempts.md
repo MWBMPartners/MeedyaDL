@@ -15,9 +15,11 @@ only its own and is safe twice. Full detail: CLAUDE.md "Serial queue processing"
 **Maintainer's decisions on stuck downloads (17 Nov 2026) — final, do not reopen without asking:**
 
 - The stall check marks the attempt failed and frees its slot, but does NOT kill the run.
-- If that run later really finishes: one activity-log line, a History entry, and ONE automatic
-  retry (Apple Music). Spotify is marked complete instead, never retried. Never twice per run a
-  person started.
+- If that run later really finishes (one rule for every service since #1451, D-109 point 11,
+  D-116; the one decision place is `services/download_queue/stuck_runs.rs`): nothing left to do
+  -> marked complete (Spotify always; Apple Music when its tidying-up had already ended);
+  finishing work left -> ONE automatic retry, never twice per run a person started. Services only
+  report facts (`RunEnd`), they never decide.
 - "Queue finished" and the after-queue action wait for a stuck run at most one hour.
 - Abort, Cancel, Delete, Clear and Retry stop a stuck run.
 - Removing the last waiting item of a paused queue finishes the queue straight away.
@@ -29,6 +31,6 @@ checks and started held items. It is now `finish_queue_if_drained` (pure decisio
 A source-reading test guards that; such tests must accept Windows line endings (use
 `end_of_function` in `download_queue/tests.rs`) — one that did not failed on Windows only.
 
-**Follow-ups:** #1451 (the same stuck/retry rule for every service — maintainer wants it
-consistent). #1452 (saved-files check after a retry could count an earlier attempt's files)
+**Follow-ups:** #1451 (the same rule for every service) is built on `work/b7-stuck`
+(10 Dec 2026, not yet reviewed or merged). #1452 (saved-files check after a retry could count an earlier attempt's files)
 was fixed on `next-alpha` on 30 Nov 2026 (not yet merged).

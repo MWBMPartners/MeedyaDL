@@ -1313,6 +1313,20 @@ export interface ExportedItem {
  * to determine which dependencies need to be installed, and by the
  * settings page to show installation status.
  */
+/** What a GAMDL install request came to (`gamdl_install::InstallOutcome`). */
+export type GamdlInstallOutcome =
+  | { status: 'installed'; version: string }
+  | {
+      /** Nothing was changed: the person must be asked first. */
+      status: 'needs_consent';
+      version: string;
+      /** Plain words on why the files cannot be checked. */
+      reason: string;
+      /** The GAMDL installed now, if any. */
+      current: string | null;
+    };
+
+/** The status of one thing MeedyaDL depends on. */
 export interface DependencyStatus {
   /** Human-readable name of the dependency (e.g., "Python", "FFmpeg") */
   name: string;
@@ -2275,6 +2289,8 @@ export interface ComponentUpdate {
    * different wrapper version. The update is never blocked.
    */
   wrapper_note?: string | null;
+  /** True when `wrapper_note` is set but the wrapper's version could not be read ("may need"). */
+  wrapper_note_uncertain?: boolean;
   /** Release notes or description of the update, or null */
   description: string | null;
   /** URL to the release page (GitHub releases, PyPI, etc.), or null */

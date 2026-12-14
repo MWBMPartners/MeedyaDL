@@ -48,3 +48,7 @@ docs/standards/MWBM-MEDIA-LANG.lock -text -filter -working-tree-encoding -ident
 # files. A Windows checkout would otherwise turn every "\n" into "\r\n"
 # and every one of those tests would fail on Windows only.
 src-tauri/src/services/download_queue/lyrics_steps_golden/*.txt -text
+# The same for the files that pin what is sent to GAMDL 3.x and 4.x.
+src-tauri/src/models/golden/*.txt -text
+src-tauri/src/services/golden/*.txt -text
+src-tauri/src/utils/golden/*.txt -text

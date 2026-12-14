@@ -84,6 +84,9 @@ enum ExtractOutcome {
     /// A sidecar for this stream was already there (from an earlier run,
     /// under its new name or its pre-#1251 name), so nothing was done.
     AlreadyThere(PathBuf),
+    /// The drive could not be written to and nothing was left at the name:
+    /// worth another try in a later run.
+    RetryLater,
 }
 
 /// The sidecar extension for a subtitle codec: WebVTT is copied as it is
@@ -110,6 +113,11 @@ pub struct SubtitleExtraction {
     /// temporary subtitle files found in the folder and left alone (saying
     /// when they are safe to delete). Each is also in the log file.
     pub notices: Vec<String>,
+    /// A stream was not saved only because the drive could not be written
+    /// to: try this video again in a later run.
+    pub retry_later: bool,
+    /// Some stream could not be saved.
+    pub failed: bool,
 }
 
 /// Probe the given video file and extract every subtitle/caption stream
@@ -186,6 +194,10 @@ pub async fn extract_subtitles_to_sidecars(
                 );
                 report.written += 1;
             }
+            Ok(ExtractOutcome::RetryLater) => {
+                report.retry_later = true;
+                report.failed = true;
+            }
             Ok(ExtractOutcome::AlreadyThere(sidecar_path)) => {
                 log::debug!(
                     "Subtitle stream #{} already extracted as {} — skipped",
@@ -194,6 +206,7 @@ pub async fn extract_subtitles_to_sidecars(
                 );
             }
             Err(e) => {
+                report.failed = true;
                 log::warn!(
                     "Failed to extract subtitle stream #{} from {}: {e}",
                     stream.index,
@@ -734,29 +747,23 @@ where
                         |n| n.to_string_lossy().into_owned(),
                     );
                     // A file left at the name may not be MeedyaDL's (Codex's
-                    // review of rounds 6-7, finding 1), so the person is not
-                    // told to delete it blindly.
-                    let notice = if crate::utils::fs_safe::left_a_file_in_place(&copy_error) {
-                        format!(
-                            "Subtitle \"{name}\" was not saved: it could not be written to the \
-                             drive ({copy_error}). A file is still at that name, but MeedyaDL \
-                             could not be sure it is the partly written subtitle it had started, \
-                             so it did not delete it: check what that file is before deleting \
-                             it. Check that the drive is still connected, has free space and can \
-                             be written to. Then, to get the subtitle, delete the music video and \
-                             download it again."
-                        )
-                    } else {
-                        format!(
-                            "Subtitle \"{name}\" was not saved: it could not be written to the \
-                             drive ({copy_error}). Check that the drive is still connected, has \
-                             free space and can be written to. Then, to get the subtitle, delete \
-                             the music video (and this subtitle file, if a partly written one is \
-                             there) and download the video again."
-                        )
-                    };
-                    notices.push(notice.clone());
-                    Err(notice)
+                    // review of rounds 6-7, finding 1): it is left, and a
+                    // retry would only find the name taken.
+                    if crate::utils::fs_safe::left_a_file_in_place(&copy_error) {
+                        let notice = format!(
+                            "Subtitle \"{name}\" was not saved because the drive could not be \
+                             written to. A file is still at that name, but MeedyaDL could not be \
+                             sure it is the partly written subtitle it had started, so it left it \
+                             as it is."
+                        );
+                        notices.push(notice.clone());
+                        return Err(notice);
+                    }
+                    notices.push(format!(
+                        "Subtitle \"{name}\" was not saved because the drive could not be \
+                         written to. MeedyaDL will try again by itself next time it starts."
+                    ));
+                    Ok(ExtractOutcome::RetryLater)
                 }
             }
         }
@@ -1986,7 +1993,10 @@ mod tests {
             },
         };
         let outcome = publish_with(temp, &fin, &mut notices, &operations);
-        assert!(outcome.is_err(), "{outcome:?}");
+        assert!(
+            matches!(outcome, Ok(ExtractOutcome::RetryLater)),
+            "{outcome:?}"
+        );
         assert!(!fin.exists());
         assert_eq!(folder_listing(dir.path()), Vec::<String>::new());
         assert_eq!(notices.len(), 1, "{notices:?}");
@@ -1995,9 +2005,8 @@ mod tests {
             "{notices:?}"
         );
         assert!(
-            notices[0].contains("has free space")
-                && notices[0].contains("download the video again"),
-            "the message must say what the person can do: {notices:?}"
+            notices[0].contains("try again by itself") && !notices[0].contains("delete"),
+            "{notices:?}"
         );
     }
 
@@ -2037,11 +2046,8 @@ mod tests {
         let notice = &notices[0];
         assert!(notice.contains("\"V.en.srt\" was not saved"), "{notice}");
         assert!(notice.contains("A file is still at that name"), "{notice}");
-        assert!(
-            notice.contains("check what that file is before deleting it"),
-            "{notice}"
-        );
-        assert!(!notice.contains("and this subtitle file"), "{notice}");
+        assert!(notice.contains("left it as it is"), "{notice}");
+        assert!(!notice.contains("delet"), "{notice}");
     }
 
     #[test]
@@ -2393,6 +2399,7 @@ mod tests {
                 .map(|o| match o {
                     Ok(ExtractOutcome::Written(_)) => "written",
                     Ok(ExtractOutcome::AlreadyThere(_)) => "already there",
+                    Ok(ExtractOutcome::RetryLater) => "try later",
                     Err(_) => "refused",
                 })
                 .collect();

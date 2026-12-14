@@ -224,7 +224,7 @@ pub fn perform_relocation(app: &tauri::AppHandle) -> Result<(), String> {
     emit_app_log(
         app,
         &format!(
-            "Relocating MeedyaDL from {} to {}...",
+            "Relocating MeedyaDL from {} to {}…",
             current_bundle.display(),
             destination.display()
         ),
@@ -245,7 +245,7 @@ pub fn perform_relocation(app: &tauri::AppHandle) -> Result<(), String> {
             emit_app_log(
                 app,
                 &format!(
-                    "Relocated MeedyaDL to {}. Relaunching...",
+                    "Relocated MeedyaDL to {}. Relaunching…",
                     destination.display()
                 ),
             );
@@ -266,7 +266,7 @@ pub fn perform_relocation(app: &tauri::AppHandle) -> Result<(), String> {
                     emit_app_log(
                         app,
                         &format!(
-                            "Relocated MeedyaDL to {} with administrator approval. Relaunching...",
+                            "Relocated MeedyaDL to {} with administrator approval. Relaunching…",
                             destination.display()
                         ),
                     );

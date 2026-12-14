@@ -231,7 +231,7 @@ pub(crate) fn execute_after_queue_action(app: &AppHandle) {
         }
         AfterQueueAction::CloseMeedyadl => {
             log::info!("After-queue: closing MeedyaDL");
-            emit_app_log(app, "After-queue action: closing MeedyaDL...");
+            emit_app_log(app, "After-queue action: closing MeedyaDL…");
             // Brief delay to let the activity log event propagate
             let app_clone = app.clone();
             tauri::async_runtime::spawn(async move {
@@ -274,7 +274,7 @@ pub(crate) fn execute_after_queue_action(app: &AppHandle) {
         }
         AfterQueueAction::HibernateComputer => {
             log::info!("After-queue: hibernating computer");
-            emit_app_log(app, "After-queue action: hibernating computer...");
+            emit_app_log(app, "After-queue action: hibernating computer…");
             crate::services::notification_service::notify_power_action(
                 app,
                 crate::services::notification_service::PowerAction::Sleep,

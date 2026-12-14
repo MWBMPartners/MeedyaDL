@@ -1,0 +1,17 @@
+2.9.1: era Some(V1), takes None, era's first version None
+3.8.1: era Some(V2Http), takes Some(Exact("0.0.1")), era's first version Some("0.0.1")
+4.1.1: era Some(V2Session), takes Some(Exact("1.0.0")), era's first version Some("1.0.0")
+4.1.2rc1: era None, takes None, era's first version None
+4.2.0: era Some(V2Session), takes Some(StableOneX), era's first version Some("1.0.0")
+3.0: era Some(V1), takes None, era's first version None
+3.5.2: era Some(V1), takes None, era's first version None
+3.6: era Some(V2Http), takes Some(Exact("0.0.1")), era's first version Some("0.0.1")
+3.8.2: era Some(V2Socket), takes Some(Exact("0.0.2")), era's first version Some("0.0.2")
+3.8.5: era Some(V2Socket), takes Some(Exact("0.0.2")), era's first version Some("0.0.2")
+3.9.1: era Some(V2Socket), takes Some(Exact("0.0.2")), era's first version Some("0.0.2")
+4.0.0: era Some(V2Socket), takes Some(Exact("0.0.2")), era's first version Some("0.0.2")
+4.0.2: era Some(V2Socket), takes Some(Exact("0.0.2")), era's first version Some("0.0.2")
+4.1.0: era Some(V2Session), takes Some(Exact("1.0.0")), era's first version Some("1.0.0")
+4.1.2: era Some(V2Session), takes Some(StableOneX), era's first version Some("1.0.0")
+4.1.3: era Some(V2Session), takes Some(StableOneX), era's first version Some("1.0.0")
+garbage: era None, takes None, era's first version None

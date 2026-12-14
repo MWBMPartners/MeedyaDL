@@ -212,6 +212,7 @@ import { LoadingSpinner } from './components/common';
 import { Modal } from './components/common/Modal';
 import PrereleaseNoticeModal from './components/common/PrereleaseNoticeModal';
 import CrashReportOptInModal from './components/common/CrashReportOptInModal';
+import GamdlConsentDialog from './components/common/GamdlConsentDialog';
 import SpotifyConsentModal from './components/common/SpotifyConsentModal';
 /**
  * AppRelocationModal: macOS "tidy into /Applications/MeedyaSuite" offer
@@ -1501,7 +1502,13 @@ function App() {
    * @see ./components/setup/SetupWizard.tsx
    */
   if (showSetupWizard) {
-    return <SetupWizard />;
+    return (
+      <>
+        <SetupWizard />
+        {/* The wizard installs GAMDL, so its question must show here too. */}
+        <GamdlConsentDialog />
+      </>
+    );
   }
 
   /*
@@ -1565,6 +1572,8 @@ function App() {
        * and can be dismissed independently. */}
       <PrereleaseNoticeModal />
       <CrashReportOptInModal />
+      {/* Asked before GAMDL is installed without the file check (#1582). */}
+      <GamdlConsentDialog />
       {/* M9-UI: Spotify first-run consent modal. Triggered from
           DownloadForm.runPreflightAndSubmit when the user submits a
           batch containing a Spotify URL and

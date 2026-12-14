@@ -1063,6 +1063,11 @@ pub(crate) async fn tag_tier_additions(
             Ok(count) => tagged += count,
             Err(e) => {
                 log::debug!("Companion metadata tagging failed for {dl_id}: {e}");
+                // Each save needs room for a whole copy of the file, so the
+                // others would fail the same way.
+                if e == super::metadata_tag_service::DISK_FULL {
+                    break;
+                }
             }
         }
     }
@@ -1169,7 +1174,7 @@ pub(crate) async fn spawn_music_video_companion_inner(
     emit_download_log(
         app,
         dl_id,
-        &format!("Looking up music videos for {} track(s)...", song_ids.len()),
+        &format!("Looking up music videos for {} track(s)…", song_ids.len()),
     );
 
     // Resolve MusicKit token for API call (premium feature resolver with web player fallback).
@@ -1644,6 +1649,13 @@ pub(crate) async fn extract_music_video_subtitles_for_new_files(
                 for notice in &report.notices {
                     emit_download_warn(app, dl_id, notice);
                 }
+                if report.retry_later {
+                    super::repair::note_subtitle(
+                        &crate::utils::platform::get_app_data_dir(app),
+                        video_path,
+                        load_settings_for_queue(app).save_retries_later_runs.min(10),
+                    );
+                }
                 if report.written == 0 {
                     log::debug!("No new subtitle sidecars for {}", video_path.display());
                 } else {
@@ -1706,12 +1718,21 @@ pub(crate) async fn extract_music_video_subtitles_for_new_files(
                 .and_then(|n| n.to_str())
                 .unwrap_or("music video")
                 .to_string();
-            // The cover write rewrites the video's tags, so it takes the
-            // app-wide write lock (taken here, never inside the embed).
-            let embed_outcome = {
-                let _guard = crate::utils::file_locks::global().lock(video_path).await;
-                embed_and_remove_sidecar(video_path)
-            };
+            // The cover write rewrites the whole video, so it runs off the
+            // async threads, holding the app-wide write lock until it really
+            // ends (taken here, never inside the embed).
+            let embed_path = video_path.to_path_buf();
+            let embed_outcome = crate::utils::file_locks::run_blocking_locked(
+                Some(crate::utils::file_locks::global()),
+                None,
+                video_path,
+                move || embed_and_remove_sidecar(&embed_path),
+            )
+            .await
+            .unwrap_or_else(|e| EmbedOutcome::Failed {
+                sidecar_filename: "the cover picture".to_string(),
+                reason: format!("the task stopped: {e}"),
+            });
             match embed_outcome {
                 EmbedOutcome::Embedded {
                     sidecar_filename,
@@ -2437,9 +2458,10 @@ pub(crate) async fn run_lyrics_fallback(
     // is nothing for this step to do (found in review round 4). Checked
     // only once lyrics really are missing, so the line is not written on
     // every download (review round 5).
-    if crate::services::gamdl_capabilities::detected_cli_generation()
-        == crate::services::gamdl_capabilities::GamdlCliGeneration::V4
-    {
+    // 5.x has no lyrics-only mode either (its other options are 4.x's).
+    if crate::services::gamdl_capabilities::uses_rip_command(
+        crate::services::gamdl_capabilities::detected_cli_generation(),
+    ) {
         emit_download_log(
             app,
             dl_id,
@@ -2471,10 +2493,7 @@ pub(crate) async fn run_lyrics_fallback(
         emit_download_log(
             app,
             dl_id,
-            &format!(
-                "Lyrics fallback: trying {} format...",
-                format.to_cli_string()
-            ),
+            &format!("Lyrics fallback: trying {} format…", format.to_cli_string()),
         );
 
         // The primary run's own options when they are known (#1436), so the
@@ -4520,8 +4539,10 @@ pub(crate) fn spawn_companion_downloads(
     // become a full re-download of the album (found in review round 4).
     // Skipped, with one line saying why; 4.x writes `.lrc` / `.txt`
     // during the main download.
-    let lyrics_only_unavailable = crate::services::gamdl_capabilities::detected_cli_generation()
-        == crate::services::gamdl_capabilities::GamdlCliGeneration::V4;
+    // True of 5.x as well as 4.x.
+    let lyrics_only_unavailable = crate::services::gamdl_capabilities::uses_rip_command(
+        crate::services::gamdl_capabilities::detected_cli_generation(),
+    );
     if lyrics_only_unavailable
         && !lyrics_settings.companion_lyrics_formats.is_empty()
         && (!lyrics_settings.no_synced_lyrics || lyrics_settings.embed_lyrics_and_sidecar)

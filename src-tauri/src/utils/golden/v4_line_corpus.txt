@@ -1,0 +1,672 @@
+## "  ✗ Login: Interactive selection required"
+  read as: Some(Error { message: "Login: Interactive selection required" })
+  error words: "Interactive selection required"
+  sorted: unknown (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Interactive selection required"
+  read as: Some(Error { message: "Session: Interactive selection required" })
+  error words: "Interactive selection required"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: Media is not streamable"
+  read as: Some(Error { message: "Login: Media is not streamable" })
+  error words: "Media is not streamable"
+  sorted: media_not_streamable (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Media is not streamable"
+  read as: Some(Error { message: "Session: Media is not streamable" })
+  error words: "Media is not streamable"
+  sorted: media_not_streamable (whole message: media_not_streamable)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: Media is unavailable in this storefront"
+  read as: Some(Error { message: "Login: Media is unavailable in this storefront" })
+  error words: "Media is unavailable in this storefront"
+  sorted: unknown (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Media is unavailable in this storefront"
+  read as: Some(Error { message: "Session: Media is unavailable in this storefront" })
+  error words: "Media is unavailable in this storefront"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: No music-video HLS stream available"
+  read as: Some(Error { message: "Login: No music-video HLS stream available" })
+  error words: "No music-video HLS stream available"
+  sorted: unknown (whole message: auth)
+  unlocking set-up: false, not offered: true
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: No music-video HLS stream available"
+  read as: Some(Error { message: "Session: No music-video HLS stream available" })
+  error words: "No music-video HLS stream available"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: true
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: No music-video HLS rendition matches"
+  read as: Some(Error { message: "Login: No music-video HLS rendition matches" })
+  error words: "No music-video HLS rendition matches"
+  sorted: unknown (whole message: auth)
+  unlocking set-up: false, not offered: true
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: No music-video HLS rendition matches"
+  read as: Some(Error { message: "Session: No music-video HLS rendition matches" })
+  error words: "No music-video HLS rendition matches"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: true
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: Video rendition has no separate audio HLS track"
+  read as: Some(Error { message: "Login: Video rendition has no separate audio HLS track" })
+  error words: "Video rendition has no separate audio HLS track"
+  sorted: unknown (whole message: auth)
+  unlocking set-up: false, not offered: true
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Video rendition has no separate audio HLS track"
+  read as: Some(Error { message: "Session: Video rendition has no separate audio HLS track" })
+  error words: "Video rendition has no separate audio HLS track"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: true
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: Library song has no playable catalog equivalent"
+  read as: Some(Error { message: "Login: Library song has no playable catalog equivalent" })
+  error words: "Library song has no playable catalog equivalent"
+  sorted: unknown (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Library song has no playable catalog equivalent"
+  read as: Some(Error { message: "Session: Library song has no playable catalog equivalent" })
+  error words: "Library song has no playable catalog equivalent"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: Requested codec or stream unavailable"
+  read as: Some(Error { message: "Login: Requested codec or stream unavailable" })
+  error words: "Requested codec or stream unavailable"
+  sorted: codec (whole message: auth)
+  unlocking set-up: false, not offered: true
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Requested codec or stream unavailable"
+  read as: Some(Error { message: "Session: Requested codec or stream unavailable" })
+  error words: "Requested codec or stream unavailable"
+  sorted: codec (whole message: codec)
+  unlocking set-up: false, not offered: true
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: Unsupported or unavailable media"
+  read as: Some(Error { message: "Login: Unsupported or unavailable media" })
+  error words: "Unsupported or unavailable media"
+  sorted: unknown (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Unsupported or unavailable media"
+  read as: Some(Error { message: "Session: Unsupported or unavailable media" })
+  error words: "Unsupported or unavailable media"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: Authentication failed"
+  read as: Some(Error { message: "Login: Authentication failed" })
+  error words: "Authentication failed"
+  sorted: auth (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Authentication failed"
+  read as: Some(Error { message: "Session: Authentication failed" })
+  error words: "Authentication failed"
+  sorted: auth (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: Some("wrapper_sign_in_needed"), wrapper off: None
+## "  ✗ Login: Apple Music rate limit reached"
+  read as: Some(Error { message: "Login: Apple Music rate limit reached" })
+  error words: "Apple Music rate limit reached"
+  sorted: rate_limit (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Apple Music rate limit reached"
+  read as: Some(Error { message: "Session: Apple Music rate limit reached" })
+  error words: "Apple Music rate limit reached"
+  sorted: rate_limit (whole message: rate_limit)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: Unable to acquire decryption key"
+  read as: Some(Error { message: "Login: Unable to acquire decryption key" })
+  error words: "Unable to acquire decryption key"
+  sorted: unknown (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Unable to acquire decryption key"
+  read as: Some(Error { message: "Session: Unable to acquire decryption key" })
+  error words: "Unable to acquire decryption key"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: Unable to acquire or process decryption key"
+  read as: Some(Error { message: "Login: Unable to acquire or process decryption key" })
+  error words: "Unable to acquire or process decryption key"
+  sorted: unknown (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Unable to acquire or process decryption key"
+  read as: Some(Error { message: "Session: Unable to acquire or process decryption key" })
+  error words: "Unable to acquire or process decryption key"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: Supply either a CDM or a device path"
+  read as: Some(Error { message: "Login: Supply either a CDM or a device path" })
+  error words: "Supply either a CDM or a device path"
+  sorted: unknown (whole message: auth)
+  unlocking set-up: true, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Supply either a CDM or a device path"
+  read as: Some(Error { message: "Session: Supply either a CDM or a device path" })
+  error words: "Supply either a CDM or a device path"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: true, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: PlayReady requires a device path or CDM"
+  read as: Some(Error { message: "Login: PlayReady requires a device path or CDM" })
+  error words: "PlayReady requires a device path or CDM"
+  sorted: unknown (whole message: auth)
+  unlocking set-up: true, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: PlayReady requires a device path or CDM"
+  read as: Some(Error { message: "Session: PlayReady requires a device path or CDM" })
+  error words: "PlayReady requires a device path or CDM"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: true, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: Required DRM backend or default device is not available"
+  read as: Some(Error { message: "Login: Required DRM backend or default device is not available" })
+  error words: "Required DRM backend or default device is not available"
+  sorted: codec (whole message: auth)
+  unlocking set-up: true, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Required DRM backend or default device is not available"
+  read as: Some(Error { message: "Session: Required DRM backend or default device is not available" })
+  error words: "Required DRM backend or default device is not available"
+  sorted: codec (whole message: codec)
+  unlocking set-up: true, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: PlayReady backend not installed"
+  read as: Some(Error { message: "Login: PlayReady backend not installed" })
+  error words: "PlayReady backend not installed"
+  sorted: unknown (whole message: auth)
+  unlocking set-up: true, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: PlayReady backend not installed"
+  read as: Some(Error { message: "Session: PlayReady backend not installed" })
+  error words: "PlayReady backend not installed"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: true, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: Widevine backend not installed"
+  read as: Some(Error { message: "Login: Widevine backend not installed" })
+  error words: "Widevine backend not installed"
+  sorted: unknown (whole message: auth)
+  unlocking set-up: true, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Widevine backend not installed"
+  read as: Some(Error { message: "Session: Widevine backend not installed" })
+  error words: "Widevine backend not installed"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: true, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: DRM backend configuration failed"
+  read as: Some(Error { message: "Login: DRM backend configuration failed" })
+  error words: "DRM backend configuration failed"
+  sorted: codec (whole message: auth)
+  unlocking set-up: true, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: DRM backend configuration failed"
+  read as: Some(Error { message: "Session: DRM backend configuration failed" })
+  error words: "DRM backend configuration failed"
+  sorted: codec (whole message: codec)
+  unlocking set-up: true, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: No usable DRM initialization data for selected backend"
+  read as: Some(Error { message: "Login: No usable DRM initialization data for selected backend" })
+  error words: "No usable DRM initialization data for selected backend"
+  sorted: codec (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: No usable DRM initialization data for selected backend"
+  read as: Some(Error { message: "Session: No usable DRM initialization data for selected backend" })
+  error words: "No usable DRM initialization data for selected backend"
+  sorted: codec (whole message: codec)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: DRM initialization metadata invalid"
+  read as: Some(Error { message: "Login: DRM initialization metadata invalid" })
+  error words: "DRM initialization metadata invalid"
+  sorted: codec (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: DRM initialization metadata invalid"
+  read as: Some(Error { message: "Session: DRM initialization metadata invalid" })
+  error words: "DRM initialization metadata invalid"
+  sorted: codec (whole message: codec)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: Apple Music or wrapper request failed"
+  read as: Some(Error { message: "Login: Apple Music or wrapper request failed" })
+  error words: "Apple Music or wrapper request failed"
+  sorted: unknown (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Apple Music or wrapper request failed"
+  read as: Some(Error { message: "Session: Apple Music or wrapper request failed" })
+  error words: "Apple Music or wrapper request failed"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: Some("wrapper_session_failed"), wrapper off: None
+## "  ✗ Login: Unexpected Apple Music or wrapper API response"
+  read as: Some(Error { message: "Login: Unexpected Apple Music or wrapper API response" })
+  error words: "Unexpected Apple Music or wrapper API response"
+  sorted: unknown (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Unexpected Apple Music or wrapper API response"
+  read as: Some(Error { message: "Session: Unexpected Apple Music or wrapper API response" })
+  error words: "Unexpected Apple Music or wrapper API response"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: Some("wrapper_session_failed"), wrapper off: None
+## "  ✗ Login: Only completed HLS media playlists are supported"
+  read as: Some(Error { message: "Login: Only completed HLS media playlists are supported" })
+  error words: "Only completed HLS media playlists are supported"
+  sorted: unknown (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Only completed HLS media playlists are supported"
+  read as: Some(Error { message: "Session: Only completed HLS media playlists are supported" })
+  error words: "Only completed HLS media playlists are supported"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: Selected HLS playlist contains no media segments"
+  read as: Some(Error { message: "Login: Selected HLS playlist contains no media segments" })
+  error words: "Selected HLS playlist contains no media segments"
+  sorted: unknown (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Selected HLS playlist contains no media segments"
+  read as: Some(Error { message: "Session: Selected HLS playlist contains no media segments" })
+  error words: "Selected HLS playlist contains no media segments"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: AES-128 HLS transport decryption is not supported"
+  read as: Some(Error { message: "Login: AES-128 HLS transport decryption is not supported" })
+  error words: "AES-128 HLS transport decryption is not supported"
+  sorted: unknown (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: AES-128 HLS transport decryption is not supported"
+  read as: Some(Error { message: "Session: AES-128 HLS transport decryption is not supported" })
+  error words: "AES-128 HLS transport decryption is not supported"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: HLS discontinuities are not supported"
+  read as: Some(Error { message: "Login: HLS discontinuities are not supported" })
+  error words: "HLS discontinuities are not supported"
+  sorted: unknown (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: HLS discontinuities are not supported"
+  read as: Some(Error { message: "Session: HLS discontinuities are not supported" })
+  error words: "HLS discontinuities are not supported"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: HLS gap segments are not supported"
+  read as: Some(Error { message: "Login: HLS gap segments are not supported" })
+  error words: "HLS gap segments are not supported"
+  sorted: unknown (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: HLS gap segments are not supported"
+  read as: Some(Error { message: "Session: HLS gap segments are not supported" })
+  error words: "HLS gap segments are not supported"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: Invalid HLS manifest"
+  read as: Some(Error { message: "Login: Invalid HLS manifest" })
+  error words: "Invalid HLS manifest"
+  sorted: unknown (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Invalid HLS manifest"
+  read as: Some(Error { message: "Session: Invalid HLS manifest" })
+  error words: "Invalid HLS manifest"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: Media metadata could not be resolved"
+  read as: Some(Error { message: "Login: Media metadata could not be resolved" })
+  error words: "Media metadata could not be resolved"
+  sorted: unknown (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Media metadata could not be resolved"
+  read as: Some(Error { message: "Session: Media metadata could not be resolved" })
+  error words: "Media metadata could not be resolved"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: Network request failed"
+  read as: Some(Error { message: "Login: Network request failed" })
+  error words: "Network request failed"
+  sorted: network (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Network request failed"
+  read as: Some(Error { message: "Session: Network request failed" })
+  error words: "Network request failed"
+  sorted: network (whole message: network)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: Media saved, but couldn't"
+  read as: Some(Error { message: "Login: Media saved, but couldn't" })
+  error words: "Media saved, but couldn't"
+  sorted: unknown (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Media saved, but couldn't"
+  read as: Some(Error { message: "Session: Media saved, but couldn't" })
+  error words: "Media saved, but couldn't"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: Output already exists"
+  read as: Some(Error { message: "Login: Output already exists" })
+  error words: "Output already exists"
+  sorted: unknown (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Output already exists"
+  read as: Some(Error { message: "Session: Output already exists" })
+  error words: "Output already exists"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: Unexpected download error"
+  read as: Some(Error { message: "Login: Unexpected download error" })
+  error words: "Unexpected download error"
+  sorted: unknown (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Unexpected download error"
+  read as: Some(Error { message: "Session: Unexpected download error" })
+  error words: "Unexpected download error"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: Unsupported Wrapper v2"
+  read as: Some(Error { message: "Login: Unsupported Wrapper v2" })
+  error words: "Unsupported Wrapper v2"
+  sorted: unknown (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Unsupported Wrapper v2"
+  read as: Some(Error { message: "Session: Unsupported Wrapper v2" })
+  error words: "Unsupported Wrapper v2"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: Unsupported wrapper API version"
+  read as: Some(Error { message: "Login: Unsupported wrapper API version" })
+  error words: "Unsupported wrapper API version"
+  sorted: wrapper_version_mismatch (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Unsupported wrapper API version"
+  read as: Some(Error { message: "Session: Unsupported wrapper API version" })
+  error words: "Unsupported wrapper API version"
+  sorted: wrapper_version_mismatch (whole message: wrapper_version_mismatch)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: Invalid Wrapper v2 /info response"
+  read as: Some(Error { message: "Login: Invalid Wrapper v2 /info response" })
+  error words: "Invalid Wrapper v2 /info response"
+  sorted: wrapper_version_mismatch (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Invalid Wrapper v2 /info response"
+  read as: Some(Error { message: "Session: Invalid Wrapper v2 /info response" })
+  error words: "Invalid Wrapper v2 /info response"
+  sorted: wrapper_version_mismatch (whole message: wrapper_version_mismatch)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: Wrapper v2 does not support"
+  read as: Some(Error { message: "Login: Wrapper v2 does not support" })
+  error words: "Wrapper v2 does not support"
+  sorted: wrapper_version_mismatch (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Wrapper v2 does not support"
+  read as: Some(Error { message: "Session: Wrapper v2 does not support" })
+  error words: "Wrapper v2 does not support"
+  sorted: wrapper_version_mismatch (whole message: wrapper_version_mismatch)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: Wrapper requires a two-factor"
+  read as: Some(Error { message: "Login: Wrapper requires a two-factor" })
+  error words: "Wrapper requires a two-factor"
+  sorted: wrapper_sign_in_needed (whole message: wrapper_sign_in_needed)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Wrapper requires a two-factor"
+  read as: Some(Error { message: "Session: Wrapper requires a two-factor" })
+  error words: "Wrapper requires a two-factor"
+  sorted: wrapper_sign_in_needed (whole message: wrapper_sign_in_needed)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: Wrapper two-factor authentication failed"
+  read as: Some(Error { message: "Login: Wrapper two-factor authentication failed" })
+  error words: "Wrapper two-factor authentication failed"
+  sorted: wrapper_sign_in_needed (whole message: wrapper_sign_in_needed)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Wrapper two-factor authentication failed"
+  read as: Some(Error { message: "Session: Wrapper two-factor authentication failed" })
+  error words: "Wrapper two-factor authentication failed"
+  sorted: wrapper_sign_in_needed (whole message: wrapper_sign_in_needed)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: Wrapper login failed"
+  read as: Some(Error { message: "Login: Wrapper login failed" })
+  error words: "Wrapper login failed"
+  sorted: wrapper_sign_in_needed (whole message: wrapper_sign_in_needed)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Wrapper login failed"
+  read as: Some(Error { message: "Session: Wrapper login failed" })
+  error words: "Wrapper login failed"
+  sorted: wrapper_sign_in_needed (whole message: wrapper_sign_in_needed)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Login: Wrapper returned an incompatible"
+  read as: Some(Error { message: "Login: Wrapper returned an incompatible" })
+  error words: "Wrapper returned an incompatible"
+  sorted: wrapper_version_mismatch (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Wrapper returned an incompatible"
+  read as: Some(Error { message: "Session: Wrapper returned an incompatible" })
+  error words: "Wrapper returned an incompatible"
+  sorted: wrapper_version_mismatch (whole message: wrapper_version_mismatch)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Authentication failed (check cookies or wrapper login)"
+  read as: Some(Error { message: "Session: Authentication failed (check cookies or wrapper login)" })
+  error words: "Authentication failed (check cookies or wrapper login)"
+  sorted: auth (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: Some("wrapper_sign_in_needed"), wrapper off: None
+## "  ✗ Session: Apple Music or wrapper request failed (HTTP 404)"
+  read as: Some(Error { message: "Session: Apple Music or wrapper request failed (HTTP 404)" })
+  error words: "Apple Music or wrapper request failed (HTTP 404)"
+  sorted: not_found (whole message: not_found)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: Some("wrapper_session_failed"), wrapper off: None
+## "  ✗ Session: Apple Music or wrapper request failed (HTTP 502)"
+  read as: Some(Error { message: "Session: Apple Music or wrapper request failed (HTTP 502)" })
+  error words: "Apple Music or wrapper request failed (HTTP 502)"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: Some("wrapper_session_failed"), wrapper off: None
+## "  ✗ Session: Unexpected Apple Music or wrapper API response (GamdlApiResponseError)"
+  read as: Some(Error { message: "Session: Unexpected Apple Music or wrapper API response (GamdlApiResponseError)" })
+  error words: "Unexpected Apple Music or wrapper API response (GamdlApiResponseError)"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: Some("wrapper_session_failed"), wrapper off: None
+## "  ✗ Session: Unsupported Wrapper v2 version: 0.0.2. Gamdl requires Wrapper v2 >=1.0.0,<2.0.0."
+  read as: Some(Error { message: "Session: Unsupported Wrapper v2 version: 0.0.2. Gamdl requires Wrapper v2 >=1.0.0,<2.0.0." })
+  error words: "Unsupported Wrapper v2 version: 0.0.2. Gamdl requires Wrapper v2 >=1.0.0,<2.0.0."
+  sorted: wrapper_version_mismatch (whole message: wrapper_version_mismatch)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Session: Apple ID: requires an interactive terminal"
+  read as: Some(Error { message: "Session: Apple ID: requires an interactive terminal" })
+  error words: "Session: Apple ID: requires an interactive terminal"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: Some("wrapper_sign_in_needed"), wrapper off: None
+## "  ✗ Session: Password: requires an interactive terminal"
+  read as: Some(Error { message: "Session: Password: requires an interactive terminal" })
+  error words: "Session: Password: requires an interactive terminal"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: Some("wrapper_sign_in_needed"), wrapper off: None
+## "  ✗ Session: Two-factor authentication code: requires an interactive terminal"
+  read as: Some(Error { message: "Session: Two-factor authentication code: requires an interactive terminal" })
+  error words: "Session: Two-factor authentication code: requires an interactive terminal"
+  sorted: auth (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: Some("wrapper_sign_in_needed"), wrapper off: None
+## "  ✗ Session: Stream selection requires an interactive terminal"
+  read as: Some(Error { message: "Session: Stream selection requires an interactive terminal" })
+  error words: "Session: Stream selection requires an interactive terminal"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Cookie Jar: Drm failed"
+  read as: Some(Error { message: "Cookie Jar: Drm failed" })
+  error words: "Drm failed"
+  sorted: codec (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Connection: ApiResponse failed (GamdlApiResponseError)"
+  read as: Some(Error { message: "Connection: ApiResponse failed (GamdlApiResponseError)" })
+  error words: "ApiResponse failed (GamdlApiResponseError)"
+  sorted: unknown (whole message: network)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "  ✗ Interlude: Part 2: Requested codec or stream unavailable"
+  read as: Some(Error { message: "Interlude: Part 2: Requested codec or stream unavailable" })
+  error words: "Requested codec or stream unavailable"
+  sorted: codec (whole message: codec)
+  unlocking set-up: false, not offered: true
+  session, wrapper on: None, wrapper off: None
+## "✗ No such option: --foo"
+  read as: Some(Error { message: "No such option: --foo" })
+  error words: "No such option: --foo"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "✗ Run 'gamdl rip --help' to see available options."
+  read as: Some(Unknown { raw: "✗ Run 'gamdl rip --help' to see available options." })
+  error words: "Run 'gamdl rip --help' to see available options."
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "✓ Authenticated"
+  read as: Some(Unknown { raw: "✓ Authenticated" })
+  error words: "✓ Authenticated"
+  sorted: auth (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "✓ Song Title: downloaded → /Music/A/B/01 Song Title.m4a"
+  read as: Some(Complete { path: "/Music/A/B/01 Song Title.m4a" })
+  error words: "✓ Song Title: downloaded → /Music/A/B/01 Song Title.m4a"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "✓ X: overwritten → /m/x.m4a"
+  read as: Some(Complete { path: "/m/x.m4a" })
+  error words: "✓ X: overwritten → /m/x.m4a"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "✓ X: media saved (finalization incomplete) → /m/x.m4a"
+  read as: Some(Complete { path: "/m/x.m4a" })
+  error words: "✓ X: media saved (finalization incomplete) → /m/x.m4a"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "✓ Interlude: Part 2: downloaded → C:\\Music\\x.m4a"
+  read as: Some(Complete { path: "C:\\Music\\x.m4a" })
+  error words: "✓ Interlude: Part 2: downloaded → C:\\Music\\x.m4a"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "↷ X: skipped → /m/Album (Deluxe)/x.m4a"
+  read as: Some(Complete { path: "/m/Album (Deluxe)/x.m4a" })
+  error words: "↷ X: skipped → /m/Album (Deluxe)/x.m4a"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "↷ X: skipped (Media is not streamable)"
+  read as: Some(Unknown { raw: "↷ X: skipped (Media is not streamable)" })
+  error words: "↷ X: skipped (Media is not streamable)"
+  sorted: media_not_streamable (whole message: media_not_streamable)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "! An active Apple Music subscription was not confirmed"
+  read as: Some(Unknown { raw: "! An active Apple Music subscription was not confirmed" })
+  error words: "! An active Apple Music subscription was not confirmed"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "Errors (2):"
+  read as: Some(Unknown { raw: "Errors (2):" })
+  error words: "Errors (2):"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "Finished: 12 downloaded, 0 overwritten, 1 skipped, 0 failed, 0 finalization failures (13 discovered)"
+  read as: Some(Unknown { raw: "Finished: 12 downloaded, 0 overwritten, 1 skipped, 0 failed, 0 finalization failures (13 discovered)" })
+  error words: "Finished: 12 downloaded, 0 overwritten, 1 skipped, 0 failed, 0 finalization failures (13 discovered)"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "No supported media found at this URL."
+  read as: Some(Error { message: "No supported media found at this URL." })
+  error words: "No supported media found at this URL."
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "Saved to: /path/song.m4a"
+  read as: None
+  error words: "Saved to: /path/song.m4a"
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "[Track 1/12] Downloading \"Song\""
+  read as: None
+  error words: "[Track 1/12] Downloading \"Song\""
+  sorted: unknown (whole message: unknown)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None
+## "ERROR: cookie expired"
+  read as: None
+  error words: "ERROR: cookie expired"
+  sorted: auth (whole message: auth)
+  unlocking set-up: false, not offered: false
+  session, wrapper on: None, wrapper off: None

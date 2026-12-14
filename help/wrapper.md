@@ -66,7 +66,7 @@ Which fields you see depends on your GAMDL version. On GAMDL 3.0 the m3u8 field 
 
 **Automatic Wrapper URL.** Leave **Wrapper URL** blank and MeedyaDL uses the usual address for the wrapper that goes with your GAMDL version (shown in grey in the box). If you update GAMDL and the wrapper together, you change nothing. If you typed your own address, MeedyaDL keeps it, even when it is the old one. If you run a version 1 wrapper (1.0.0 or newer) on port 80, type `http://127.0.0.1:80` yourself. The **Wrapper Decryption Address** is not used with GAMDL 4.1 and newer, so it is hidden there.
 
-If you go back by hand to test version 1.13.0-alpha.91 or earlier after using a newer one, and you use the wrapper with GAMDL 3.6 or newer, type your address in the **Wrapper URL** box again in **Settings > Advanced > Wrapper** (for example `http://127.0.0.1`), because those versions do not understand a blank box.
+If you go back to an older MeedyaDL (by hand, or with the rollback offered on the **Updates** page) that is version 1.13.0-alpha.91 or earlier, after using a newer one, and you use the wrapper with GAMDL 3.6 or newer, type your address in the **Wrapper URL** box again in **Settings > Advanced > Wrapper** (for example `http://127.0.0.1`), because those versions do not understand a blank box.
 
 <details>
 <summary>More detail: which GAMDL version to pick</summary>

@@ -259,7 +259,9 @@ A few tags are written only under `com.apple.iTunes`, with no MeedyaMeta copy:
 | `com.apple.iTunes:subtitles-srt`, `com.apple.iTunes:subtitles-vtt` | The subtitle text. Only when subtitle embedding is turned on. |
 | `com.apple.iTunes:ChannelConfig` | The speaker layout, for example `5.1.4` or `7.1` |
 | `com.apple.iTunes:replaygain_track_gain`, `com.apple.iTunes:replaygain_track_peak`, `com.apple.iTunes:replaygain_album_gain`, `com.apple.iTunes:replaygain_album_peak` | Loudness values. Only when ReplayGain is turned on. |
+| `com.apple.iTunes:replaygain_reference_loudness` | The loudness the values above are steered towards (your **Reference Level** setting) |
 | `com.apple.iTunes:Acoustid Fingerprint`, `com.apple.iTunes:Acoustid Id` | A sound fingerprint and the matching AcoustID recording ID. Only when AcoustID is turned on. |
+| `com.apple.iTunes:MusicBrainz Track Id` | The MusicBrainz number of the recording. Only when AcoustID is turned on, names exactly one recording, and the file has no number already. |
 
 </details>
 

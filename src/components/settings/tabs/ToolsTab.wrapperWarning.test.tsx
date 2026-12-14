@@ -16,6 +16,7 @@ import { getGamdlWrapperNote, installGamdlVersion } from '@/lib/tauri-commands';
 
 vi.mock('@/lib/tauri-commands', () => ({
   installGamdlVersion: vi.fn(),
+  gamdlInstalledWithoutCheck: vi.fn().mockResolvedValue(false),
   getGamdlWrapperNote: vi.fn(),
   getGamdlCapabilities: vi.fn(() => new Promise(() => {})),
   getGamdlSupportWindow: vi.fn().mockResolvedValue({
@@ -54,7 +55,9 @@ beforeEach(() => {
     });
   });
   vi.mocked(getGamdlWrapperNote).mockReset().mockResolvedValue(NOTE);
-  vi.mocked(installGamdlVersion).mockReset().mockResolvedValue('3.9.1');
+  vi.mocked(installGamdlVersion)
+    .mockReset()
+    .mockResolvedValue({ status: 'installed', version: '3.9.1' });
 });
 
 /** Renders the tab and waits for GAMDL Version Management to load. */
@@ -88,7 +91,7 @@ describe('ToolsTab -- wrapper warning before a GAMDL install', () => {
     expect(getGamdlWrapperNote).toHaveBeenCalledWith(version);
     expect(installGamdlVersion).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Install anyway' }));
-    await waitFor(() => expect(installGamdlVersion).toHaveBeenCalledWith(version));
+    await waitFor(() => expect(installGamdlVersion).toHaveBeenCalledWith(version, false));
   });
 
   it('Cancel installs nothing and frees the buttons', async () => {
@@ -107,7 +110,7 @@ describe('ToolsTab -- wrapper warning before a GAMDL install', () => {
     vi.mocked(getGamdlWrapperNote).mockResolvedValue(null);
     await openVersions();
     pressRecommended();
-    await waitFor(() => expect(installGamdlVersion).toHaveBeenCalledWith('3.9.1'));
+    await waitFor(() => expect(installGamdlVersion).toHaveBeenCalledWith('3.9.1', false));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 

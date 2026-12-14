@@ -13,6 +13,7 @@ The full descriptions are in `.claude/CLAUDE.md` ("Saving changes into files", "
 - `utils/tag_save.rs` is the only code that saves into a music or video file. The tag list and names come from MeedyaSuite-core; this repository has no `tags.toml`.
 - Never take a file's facts in answer to "it changed" during a repair; when anything is unsure, keep the file and say why.
 - A new writer of `manifest.meedyadl` holds `lock_manifest_writes()`.
+- A kept change is written only if the file's facts still match (D-110). A new shared-library save call goes inside `in_library`.
 - Linux and Windows run one copy; macOS needs no plugin for that.
 - Settings schema is **18** (v15 library check, v16 saving, v17 check depths, v18 automatic repair).
 
@@ -22,4 +23,4 @@ The full descriptions are in `.claude/CLAUDE.md` ("Saving changes into files", "
 
 **Shared library:** `meedya-core`, `meedya-fingerprint` and `meedya-lyrics` are pinned to `eb0c45da`, a merge commit on core `main`. Pull request #1526 into `alpha` is open and not merged; the real-machine checks (#1522) run on the published alpha build (D-108).
 
-Follow-ups: #1516, #1517, #1518, #1520.
+Follow-ups: #1518, #1520. #1516, #1517, #1524, #1515 and #1514 are built on `work/b4-tags` (10 Dec 2026), not merged and not yet independently reviewed.

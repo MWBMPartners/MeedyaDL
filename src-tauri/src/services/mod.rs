@@ -61,6 +61,10 @@ pub mod python_manager;
 /// and emits events to the frontend via Tauri's event system.
 pub mod gamdl_service;
 
+/// GAMDL is installed from checked file lists, with the previous copy put
+/// back if anything fails.
+pub mod gamdl_install;
+
 /// Version-aware capability flags for the installed GAMDL release.
 ///
 /// Tracks which CLI options / INI keys the currently installed GAMDL

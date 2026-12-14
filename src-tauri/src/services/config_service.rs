@@ -84,7 +84,7 @@ fn sha256_hex(content: &str) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     hasher.update(content.as_bytes());
-    format!("{:x}", hasher.finalize())
+    crate::utils::archive::hex_lower(&hasher.finalize())
 }
 
 /// Write a checksum companion file alongside the settings file.
@@ -2135,6 +2135,16 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn known_answer_sha256_checksum_text_is_unchanged() {
+        // #1505: lower-case hex, no prefix, made with `shasum -a 256` (not the crate).
+        assert_eq!(
+            sha256_hex("{\"a\":1,\"b\":\"caf\u{e9}\"}\n"),
+            "d38f49d749d4aa363c3ef00a3febc012e51dce13f2b47fd9759b4f93858c223d"
+        );
+    }
+
     use crate::models::settings::CURRENT_SETTINGS_VERSION;
     use crate::services::gamdl_capabilities;
 

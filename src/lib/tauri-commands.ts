@@ -61,6 +61,7 @@ import { invoke } from '@tauri-apps/api/core';
  * @see src/types/index.ts for full type definitions
  */
 import type {
+  GamdlInstallOutcome,
   AfterQueueAction,
   AppSettings,
   ArtworkResult,
@@ -351,34 +352,44 @@ export function checkGamdlStatus(): Promise<DependencyStatus> {
  * Installs GAMDL via pip into the portable Python environment.
  *
  * Rust handler: `install_gamdl()` in `src-tauri/src/commands/dependencies.rs`
- * Returns: string message indicating success (e.g., "GAMDL 1.5.0 installed")
- *
- * Runs `pip install gamdl` in the portable Python. May take a minute
- * as it downloads GAMDL and its Python dependencies.
+ * Installs from MeedyaDL's checked file list. Where there is none, nothing
+ * changes and the answer is `needs_consent`; only after the person said yes
+ * is `acceptUnchecked` true (see `installGamdlWithConsent`). May take a few
+ * minutes.
  *
  * Called by: SetupWizard GAMDL step
  *
  * @returns Promise resolving to a success message string
  */
-export function installGamdl(): Promise<string> {
-  return invoke<string>('install_gamdl');
+export function installGamdl(
+  acceptUnchecked = false,
+  version?: string
+): Promise<GamdlInstallOutcome> {
+  return invoke<GamdlInstallOutcome>('install_gamdl', { acceptUnchecked, version });
 }
 
 /**
  * Installs a **specific** GAMDL version (#522).
  *
  * Wraps `install_gamdl_version` in `src-tauri/src/commands/dependencies.rs`.
- * Uses `pip install --force-reinstall gamdl==<version>` so it supports
- * downgrades as well as upgrades. The standard `installGamdl()` above
- * uses `--upgrade` which only goes higher.
+ * Works for downgrades as well as upgrades, and checks the files like
+ * `installGamdl()` above.
  *
  * Validates the version string format on the backend before pip runs.
  *
  * @param version PyPI-compatible version (e.g., "2.9.3", "3.5.2").
- * @returns Promise resolving to the post-install version reported by `pip show gamdl`.
+ * @returns Promise resolving to the outcome: installed, or ask first.
  */
-export function installGamdlVersion(version: string): Promise<string> {
-  return invoke<string>('install_gamdl_version', { version });
+export function installGamdlVersion(
+  version: string,
+  acceptUnchecked = false
+): Promise<GamdlInstallOutcome> {
+  return invoke<GamdlInstallOutcome>('install_gamdl_version', { version, acceptUnchecked });
+}
+
+/** Whether this installed GAMDL was installed without MeedyaDL's file check. */
+export function gamdlInstalledWithoutCheck(version: string): Promise<boolean> {
+  return invoke<boolean>('gamdl_installed_without_check', { version });
 }
 
 /**
@@ -2417,13 +2428,17 @@ export function checkAllUpdates(): Promise<UpdateCheckResult> {
  *
  * @returns Promise resolving to the installed version string
  */
-export function upgradeGamdl(targetVersion?: string): Promise<string> {
+export function upgradeGamdl(
+  targetVersion?: string,
+  acceptUnchecked = false
+): Promise<GamdlInstallOutcome> {
   // Pass `null` (not `undefined`) when no explicit target is requested —
   // JSON.stringify drops `undefined` keys, which can interact awkwardly
   // with how Tauri 2 deserialises `Option<String>` arguments. Explicit
   // `null` always round-trips cleanly to `None` on the Rust side.
-  return invoke<string>('upgrade_gamdl', {
+  return invoke<GamdlInstallOutcome>('upgrade_gamdl', {
     targetVersion: targetVersion ?? null,
+    acceptUnchecked,
   });
 }
 

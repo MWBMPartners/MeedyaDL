@@ -48,6 +48,7 @@ use crate::services::config_service;
 //   latest version, whether an update is available).
 // UpdateCheckResult: aggregated result containing a list of ComponentUpdates
 //   and a top-level `has_updates` flag for quick checking.
+use crate::services::gamdl_install::InstallOutcome;
 use crate::services::update_checker::{self, ComponentUpdate, UpdateCheckResult};
 use crate::utils::activity_log::emit_app_log;
 
@@ -87,7 +88,7 @@ pub async fn check_all_updates(app: AppHandle) -> Result<UpdateCheckResult, Stri
     crate::utils::rate_limiter::check_rate_limit("check_all_updates", 1, 60)?;
 
     log::info!("Checking for updates...");
-    emit_app_log(&app, "Checking for updates...");
+    emit_app_log(&app, "Checking for updates…");
     // Load settings to check the user's pre-release preference and channel.
     // If settings cannot be read, fall back to finished releases only.
     let settings = config_service::load_settings(&app).unwrap_or_default();
@@ -159,7 +160,7 @@ pub async fn check_all_updates(app: AppHandle) -> Result<UpdateCheckResult, Stri
 ///   tested updates, cap-at-`maximum_tested_version`).
 ///
 /// # Returns
-/// * `Ok(String)` - The new version string after upgrade (e.g., "2.9.0").
+/// * `Ok(InstallOutcome)` - Installed, or the person must be asked first.
 /// * `Err(String)` - pip upgrade failure message (network error, dependency conflict, etc.).
 ///
 /// # Errors
@@ -169,19 +170,28 @@ pub async fn check_all_updates(app: AppHandle) -> Result<UpdateCheckResult, Stri
 pub async fn upgrade_gamdl(
     app: AppHandle,
     target_version: Option<String>,
-) -> Result<String, String> {
+    accept_unchecked: Option<bool>,
+) -> Result<InstallOutcome, String> {
     if let Some(target) = target_version.as_deref() {
         log::info!("Upgrading GAMDL to explicit target v{target}...");
-        emit_app_log(&app, &format!("Upgrading GAMDL to v{target}..."));
+        emit_app_log(&app, &format!("Upgrading GAMDL to v{target}…"));
     } else {
         log::info!("Upgrading GAMDL...");
-        emit_app_log(&app, "Upgrading GAMDL...");
+        emit_app_log(&app, "Upgrading GAMDL…");
     }
-    match crate::services::gamdl_service::install_gamdl(&app, target_version.as_deref()).await {
-        Ok(version) => {
-            log::info!("GAMDL upgraded to {version}");
-            emit_app_log(&app, &format!("GAMDL upgraded to v{version}"));
-            Ok(version)
+    match crate::services::gamdl_service::install_gamdl(
+        &app,
+        target_version.as_deref(),
+        accept_unchecked.unwrap_or(false),
+    )
+    .await
+    {
+        Ok(outcome) => {
+            if let InstallOutcome::Installed { version } = &outcome {
+                log::info!("GAMDL upgraded to {version}");
+                emit_app_log(&app, &format!("GAMDL upgraded to v{version}"));
+            }
+            Ok(outcome)
         }
         Err(err) => {
             // Echo the failure into the activity log (the Rust log file
@@ -220,10 +230,10 @@ pub async fn upgrade_votify(
 ) -> Result<String, String> {
     if let Some(target) = target_version.as_deref() {
         log::info!("Upgrading votify to explicit target v{target}...");
-        emit_app_log(&app, &format!("Upgrading votify to v{target}..."));
+        emit_app_log(&app, &format!("Upgrading votify to v{target}…"));
     } else {
         log::info!("Upgrading votify...");
-        emit_app_log(&app, "Upgrading votify...");
+        emit_app_log(&app, "Upgrading votify…");
     }
     match crate::services::spotify_service::install_votify(&app, target_version.as_deref()).await {
         Ok(version) => {
@@ -310,7 +320,7 @@ pub async fn upgrade_pip_engine(app: AppHandle, package: String) -> Result<Strin
     }
 
     log::info!("Upgrading {package}...");
-    emit_app_log(&app, &format!("Upgrading {package}..."));
+    emit_app_log(&app, &format!("Upgrading {package}…"));
     match crate::services::pip_engine_service::install_pip_engine(&app, &package).await {
         Ok(version) => {
             log::info!("{package} upgraded to {version}");
@@ -435,7 +445,7 @@ pub async fn download_and_install_app_update(
     use tauri_plugin_updater::UpdaterExt;
 
     log::info!("Downloading app update from tag: {tag}");
-    emit_app_log(&app, &format!("Downloading app update {tag}..."));
+    emit_app_log(&app, &format!("Downloading app update {tag}…"));
 
     // Channel guard: refuse to install a release whose channel is less
     // stable than the user's subscribed channel. This is the enforcement
@@ -522,6 +532,10 @@ pub async fn download_and_install_app_update(
         .updater_builder()
         .endpoints(vec![endpoint])
         .map_err(|e| format!("Failed to set updater endpoints: {e}"))?
+        // The plugin shares MeedyaDL's copy of reqwest, whose default is the
+        // system TLS stack. Keep the updater on rustls, as it has always been.
+        // Applies to the manifest check and the download.
+        .configure_client(reqwest::ClientBuilder::tls_backend_rustls)
         .build()
         .map_err(|e| format!("Failed to build updater: {e}"))?;
 
@@ -782,5 +796,31 @@ mod unbounded_upgrade_tests {
         for name in ["votify", "yt-dlp", "gamdl-extra"] {
             assert!(!refuses_unbounded_upgrade(name), "{name}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tls_stack_tests {
+    /// Sharing reqwest with the updater plugin must not move it off rustls.
+    #[test]
+    fn the_updater_asks_for_rustls() {
+        let source = include_str!("updates.rs");
+        let code = source.split("mod tls_stack_tests").next().unwrap_or("");
+        assert_eq!(code.matches(".updater_builder()").count(), 1);
+        assert!(code.contains(".configure_client(reqwest::ClientBuilder::tls_backend_rustls)"));
+    }
+
+    /// Our own requests stay on the system TLS stack over HTTP/1.1.
+    #[test]
+    fn reqwest_features_keep_the_old_protocol_choices() {
+        let manifest = include_str!("../../Cargo.toml");
+        let line = manifest
+            .lines()
+            .find(|l| l.starts_with("reqwest = "))
+            .unwrap_or("");
+        assert!(line.contains("default-features = false"));
+        assert!(line.contains("\"native-tls-no-alpn\""));
+        assert!(!line.contains("\"http2\""));
+        assert!(!line.contains("\"native-tls\""));
     }
 }

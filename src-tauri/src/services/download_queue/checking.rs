@@ -136,6 +136,7 @@ pub(crate) fn watch_attempt(
 /// Checks `files` for `attempt`, showing "Checking files (3 of 12)". FFmpeg
 /// is installed first if it is missing. Also returns each file's facts,
 /// taken just before its check.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn check_for_attempt(
     app: &AppHandle,
     queue: &QueueHandle,
@@ -144,6 +145,7 @@ pub(crate) async fn check_for_attempt(
     files: Vec<PathBuf>,
     depths: CheckDepths,
     retries: RetrySettings,
+    on_facts: impl FnOnce(&Facts) + Send + 'static,
 ) -> (Vec<CheckReport>, Facts) {
     let files: Vec<_> = files
         .into_iter()
@@ -156,10 +158,13 @@ pub(crate) async fn check_for_attempt(
     let facts = {
         let paths: Vec<PathBuf> = files.iter().map(|f| f.0.clone()).collect();
         tokio::task::spawn_blocking(move || {
-            paths
+            let facts = paths
                 .into_iter()
                 .filter_map(|p| file_facts(&p).ok().map(|facts| (p, facts)))
-                .collect::<Facts>()
+                .collect::<Facts>();
+            // Before any check starts.
+            on_facts(&facts);
+            facts
         })
         .await
         .unwrap_or_default()
@@ -179,9 +184,45 @@ pub(crate) async fn check_for_attempt(
     (reports, facts)
 }
 
+/// What is needed to remember a download's files before they are checked, so
+/// that quitting, crashing or cancelling part-way loses none (#1520).
+#[derive(Debug, Clone)]
+pub(crate) struct NoteSource {
+    pub data_dir: PathBuf,
+    pub download: String,
+    pub urls: Vec<String>,
+    pub overrides: Option<GamdlOptions>,
+    pub root: PathBuf,
+    pub runs: u32,
+}
+
+impl NoteSource {
+    fn source(&self) -> super::repair::Source<'_> {
+        super::repair::Source {
+            download: &self.download,
+            urls: &self.urls,
+            overrides: self.overrides.as_ref(),
+            root: &self.root,
+            runs: self.runs,
+        }
+    }
+
+    /// Notes every listed file as still to check, except those MeedyaDL
+    /// cannot show it saved: a later failed check would replace them.
+    pub(crate) fn note(&self, facts: &Facts, not_ours: &HashSet<PathBuf>) {
+        let files = facts
+            .iter()
+            .filter(|(path, _)| !not_ours.contains(*path))
+            .map(|(path, facts)| (path.clone(), *facts))
+            .collect();
+        super::repair::note_checks(&self.data_dir, &self.source(), &[], files);
+    }
+}
+
 /// Lists this run's files, checks them and remembers the ones that did not
 /// pass. `None` when the item was cancelled or replaced, or MeedyaDL is
 /// quitting, before anything was looked at.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn check_download(
     app: &AppHandle,
     queue: &QueueHandle,
@@ -190,6 +231,7 @@ pub(crate) async fn check_download(
     run: RunFiles,
     depths: CheckDepths,
     retries: RetrySettings,
+    note: Option<NoteSource>,
 ) -> Option<Checked> {
     if shutdown.is_triggered() || !queue.lock().await.should_keep_running(attempt) {
         return None;
@@ -218,8 +260,22 @@ pub(crate) async fn check_download(
         });
     };
     let not_ours = looks_moved(&files, &run);
-    let (reports, facts) =
-        check_for_attempt(app, queue, attempt, shutdown, files, depths, retries).await;
+    let skip = not_ours.clone();
+    let (reports, facts) = check_for_attempt(
+        app,
+        queue,
+        attempt,
+        shutdown,
+        files,
+        depths,
+        retries,
+        move |facts| {
+            if let Some(note) = note {
+                note.note(facts, &skip);
+            }
+        },
+    )
+    .await;
     let record_warnings = match run.folder {
         Some(folder) => remember(app, reports.clone(), PathBuf::from(folder)).await,
         None => Vec::new(),
@@ -279,6 +335,15 @@ pub(crate) async fn check_and_repair(
 ) -> ItemOutcome {
     let settings = load_settings_for_queue(app);
     let root = run.folder.clone().map(PathBuf::from);
+    let (urls, overrides) = queue.lock().await.request_of(&attempt.id);
+    let note = root.clone().map(|root| NoteSource {
+        data_dir: crate::utils::platform::get_app_data_dir(app),
+        download: attempt.id.clone(),
+        urls: urls.clone(),
+        overrides: overrides.clone(),
+        root,
+        runs: settings.save_retries_later_runs.min(10),
+    });
     let checked = check_download(
         app,
         queue,
@@ -290,6 +355,7 @@ pub(crate) async fn check_and_repair(
             immediate: settings.save_retries_immediate.min(5),
             later_runs: settings.save_retries_later_runs.min(10),
         },
+        note,
     )
     .await;
     // `None`: the item ended, or MeedyaDL is quitting.
@@ -307,7 +373,6 @@ pub(crate) async fn check_and_repair(
         &attempt.id,
         &download_check::judge_item(&checked.reports).log_line,
     );
-    let (urls, overrides) = queue.lock().await.request_of(&attempt.id);
     let (cancel, watcher) = watch_attempt(app, queue, attempt, shutdown);
     let handled = match super::repair_app::app_env(app, cancel) {
         Some(env) => {
@@ -345,6 +410,7 @@ pub(crate) async fn check_and_repair(
                 runs: settings.save_retries_later_runs.min(10),
             },
             &checked.facts,
+            &checked.not_ours,
             checked.reports,
         ),
     };
@@ -352,7 +418,22 @@ pub(crate) async fn check_and_repair(
     for line in &handled.log {
         emit_download_log(app, &attempt.id, line);
     }
-    outcome_of(&handled, checked.record_warnings)
+    let outcome = outcome_of(&handled, checked.record_warnings);
+    if let (Some(_), true, Some(url)) = (
+        outcome.failure.as_ref(),
+        handled.all_failures_pending,
+        urls.first(),
+    ) {
+        // Repaired at a later start, this download is no longer a failure.
+        super::repair::note_failed(
+            &crate::utils::platform::get_app_data_dir(app),
+            super::repair::FailedItem {
+                download: attempt.id.clone(),
+                url: url.clone(),
+            },
+        );
+    }
+    outcome
 }
 
 /// Says in the activity log that this item's service is not checked yet.

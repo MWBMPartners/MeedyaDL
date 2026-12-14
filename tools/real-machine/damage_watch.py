@@ -36,6 +36,10 @@ MIN_SECONDS = 30.0
 CHUNK = 1024 * 1024
 IDENTIFIERS = ("com.meedyasuite.meedyadl", "io.github.meedyadl")
 KEEP_PARENT = "MeedyaDL damage originals"
+# Put in every folder of untouched copies, so that no run (this one or another
+# one watching a folder that holds it) ever damages the copies (#1525).
+KEEP_MARKER = ".damage-originals"
+MAX_FAILURES = 3  # a file whose untouched copy cannot be saved is left alone after this many tries
 
 
 class Refused(Exception):
@@ -147,6 +151,8 @@ def check_folder(folder, home=None, platform=None, env=None, is_mount=os.path.is
     real = os.path.realpath(folder)
     if os.path.dirname(real) == real or is_mount(real):
         raise Refused("That is the top of a drive. Make a new, empty folder on it and name that.")
+    if any(os.path.exists(os.path.join(p, KEEP_MARKER)) for p in with_parents(real)):
+        raise Refused("That folder holds untouched copies saved by this script. Name another folder.")
     if any(same_folder(real, p) for p in with_parents(home)):
         raise Refused("That is your home folder, or a folder that contains it.")
     for what, other in app_download_folders(home, platform, env):
@@ -178,6 +184,8 @@ def make_keep_folder(parent, watched, stamp=None):
         path = os.path.join(parent, name)
         try:
             os.mkdir(path)
+            with open(os.path.join(path, KEEP_MARKER), "w", encoding="utf-8") as marker:
+                marker.write("Untouched copies made by damage_watch.py. Never damage anything here.\n")
             return path
         except FileExistsError:
             continue
@@ -296,15 +304,24 @@ def keep_copy(path, relative, keep_folder):
         number += 1
         target = "%s (%d)%s" % (stem, number, extension)
     h = hashlib.sha256()
-    with open(path, "rb") as source, open(target, "xb") as copy:
-        for block in iter(lambda: source.read(CHUNK), b""):
-            h.update(block)
-            copy.write(block)
-        copy.flush()
-        os.fsync(copy.fileno())
-    with open(target, "rb") as copy:
-        if digest(copy) != h.hexdigest():
-            raise OSError("the untouched copy does not match the file")
+    try:
+        with open(path, "rb") as source, open(target, "xb") as copy:
+            for block in iter(lambda: source.read(CHUNK), b""):
+                h.update(block)
+                copy.write(block)
+            copy.flush()
+            os.fsync(copy.fileno())
+        with open(target, "rb") as copy:
+            if digest(copy) != h.hexdigest():
+                raise OSError("the untouched copy does not match the file")
+    except OSError:
+        # Remove the part-written copy this call made (and only this one), so
+        # a drive that is full does not fill up with them (#1525).
+        try:
+            os.remove(target)
+        except OSError:
+            pass
+        raise
     return target, h.hexdigest()
 
 
@@ -375,6 +392,9 @@ def media_files(root):
     """Music and video files under `root`, leaving out anything whose name (or
     folder) starts with a dot, and anything reached through a shortcut."""
     for folder, folders, files in os.walk(root):
+        if os.path.exists(os.path.join(folder, KEEP_MARKER)):
+            folders[:] = []
+            continue
         folders[:] = [
             d for d in folders
             if not d.startswith(".")
@@ -403,6 +423,7 @@ class Watcher:
         self.say = say
         self.seen = {}  # path -> (state, time it last changed, order first seen)
         self.never = set()  # paths not to be looked at again
+        self.failures = {}  # path -> times its untouched copy could not be saved
         self.songs = set()  # song names already damaged
         self.labels = set()  # kinds of file already damaged
         self.done = []  # (path, description, copy)
@@ -462,6 +483,13 @@ class Watcher:
             self.say("Left alone: %s, because %s." % (shown, why))
             return
         except (TryLater, OSError) as why:
+            if isinstance(why, OSError):
+                self.failures[path] = self.failures.get(path, 0) + 1
+                if self.failures[path] >= MAX_FAILURES:
+                    self.never.add(path)
+                    self.say("Left alone: %s, because it could not be copied %d times (%s). "
+                             "Is the drive full?" % (shown, MAX_FAILURES, why))
+                    return
             self.say("Not yet: %s (%s). Will try again." % (shown, why))
             self.seen.pop(path, None)
             return

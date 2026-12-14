@@ -197,7 +197,8 @@ export function UpdateBanner() {
   const handleUpgradeGamdl = async (target?: string | null) => {
     try {
       const version = await upgradeGamdl(target ?? undefined);
-      addToast(`GAMDL upgraded to v${version}`, 'success');
+      // `null`: the person kept their GAMDL, so nothing to announce.
+      if (version) addToast(`GAMDL upgraded to v${version}`, 'success');
     } catch (e) {
       // Surface the underlying pip error string the Rust handler
       // returned. Without this, all failures collapse to "Failed to

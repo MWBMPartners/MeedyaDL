@@ -36,6 +36,7 @@ checks=(
   check_polish.py
   check_build_secrets.py
   check_codec_registry.py
+  check_gamdl_locks.py
   check_help_topics.py
   check_i18n.py
   check_ipc_commands.py

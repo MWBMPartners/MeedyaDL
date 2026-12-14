@@ -43,6 +43,8 @@ MeedyaDL will not switch you to a less finished build by itself.
 - **Beta.** Choose it to try new features a little earlier, before they reach RC.
 - **Alpha.** Only if you are happy to report problems and go back to a working version. Expect things to break.
 
+**Going back to Stable from a pre-release build.** If you use the wrapper with GAMDL 3.6 or newer and leave the **Wrapper URL** box blank (automatic), an older build does not understand a blank box. After you go back, type your wrapper address once in **Settings > Advanced > Wrapper** (for example `http://127.0.0.1`). See [Wrapper](wrapper.md).
+
 <details>
 <summary>More detail: how builds are named</summary>
 

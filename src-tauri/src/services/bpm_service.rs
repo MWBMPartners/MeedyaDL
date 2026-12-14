@@ -237,7 +237,11 @@ pub async fn process_bpm_for_directory(
 
             let write_result = match ext.as_str() {
                 "m4a" | "mp4" => write_bpm_m4a(&path, bpm_rounded),
-                "flac" | "ogg" | "opus" | "mp3" => write_bpm_lofty(&path, bpm_rounded),
+                // Other formats: refused, nothing written. There is no shared
+                // safe save for the tempo outside the MP4 family.
+                "flac" | "ogg" | "opus" | "mp3" => {
+                    Err("BPM is saved only into M4A/MP4 files".to_string())
+                }
                 _ => Ok(()),
             };
 
@@ -256,10 +260,4 @@ fn write_bpm_m4a(path: &Path, bpm: u16) -> Result<(), String> {
     tag_save::edit_mp4(path, SaveWhat::Tempo, |tag| tag.set_bpm(bpm))
         .map(|_| ())
         .map_err(|e| format!("Failed to write M4A tags: {e}"))
-}
-
-/// Other formats: refused, nothing written. There is no shared safe save for
-/// the tempo outside the MP4 family.
-fn write_bpm_lofty(_path: &Path, _bpm: u16) -> Result<(), String> {
-    Err("BPM is saved only into M4A/MP4 files".to_string())
 }

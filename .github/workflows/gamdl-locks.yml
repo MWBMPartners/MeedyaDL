@@ -1,0 +1,101 @@
+# Copyright (c) 2024-2026 MeedyaSuite
+# Licensed under the MIT License. See LICENSE file in the project root.
+#
+# GAMDL file lists
+# ================
+#
+# MeedyaDL installs GAMDL from lists of exact package files with their SHA-256
+# fingerprints (src-tauri/gamdl-locks/). This workflow, weekly and when a list
+# changes:
+#   * remakes every list with its recorded date and uv version and compares;
+#   * rebuilds the one wheel MeedyaDL ships itself and compares it;
+#   * asks OSV about every pinned package and version.
+# Nothing is installed into any GAMDL environment. On the weekly run, findings
+# go into one tracking issue that is updated in place.
+
+name: GAMDL File Lists
+
+on:
+  schedule:
+    - cron: '30 5 * * 1'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'src-tauri/gamdl-locks/**'
+      - 'scripts/gamdl-lock/**'
+      - '.github/workflows/gamdl-locks.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+
+      - name: Install the pinned tools (hash-checked)
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/lock-tools"
+          "$RUNNER_TEMP/lock-tools/bin/python" -m pip install --require-hashes \
+            --only-binary=:all: -r scripts/gamdl-lock/requirements-tools.txt
+          echo "$RUNNER_TEMP/lock-tools/bin" >> "$GITHUB_PATH"
+
+      - name: Remake and compare
+        id: remake
+        run: |
+          set -uo pipefail
+          report="$RUNNER_TEMP/report.txt"
+          failed=0
+          python scripts/gamdl-lock/build_vendored.py --check >>"$report" 2>&1 || failed=1
+          python scripts/gamdl-lock/make_lock.py --check --all >>"$report" 2>&1 || failed=1
+          cat "$report"
+          echo "failed=$failed" >> "$GITHUB_OUTPUT"
+
+      - name: Ask OSV about every pinned version
+        id: osv
+        run: |
+          set -uo pipefail
+          report="$RUNNER_TEMP/osv.txt"
+          failed=0
+          python scripts/gamdl-lock/osv_check.py >"$report" 2>&1 || failed=1
+          cat "$report"
+          echo "failed=$failed" >> "$GITHUB_OUTPUT"
+
+      - name: Keep one tracking issue up to date
+        if: github.event_name != 'pull_request' && (steps.remake.outputs.failed == '1' || steps.osv.outputs.failed == '1')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          title="GAMDL file lists need attention"
+          body="$RUNNER_TEMP/body.md"
+          {
+            echo "The weekly check of src-tauri/gamdl-locks/ found something."
+            echo
+            echo "Remake and compare:"
+            echo '```'
+            head -c 20000 "$RUNNER_TEMP/report.txt"
+            echo '```'
+            echo "OSV (known faults in pinned versions):"
+            echo '```'
+            head -c 20000 "$RUNNER_TEMP/osv.txt"
+            echo '```'
+          } >"$body"
+          existing=$(gh issue list --repo "$REPO" --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue edit "$existing" --repo "$REPO" --body-file "$body"
+          else
+            gh issue create --repo "$REPO" --title "$title" --label dependencies --label security --body-file "$body"
+          fi
+
+      - name: Fail on a pull request that does not remake
+        if: github.event_name == 'pull_request' && steps.remake.outputs.failed == '1'
+        run: exit 1

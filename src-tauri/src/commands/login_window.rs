@@ -88,7 +88,7 @@ pub async fn open_apple_login(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub async fn extract_login_cookies(app: AppHandle) -> Result<CookieImportResult, String> {
     log::info!("Manually extracting cookies from login window");
-    emit_app_log(&app, "Extracting cookies from login...");
+    emit_app_log(&app, "Extracting cookies from login…");
     let result = login_window_service::extract_login_cookies(&app).await?;
     emit_app_log(&app, "Apple Music cookies extracted");
     Ok(result)

@@ -1,0 +1,77 @@
+## not known
+  gates on: 
+  command generation: V3, stall minutes for 5: 5
+  helper paths accepted: false, beyond what can be driven: false
+  codecs needing the wrapper: alac atmos ac3
+## 3.0
+  gates on: NativeCodecPriority PlaylistFolderTemplate NoExceptionsFlag MusicVideoRemuxMode FFmpegPath ClassicalMusicHostRequired StorefrontIniKeyStripped
+  by version number: NativeCodecPriority PlaylistFolderTemplate NoExceptionsFlag MusicVideoRemuxMode FFmpegPath ClassicalMusicHostRequired StorefrontIniKeyStripped
+  command generation: V3, stall minutes for 5: 5
+  helper paths accepted: true, beyond what can be driven: false
+  codecs needing the wrapper: alac atmos ac3
+## 3.5.2
+  gates on: NativeCodecPriority WrapperM3u8Ip PlaylistFolderTemplate MusicVideoRemuxMode FFmpegPath ClassicalMusicHostRequired StorefrontIniKeyStripped
+  by version number: NativeCodecPriority WrapperM3u8Ip PlaylistFolderTemplate MusicVideoRemuxMode FFmpegPath ClassicalMusicHostRequired StorefrontIniKeyStripped
+  command generation: V3, stall minutes for 5: 5
+  helper paths accepted: true, beyond what can be driven: false
+  codecs needing the wrapper: alac atmos ac3
+## 3.6
+  gates on: NativeCodecPriority PlaylistFolderTemplate WrapperUrl AacWebCodecRename NativeMuxing ClassicalMusicHostRequired StorefrontIniKeyStripped
+  by version number: NativeCodecPriority PlaylistFolderTemplate WrapperUrl AacWebCodecRename NativeMuxing ClassicalMusicHostRequired StorefrontIniKeyStripped
+  command generation: V3, stall minutes for 5: 5
+  helper paths accepted: false, beyond what can be driven: false
+  codecs needing the wrapper: alac atmos ac3
+## 3.8.2
+  gates on: NativeCodecPriority PlaylistFolderTemplate NoExceptionsFlag WrapperUrl AacWebCodecRename NativeMuxing FFmpegPath ClassicalMusicHostRequired StorefrontIniKeyStripped WrapperDecryptHostPort AssetsApiUnlocksLossyCodecs
+  by version number: NativeCodecPriority PlaylistFolderTemplate NoExceptionsFlag WrapperUrl AacWebCodecRename NativeMuxing FFmpegPath ClassicalMusicHostRequired StorefrontIniKeyStripped WrapperDecryptHostPort AssetsApiUnlocksLossyCodecs
+  command generation: V3, stall minutes for 5: 5
+  helper paths accepted: false, beyond what can be driven: false
+  codecs needing the wrapper: alac
+## 3.8.5
+  gates on: NativeCodecPriority PlaylistFolderTemplate NoExceptionsFlag WrapperUrl AacWebCodecRename NativeMuxing FFmpegPath ClassicalMusicHostRequired StorefrontIniKeyStripped WrapperDecryptHostPort AssetsApiUnlocksLossyCodecs
+  by version number: NativeCodecPriority PlaylistFolderTemplate NoExceptionsFlag WrapperUrl AacWebCodecRename NativeMuxing FFmpegPath ClassicalMusicHostRequired StorefrontIniKeyStripped WrapperDecryptHostPort AssetsApiUnlocksLossyCodecs
+  command generation: V3, stall minutes for 5: 5
+  helper paths accepted: false, beyond what can be driven: false
+  codecs needing the wrapper: alac
+## 3.9.1
+  gates on: NativeCodecPriority PlaylistFolderTemplate NoExceptionsFlag WrapperUrl AacWebCodecRename NativeMuxing FFmpegPath ClassicalMusicHostRequired StorefrontIniKeyStripped WrapperDecryptHostPort AssetsApiUnlocksLossyCodecs PlayReadyDrmBackend
+  by version number: NativeCodecPriority PlaylistFolderTemplate NoExceptionsFlag WrapperUrl AacWebCodecRename NativeMuxing FFmpegPath ClassicalMusicHostRequired StorefrontIniKeyStripped WrapperDecryptHostPort AssetsApiUnlocksLossyCodecs PlayReadyDrmBackend
+  command generation: V3, stall minutes for 5: 5
+  helper paths accepted: false, beyond what can be driven: false
+  codecs needing the wrapper: alac
+## 4.0.0
+  gates on: NativeCodecPriority PlaylistFolderTemplate WrapperUrl AacWebCodecRename NativeMuxing ClassicalMusicHostRequired StorefrontIniKeyStripped WrapperDecryptHostPort AssetsApiUnlocksLossyCodecs PlayReadyDrmBackend
+  by version number: NativeCodecPriority PlaylistFolderTemplate WrapperUrl AacWebCodecRename NativeMuxing ClassicalMusicHostRequired StorefrontIniKeyStripped WrapperDecryptHostPort AssetsApiUnlocksLossyCodecs PlayReadyDrmBackend
+  command generation: V4, stall minutes for 5: 30
+  helper paths accepted: false, beyond what can be driven: false
+  codecs needing the wrapper: alac
+## 4.0.2
+  gates on: NativeCodecPriority PlaylistFolderTemplate WrapperUrl AacWebCodecRename NativeMuxing ClassicalMusicHostRequired StorefrontIniKeyStripped WrapperDecryptHostPort AssetsApiUnlocksLossyCodecs PlayReadyDrmBackend GamdlFourRestoredOptions GamdlFourSharedAlbumCover GamdlFourWordTimedLyricsFile
+  by version number: NativeCodecPriority PlaylistFolderTemplate WrapperUrl AacWebCodecRename NativeMuxing ClassicalMusicHostRequired StorefrontIniKeyStripped WrapperDecryptHostPort AssetsApiUnlocksLossyCodecs PlayReadyDrmBackend GamdlFourRestoredOptions GamdlFourSharedAlbumCover GamdlFourWordTimedLyricsFile
+  command generation: V4, stall minutes for 5: 30
+  helper paths accepted: false, beyond what can be driven: false
+  codecs needing the wrapper: alac
+## 4.1.0
+  gates on: NativeCodecPriority PlaylistFolderTemplate WrapperUrl AacWebCodecRename NativeMuxing ClassicalMusicHostRequired StorefrontIniKeyStripped WrapperSessionApi AssetsApiUnlocksLossyCodecs PlayReadyDrmBackend GamdlFourRestoredOptions GamdlFourSharedAlbumCover GamdlFourWordTimedLyricsFile
+  by version number: NativeCodecPriority PlaylistFolderTemplate WrapperUrl AacWebCodecRename NativeMuxing ClassicalMusicHostRequired StorefrontIniKeyStripped WrapperSessionApi AssetsApiUnlocksLossyCodecs PlayReadyDrmBackend GamdlFourRestoredOptions GamdlFourSharedAlbumCover GamdlFourWordTimedLyricsFile
+  command generation: V4, stall minutes for 5: 30
+  helper paths accepted: false, beyond what can be driven: false
+  codecs needing the wrapper: alac
+## 4.1.2
+  gates on: NativeCodecPriority PlaylistFolderTemplate WrapperUrl AacWebCodecRename NativeMuxing ClassicalMusicHostRequired StorefrontIniKeyStripped WrapperSessionApi AssetsApiUnlocksLossyCodecs PlayReadyDrmBackend GamdlFourRestoredOptions GamdlFourSharedAlbumCover GamdlFourWordTimedLyricsFile
+  by version number: NativeCodecPriority PlaylistFolderTemplate WrapperUrl AacWebCodecRename NativeMuxing ClassicalMusicHostRequired StorefrontIniKeyStripped WrapperSessionApi AssetsApiUnlocksLossyCodecs PlayReadyDrmBackend GamdlFourRestoredOptions GamdlFourSharedAlbumCover GamdlFourWordTimedLyricsFile
+  command generation: V4, stall minutes for 5: 30
+  helper paths accepted: false, beyond what can be driven: false
+  codecs needing the wrapper: alac
+## 4.1.3
+  gates on: NativeCodecPriority PlaylistFolderTemplate WrapperUrl AacWebCodecRename NativeMuxing ClassicalMusicHostRequired StorefrontIniKeyStripped WrapperSessionApi AssetsApiUnlocksLossyCodecs PlayReadyDrmBackend GamdlFourRestoredOptions GamdlFourSharedAlbumCover GamdlFourWordTimedLyricsFile
+  by version number: NativeCodecPriority PlaylistFolderTemplate WrapperUrl AacWebCodecRename NativeMuxing ClassicalMusicHostRequired StorefrontIniKeyStripped WrapperSessionApi AssetsApiUnlocksLossyCodecs PlayReadyDrmBackend GamdlFourRestoredOptions GamdlFourSharedAlbumCover GamdlFourWordTimedLyricsFile
+  command generation: V4, stall minutes for 5: 30
+  helper paths accepted: false, beyond what can be driven: false
+  codecs needing the wrapper: alac
+## garbage
+  gates on: 
+  by version number: NoExceptionsFlag MusicVideoRemuxMode FFmpegPath
+  command generation: V3, stall minutes for 5: 5
+  helper paths accepted: false, beyond what can be driven: false
+  codecs needing the wrapper: alac atmos ac3

@@ -1,0 +1,291 @@
+## 3.5.2: nothing set
+## 3.5.2: everything, wrapper on
+  "--song-codec-priority" "alac,atmos,ac3,aac-binaural,aac,aac-legacy"
+  "--synced-lyrics-format" "ttml"
+  "--save-cover"
+  "--cover-format" "jpg"
+  "--cover-size" "10000"
+  "--music-video-codec-priority" "h265,h264"
+  "--music-video-resolution" "2160p"
+  "--music-video-remux-format" "m4v"
+  "--uploaded-video-quality" "best"
+  "--output-path" "/music/out"
+  "--temp-path" "/music/temp"
+  "--truncate" "120"
+  "--cookies-path" "/music/cookies.txt"
+  "--wrapper-account-url" "http://10.0.0.5:30020"
+  "--wrapper-decrypt-ip" "10.0.0.5:10020"
+  "--wrapper-m3u8-ip" "10.0.0.5:20020"
+  "--language" "en-GB"
+  "--exclude-tags" "track,disc,date,genre,not_a_tag,genre"
+  "--date-tag-template" "%Y-%m-%d"
+  "--album-folder-template" "{album_artist}/{album}"
+  "--compilation-folder-template" "Compilations/{album}"
+  "--no-album-folder-template" "{artist}/Unknown Album"
+  "--playlist-folder-template" "Playlists/{playlist_artist}"
+  "--single-disc-file-template" "{track:02d} {title}"
+  "--multi-disc-file-template" "{disc}-{track:02d} {title}"
+  "--no-album-file-template" "{title}"
+  "--playlist-file-template" "{playlist_title}"
+  "--ffmpeg-path" "/tools/ffmpeg"
+  "--mp4decrypt-path" "/tools/mp4decrypt"
+  "--mp4box-path" "/tools/MP4Box"
+  "--nm3u8dlre-path" "/tools/N_m3u8DL-RE"
+  "--wvd-path" "/music/device.wvd"
+  "--drm-backend" "playready"
+  "--prd-path" "/music/device.prd"
+  "--overwrite"
+  "--use-wrapper"
+  "--use-album-date"
+  "--download-mode" "nm3u8dlre"
+  "--music-video-remux-mode" "mp4box"
+  "--log-level" "DEBUG"
+  "--no-exceptions"
+  "--save-playlist"
+  "--no-config-file"
+  "--artist-auto-select" "all-albums"
+## 3.5.2: everything, wrapper off
+  "--song-codec-priority" "alac,atmos,ac3,aac-binaural,aac,aac-legacy"
+  "--synced-lyrics-format" "ttml"
+  "--save-cover"
+  "--cover-format" "jpg"
+  "--cover-size" "10000"
+  "--music-video-codec-priority" "h265,h264"
+  "--music-video-resolution" "2160p"
+  "--music-video-remux-format" "m4v"
+  "--uploaded-video-quality" "best"
+  "--output-path" "/music/out"
+  "--temp-path" "/music/temp"
+  "--truncate" "120"
+  "--cookies-path" "/music/cookies.txt"
+  "--wrapper-account-url" "http://10.0.0.5:30020"
+  "--wrapper-decrypt-ip" "10.0.0.5:10020"
+  "--wrapper-m3u8-ip" "10.0.0.5:20020"
+  "--language" "en-GB"
+  "--exclude-tags" "track,disc,date,genre,not_a_tag,genre"
+  "--date-tag-template" "%Y-%m-%d"
+  "--album-folder-template" "{album_artist}/{album}"
+  "--compilation-folder-template" "Compilations/{album}"
+  "--no-album-folder-template" "{artist}/Unknown Album"
+  "--playlist-folder-template" "Playlists/{playlist_artist}"
+  "--single-disc-file-template" "{track:02d} {title}"
+  "--multi-disc-file-template" "{disc}-{track:02d} {title}"
+  "--no-album-file-template" "{title}"
+  "--playlist-file-template" "{playlist_title}"
+  "--ffmpeg-path" "/tools/ffmpeg"
+  "--mp4decrypt-path" "/tools/mp4decrypt"
+  "--mp4box-path" "/tools/MP4Box"
+  "--nm3u8dlre-path" "/tools/N_m3u8DL-RE"
+  "--wvd-path" "/music/device.wvd"
+  "--drm-backend" "playready"
+  "--prd-path" "/music/device.prd"
+  "--overwrite"
+  "--use-album-date"
+  "--download-mode" "nm3u8dlre"
+  "--music-video-remux-mode" "mp4box"
+  "--log-level" "DEBUG"
+  "--no-exceptions"
+  "--save-playlist"
+  "--no-config-file"
+  "--artist-auto-select" "all-albums"
+## 3.5.2: every switch off
+## 3.5.2: single codec, old AAC name
+  "--song-codec-priority" "aac-legacy"
+## 3.5.2: unknown codecs and values
+  "--song-codec-priority" "ask,aac-he-legacy,nonsense,aac-he-web,alac-hires"
+  "--save-cover"
+  "--cover-format" "raw"
+  "--cover-size" "0"
+  "--music-video-codec-priority" "av1,h264,h264"
+  "--music-video-remux-format" "mkv"
+  "--truncate" "0"
+  "--exclude-tags" "not_a_tag"
+  "--date-tag-template" "  "
+## 3.5.2: wrapper, automatic addresses
+  "--wrapper-account-url" "http://127.0.0.1:30020"
+  "--wrapper-decrypt-ip" "127.0.0.1:10020"
+  "--use-wrapper"
+## 3.5.2: wrapper, decryption address without a port
+  "--wrapper-decrypt-ip" "justahost"
+  "--use-wrapper"
+## 3.5.2: wrapper, decryption port out of range
+  "--wrapper-decrypt-ip" "10.0.0.5:99999"
+  "--use-wrapper"
+## 3.5.2: word-timed lyrics file
+  "--synced-lyrics-format" "ttml"
+## 3.5.2: no lyrics file wins over word-timed
+  "--synced-lyrics-format" "lrc"
+  "--no-synced-lyrics"
+## 3.5.2: lyrics only
+  "--synced-lyrics-format" "srt"
+  "--synced-lyrics-only"
+## 3.5.2: leave out all tags, save cover at default size
+  "--save-cover"
+  "--cover-format" "png"
+  "--exclude-tags" "lyrics, all"
+## 3.5.2: other choices
+  "--music-video-resolution" "480p"
+  "--music-video-remux-format" "mp4"
+  "--drm-backend" "widevine"
+  "--download-mode" "ytdlp"
+  "--music-video-remux-mode" "ffmpeg"
+  "--log-level" "WARNING"
+  "--artist-auto-select" "music-videos"
+## 3.8.5: nothing set
+  (same as 3.5.2)
+## 3.8.5: everything, wrapper on
+  "--song-codec-priority" "alac,atmos,ac3,aac-binaural,aac,aac-legacy"
+  "--synced-lyrics-format" "ttml"
+  "--save-cover"
+  "--cover-format" "jpg"
+  "--cover-size" "10000"
+  "--music-video-codec-priority" "h265,h264"
+  "--music-video-resolution" "2160p"
+  "--music-video-remux-format" "m4v"
+  "--uploaded-video-quality" "best"
+  "--output-path" "/music/out"
+  "--temp-path" "/music/temp"
+  "--truncate" "120"
+  "--cookies-path" "/music/cookies.txt"
+  "--wrapper-url" "http://10.0.0.5:8081"
+  "--wrapper-decrypt-host" "10.0.0.5"
+  "--wrapper-decrypt-port" "10020"
+  "--language" "en-GB"
+  "--exclude-tags" "track,disc,date,genre,not_a_tag,genre"
+  "--date-tag-template" "%Y-%m-%d"
+  "--album-folder-template" "{album_artist}/{album}"
+  "--compilation-folder-template" "Compilations/{album}"
+  "--no-album-folder-template" "{artist}/Unknown Album"
+  "--playlist-folder-template" "Playlists/{playlist_artist}"
+  "--single-disc-file-template" "{track:02d} {title}"
+  "--multi-disc-file-template" "{disc}-{track:02d} {title}"
+  "--no-album-file-template" "{title}"
+  "--playlist-file-template" "{playlist_title}"
+  "--ffmpeg-path" "/tools/ffmpeg"
+  "--nm3u8dlre-path" "/tools/N_m3u8DL-RE"
+  "--wvd-path" "/music/device.wvd"
+  "--drm-backend" "playready"
+  "--prd-path" "/music/device.prd"
+  "--overwrite"
+  "--use-wrapper"
+  "--use-album-date"
+  "--download-mode" "nm3u8dlre"
+  "--log-level" "DEBUG"
+  "--no-exceptions"
+  "--save-playlist"
+  "--no-config-file"
+  "--artist-auto-select" "all-albums"
+## 3.8.5: everything, wrapper off
+  "--song-codec-priority" "alac,atmos,ac3,aac-binaural,aac,aac-legacy"
+  "--synced-lyrics-format" "ttml"
+  "--save-cover"
+  "--cover-format" "jpg"
+  "--cover-size" "10000"
+  "--music-video-codec-priority" "h265,h264"
+  "--music-video-resolution" "2160p"
+  "--music-video-remux-format" "m4v"
+  "--uploaded-video-quality" "best"
+  "--output-path" "/music/out"
+  "--temp-path" "/music/temp"
+  "--truncate" "120"
+  "--cookies-path" "/music/cookies.txt"
+  "--wrapper-url" "http://10.0.0.5:8081"
+  "--wrapper-decrypt-host" "10.0.0.5"
+  "--wrapper-decrypt-port" "10020"
+  "--language" "en-GB"
+  "--exclude-tags" "track,disc,date,genre,not_a_tag,genre"
+  "--date-tag-template" "%Y-%m-%d"
+  "--album-folder-template" "{album_artist}/{album}"
+  "--compilation-folder-template" "Compilations/{album}"
+  "--no-album-folder-template" "{artist}/Unknown Album"
+  "--playlist-folder-template" "Playlists/{playlist_artist}"
+  "--single-disc-file-template" "{track:02d} {title}"
+  "--multi-disc-file-template" "{disc}-{track:02d} {title}"
+  "--no-album-file-template" "{title}"
+  "--playlist-file-template" "{playlist_title}"
+  "--ffmpeg-path" "/tools/ffmpeg"
+  "--nm3u8dlre-path" "/tools/N_m3u8DL-RE"
+  "--wvd-path" "/music/device.wvd"
+  "--drm-backend" "playready"
+  "--prd-path" "/music/device.prd"
+  "--overwrite"
+  "--use-album-date"
+  "--download-mode" "nm3u8dlre"
+  "--log-level" "DEBUG"
+  "--no-exceptions"
+  "--save-playlist"
+  "--no-config-file"
+  "--artist-auto-select" "all-albums"
+## 3.8.5: every switch off
+  (same as 3.5.2)
+## 3.8.5: single codec, old AAC name
+  "--song-codec-priority" "aac-web"
+## 3.8.5: unknown codecs and values
+  (same as 3.5.2)
+## 3.8.5: wrapper, automatic addresses
+  "--wrapper-url" "http://127.0.0.1"
+  "--wrapper-decrypt-host" "127.0.0.1"
+  "--wrapper-decrypt-port" "10020"
+  "--use-wrapper"
+## 3.8.5: wrapper, decryption address without a port
+  "--use-wrapper"
+## 3.8.5: wrapper, decryption port out of range
+  "--wrapper-url" "http://10.0.0.5"
+  "--wrapper-decrypt-host" "10.0.0.5"
+  "--wrapper-decrypt-port" "99999"
+  "--use-wrapper"
+## 3.8.5: word-timed lyrics file
+  (same as 3.5.2)
+## 3.8.5: no lyrics file wins over word-timed
+  (same as 3.5.2)
+## 3.8.5: lyrics only
+  (same as 3.5.2)
+## 3.8.5: leave out all tags, save cover at default size
+  (same as 3.5.2)
+## 3.8.5: other choices
+  "--music-video-resolution" "480p"
+  "--music-video-remux-format" "mp4"
+  "--drm-backend" "widevine"
+  "--download-mode" "ytdlp"
+  "--log-level" "WARNING"
+  "--artist-auto-select" "music-videos"
+## 3.9.1: nothing set
+  (same as 3.5.2)
+## 3.9.1: everything, wrapper on
+  (same as 3.8.5)
+## 3.9.1: everything, wrapper off
+  (same as 3.8.5)
+## 3.9.1: every switch off
+  (same as 3.5.2)
+## 3.9.1: single codec, old AAC name
+  (same as 3.8.5)
+## 3.9.1: unknown codecs and values
+  (same as 3.5.2)
+## 3.9.1: wrapper, automatic addresses
+  (same as 3.8.5)
+## 3.9.1: wrapper, decryption address without a port
+  (same as 3.8.5)
+## 3.9.1: wrapper, decryption port out of range
+  (same as 3.8.5)
+## 3.9.1: word-timed lyrics file
+  (same as 3.5.2)
+## 3.9.1: no lyrics file wins over word-timed
+  (same as 3.5.2)
+## 3.9.1: lyrics only
+  (same as 3.5.2)
+## 3.9.1: leave out all tags, save cover at default size
+  (same as 3.5.2)
+## 3.9.1: other choices
+  (same as 3.8.5)
+## 3.5.2: song codecs
+  alac atmos ac3 aac-binaural aac aac-legacy aac-he-legacy aac-he aac-downmix aac-he-binaural aac-he-downmix
+## 3.8.5: song codecs
+  alac atmos ac3 aac-binaural aac aac-web aac-he-web aac-he aac-downmix aac-he-binaural aac-he-downmix
+## 3.9.1: song codecs
+  alac atmos ac3 aac-binaural aac aac-web aac-he-web aac-he aac-downmix aac-he-binaural aac-he-downmix
+## 4.1.3: song codecs
+  alac atmos ac3 aac-binaural aac aac-web aac-he-web aac-he aac-downmix aac-he-binaural aac-he-downmix
+## resolutions
+  2160p=2160 1440p=1440 1080p=1080 720p=720 540p=540 480p=480 360p=360 240p=240
+## artist modes
+  main-albums compilation-albums live-albums singles-eps all-albums top-songs music-videos

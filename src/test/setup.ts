@@ -45,7 +45,7 @@
  *
  * @see {@link https://testing-library.com/docs/ecosystem-jest-dom/#custom-matchers}
  */
-import '@testing-library/jest-dom';
+import '@testing-library/jest-dom/vitest';
 
 /**
  * `initI18n` starts the translation system -- see the `beforeAll` block at

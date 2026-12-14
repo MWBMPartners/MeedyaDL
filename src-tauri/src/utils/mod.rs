@@ -29,6 +29,9 @@
 ///          `services::config_service`, `commands::system`
 pub mod platform;
 
+/// The one way a Python program is started, with a cleaned environment.
+pub mod python_env;
+
 /// Archive download and extraction utilities (ZIP, TAR.GZ).
 ///
 /// Provides an async `download_file()` that streams HTTP responses to disk
@@ -222,3 +225,7 @@ pub mod tag_save;
 ///
 /// Used by: `services::key_store`
 pub mod secure_store;
+
+/// Test-only: comparing produced text with checked-in expected files.
+#[cfg(test)]
+pub(crate) mod golden;

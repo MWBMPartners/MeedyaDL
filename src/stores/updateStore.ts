@@ -54,6 +54,7 @@ import type { ComponentUpdate, UpdateCheckResult } from '@/types';
 // `upgradeGamdl`                   -> Rust `upgrade_gamdl`
 // `downloadAndInstallAppUpdate`    -> Rust `download_and_install_app_update`
 import * as commands from '@/lib/tauri-commands';
+import { installGamdlWithConsent } from '@/stores/gamdlConsentStore';
 
 /**
  * The `ComponentUpdate.name` value the Rust backend uses for the MeedyaDL
@@ -231,7 +232,7 @@ interface UpdateState {
    * @returns The newly-installed GAMDL version string
    * @throws If the pip upgrade fails
    */
-  upgradeGamdl: (targetVersion?: string) => Promise<string>;
+  upgradeGamdl: (targetVersion?: string) => Promise<string | null>;
 
   /**
    * Download and install a MeedyaDL app update from a specific release tag.
@@ -366,19 +367,27 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
   upgradeGamdl: async (targetVersion?: string) => {
     // Signal upgrade in progress and clear stale errors.
     set({ isUpgrading: true, error: null });
-    let version: string;
+    let installed: string | null;
     try {
       // Run `pip install --upgrade gamdl` (or `gamdl=={target}` when an
       // explicit-version target was requested — the Updates page passes
       // the latest PyPI version when upgrading to an above-ceiling
       // "Untested" release so pip lands on the version the banner
       // actually advertised).
-      version = await commands.upgradeGamdl(targetVersion);
+      // `null`: asked, and the person kept what they had.
+      installed = await installGamdlWithConsent((yes, version) =>
+        commands.upgradeGamdl(yes ? version : targetVersion, yes)
+      );
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       set({ error: message, isUpgrading: false });
       throw new Error(message, { cause: e });
     }
+    if (installed === null) {
+      set({ isUpgrading: false });
+      return null;
+    }
+    const version = installed;
 
     // Post-upgrade refresh runs in its own try block so a refresh
     // failure can't masquerade as an upgrade failure. The classic

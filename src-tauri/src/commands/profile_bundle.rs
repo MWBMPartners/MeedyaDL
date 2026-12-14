@@ -141,7 +141,7 @@ pub async fn export_profile(
             use sha2::{Digest, Sha256};
             let mut hasher = Sha256::new();
             hasher.update(redacted.as_bytes());
-            format!("{:x}", hasher.finalize())
+            crate::utils::archive::hex_lower(&hasher.finalize())
         };
         (redacted.into_bytes(), hex)
     };

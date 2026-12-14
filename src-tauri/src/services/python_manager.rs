@@ -38,6 +38,8 @@ use serde::{Deserialize, Serialize};
 
 // `archive` provides download_and_extract_verified() and set_executable() helpers.
 // `platform` provides cross-platform path resolution for Python directories and binaries.
+use crate::services::gamdl_install;
+use crate::utils::python_env::python_command;
 use crate::utils::{archive, platform};
 
 // ============================================================
@@ -50,12 +52,12 @@ use crate::utils::{archive, platform};
 /// This must correspond to a `CPython` version available in the python-build-standalone
 /// release specified by `RELEASE_TAG`. Check the release assets at:
 /// <https://github.com/astral-sh/python-build-standalone/releases/tag/{RELEASE_TAG>}
-const PYTHON_VERSION: &str = "3.12.8";
+const PYTHON_VERSION: &str = "3.12.16";
 
 /// The python-build-standalone release tag on GitHub (date-based, format: YYYYMMDD).
 /// Each release bundles multiple Python versions as pre-compiled archives.
 /// Browse available releases: <https://github.com/astral-sh/python-build-standalone/releases>
-const RELEASE_TAG: &str = "20250106";
+const RELEASE_TAG: &str = "20261110";
 
 /// The base URL for python-build-standalone release downloads on GitHub.
 /// The full URL is constructed as: {base}/{tag}/cpython-{version}+{tag}-{triple}-install_only.tar.gz
@@ -71,32 +73,36 @@ struct PythonPin {
     sha256: &'static str,
 }
 
-/// The fingerprints of release `20250106`, CPython 3.12.8, `install_only`
+/// The fingerprints of release `20261110`, CPython 3.12.16, `install_only`
 /// builds, copied from the release's own `SHA256SUMS` file
-/// (<https://github.com/astral-sh/python-build-standalone/releases/download/20250106/SHA256SUMS>).
-/// That release's GitHub `digest` field is empty, so these are pinned here.
+/// (<https://github.com/astral-sh/python-build-standalone/releases/download/20261110/SHA256SUMS>).
+/// All six platforms (including Windows on ARM) are in that release.
 /// When `PYTHON_VERSION` or `RELEASE_TAG` changes, ALL of them must be
 /// replaced from the new release's `SHA256SUMS`.
 const PYTHON_HASHES: &[(&str, &str)] = &[
     (
         "aarch64-apple-darwin",
-        "5dfd4d81ad8ea0407e6153ed998a5fba332275c60ece81c6db2b58e443de60b9",
+        "e956e60bc9465d577ef8062059aa05cd3a2665b4b8678a2ed24e432368330b8f",
     ),
     (
         "x86_64-apple-darwin",
-        "ea29fd1b174daf71ff0b3d14e7a36f8afc3ded2a2b086d1d39b8a4ee95dada24",
+        "83f2922437e6d546d0fcdb8c11f150a8e52787e8d9ea8651b1974e20908eb1bc",
     ),
     (
         "x86_64-unknown-linux-gnu",
-        "c8032747c8e44ce0164236fa70a6b767a43ef778dc51b99bd18f25984f8cba3b",
+        "c2f87d4b4e8db3abddb0f116c6ccfc503d0cbdbb9ee8faacddad1b679ec12e99",
     ),
     (
         "aarch64-unknown-linux-gnu",
-        "f4a41c067231fc15732c648fc2ecd5e81894a2f4166899f62520a538e91011a4",
+        "4792f81750282597fb2a3389fe18b945ed2ba6aad5e45ad406d122c58cb33081",
     ),
     (
         "x86_64-pc-windows-msvc",
-        "088964802ba013b6e4d727a0841b0c8328108e629d52b2f5a6ba8813074d3694",
+        "e23fe5b16926de1d81661b1a97352e89fb167549c55a6825796ccd0f32ec7f1b",
+    ),
+    (
+        "aarch64-pc-windows-msvc",
+        "7122bf62a0cf601527ba62e19ca715d64db86b269765da23937e9ac7f968f39c",
     ),
 ];
 
@@ -111,8 +117,8 @@ const PYTHON_HASHES: &[(&str, &str)] = &[
 /// `{base}/{tag}/cpython-{version}+{tag}-{triple}-install_only.tar.gz`
 ///
 /// # Errors
-/// * Windows on ARM: the pinned release has no build for it; the message
-///   points to the "Use this Python" route for a Python already installed.
+/// * 32-bit ARM Linux: no build was ever published; the message points to
+///   the "Use this Python" route for a Python already installed.
 /// * Any other platform without a pinned fingerprint.
 fn python_pin(os: &str, arch: &str) -> Result<PythonPin, String> {
     let triple = match (os, arch) {
@@ -123,9 +129,12 @@ fn python_pin(os: &str, arch: &str) -> Result<PythonPin, String> {
         ("linux", "x86_64") => "x86_64-unknown-linux-gnu",
         ("linux", "aarch64") => "aarch64-unknown-linux-gnu",
         ("windows", "x86_64") => "x86_64-pc-windows-msvc",
-        ("windows", "aarch64") => {
+        ("windows", "aarch64") => "aarch64-pc-windows-msvc",
+        // 32-bit ARM Linux (for example an older Raspberry Pi): the project
+        // has never published a build for it.
+        ("linux", "arm") => {
             return Err(
-                "MeedyaDL cannot download its own copy of Python for Windows on ARM. \
+                "MeedyaDL cannot download its own copy of Python for 32-bit ARM Linux. \
                  Install Python 3.10 or newer yourself, then choose \"Use this Python\" \
                  in this step to use it."
                     .to_string(),
@@ -143,7 +152,7 @@ fn python_pin(os: &str, arch: &str) -> Result<PythonPin, String> {
         .map(|(_, h)| *h)
         .ok_or_else(|| format!("No published fingerprint is pinned for Python on {triple}"))?;
     // Example: https://github.com/astral-sh/python-build-standalone/releases/download/
-    //          20250106/cpython-3.12.8+20250106-aarch64-apple-darwin-install_only.tar.gz
+    //          20261110/cpython-3.12.16+20261110-aarch64-apple-darwin-install_only.tar.gz
     let url = format!(
         "{DOWNLOAD_BASE_URL}/{RELEASE_TAG}/cpython-{PYTHON_VERSION}+{RELEASE_TAG}-{triple}-install_only.tar.gz"
     );
@@ -228,46 +237,24 @@ pub async fn install_python(app: &AppHandle) -> Result<String, String> {
         return Err(e);
     }
 
-    // Step 4: The new copy is good: replace the old one.
-    if python_dir.exists() {
-        log::info!(
-            "Removing existing Python installation at {}",
-            python_dir.display()
-        );
-        std::fs::remove_dir_all(&python_dir).map_err(|e| {
-            format!(
-                "Failed to remove existing Python directory {}: {}",
-                python_dir.display(),
-                e
-            )
-        })?;
-    }
-    std::fs::rename(staging_dir.join("python"), &python_dir).map_err(|e| {
-        format!(
-            "Failed to move the new Python into place at {}: {e}",
-            python_dir.display()
-        )
-    })?;
+    // Step 4: The new copy is good: replace the old one, keeping the old one
+    // aside until the new one has been shown to work.
+    let _one = gamdl_install::one_install_at_a_time().await;
+    let _slot = gamdl_install::reserve_queue(app, "Python").await?;
+    set_aside(&app_data_dir, &python_dir)?;
+    let result = place_portable(&staging_dir, &python_dir).await;
     let _ = std::fs::remove_dir_all(&staging_dir);
-
-    // Step 5: Verify the installation by checking the binary exists
-    let python_bin = platform::get_python_binary_path(&python_dir);
-    if !python_bin.exists() {
-        return Err(format!(
-            "Python installation failed: binary not found at {}",
-            python_bin.display()
-        ));
-    }
-
-    // Ensure the binary is executable on Unix (chmod +x).
-    // On Windows this is a no-op since executability is determined by file extension.
-    archive::set_executable(&python_bin)?;
-
-    // Step 6: Get the installed version by running `python --version`.
-    // This validates that the binary is not just present but actually functional.
-    // Uses tokio::process::Command for async subprocess execution.
-    // Ref: https://docs.rs/tokio/latest/tokio/process/struct.Command.html
-    let version = get_python_version_from_binary(&python_bin).await?;
+    let version = match result {
+        Ok(version) => {
+            discard_aside(&app_data_dir);
+            gamdl_install::forget_records(&app_data_dir);
+            version
+        }
+        Err(e) => {
+            put_aside_back(&app_data_dir, &python_dir)?;
+            return Err(e);
+        }
+    };
     log::info!(
         "Python {} installed successfully at {}",
         version,
@@ -289,6 +276,107 @@ pub async fn install_python(app: &AppHandle) -> Result<String, String> {
     Ok(version)
 }
 
+/// Moves a freshly downloaded Python into place and shows that it runs.
+async fn place_portable(staging_dir: &Path, python_dir: &PathBuf) -> Result<String, String> {
+    std::fs::rename(staging_dir.join("python"), python_dir).map_err(|e| {
+        format!(
+            "Failed to move the new Python into place at {}: {e}",
+            python_dir.display()
+        )
+    })?;
+
+    // Step 5: Verify the installation by checking the binary exists
+    let python_bin = platform::get_python_binary_path(python_dir);
+    if !python_bin.exists() {
+        return Err(format!(
+            "Python installation failed: binary not found at {}",
+            python_bin.display()
+        ));
+    }
+
+    // Ensure the binary is executable on Unix (chmod +x).
+    // On Windows this is a no-op since executability is determined by file extension.
+    archive::set_executable(&python_bin)?;
+
+    // Step 6: Get the installed version by running `python --version`.
+    // This validates that the binary is not just present but actually functional.
+    get_python_version_from_binary(&python_bin).await
+}
+
+// ============================================================
+// Replacing Python without losing the old one
+// ============================================================
+
+/// The old Python while a replacement is being made. A folder with this name
+/// at start-up means the replacement did not finish.
+const ASIDE: &str = ".python-previous";
+/// The old Python once the new one works, waiting to be deleted.
+const DISCARD: &str = ".python-discard";
+
+/// Keeps the current Python (and the GAMDL inside it) under another name.
+fn set_aside(app_data_dir: &Path, python_dir: &Path) -> Result<(), String> {
+    recover_python_in(app_data_dir, python_dir)?;
+    if !python_dir.exists() {
+        return Ok(());
+    }
+    std::fs::rename(python_dir, app_data_dir.join(ASIDE)).map_err(|e| {
+        format!(
+            "Failed to set the existing Python folder {} aside: {e}",
+            python_dir.display()
+        )
+    })
+}
+
+/// The replacement works: the old Python is no longer needed.
+fn discard_aside(app_data_dir: &Path) {
+    let discard = app_data_dir.join(DISCARD);
+    let _ = std::fs::remove_dir_all(&discard);
+    // The rename is what makes the new Python the good one.
+    if std::fs::rename(app_data_dir.join(ASIDE), &discard).is_ok() {
+        let _ = std::fs::remove_dir_all(&discard);
+    }
+}
+
+/// The replacement failed: the old Python comes back.
+fn put_aside_back(app_data_dir: &Path, python_dir: &Path) -> Result<bool, String> {
+    let aside = app_data_dir.join(ASIDE);
+    if !aside.is_dir() {
+        return Ok(false);
+    }
+    if python_dir.exists() {
+        std::fs::remove_dir_all(python_dir).map_err(|e| {
+            format!(
+                "Failed to remove the unfinished Python folder {}: {e}",
+                python_dir.display()
+            )
+        })?;
+    }
+    std::fs::rename(&aside, python_dir).map_err(|e| {
+        format!(
+            "Failed to put the previous Python back at {}: {e}",
+            python_dir.display()
+        )
+    })?;
+    Ok(true)
+}
+
+fn recover_python_in(app_data_dir: &Path, python_dir: &Path) -> Result<bool, String> {
+    let _ = std::fs::remove_dir_all(app_data_dir.join(DISCARD));
+    put_aside_back(app_data_dir, python_dir)
+}
+
+/// At start-up: a Python replacement the last run did not finish is undone.
+pub fn recover_unfinished_python(app: &AppHandle) {
+    match recover_python_in(
+        &platform::get_app_data_dir(app),
+        &platform::get_python_dir(app),
+    ) {
+        Ok(false) => {}
+        Ok(true) => log::warn!("An unfinished Python replacement was undone at start-up"),
+        Err(e) => log::error!("{e}"),
+    }
+}
+
 /// Gets the Python version string by running the binary with --version.
 ///
 /// Executes `python --version` and parses the output "Python X.Y.Z"
@@ -304,8 +392,7 @@ async fn get_python_version_from_binary(python_bin: &PathBuf) -> Result<String, 
     // Spawn the Python process asynchronously using tokio::process::Command.
     // The .output() method captures both stdout and stderr and waits for completion.
     // Ref: https://docs.rs/tokio/latest/tokio/process/struct.Command.html#method.output
-    let output = tokio::process::Command::new(python_bin)
-        .env("PYTHONSAFEPATH", "1")
+    let output = python_command(python_bin)
         .arg("--version")
         .output()
         .await
@@ -582,7 +669,7 @@ fn classify_source(exe: &str) -> String {
 /// exit, timeout, or unparsable output. No shell is involved and all arguments
 /// are fixed/parameterised.
 async fn probe_interpreter(program: &str, extra_args: &[&str]) -> Option<ProbeResult> {
-    let mut cmd = tokio::process::Command::new(program);
+    let mut cmd = python_command(program);
     cmd.args(extra_args).arg("-c").arg(PROBE_SCRIPT);
     let output = tokio::time::timeout(Duration::from_secs(2), cmd.output())
         .await
@@ -734,6 +821,44 @@ fn read_source_marker(python_dir: &Path) -> Option<PythonSourceRecord> {
     serde_json::from_str(&data).ok()
 }
 
+/// Steps 3 and 4: the venv itself, and that it runs.
+async fn create_venv(interpreter: &str, python_dir: &PathBuf) -> Result<String, String> {
+    // Step 3: create the venv. Uses the interpreter's own `venv` module — no
+    // shell, fixed arguments.
+    let output = python_command(interpreter)
+        .arg("-m")
+        .arg("venv")
+        .arg(python_dir)
+        .output()
+        .await
+        .map_err(|e| format!("Failed to launch '{interpreter} -m venv': {e}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        // Debian/Ubuntu ship Python without ensurepip/venv unless python3-venv
+        // is installed; surface that specifically so the message is actionable.
+        let hint = if stderr.contains("ensurepip") || stderr.contains("No module named venv") {
+            " This Python is missing the 'venv'/'ensurepip' module — on Debian/Ubuntu install the 'python3-venv' package, or download the portable runtime instead."
+        } else {
+            ""
+        };
+        return Err(format!(
+            "Failed to create a virtual environment from '{interpreter}'.{hint}\n{}",
+            stderr.trim()
+        ));
+    }
+
+    // Step 4: verify the venv interpreter actually runs.
+    let venv_bin = platform::resolve_managed_python_binary(python_dir);
+    if !venv_bin.exists() {
+        return Err(format!(
+            "Virtual environment created but no Python binary was found at {}",
+            venv_bin.display()
+        ));
+    }
+    get_python_version_from_binary(&venv_bin).await
+}
+
 /// Reads the provenance marker for the managed Python, if present.
 ///
 /// Returns `None` when Python isn't provisioned yet, the marker is missing (a
@@ -782,61 +907,30 @@ pub async fn provision_venv_from_system_python(
         ));
     }
 
-    // Step 2: wipe any existing managed Python so the venv starts clean.
+    // Step 2: keep any existing managed Python aside, so that a venv that
+    // cannot be made leaves the person with what they had.
     let python_dir = platform::get_python_dir(app);
     let app_data_dir = platform::get_app_data_dir(app);
-    if python_dir.exists() {
-        std::fs::remove_dir_all(&python_dir).map_err(|e| {
-            format!(
-                "Failed to remove existing Python directory {}: {e}",
-                python_dir.display()
-            )
-        })?;
-    }
     std::fs::create_dir_all(&app_data_dir).map_err(|e| {
         format!(
             "Failed to create app data directory {}: {e}",
             app_data_dir.display()
         )
     })?;
-
-    // Step 3: create the venv. Uses the interpreter's own `venv` module — no
-    // shell, fixed arguments.
-    let output = tokio::process::Command::new(interpreter)
-        .arg("-m")
-        .arg("venv")
-        .arg(&python_dir)
-        .output()
-        .await
-        .map_err(|e| format!("Failed to launch '{interpreter} -m venv': {e}"))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        // Debian/Ubuntu ship Python without ensurepip/venv unless python3-venv
-        // is installed; surface that specifically so the message is actionable.
-        let hint = if stderr.contains("ensurepip") || stderr.contains("No module named venv") {
-            " This Python is missing the 'venv'/'ensurepip' module — on Debian/Ubuntu install the 'python3-venv' package, or download the portable runtime instead."
-        } else {
-            ""
-        };
-        // Best-effort cleanup of a partial venv.
-        let _ = std::fs::remove_dir_all(&python_dir);
-        return Err(format!(
-            "Failed to create a virtual environment from '{interpreter}'.{hint}\n{}",
-            stderr.trim()
-        ));
-    }
-
-    // Step 4: verify the venv interpreter actually runs.
-    let venv_bin = platform::resolve_managed_python_binary(&python_dir);
-    if !venv_bin.exists() {
-        let _ = std::fs::remove_dir_all(&python_dir);
-        return Err(format!(
-            "Virtual environment created but no Python binary was found at {}",
-            venv_bin.display()
-        ));
-    }
-    let version = get_python_version_from_binary(&venv_bin).await?;
+    let _one = gamdl_install::one_install_at_a_time().await;
+    let _slot = gamdl_install::reserve_queue(app, "Python").await?;
+    set_aside(&app_data_dir, &python_dir)?;
+    let version = match create_venv(interpreter, &python_dir).await {
+        Ok(version) => {
+            discard_aside(&app_data_dir);
+            gamdl_install::forget_records(&app_data_dir);
+            version
+        }
+        Err(e) => {
+            put_aside_back(&app_data_dir, &python_dir)?;
+            return Err(e);
+        }
+    };
 
     // Step 5: record provenance (suppresses portable-Python "update" prompts).
     write_source_marker(
@@ -1038,8 +1132,13 @@ mod tests {
             ("linux", "x86_64", "x86_64-unknown-linux-gnu"),
             ("linux", "aarch64", "aarch64-unknown-linux-gnu"),
             ("windows", "x86_64", "x86_64-pc-windows-msvc"),
+            ("windows", "aarch64", "aarch64-pc-windows-msvc"),
         ] {
             let pin = python_pin(os, arch).unwrap();
+            assert!(pin.url.contains(&format!("{PYTHON_VERSION}+{RELEASE_TAG}")));
+            assert!(pin.url.contains(&format!("/{RELEASE_TAG}/")));
+            assert_eq!(pin.sha256.len(), 64);
+            assert!(pin.sha256.chars().all(|c| c.is_ascii_hexdigit()));
             assert!(pin.url.contains("astral-sh/python-build-standalone"));
             assert!(pin.url.contains(triple));
             assert!(crate::utils::archive::normalise_sha256(pin.sha256).is_ok());
@@ -1047,9 +1146,12 @@ mod tests {
     }
 
     #[test]
-    fn python_pin_windows_arm_gives_plain_english_pointer() {
-        let e = python_pin("windows", "aarch64").unwrap_err();
+    fn python_pin_windows_arm_is_pinned_and_armv7_gets_plain_pointer() {
+        assert!(python_pin("windows", "aarch64").is_ok());
+        let e = python_pin("linux", "arm").unwrap_err();
         assert!(e.contains("Use this Python"));
+        // Every pinned fingerprint belongs to a platform python_pin knows.
+        assert_eq!(PYTHON_HASHES.len(), 6);
         assert!(python_pin("freebsd", "x86_64").is_err());
     }
 

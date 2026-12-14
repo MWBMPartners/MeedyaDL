@@ -75,6 +75,18 @@ describe('GamdlUpgradeButton', () => {
     await waitFor(() => expect(onUpgrade).toHaveBeenCalledWith(null));
   });
 
+  it('says "may need" when the wrapper version could not be read', () => {
+    render(
+      <GamdlUpgradeButton
+        update={makeUpdate({ wrapper_note: NOTE, wrapper_note_uncertain: true })}
+        loading={false}
+        onUpgrade={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: /^upgrade$/i }));
+    expect(screen.getByText('This update may need a different Wrapper')).toBeTruthy();
+  });
+
   it('does not upgrade when the person cancels', () => {
     const onUpgrade = vi.fn();
     render(

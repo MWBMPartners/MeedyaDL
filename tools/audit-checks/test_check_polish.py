@@ -282,6 +282,13 @@ def cases():
             lambda r: append(r / "src/components/layout/CrashScreen.tsx", '\nexport const Extra = () => <button type="button" onClick={() => window.close()}>Close</button>;\n'),
         ),
         (
+            # #1308: a backend message a person sees (the activity log).
+            "three full stops in a backend activity-log line",
+            "Ratchet: a count that may only go down has moved",
+            "backend message a person sees",
+            lambda r: edit(r / "src-tauri/src/commands/updates.rs", 'emit_app_log(&app, "Checking for updates\u2026");', 'emit_app_log(&app, "Checking for updates...");'),
+        ),
+        (
             # Polish pass M8: the raw error as a toast's whole message, and
             # interpolated into one, are both counted (the ceiling is 0).
             "a toast that shows the raw error interpolated into its message",
@@ -371,6 +378,16 @@ def main() -> int:
             else:
                 print(f"ok    {description}")
 
+        # Three full stops in a line that only goes to the log file are not on
+        # screen, so they are not counted (#1308). The copy still has such a
+        # line, and it was found clean above; this proves the line is there.
+        log_only = 'log::info!("Checking for updates...");' in (root / "src-tauri/src/commands/updates.rs").read_text(encoding="utf-8")
+        if log_only:
+            print("ok    three full stops in a log-file-only line are not counted")
+        else:
+            failures += 1
+            print("FAIL  the log-file-only example line is missing from the copy, so that case proved nothing")
+
         # The guard itself: a check that crashes part-way must never count
         # as having caught anything, even though it exits non-zero and its
         # traceback can contain the words a case looks for.
@@ -410,7 +427,7 @@ def main() -> int:
         else:
             print("ok    a ratchet count going down without lowering the ceiling")
 
-    total = len(cases()) + 3
+    total = len(cases()) + 4
     print(f"\n{total - failures}/{total} passed")
     # The last line, always, for the same reason as in the check itself.
     print("test_check_polish finished.")

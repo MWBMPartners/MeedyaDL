@@ -188,7 +188,8 @@ export function UpdatesPage() {
       // upgrades — otherwise the backend uses the bounded
       // support-window spec to pick the newest validated release.
       const version = await upgradeGamdl(target ?? undefined);
-      addToast(`GAMDL upgraded to v${version}`, 'success');
+      // `null`: the person kept their GAMDL, so nothing to announce.
+      if (version) addToast(`GAMDL upgraded to v${version}`, 'success');
     } catch (e) {
       // Surface the underlying pip error (e.g. "pip install gamdl failed:
       // ERROR: Could not find a version…") instead of a generic message —

@@ -1,0 +1,67 @@
+# The six computers MeedyaDL is built for, and the file tags pip would accept
+# on each. Read by make_lock.py. The ids are the ones
+# `gamdl_capabilities::current_platform_id()` writes.
+#
+# `pythons` are the Python minor versions a list is tried against.
+pythons = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+
+# The Python MeedyaDL downloads itself.
+portable_python = "3.12"
+
+# Linux: the oldest C library a file may require is the level GAMDL's own
+# packages already need.
+glibc_floor = "2.34"
+
+# macOS: the oldest system MeedyaDL runs on.
+macos_floor = "13.3"
+
+[[target]]
+id = "macos"
+arch = "arm64"
+sys_platform = "darwin"
+platform_system = "Darwin"
+os_name = "posix"
+platform_machine = "arm64"
+
+[[target]]
+id = "windows-x86_64"
+arch = "amd64"
+sys_platform = "win32"
+platform_system = "Windows"
+os_name = "nt"
+platform_machine = "AMD64"
+
+[[target]]
+id = "windows-aarch64"
+arch = "arm64"
+sys_platform = "win32"
+platform_system = "Windows"
+os_name = "nt"
+platform_machine = "ARM64"
+
+[[target]]
+id = "linux-x86_64"
+arch = "x86_64"
+sys_platform = "linux"
+platform_system = "Linux"
+os_name = "posix"
+platform_machine = "x86_64"
+
+[[target]]
+id = "linux-aarch64"
+arch = "aarch64"
+sys_platform = "linux"
+platform_system = "Linux"
+os_name = "posix"
+platform_machine = "aarch64"
+
+# Raspberry Pi 32-bit. PyPI has no files for several packages here, so the
+# fingerprints also come from piwheels, which Raspberry Pi OS already uses.
+[[target]]
+id = "linux-armv7"
+arch = "armv7l"
+sys_platform = "linux"
+platform_system = "Linux"
+os_name = "posix"
+platform_machine = "armv7l"
+piwheels = true

@@ -3840,9 +3840,9 @@ mod tests {
             .await
             .expect("a missing /me must warn");
         assert!(
-            // Above the 3 s the extra question may take, with room for a
-            // busy machine, and below a 7 s limit.
-            started.elapsed() < std::time::Duration::from_secs(5),
+            // Above the 3 s the extra question may take, with 3 s of room
+            // for a slow or busy test machine.
+            started.elapsed() < std::time::Duration::from_secs(6),
             "took {:?}",
             started.elapsed()
         );
