@@ -19,7 +19,7 @@
 //     +-- check_gamdl_update()   --> PyPI JSON API (https://pypi.org/pypi/gamdl/json)
 //     |                               Compares installed version (pip show) with PyPI latest
 //     |
-//     +-- check_app_update()     --> GitHub Releases API (repos/MWBMPartners/MeedyaDL/releases)
+//     +-- check_app_update()     --> GitHub Releases API (repos/{MeedyaSuite,MWBMPartners}/MeedyaDL/releases)
 //     |                               Compares running version with latest release tag
 //     |                               Supports pre-release channel (releases?per_page=5)
 //     |
@@ -72,6 +72,57 @@ use crate::models::settings::UpdateChannel;
 use crate::services::{gamdl_capabilities, gamdl_service, python_manager};
 // platform: provides get_python_dir() for resolving the Python installation directory.
 use crate::utils::platform;
+
+// ============================================================
+// Repository location (org-transfer resilience)
+// ============================================================
+
+/// GitHub `owner/repo` slugs the app queries for its own releases, in order.
+///
+/// MeedyaDL is planned to move from the `MWBMPartners` org to `MeedyaSuite`.
+/// Builds shipped before the transfer must keep working afterwards and builds
+/// shipped before it must also work once it happens, so every GitHub request
+/// for our own releases tries the new location first and falls back to the
+/// old one (before the transfer the new slug simply 404s). Once the transfer
+/// is done and a few releases have shipped, the legacy entry can be removed.
+pub const APP_REPO_SLUGS: [&str; 2] = ["MeedyaSuite/MeedyaDL", "MWBMPartners/MeedyaDL"];
+
+/// GET the first of [`APP_REPO_SLUGS`] that answers with a success status.
+///
+/// `build_url` receives each slug and returns the full URL to request. If no
+/// slug succeeds, the *last* non-success response is returned as `Ok` so callers
+/// keep their existing status handling (e.g. 404 = "no releases yet"); an `Err`
+/// is returned only when every attempt failed at the transport level.
+async fn get_first_ok_for_app_repo(
+    client: &reqwest::Client,
+    build_url: impl Fn(&str) -> String,
+) -> Result<reqwest::Response, String> {
+    let mut last: Option<Result<reqwest::Response, String>> = None;
+    for slug in APP_REPO_SLUGS {
+        let url = build_url(slug);
+        match client
+            .get(&url)
+            .header("User-Agent", "meedyadl")
+            .header("Accept", "application/vnd.github.v3+json")
+            .send()
+            .await
+        {
+            Ok(r) if r.status().is_success() => return Ok(r),
+            Ok(r) => {
+                log::debug!(
+                    "{url} returned HTTP {}; trying next repo location",
+                    r.status()
+                );
+                last = Some(Ok(r));
+            }
+            Err(e) => {
+                log::debug!("{url} request failed: {e}; trying next repo location");
+                last = Some(Err(e.to_string()));
+            }
+        }
+    }
+    last.unwrap_or_else(|| Err("no repository locations configured".to_string()))
+}
 
 // ============================================================
 // Update status model
@@ -394,15 +445,12 @@ fn get_updater_platform_key() -> &'static str {
 /// `true` if `latest.json` contains a `platforms.{key}` entry for this platform,
 /// `false` if the manifest is missing the entry, unparseable, or unreachable.
 async fn verify_manifest_has_platform(client: &reqwest::Client, tag: &str) -> bool {
-    let url =
-        format!("https://github.com/MWBMPartners/MeedyaDL/releases/download/{tag}/latest.json");
     let platform_key = get_updater_platform_key();
 
-    let response = match client
-        .get(&url)
-        .header("User-Agent", "meedyadl")
-        .send()
-        .await
+    let response = match get_first_ok_for_app_repo(client, |slug| {
+        format!("https://github.com/{slug}/releases/download/{tag}/latest.json")
+    })
+    .await
     {
         Ok(r) if r.status().is_success() => r,
         Ok(r) => {
@@ -562,19 +610,16 @@ pub async fn check_all_updates(
 
 /// Fetch the latest stable (non-pre-release) GitHub release (#267).
 async fn fetch_latest_stable_release() -> Result<Option<(String, String)>, String> {
-    let url = "https://api.github.com/repos/MWBMPartners/MeedyaDL/releases/latest";
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
         .build()
         .map_err(|e| format!("HTTP client error: {e}"))?;
 
-    let response = client
-        .get(url)
-        .header("User-Agent", "meedyadl")
-        .header("Accept", "application/vnd.github.v3+json")
-        .send()
-        .await
-        .map_err(|e| format!("GitHub API request failed: {e}"))?;
+    let response = get_first_ok_for_app_repo(&client, |slug| {
+        format!("https://api.github.com/repos/{slug}/releases/latest")
+    })
+    .await
+    .map_err(|e| format!("GitHub API request failed: {e}"))?;
 
     if !response.status().is_success() {
         return Ok(None);
@@ -691,16 +736,10 @@ async fn check_app_update(
     //   We fetch up to 20 so that, after channel filtering, we still find the most
     //   recent release on the user's tier (nightly releases ship daily and can bury
     //   other channels in the first few results).
-    let (url, is_list) = if check_pre_releases {
-        (
-            "https://api.github.com/repos/MWBMPartners/MeedyaDL/releases?per_page=20",
-            true,
-        )
+    let (path, is_list) = if check_pre_releases {
+        ("releases?per_page=20", true)
     } else {
-        (
-            "https://api.github.com/repos/MWBMPartners/MeedyaDL/releases/latest",
-            false,
-        )
+        ("releases/latest", false)
     };
 
     // Query the GitHub Releases API.
@@ -712,13 +751,11 @@ async fn check_app_update(
         .timeout(std::time::Duration::from_secs(15))
         .build()
         .map_err(|e| format!("Failed to create HTTP client: {e}"))?;
-    let response = client
-        .get(url)
-        .header("User-Agent", "meedyadl")
-        .header("Accept", "application/vnd.github.v3+json")
-        .send()
-        .await
-        .map_err(|e| format!("GitHub API request failed: {e}"))?;
+    let response = get_first_ok_for_app_repo(&client, |slug| {
+        format!("https://api.github.com/repos/{slug}/{path}")
+    })
+    .await
+    .map_err(|e| format!("GitHub API request failed: {e}"))?;
 
     if !response.status().is_success() {
         // 404 means no releases have been published yet — not an error condition.
@@ -942,14 +979,11 @@ async fn aggregate_intermediate_release_notes(
     // Always fetch the full release list (up to 20) for aggregation.
     // The initial update check may only fetch 5 releases (per_page=5 in pre-release mode),
     // which is insufficient when the user is many versions behind.
-    let url = "https://api.github.com/repos/MWBMPartners/MeedyaDL/releases?per_page=20";
-    let response = client
-        .get(url)
-        .header("User-Agent", "meedyadl")
-        .header("Accept", "application/vnd.github.v3+json")
-        .send()
-        .await
-        .ok()?;
+    let response = get_first_ok_for_app_repo(client, |slug| {
+        format!("https://api.github.com/repos/{slug}/releases?per_page=20")
+    })
+    .await
+    .ok()?;
     if !response.status().is_success() {
         return None;
     }
@@ -1252,6 +1286,14 @@ async fn check_pip_engine_update(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The post-transfer org must be tried first and the legacy org kept as a
+    /// fallback so builds keep working on both sides of the repo transfer.
+    #[test]
+    fn app_repo_slugs_try_new_org_first_then_legacy() {
+        assert_eq!(APP_REPO_SLUGS[0], "MeedyaSuite/MeedyaDL");
+        assert_eq!(APP_REPO_SLUGS[1], "MWBMPartners/MeedyaDL");
+    }
 
     /// Tests that UpdateChannel::from_tag correctly maps release tag suffixes
     /// to their channel. Stable is the fallback for anything unrecognised so

@@ -270,7 +270,7 @@ pub async fn check_component_update(
 ///
 /// The endpoint URL is constructed dynamically from the tag to support both
 /// stable and pre-release channels:
-///   `https://github.com/MWBMPartners/MeedyaDL/releases/download/{tag}/latest.json`
+///   `https://github.com/{MeedyaSuite,MWBMPartners}/MeedyaDL/releases/download/{tag}/latest.json`
 ///
 /// During the download, progress events are emitted to the frontend:
 ///   - `app-update-progress` with `{ event: "started", total }` — download started
@@ -389,18 +389,20 @@ pub async fn download_and_install_app_update(
     // Construct the endpoint URL for the specific release tag.
     // Each GitHub Release contains a `latest.json` manifest that describes
     // the available update binaries and their signatures for each platform.
-    let endpoint_url =
-        format!("https://github.com/MWBMPartners/MeedyaDL/releases/download/{tag}/latest.json");
-
-    // Parse the endpoint URL and build the updater with the custom endpoint.
-    // `endpoints()` returns a Result (validates the URLs), so we unwrap before `.build()`.
-    let endpoint = endpoint_url
-        .parse()
-        .map_err(|e: url::ParseError| format!("Invalid endpoint URL: {e}"))?;
+    // Try the post-transfer org first, then the legacy one (see
+    // `update_checker::APP_REPO_SLUGS`); the Tauri updater tries endpoints in order.
+    let endpoints = crate::services::update_checker::APP_REPO_SLUGS
+        .iter()
+        .map(|slug| {
+            format!("https://github.com/{slug}/releases/download/{tag}/latest.json")
+                .parse::<url::Url>()
+                .map_err(|e: url::ParseError| format!("Invalid endpoint URL: {e}"))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
 
     let updater = app
         .updater_builder()
-        .endpoints(vec![endpoint])
+        .endpoints(endpoints)
         .map_err(|e| format!("Failed to set updater endpoints: {e}"))?
         .build()
         .map_err(|e| format!("Failed to build updater: {e}"))?;
