@@ -63,7 +63,7 @@
 # 1. Add a new [engines.<id>] section below
 # 2. Set enabled = false until the Rust adapter is implemented
 # 3. Set bundled = true (pip engines use install_method="pip", binary
-#    engines use install_method="binary" and are hosted on MeedyaSuite/MeedyaDL-Tools mirror)
+#    engines use install_method="binary" and are hosted on MeedyaSuite/MeedyaSuite-Tools mirror)
 # 4. Add the engine ID to the relevant platform's `engines` list
 # 5. Implement the engine adapter in Rust (see services/ directory)
 # 6. Set enabled = true when ready for users
@@ -133,7 +133,7 @@ description = "General-purpose video/audio downloader supporting 1000+ sites"
 name = "get_iplayer"
 required = true
 enabled = false                   # Enable when BBC iPlayer support is implemented (#102)
-bundled = true                    # Core engine from the MeedyaDL-Tools mirror (not pip — Perl-based)
+bundled = true                    # Core engine from the MeedyaSuite-Tools mirror (not pip — Perl-based)
 install_method = "binary"         # Downloaded from mirror, same as FFmpeg/mp4decrypt/MediaInfo
 cli_command = "get_iplayer"
 homepage = "https://github.com/get-iplayer/get_iplayer"

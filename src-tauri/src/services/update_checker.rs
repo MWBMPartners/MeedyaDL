@@ -2530,7 +2530,7 @@ fn check_did_not_complete(name: &str, tool_id: Option<&str>) -> ComponentUpdate 
 }
 
 /// Checks a tool that is distributed EXCLUSIVELY through the
-/// MeedyaSuite/MeedyaDL-Tools mirror (mp4decrypt, MediaInfo) for an
+/// MeedyaSuite/MeedyaSuite-Tools mirror (mp4decrypt, MediaInfo) for an
 /// update, by comparing the installed version against what the
 /// mirror's own `versions.json` currently records — never against the
 /// upstream project's own releases (Bento4's site has no versioned
@@ -2638,7 +2638,7 @@ async fn check_mirror_only_tool_update(
         } else {
             None
         },
-        release_url: Some("https://github.com/MeedyaSuite/MeedyaDL-Tools".to_string()),
+        release_url: Some("https://github.com/MeedyaSuite/MeedyaSuite-Tools".to_string()),
         release_body: None,
         is_prerelease: false,
         tag_name: None,
@@ -2947,7 +2947,7 @@ fn ffmpeg_source_release_url(source: &str) -> String {
     match source {
         "btbn" => "https://github.com/BtbN/FFmpeg-Builds/releases/latest".to_string(),
         "evermeet" => "https://evermeet.cx/ffmpeg/".to_string(),
-        "mirror" => "https://github.com/MeedyaSuite/MeedyaDL-Tools".to_string(),
+        "mirror" => "https://github.com/MeedyaSuite/MeedyaSuite-Tools".to_string(),
         _ => "https://ffmpeg.org/".to_string(),
     }
 }

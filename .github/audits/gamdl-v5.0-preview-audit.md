@@ -104,7 +104,7 @@ New unlocking set-up messages (`drm/service.py`) are shown as `DRM backend confi
 | apple-auth 0.1.3 (`98c862f`) | compiled into `gamdl._native` plus private Python modules | MIT (GitHub) | sign-in library; see the concerns above |
 | Mbed TLS 3.6.8 | compiled in | Apache-2.0 | |
 | nlohmann/json 3.12.0 | compiled in | MIT | |
-| libplist 2.7.0 (Linux, Windows) | **statically linked** | **LGPL-2.1-or-later** | GAMDL ships the source and relink steps in its source package. MeedyaDL installs from PyPI and does not pass the wheel on itself. If the MeedyaDL-Tools mirror ever hosts GAMDL wheels, the LGPL duties apply (#1509). |
+| libplist 2.7.0 (Linux, Windows) | **statically linked** | **LGPL-2.1-or-later** | GAMDL ships the source and relink steps in its source package. MeedyaDL installs from PyPI and does not pass the wheel on itself. If the MeedyaSuite-Tools mirror ever hosts GAMDL wheels, the LGPL duties apply (#1509). |
 | Kotone 0.2.0 (`ed1618b`) | copied in (`gamdl._vendor.kotone`) | MIT (GitHub) | default way of unlocking songs |
 | cryptography ≥41 | pip | Apache-2.0 or BSD-3-Clause | now a main requirement |
 | filelock ≥3.20,<4 | pip | MIT (4.4.2; older releases used the Unlicense) | |

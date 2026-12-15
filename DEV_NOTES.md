@@ -2224,7 +2224,7 @@ The `meedyadl-v2` branch (24 commits, Feb 20–25 2026) was an early prototype f
 | 7z GPAC extraction (CI fix) | Reimplemented | dependency_manager.rs |
 | i18n infrastructure | Reimplemented | #111 |
 | Update preferences (auto-check, pre-release toggles) | Reimplemented | update_check_interval_hours, checkPreReleases |
-| Bundled deps extraction on first launch | Superseded | Mirror-based tool management (MeedyaDL-Tools) |
+| Bundled deps extraction on first launch | Superseded | Mirror-based tool management (MeedyaSuite-Tools) |
 | Perl runtime + get_iplayer | Superseded | BBC iPlayer deferred to M8 (#102) |
 | aria2c / fpcalc bundling | Superseded | fpcalc replaced by embedded rusty-chromaprint |
 | Signed bundled deps for notarization | Not applicable | No bundled deps approach on main |
@@ -2233,7 +2233,7 @@ The `meedyadl-v2` branch (24 commits, Feb 20–25 2026) was an early prototype f
 
 1. **Don't cherry-pick from `meedyadl-v2`** — the code targets a different architecture (bundled deps, different settings schema, different type definitions). Create fresh feature branches from current `main`.
 2. **The v2 URL parser pattern is useful reference** — `9bcf848` has the multi-service detection logic (Apple Music, YouTube, BBC iPlayer, Spotify) with content type classification. Adapt the pattern, don't copy the code.
-3. **The v2 approach of packaging engines with the app is obsolete** — main uses mirror-based tool management via MeedyaDL-Tools repo. New service engines (yt-dlp, votify) should be installed via pip (like GAMDL) or downloaded from mirrors, not bundled in the installer.
+3. **The v2 approach of packaging engines with the app is obsolete** — main uses mirror-based tool management via MeedyaSuite-Tools repo. New service engines (yt-dlp, votify) should be installed via pip (like GAMDL) or downloaded from mirrors, not bundled in the installer.
 4. **The `DownloadOptions` refactor in v2** (commit `96266e3`) has a useful `service_id` field pattern for routing downloads to the correct engine. Worth adapting when implementing #107.
 5. **Start each service milestone on a fresh branch** — `feat/bbc-iplayer` from `main` for M8, `feat/spotify` for M9, `feat/youtube` for M10. Keep PRs focused and mergeable.
 
@@ -2524,7 +2524,7 @@ Corrected all three filename references in `release.yml` (upload step + `latest.
 github = ["MWBMPartners", "MeedyaSuite"]
 ```
 
-This covers `MWBMPartners/MeedyaSuite-core` (shared Rust crates), `MeedyaSuite/MeedyaDL-Tools` (dependency mirrors), and any future repos under either org — regardless of branch, tag, or rev qualifiers. (This section previously named the second org `MeedyaDL` instead of `MeedyaSuite` — a typo that didn't match the actual `deny.toml`, and didn't even match the very next sentence's own example, `MeedyaSuite/MeedyaDL-Tools`.)
+This covers `MWBMPartners/MeedyaSuite-core` (shared Rust crates), `MeedyaSuite/MeedyaSuite-Tools` (dependency mirrors), and any future repos under either org — regardless of branch, tag, or rev qualifiers. (This section previously named the second org `MeedyaDL` instead of `MeedyaSuite` — a typo that didn't match the actual `deny.toml`, and didn't even match the very next sentence's own example, `MeedyaSuite/MeedyaSuite-Tools`.)
 
 ## Updater Signing Key Rotation (#401)
 
