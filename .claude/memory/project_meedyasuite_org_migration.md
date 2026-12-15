@@ -7,18 +7,18 @@ metadata:
 
 # MeedyaSuite org consolidation — pending migration
 
-**Status (2026-05-22):** Decided to do this, but **NOT YET**. Deferred until after v1.10.0-alpha.1 (GAMDL 3.6) ships and stabilises through alpha/beta/RC into v1.10.0-stable. Two concrete deliverables landed today: (a) `tauri.conf.json` updater endpoints array now includes both `MWBMPartners/MeedyaDL` and `MeedyaSuite/MeedyaDL` so existing installs survive the transfer regardless of redirect behaviour; (b) GitHub Issue filed on `MeedyaSuite/MeedyaDL-Tools` for the secrets migration with full step-by-step runbook.
+**Status (2026-05-22):** Decided to do this, but **NOT YET**. Deferred until after v1.10.0-alpha.1 (GAMDL 3.6) ships and stabilises through alpha/beta/RC into v1.10.0-stable. Two concrete deliverables landed today: (a) `tauri.conf.json` updater endpoints array now includes both `MWBMPartners/MeedyaDL` and `MeedyaSuite/MeedyaDL` so existing installs survive the transfer regardless of redirect behaviour; (b) GitHub Issue filed on `MeedyaSuite/MeedyaSuite-Tools` (formerly MeedyaDL-Tools) for the secrets migration with full step-by-step runbook.
 
-**Why:** Group all related apps/tools in one org. Sibling repos already on MeedyaSuite (`MeedyaDL-Tools` → to be renamed `MeedyaSuite-Tools`; `MeedyaPlayer` private). Local working tree already lays them out under `MeedyaSuite/` parent.
+**Why:** Group all related apps/tools in one org. Sibling repos already on MeedyaSuite (`MeedyaDL-Tools` → renamed `MeedyaSuite-Tools` (2026-12; all in-repo references updated); `MeedyaPlayer` private). Local working tree already lays them out under `MeedyaSuite/` parent.
 
-**How to apply:** When the user revisits the migration, treat the GitHub Issue (on `MeedyaSuite/MeedyaDL-Tools`) as the canonical runbook. The list of secrets and the transfer order are pinned there — don't reconstruct them from memory.
+**How to apply:** When the user revisits the migration, treat the GitHub Issue (on `MeedyaSuite/MeedyaSuite-Tools`) as the canonical runbook. The list of secrets and the transfer order are pinned there — don't reconstruct them from memory.
 
 ## Repos to move (current → MeedyaSuite)
 
 | Current location | Destination | Action |
 |---|---|---|
 | `MWBMPartners/MeedyaDL` | `MeedyaSuite/MeedyaDL` | Transfer |
-| `MeedyaSuite/MeedyaDL-Tools` | `MeedyaSuite/MeedyaSuite-Tools` | **Rename only** (already on org) |
+| `MeedyaSuite/MeedyaDL-Tools` | `MeedyaSuite/MeedyaSuite-Tools` | **Rename only** (done; old name redirects) |
 | `MWBMPartners/MeedyaPlayer` (or wherever) | `MeedyaSuite/MeedyaPlayer` | Transfer (private repo, already exists at destination per `gh repo list` 2026-05-22) |
 | `MWBMPartners/MeedyaConverter` | `MeedyaSuite/MeedyaConverter` | Transfer |
 | `MWBMPartners/MeedyaSuite-core` | `MeedyaSuite/MeedyaSuite-core` | Transfer (check current location — may already be on MeedyaSuite) |

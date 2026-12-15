@@ -39,7 +39,7 @@
 # To populate the mirror, upload tool binaries to the GitHub release
 # matching the release_tag below. See the mirror repo README for details.
 [mirror]
-github_repo = "MeedyaSuite/MeedyaDL-Tools"
+github_repo = "MeedyaSuite/MeedyaSuite-Tools"
 release_tag = "latest"
 
 [ffmpeg]
@@ -77,8 +77,8 @@ version_flag = "--version"
 #
 # Upstream: https://github.com/rclone/rclone — official rclone project.
 # Releases ship signed binaries for every platform MeedyaDL targets.
-# Mirror fallback ships from MeedyaSuite/MeedyaDL-Tools (planned, tracked
-# in MeedyaSuite/MeedyaDL-Tools#17).
+# Mirror fallback ships from MeedyaSuite/MeedyaSuite-Tools (planned, tracked
+# in MeedyaSuite/MeedyaSuite-Tools#17).
 [rclone]
 minimum_version = "1.60.0"
 binary_name = "rclone"

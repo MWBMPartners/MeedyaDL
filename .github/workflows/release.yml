@@ -869,7 +869,7 @@ jobs:
       #
       # Reads engines.toml to determine which pip packages to install
       # (bundled=true AND enabled=true). Binary tools are downloaded from
-      # the MeedyaDL-Tools mirror.
+      # the MeedyaSuite-Tools mirror.
       #
       # Skipped for tag-push triggers (always tiny installer).
       # Only activated via: gh workflow run "Release" -f tag=vX.X.X -f bundle_engines=true
@@ -927,8 +927,8 @@ jobs:
             echo "Pip engines installed to $DEPS_DIR/pip-packages/"
           fi
 
-          # --- Download binary tools from MeedyaDL-Tools mirror ---
-          MIRROR_REPO="MeedyaSuite/MeedyaDL-Tools"
+          # --- Download binary tools from MeedyaSuite-Tools mirror ---
+          MIRROR_REPO="MeedyaSuite/MeedyaSuite-Tools"
           TOOLS=("ffmpeg" "mp4decrypt" "nm3u8dlre" "mp4box" "mediainfo")
 
           # Also download binary engines (bundled=true, install_method=binary)
@@ -1051,7 +1051,7 @@ jobs:
           fi
 
           # Harvest binary-tool licence text from the tool source archives'
-          # standard layout. The mirror repo (MeedyaDL-Tools) stores the
+          # standard layout. The mirror repo (MeedyaSuite-Tools) stores the
           # upstream LICENSE file alongside each tool binary, so the
           # bundle dirs may already contain them — copy any we find.
           if [ -d "$DEPS_DIR/tools" ]; then
@@ -1092,7 +1092,7 @@ jobs:
             echo ""
             echo "MeedyaDL does NOT currently modify any of these components."
             echo "If a future release does, the modified source tree will be"
-            echo "published in MWBMPartners/MeedyaDL-Tools alongside the binary."
+            echo "published in MeedyaSuite/MeedyaSuite-Tools alongside the binary."
             echo ""
             echo "--- Components covered ---"
             echo ""
