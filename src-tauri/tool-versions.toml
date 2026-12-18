@@ -39,7 +39,7 @@
 # To populate the mirror, upload tool binaries to the GitHub release
 # matching the release_tag below. See the mirror repo README for details.
 [mirror]
-github_repo = "MeedyaSuite/MeedyaSuite-Tools"
+github_repo = "MeedyaSuite/MeedyaSuite-tools"
 release_tag = "latest"
 
 # Every download is checked against a published SHA-256 fingerprint before
@@ -99,8 +99,8 @@ version_flag = "--version"
 #
 # Upstream: https://github.com/rclone/rclone — official rclone project.
 # Releases ship signed binaries for every platform MeedyaDL targets.
-# Mirror fallback ships from MeedyaSuite/MeedyaSuite-Tools (planned, tracked
-# in MeedyaSuite/MeedyaSuite-Tools#17).
+# Mirror fallback ships from MeedyaSuite/MeedyaSuite-tools (planned, tracked
+# in MeedyaSuite/MeedyaSuite-tools#17).
 [rclone]
 minimum_version = "1.60.0"
 binary_name = "rclone"
@@ -115,7 +115,7 @@ version_flag = "version"
 # there was never a way to confirm the downloaded installer was the one
 # GPAC actually built. MeedyaDL no longer runs an unverifiable installer;
 # with this section absent (the default), Windows GPAC installation skips
-# straight to the MeedyaSuite/MeedyaSuite-Tools mirror fallback instead.
+# straight to the MeedyaSuite/MeedyaSuite-tools mirror fallback instead.
 #
 # Uncomment and populate to opt back into the native NSIS installer path,
 # pointed at a SPECIFIC, STABLE GPAC release (not the nightly "latest"

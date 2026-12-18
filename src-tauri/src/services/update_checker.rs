@@ -98,46 +98,83 @@ use crate::utils::platform;
 /// MeedyaDL is planned to move from the `MWBMPartners` org to `MeedyaSuite`.
 /// Builds shipped before the transfer must keep working afterwards, and builds
 /// shipped before it must also work once it happens, so every GitHub request
-/// for our own releases tries the new location first and falls back to the
-/// old one (before the transfer the new slug simply 404s). Once the transfer
-/// is done and a few releases have shipped, the legacy entry can be removed.
-pub const APP_REPO_SLUGS: [&str; 2] = ["MeedyaSuite/MeedyaDL", "MWBMPartners/MeedyaDL"];
-
-/// GET the first of [`APP_REPO_SLUGS`] that answers with a success status.
+/// for our own releases has a second address to fall back to.
 ///
-/// `build_url` receives each slug and returns the full URL to request. If no
-/// slug succeeds, the *last* non-success response is returned as `Ok` so callers
-/// keep their existing status handling (e.g. 404 = "no releases yet"); an `Err`
-/// is returned only when every attempt failed at the transport level.
-async fn get_first_ok_for_app_repo(
-    client: &reqwest::Client,
+/// **The CURRENT home is asked first** (`MWBMPartners/MeedyaDL`), the new one
+/// second. The new address does not exist yet, so asking it first made every
+/// update check send up to four requests that could only fail (release list,
+/// newest stable, release notes, `latest.json`) before the real one. GitHub
+/// only allows 60 unsigned requests an hour per internet connection, so that
+/// halved the headroom for nothing. After a move GitHub keeps the old address
+/// working through a redirect (already seen with the tools mirror), so the
+/// second entry is only a safety net if that redirect ever breaks. Once the
+/// transfer is done and a few releases have shipped, reverse or trim this list
+/// (tracked in a follow-up issue).
+pub const APP_REPO_SLUGS: [&str; 2] = ["MWBMPartners/MeedyaDL", "MeedyaSuite/MeedyaDL"];
+
+/// Ask each of `slugs` in order and return the first answer whose status is a
+/// success (200 to 299).
+///
+/// `build_url` turns a slug into the address to ask, `fetch` makes one request
+/// (so tests can supply their own answers and count the requests), and
+/// `status_of` reads the status number out of an answer. A success stops the
+/// loop at once: no further request is made. If no address succeeds, the
+/// *last* non-success answer is returned as `Ok` so callers keep their existing
+/// status handling (e.g. 404 = "no releases yet"); an `Err` is returned only
+/// when every attempt failed before any answer came back.
+async fn first_ok_answer<R, Fut>(
+    slugs: &[&str],
     build_url: impl Fn(&str) -> String,
-) -> Result<reqwest::Response, String> {
-    let mut last: Option<Result<reqwest::Response, String>> = None;
-    for slug in APP_REPO_SLUGS {
+    fetch: impl Fn(String) -> Fut,
+    status_of: impl Fn(&R) -> u16,
+) -> Result<R, String>
+where
+    Fut: std::future::Future<Output = Result<R, String>>,
+{
+    let mut last: Option<Result<R, String>> = None;
+    for slug in slugs {
         let url = build_url(slug);
-        match client
-            .get(&url)
-            .header("User-Agent", crate::utils::http_client::APP_USER_AGENT)
-            .header("Accept", "application/vnd.github.v3+json")
-            .send()
-            .await
-        {
-            Ok(r) if r.status().is_success() => return Ok(r),
+        match fetch(url.clone()).await {
+            Ok(r) if (200..300).contains(&status_of(&r)) => return Ok(r),
             Ok(r) => {
                 log::debug!(
                     "{url} returned HTTP {}; trying next repo location",
-                    r.status()
+                    status_of(&r)
                 );
                 last = Some(Ok(r));
             }
             Err(e) => {
                 log::debug!("{url} request failed: {e}; trying next repo location");
-                last = Some(Err(e.to_string()));
+                last = Some(Err(e));
             }
         }
     }
     last.unwrap_or_else(|| Err("no repository locations configured".to_string()))
+}
+
+/// GET the first of [`APP_REPO_SLUGS`] that answers with a success status.
+///
+/// `build_url` receives each slug and returns the full URL to request. See
+/// [`first_ok_answer`] for what is returned when no address succeeds.
+async fn get_first_ok_for_app_repo(
+    client: &reqwest::Client,
+    build_url: impl Fn(&str) -> String,
+) -> Result<reqwest::Response, String> {
+    first_ok_answer(
+        &APP_REPO_SLUGS,
+        build_url,
+        |url| async move {
+            client
+                .get(&url)
+                .header("User-Agent", crate::utils::http_client::APP_USER_AGENT)
+                .header("Accept", "application/vnd.github.v3+json")
+                .send()
+                .await
+                .map_err(|e| e.to_string())
+        },
+        |r| r.status().as_u16(),
+    )
+    .await
 }
 
 // ============================================================
@@ -2564,7 +2601,7 @@ fn check_did_not_complete(name: &str, tool_id: Option<&str>) -> ComponentUpdate 
 }
 
 /// Checks a tool that is distributed EXCLUSIVELY through the
-/// MeedyaSuite/MeedyaSuite-Tools mirror (mp4decrypt, MediaInfo) for an
+/// MeedyaSuite/MeedyaSuite-tools mirror (mp4decrypt, MediaInfo) for an
 /// update, by comparing the installed version against what the
 /// mirror's own `versions.json` currently records — never against the
 /// upstream project's own releases (Bento4's site has no versioned
@@ -2672,7 +2709,7 @@ async fn check_mirror_only_tool_update(
         } else {
             None
         },
-        release_url: Some("https://github.com/MeedyaSuite/MeedyaSuite-Tools".to_string()),
+        release_url: Some("https://github.com/MeedyaSuite/MeedyaSuite-tools".to_string()),
         release_body: None,
         is_prerelease: false,
         tag_name: None,
@@ -2981,7 +3018,7 @@ fn ffmpeg_source_release_url(source: &str) -> String {
     match source {
         "btbn" => "https://github.com/BtbN/FFmpeg-Builds/releases/latest".to_string(),
         "evermeet" => "https://evermeet.cx/ffmpeg/".to_string(),
-        "mirror" => "https://github.com/MeedyaSuite/MeedyaSuite-Tools".to_string(),
+        "mirror" => "https://github.com/MeedyaSuite/MeedyaSuite-tools".to_string(),
         _ => "https://ffmpeg.org/".to_string(),
     }
 }
@@ -3290,13 +3327,95 @@ async fn check_pip_engine_update(
 #[cfg(test)]
 mod tests {
 
-    /// The post-transfer org must be tried first and the legacy org kept as a
-    /// fallback so builds keep working on both sides of the repo transfer.
+    /// The CURRENT home is asked first and the planned one second, so an update
+    /// check costs one request today (the planned address does not exist yet).
     #[test]
-    fn app_repo_slugs_try_new_org_first_then_legacy() {
-        assert_eq!(super::APP_REPO_SLUGS[0], "MeedyaSuite/MeedyaDL");
-        assert_eq!(super::APP_REPO_SLUGS[1], "MWBMPartners/MeedyaDL");
+    fn app_repo_slugs_ask_the_current_home_first() {
+        assert_eq!(super::APP_REPO_SLUGS[0], "MWBMPartners/MeedyaDL");
+        assert_eq!(super::APP_REPO_SLUGS[1], "MeedyaSuite/MeedyaDL");
     }
+
+    /// Every address the fake `fetch` below was asked, in order.
+    type AskedLog = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
+
+    /// Builds a fake `fetch` that answers from a script and records every
+    /// address asked. No network is used.
+    fn scripted(
+        answers: Vec<Result<u16, String>>,
+    ) -> (
+        AskedLog,
+        impl Fn(String) -> std::future::Ready<Result<u16, String>>,
+    ) {
+        let asked = AskedLog::default();
+        let log = asked.clone();
+        let answers = std::sync::Mutex::new(answers.into_iter());
+        let fetch = move |url: String| {
+            log.lock().unwrap().push(url);
+            std::future::ready(
+                answers
+                    .lock()
+                    .unwrap()
+                    .next()
+                    .expect("more requests than scripted answers"),
+            )
+        };
+        (asked, fetch)
+    }
+
+    fn url_for(slug: &str) -> String {
+        format!("https://example.test/{slug}/x")
+    }
+
+    /// First address answers: the second is never asked.
+    #[tokio::test]
+    async fn first_address_answering_means_no_second_request() {
+        let (asked, fetch) = scripted(vec![Ok(200)]);
+        let got = super::first_ok_answer(&super::APP_REPO_SLUGS, url_for, fetch, |s| *s).await;
+        assert_eq!(got, Ok(200));
+        assert_eq!(
+            *asked.lock().unwrap(),
+            vec!["https://example.test/MWBMPartners/MeedyaDL/x".to_string()]
+        );
+    }
+
+    /// First address says 404: the second is used and its answer returned.
+    #[tokio::test]
+    async fn a_404_from_the_first_address_uses_the_second() {
+        let (asked, fetch) = scripted(vec![Ok(404), Ok(200)]);
+        let got = super::first_ok_answer(&super::APP_REPO_SLUGS, url_for, fetch, |s| *s).await;
+        assert_eq!(got, Ok(200));
+        let asked = asked.lock().unwrap();
+        assert_eq!(asked.len(), 2);
+        assert!(asked[1].contains("MeedyaSuite/MeedyaDL"));
+    }
+
+    /// A request that fails outright (no answer) also moves on to the second.
+    #[tokio::test]
+    async fn a_failed_request_on_the_first_address_uses_the_second() {
+        let (asked, fetch) = scripted(vec![Err("offline".to_string()), Ok(200)]);
+        let got = super::first_ok_answer(&super::APP_REPO_SLUGS, url_for, fetch, |s| *s).await;
+        assert_eq!(got, Ok(200));
+        assert_eq!(asked.lock().unwrap().len(), 2);
+    }
+
+    /// Both fail with an answer: the LAST answer comes back as `Ok`, so a 404
+    /// still means "no releases yet" to the callers.
+    #[tokio::test]
+    async fn both_addresses_failing_returns_the_last_answer() {
+        let (asked, fetch) = scripted(vec![Ok(500), Ok(404)]);
+        let got = super::first_ok_answer(&super::APP_REPO_SLUGS, url_for, fetch, |s| *s).await;
+        assert_eq!(got, Ok(404));
+        assert_eq!(asked.lock().unwrap().len(), 2);
+    }
+
+    /// Both fail with no answer at all: the last error comes back.
+    #[tokio::test]
+    async fn both_addresses_erroring_returns_the_last_error() {
+        let (_asked, fetch) = scripted(vec![Err("one".to_string()), Err("two".to_string())]);
+        let got = super::first_ok_answer(&super::APP_REPO_SLUGS, url_for, fetch, |s| *s).await;
+        assert_eq!(got, Err("two".to_string()));
+    }
+
     #[test]
     fn a_patch_release_of_python_is_not_offered_as_an_update() {
         assert!(!super::portable_python_needs_update("3.12.8", "3.12.16"));

@@ -519,7 +519,7 @@ pub async fn download_and_install_app_update(
     // Construct the endpoint URL for the specific release tag.
     // Each GitHub Release contains a `latest.json` manifest that describes
     // the available update binaries and their signatures for each platform.
-    // Try the post-transfer org first, then the legacy one (see
+    // Try the current home first, then the planned one (see
     // `update_checker::APP_REPO_SLUGS`); the Tauri updater tries endpoints in order.
     let endpoints = crate::services::update_checker::APP_REPO_SLUGS
         .iter()
