@@ -1769,7 +1769,7 @@ The `meedyadl-v2` branch (24 commits, Feb 20–25 2026) was an early prototype f
 | 7z GPAC extraction (CI fix) | Reimplemented | dependency_manager.rs |
 | i18n infrastructure | Reimplemented | #111 |
 | Update preferences (auto-check, pre-release toggles) | Reimplemented | update_check_interval_hours, checkPreReleases |
-| Bundled deps extraction on first launch | Superseded | Mirror-based tool management (MeedyaSuite-Tools) |
+| Bundled deps extraction on first launch | Superseded | Mirror-based tool management (MeedyaSuite-tools) |
 | Perl runtime + get_iplayer | Superseded | BBC iPlayer deferred to M10 (#102) |
 | aria2c / fpcalc bundling | Superseded | fpcalc replaced by embedded rusty-chromaprint |
 | Signed bundled deps for notarization | Not applicable | No bundled deps approach on main |
@@ -1778,7 +1778,7 @@ The `meedyadl-v2` branch (24 commits, Feb 20–25 2026) was an early prototype f
 
 1. **Don't cherry-pick from `meedyadl-v2`** — the code targets a different architecture (bundled deps, different settings schema, different type definitions). Create fresh feature branches from current `main`.
 2. **The v2 URL parser pattern is useful reference** — `9bcf848` has the multi-service detection logic (Apple Music, YouTube, BBC iPlayer, Spotify) with content type classification. Adapt the pattern, don't copy the code.
-3. **The v2 `bundled-deps` approach is obsolete** — main uses mirror-based tool management via MeedyaSuite-Tools repo. New service engines (yt-dlp, votify) should be installed via pip (like GAMDL) or downloaded from mirrors, not bundled in the installer.
+3. **The v2 `bundled-deps` approach is obsolete** — main uses mirror-based tool management via MeedyaSuite-tools repo. New service engines (yt-dlp, votify) should be installed via pip (like GAMDL) or downloaded from mirrors, not bundled in the installer.
 4. **The `DownloadOptions` refactor in v2** (commit `96266e3`) has a useful `service_id` field pattern for routing downloads to the correct engine. Worth adapting when implementing #107.
 5. **Start each service milestone on a fresh branch** — `feat/spotify` from `main` for M8, `feat/youtube` for M9, etc. Keep PRs focused and mergeable.
 
@@ -1866,7 +1866,7 @@ MeedyaDL supports two installer types, controlled by a `workflow_dispatch` input
 - Triggered manually: `gh workflow run "Release" -f tag=vX.X.X -f bundle_engines=true`
 - Step 8.5 in `release.yml` reads `engines.toml` to determine what to install:
   - `bundled=true, enabled=true, install_method=pip` → `pip install` into bundled-deps
-  - `bundled=true, enabled=true, install_method=binary` → download from MeedyaSuite-Tools mirror
+  - `bundled=true, enabled=true, install_method=binary` → download from MeedyaSuite-tools mirror
 - Binary tools (FFmpeg, mp4decrypt, etc.) also downloaded from mirror
 - Writes `manifest.json` with `offline_installer: true` so setup wizard skips downloading
 
@@ -2081,7 +2081,7 @@ Corrected all three filename references in `release.yml` (upload step + `latest.
 github = ["MWBMPartners", "MeedyaDL"]
 ```
 
-This covers `MWBMPartners/MeedyaSuite-core` (shared Rust crates), `MeedyaSuite/MeedyaSuite-Tools` (dependency mirrors), and any future repos under either org — regardless of branch, tag, or rev qualifiers.
+This covers `MWBMPartners/MeedyaSuite-core` (shared Rust crates), `MeedyaSuite/MeedyaSuite-tools` (dependency mirrors), and any future repos under either org — regardless of branch, tag, or rev qualifiers.
 
 ## Updater Signing Key Rotation (#401)
 
