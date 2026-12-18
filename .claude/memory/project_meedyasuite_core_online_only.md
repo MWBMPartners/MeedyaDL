@@ -35,5 +35,7 @@ posted assumed "blocked on upstream" when it might actually have been
 3. When proposing a "bump the dep" change in MeedyaDL, compare the live upstream commit SHA (`gh api repos/MWBMPartners/MeedyaSuite-core/commits/main --jq '.sha'`) against what's in MeedyaDL's `Cargo.toml` to identify drift.
 4. If the upstream `branch` reference in `Cargo.toml` is a feature branch (e.g. `claude/interesting-mirzakhani`), check whether that branch still exists and whether the work has been merged to `main` — the right action is usually to switch to `branch = "main"` and bump the hash.
 
+**Update, 18 Dec 2026:** MeedyaSuite-core became **private** on 14 Dec 2026. Reading it online now needs a signed-in `gh` (`gh auth login`), which the maintainer's machine has; a plain web address or an anonymous `raw.githubusercontent.com` download answers "not found". Builds and checks read it with the read-only key `MEEDYASUITE_CORE_READ_TOKEN` through the shared step `.github/actions/core-access` (see DEV_NOTES.md, "Building with the private core library"). Never put a key in a file, a command line or a note.
+
 Related: [[project-v17-bumper-bundle]] — the session where this rule was set.
 Related: [[project-multi-service-groundwork]] — earlier MeedyaSuite-core context.

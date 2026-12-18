@@ -9,6 +9,7 @@ Thank you for your interest in contributing to MeedyaDL! This guide will help yo
 - **Node.js** 20+ and npm
 - **Rust** (stable toolchain) via [rustup](https://rustup.rs/)
 - **Platform dependencies** for Tauri: see [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
+- **Access to the private core library.** MeedyaDL builds against MeedyaSuite-core, MWBM's shared code library, which is a private repository. Only MWBM developers can build the app from source; if you are not one, please use the released downloads, and open an issue for anything you would like changed. MWBM developers sign in once with `gh auth login` and `gh auth setup-git` (details: [DEV_NOTES.md](DEV_NOTES.md), "Building with the private core library"). Pull requests from other people's copies of the repository cannot run the Rust checks, because GitHub does not give them the key; a maintainer will run them from a branch in this repository.
 
 ### Getting Started
 
@@ -70,8 +71,7 @@ feat/* ─→ nightly ─→ weekly ─→ monthly ─→ alpha ─→ beta ─�
 All six channel branches are **long-lived and protected** against deletion and non-fast-forward pushes. The `Auto-Delete Merged Branches` workflow keeps merged `feat/*` / `fix/*` branches from accumulating but exempts the six protected ones.
 
 - Open PRs against `main`. Your branch name should start with `feat/` or `fix/`.
-- The **Nightly Release** workflow (`nightly-release.yml`) automatically merges every `feat/*` branch into `nightly` daily at 00:00 UTC, tags `vX.Y.Z-nightly.YYYYMMDD`, and triggers a nightly build. If your branch conflicts with another, the workflow skips it and files an issue; rebase on `main` and the next nightly will pick it up.
-- Weekly / monthly / alpha / beta integrate upward from the channel directly below on their own cadence.
+- The nightly / weekly / monthly channels are retired (their workflow files were removed). Alpha, beta and release-candidate builds are cut automatically when a pull request is merged into the matching branch.
 - See [DEV_NOTES.md → Release Channels](DEV_NOTES.md#release-channels) for the full pipeline and in-app update-channel guard.
 
 ## Pull Request Process
