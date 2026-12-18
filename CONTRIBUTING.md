@@ -9,6 +9,7 @@ Thank you for your interest in contributing to MeedyaDL! This guide will help yo
 - **Node.js** 20+ and npm
 - **Rust** (stable toolchain) via [rustup](https://rustup.rs/)
 - **Platform dependencies** for Tauri: see [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
+- **Access to the private core library.** MeedyaDL builds against MeedyaSuite-core, MWBM's shared code library, which is a private repository. Only MWBM developers can build the app from source; if you are not one, please use the released downloads, and open an issue for anything you would like changed. MWBM developers sign in once with `gh auth login` and `gh auth setup-git` (details: [DEV_NOTES.md](DEV_NOTES.md), "Building with the private core library"). Pull requests from other people's copies of the repository cannot run the Rust checks, because GitHub does not give them the key; a maintainer will run them from a branch in this repository.
 
 ### Getting Started
 
