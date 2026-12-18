@@ -11,7 +11,7 @@ sweep). The two words are NOT interchangeable:
 - **MeedyaDL** is the product name. Used in: window titles, native installer
   product names (`tauri.conf.json::productName`), the Cargo `[package].name`,
   the npm `name`, the `meedyadl://` URL scheme, the help-doc text body,
-  in-app activity log strings, `MeedyaSuite-Tools` mirror repo, ARIA labels,
+  in-app activity log strings, `MeedyaSuite-tools` mirror repo, ARIA labels,
   the brand-kit `MeedyaDL Brand Kit` heading, and every customer-visible
   reference to "the app".
 - **MeedyaSuite** is the vendor / publisher / copyright holder. Used in
