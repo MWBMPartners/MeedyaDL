@@ -8,7 +8,7 @@ title: Third-party licence obligations in MeedyaDL's distribution chain
 **There is no offline installer (removed in #1503, 30 Nov 2026).** MeedyaDL's
 installers contain only MeedyaDL's own code; the setup wizard downloads engines
 and tools on first launch. The project does distribute GPL/LGPL tools through
-its `MeedyaSuite/MeedyaSuite-Tools` mirror (mp4decrypt and MediaInfo whenever
+its `MeedyaSuite/MeedyaSuite-tools` mirror (mp4decrypt and MediaInfo whenever
 MeedyaDL downloads them; MP4Box on Windows, and on macOS and Linux when
 Homebrew or apt does not supply it; FFmpeg as a fallback), so the written source
 offer in `THIRD_PARTY_NOTICES.md` applies to those copies. The mirror's own

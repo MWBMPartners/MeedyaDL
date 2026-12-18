@@ -22,7 +22,7 @@ Also in scope but not audited: #1308 #1309 #1321 (audited, see C). User asked on
 
 ## B. checks / tags / repair / tracker
 - #1508 TRACKER next-alpha queue: big items landed (#1526 and later). Second alpha (holding folder, #1448 S4 on) NOT built. Maintainer: close tracker?
-- #1509 licence duties mirror/engine packages: NOT STARTED, needs legal advice and work in MeedyaSuite-Tools repo. Maintainer.
+- #1509 licence duties mirror/engine packages: NOT STARTED, needs legal advice and work in MeedyaSuite-tools repo. Maintainer.
 - #1510 follow-ups main safety fixes: PARTIAL. Done on alpha: ruleset step never deletes; VITE_SENTRY_DSN wired. NOT done: `scripts/release/release-exists.sh` not on alpha; release.yml uses `gh release view` at ~266 and ~1897; main-side items (DEV_NOTES stale nightly text, main's release.yml) can't be fixed on alpha; Sentry redaction question unsettled. S-M.
 - #1512 GAMDL 3 default folder differs from Music folder: NOT STARTED. `RunFolder::folder_for_gamdl` (download_queue/run_folder.rs) sends no folder to GAMDL 3. Decision: always name the Music folder to GAMDL 3 too, and what to tell people whose files are in the other place. S code + real-machine confirmation.
 - #1513 lofty FLAC damage: mostly DONE (direct lofty dep gone; shared checked save refuses the layout). Leftover: dead `write_bpm_lofty` stub in bpm_service.rs. Issue stays open until shared lib moves to newer lofty. Decision: accept limit that such FLAC files can't be tagged.
