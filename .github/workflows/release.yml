@@ -814,6 +814,13 @@ jobs:
         with:
           ref: ${{ steps.tag.outputs.name }}
 
+      # Reads the private MeedyaSuite-core library with a read-only key; fails
+      # plainly if the key is missing (see .github/actions/core-access).
+      - name: Set up read access to the private core library
+        uses: ./.github/actions/core-access
+        with:
+          token: ${{ secrets.MEEDYASUITE_CORE_READ_TOKEN }}
+
       # Step 2: Set up Node.js LTS with npm dependency caching.
       # Required for building the frontend (Vite build) before Tauri packaging.
       - name: Setup Node.js

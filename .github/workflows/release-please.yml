@@ -131,6 +131,14 @@ jobs:
           ref: release-please--branches--main--components--meedyadl
           token: ${{ secrets.RELEASE_PAT }}
 
+      # Reads the private MeedyaSuite-core library with a read-only key; fails
+      # plainly if the key is missing (see .github/actions/core-access).
+      - name: Set up read access to the private core library
+        if: steps.release.outputs.prs_created == 'true'
+        uses: ./.github/actions/core-access
+        with:
+          token: ${{ secrets.MEEDYASUITE_CORE_READ_TOKEN }}
+
       # Step 3: Set up Rust toolchain for Cargo.lock alignment.
       # Only the stable toolchain is needed — no specific target required since
       # we're only touching the lock file's own `meedyadl` entry, not compiling.

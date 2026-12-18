@@ -108,6 +108,13 @@ jobs:
         with:
           persist-credentials: false
 
+      # Reads the private MeedyaSuite-core library with a read-only key; fails
+      # plainly if the key is missing (see .github/actions/core-access).
+      - name: Set up read access to the private core library
+        uses: ./.github/actions/core-access
+        with:
+          token: ${{ secrets.MEEDYASUITE_CORE_READ_TOKEN }}
+
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
         run: |
