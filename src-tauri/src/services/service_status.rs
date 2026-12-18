@@ -30,10 +30,10 @@ use crate::models::media_service::MediaServiceId;
 use crate::utils::platform;
 
 /// URLs for the remote service status configuration file, tried in order.
-/// New org first, legacy org as fallback (see `update_checker::APP_REPO_SLUGS`).
+/// Current home first, planned home as fallback (see `update_checker::APP_REPO_SLUGS`).
 const SERVICE_STATUS_URLS: [&str; 2] = [
-    "https://raw.githubusercontent.com/MeedyaSuite/MeedyaDL/main/service-status.json",
     "https://raw.githubusercontent.com/MWBMPartners/MeedyaDL/main/service-status.json",
+    "https://raw.githubusercontent.com/MeedyaSuite/MeedyaDL/main/service-status.json",
 ];
 
 /// Filename for the local cache of the service status config.
