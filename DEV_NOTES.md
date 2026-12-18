@@ -1769,7 +1769,7 @@ The `meedyadl-v2` branch (24 commits, Feb 20–25 2026) was an early prototype f
 | 7z GPAC extraction (CI fix) | Reimplemented | dependency_manager.rs |
 | i18n infrastructure | Reimplemented | #111 |
 | Update preferences (auto-check, pre-release toggles) | Reimplemented | update_check_interval_hours, checkPreReleases |
-| Bundled deps extraction on first launch | Superseded | Mirror-based tool management (MeedyaDL-Tools) |
+| Bundled deps extraction on first launch | Superseded | Mirror-based tool management (MeedyaSuite-tools) |
 | Perl runtime + get_iplayer | Superseded | BBC iPlayer deferred to M10 (#102) |
 | aria2c / fpcalc bundling | Superseded | fpcalc replaced by embedded rusty-chromaprint |
 | Signed bundled deps for notarization | Not applicable | No bundled deps approach on main |
@@ -1778,7 +1778,7 @@ The `meedyadl-v2` branch (24 commits, Feb 20–25 2026) was an early prototype f
 
 1. **Don't cherry-pick from `meedyadl-v2`** — the code targets a different architecture (bundled deps, different settings schema, different type definitions). Create fresh feature branches from current `main`.
 2. **The v2 URL parser pattern is useful reference** — `9bcf848` has the multi-service detection logic (Apple Music, YouTube, BBC iPlayer, Spotify) with content type classification. Adapt the pattern, don't copy the code.
-3. **The v2 `bundled-deps` approach is obsolete** — main uses mirror-based tool management via MeedyaDL-Tools repo. New service engines (yt-dlp, votify) should be installed via pip (like GAMDL) or downloaded from mirrors, not bundled in the installer.
+3. **The v2 `bundled-deps` approach is obsolete** — main uses mirror-based tool management via MeedyaSuite-tools repo. New service engines (yt-dlp, votify) should be installed via pip (like GAMDL) or downloaded from mirrors, not bundled in the installer.
 4. **The `DownloadOptions` refactor in v2** (commit `96266e3`) has a useful `service_id` field pattern for routing downloads to the correct engine. Worth adapting when implementing #107.
 5. **Start each service milestone on a fresh branch** — `feat/spotify` from `main` for M8, `feat/youtube` for M9, etc. Keep PRs focused and mergeable.
 
@@ -1866,7 +1866,7 @@ MeedyaDL supports two installer types, controlled by a `workflow_dispatch` input
 - Triggered manually: `gh workflow run "Release" -f tag=vX.X.X -f bundle_engines=true`
 - Step 8.5 in `release.yml` reads `engines.toml` to determine what to install:
   - `bundled=true, enabled=true, install_method=pip` → `pip install` into bundled-deps
-  - `bundled=true, enabled=true, install_method=binary` → download from MeedyaDL-Tools mirror
+  - `bundled=true, enabled=true, install_method=binary` → download from MeedyaSuite-tools mirror
 - Binary tools (FFmpeg, mp4decrypt, etc.) also downloaded from mirror
 - Writes `manifest.json` with `offline_installer: true` so setup wizard skips downloading
 
@@ -2081,7 +2081,7 @@ Corrected all three filename references in `release.yml` (upload step + `latest.
 github = ["MWBMPartners", "MeedyaDL"]
 ```
 
-This covers `MWBMPartners/MeedyaSuite-core` (shared Rust crates), `MeedyaSuite/MeedyaDL-Tools` (dependency mirrors), and any future repos under either org — regardless of branch, tag, or rev qualifiers.
+This covers `MWBMPartners/MeedyaSuite-core` (shared Rust crates), `MeedyaSuite/MeedyaSuite-tools` (dependency mirrors), and any future repos under either org — regardless of branch, tag, or rev qualifiers.
 
 ## Updater Signing Key Rotation (#401)
 
@@ -2175,3 +2175,20 @@ Lyric/subtitle generators run on every enrichment pass (first download, companio
 **Status: documented, not changed.** The audit in #550 considered four options (status quo with docs / content-hash skip / opt-in preservation / `.bak` backup) and settled on documented-status-quo. The overwriting generators are idempotent converters whose inputs (TTML from GAMDL, TTML from `/syllable-lyrics`) are themselves refreshed from upstream, so overwriting is the correct default for the 95% case — first-time generation and upstream content updates. The asymmetry between `.lrc`/`.srt` (overwrite) and `.vtt`/`.ass` (skip) is historical; it's called out in `help/lyrics-and-metadata.md` so users with hand-edited sidecars can work around it (rename to a non-generator extension, disable the generator, or copy the file before re-running enrichment).
 
 **If that policy changes**, the canonical touch points are the `std::fs::write` calls above and the two syllable-lyrics upgrade sites in `download_queue.rs`. A future hash-skip guard would live inline at each site (the existing idempotency means a content hash compare would be cheap); a preserve-user-edits toggle would need a new setting keyed off file mtime vs. an internal "generated-by-MeedyaDL" sentinel.
+
+## Building with the private core library (decision of 18 Dec 2026)
+
+MeedyaSuite-core (the shared code library behind `meedya-core`) is a **private** repository, made private on 14 Dec 2026. Cargo downloads it with git, so every build, test and release job needs a read-only key. **Decision (the maintainer, 18 Dec 2026):** keep the library private and give the builds a read-only key. This branch has no `docs/decisions/` folder, so the decision is recorded here; the same decision is D-118 on the `alpha` branch.
+
+**On a developer machine:** sign in once with `gh auth login`, then `gh auth setup-git`. `.cargo/config.toml` makes cargo use the ordinary `git` program, which then uses that sign-in. Never paste a key into a file or a command.
+
+**In GitHub Actions:** the secret `MEEDYASUITE_CORE_READ_TOKEN` (a fine-grained key with *Contents: read-only* on MeedyaSuite-core and nothing else) is stored twice, under Settings > Secrets and variables > **Actions** and again under **Dependabot** (Dependabot cannot see Actions secrets). Every job that runs cargo or tauri calls the shared step `.github/actions/core-access` straight after checkout, passing that secret in. The step (`.github/scripts/core_access.sh`):
+
+- stops with one plain message if the key is missing; it never skips, because a skipped check would show a green tick for code nobody built;
+- checks the key works, and warns in the log when fewer than 30 days remain;
+- tells git to use the key for the core repository only, in the runner's own git settings, never in the repository, `Cargo.lock` or a cache;
+- refuses to run on a self-hosted machine.
+
+Other pieces: `.github/actions/install-cargo-deny` (cargo-deny 0.19.0 run on the runner, because the old Docker container action could not see the git setting); `registries:` in `.github/dependabot.yml` (the same key for Dependabot's Rust updates); a last step in the CI backend job (Linux only, and only if earlier steps passed) that looks for the raw key, or a git address with a key in it, in the cargo folder and the checkout (not build output or `node_modules`) and fails if found; it is a tripwire, not a proof. CodeQL's Rust leg, the licence check and the weekly channel security audit call the same step.
+
+**Renewing:** make a new key the same way (GitHub > Settings > Developer settings > Fine-grained tokens, owner MWBMPartners, only MeedyaSuite-core, Contents read-only), replace both secrets, then delete the old key. Pull requests from other people's copies of the repository get no secret, so their Rust checks fail with a plain message (intended: a skipped check would look green); a maintainer runs them from a branch in this repository. The API address in `core_access.sh` and the git rewrite hard-code the `MWBMPartners/MeedyaSuite-core` path; update them if core moves to another organisation. `release.yml` takes the access step from the workflow's own revision (`.workflow-src` side checkout), so rebuilding an older tag by hand still works. Settings that only the repository owner can change: Actions > General > *Require approval for all external contributors* (so an outsider's workflow change is read before it runs), and secret scanning.

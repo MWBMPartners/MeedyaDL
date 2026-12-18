@@ -103,3 +103,6 @@ ProjectBrief_Chat.gpt
 # Transient git worktrees created by Claude Code workflow isolation.
 # They are scratch checkouts of real branches and must never be committed.
 .claude/worktrees/
+
+# CI side checkout of the workflow's own actions (release.yml)
+.workflow-src/

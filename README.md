@@ -256,7 +256,7 @@ MeedyaDL is built with a modern, performance-first tech stack:
 
 ### Reference documentation
 
-- [**Apple Music TTML Lyrics Specification**](https://github.com/MWBMPartners/MeedyaSuite-core/blob/main/crates/meedya-lyrics/docs/APPLE_MUSIC_TTML_SPEC.md) — comprehensive reverse-engineered reference for Apple's syllable/word/line-level lyric TTML format (the format `meedya-lyrics` parses and MeedyaDL relies on for Enhanced LRC generation). Covers endpoint contract, namespaces, granularity tiers, full element/attribute schema, background-vocal handling, and cross-format conversion. Lives in [MeedyaSuite-core](https://github.com/MWBMPartners/MeedyaSuite-core) so it can be shared with sister projects (iLyricsDB, MeedyaConverter).
+- **Apple Music TTML Lyrics Specification** — comprehensive reverse-engineered reference for Apple's syllable/word/line-level lyric TTML format (the format `meedya-lyrics` parses and MeedyaDL relies on for Enhanced LRC generation). Covers endpoint contract, namespaces, granularity tiers, full element/attribute schema, background-vocal handling, and cross-format conversion. Lives in MeedyaSuite-core (a private repository, so there is no public link) so it can be shared with sister projects (iLyricsDB, MeedyaConverter).
 
 ---
 
@@ -324,6 +324,8 @@ sudo apt-get install -y \
   libssl-dev \
   libgtk-3-dev
 ```
+
+> **Building needs access to a private MWBM library.** MeedyaDL uses MeedyaSuite-core, MWBM's shared code library, which is a private repository, so only MWBM developers can build the app from source. Everyone else should use the [released downloads](https://github.com/MWBMPartners/MeedyaDL/releases). MWBM developers sign in once with `gh auth login` and `gh auth setup-git`; the build then fetches the library with that sign-in. See [DEV_NOTES.md](DEV_NOTES.md), "Building with the private core library".
 
 ### Build Steps
 
