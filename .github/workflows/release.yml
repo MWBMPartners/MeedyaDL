@@ -458,7 +458,7 @@ jobs:
       #
       # Reads engines.toml to determine which pip packages to install
       # (bundled=true AND enabled=true). Binary tools are downloaded from
-      # the MeedyaSuite-Tools mirror.
+      # the MeedyaSuite-tools mirror.
       #
       # Skipped for tag-push triggers (always tiny installer).
       # Only activated via: gh workflow run "Release" -f tag=vX.X.X -f bundle_engines=true
@@ -516,8 +516,8 @@ jobs:
             echo "Pip engines installed to $DEPS_DIR/pip-packages/"
           fi
 
-          # --- Download binary tools from MeedyaSuite-Tools mirror ---
-          MIRROR_REPO="MeedyaSuite/MeedyaSuite-Tools"
+          # --- Download binary tools from MeedyaSuite-tools mirror ---
+          MIRROR_REPO="MeedyaSuite/MeedyaSuite-tools"
           TOOLS=("ffmpeg" "mp4decrypt" "nm3u8dlre" "mp4box" "mediainfo")
 
           # Also download binary engines (bundled=true, install_method=binary)
