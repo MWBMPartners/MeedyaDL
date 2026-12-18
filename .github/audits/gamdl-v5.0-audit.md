@@ -44,7 +44,7 @@ Plain words used below. **Apple Account sign-in:** GAMDL 5 signs in to the perso
 - New gate `LyricsOnlyRun` (5.0 and later; "no" below 5.0). The 5.x command builder sends `--lyrics-only`; 3.x and 4.x still refuse a lyrics-only request.
 - The option-list test is refreshed from `cli/options.py` at `v5.0` (the only change from the preview list is `--lyrics-only`).
 - The install check on 5.x also loads GAMDL's compiled part, so a broken install is found at install time.
-- A checked file list for 5.0 (`src-tauri/gamdl-locks/gamdl-5.0.txt`) was made as data, with extra `widevine`. It covers macOS, Windows x64, Linux x64 and Linux ARM64 for Python 3.10 to 3.14. Recorded gaps: no 32-bit Pi file; Windows on ARM held by MeedyaDL's ceiling. It was made with the day after the upload as its date because 5.0 was published that day. **Never installed for real**; no checked install has run on a real machine yet (#1582).
+- **No checked file list for 5.0 is kept yet.** MeedyaDL's own check (`tools/audit-checks/check_gamdl_locks.py`) refuses a list for a version above the highest one MeedyaDL can drive (4), and that rule is kept. A trial run with `scripts/gamdl-lock/make_lock.py` (extra `widevine`, dated 19 Dec because 5.0 came out on 18 Dec) found 41 packages and 136 fingerprints, for macOS, Windows x64, Linux x64 and Linux ARM64 on Python 3.10 to 3.14. Gaps: no 32-bit Pi file exists; Windows on ARM is held by MeedyaDL's own ceiling (a Windows ARM64 file does exist). The list is made when the highest drivable version is raised; it is cheap to remake then, with a repeatable date. No checked install has run on a real machine yet (#1582).
 - The golden files for 3.x and 4.x are unchanged.
 
 ## Not checked (needs a real account and machines)

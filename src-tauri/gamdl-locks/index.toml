@@ -157,19 +157,3 @@ linux-aarch64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
 [lock.gaps]
 "windows-aarch64" = "held at GAMDL 3.8.5 or older"
 "linux-armv7" = "held at GAMDL 3.8.1 or older"
-
-[[lock]]
-version = "5.0"
-extras = ["widevine"]
-exclude_newer = "2026-12-19"
-uv_version = "0.13.13"
-download_bytes = 18470769
-attestation = "glomatico/gamdl python-publish.yml"
-[lock.covers]
-macos = ["3.10", "3.11", "3.12", "3.13", "3.14"]
-windows-x86_64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
-linux-x86_64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
-linux-aarch64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
-[lock.gaps]
-"windows-aarch64" = "held at GAMDL 3.8.5 or older"
-"linux-armv7" = "held at GAMDL 3.8.1 or older"

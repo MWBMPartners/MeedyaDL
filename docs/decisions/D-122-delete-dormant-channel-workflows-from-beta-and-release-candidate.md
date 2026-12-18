@@ -5,5 +5,5 @@
 - **Answer:** "Delete them (Recommended)". Beta: `nightly-release.yml`, `weekly-release.yml`, `monthly-release.yml`, `upstream-gamdl-watch.yml`. Release-candidate: the first three. Their history stays in git.
 - **Rules out:** Leaving the files dormant. Deleting any other workflow file.
 - **Implemented in:** Pull requests #1596 (beta) and #1597 (release-candidate).
-- **Issue:** #879 (the retirement of those channels)
+- **Issue:** #1596 and #1597 (pull requests)
 - **Supersedes:** No decision record.
