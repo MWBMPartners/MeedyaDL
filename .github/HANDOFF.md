@@ -1,9 +1,9 @@
 # MeedyaDL — Session Handoff
 
-**Last updated:** 2026-12-10 — see the LATEST section below
-**Working branch:** none in flight (this note: `docs/handoff-after-1587`). **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
+**Last updated:** 2026-12-18 — see the LATEST section below
+**Working branch:** `work/b1-gamdl5-release` (GAMDL 5.0 refresh, pushed to `work-in-progress`, not a pull request). **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
 
-**Channel versions:** `alpha` **1.13.0-alpha.108** · `main` **1.10.15** · `beta` **1.9.4-beta.27** · `release-candidate` **1.0.0-rc.54** — re-read before trusting.
+**Channel versions:** `alpha` **1.13.0-alpha.109** · `main` **1.10.15** · `beta` **1.9.4-beta.32** · `release-candidate` **1.0.0-rc.58** — re-read before trusting.
 
 (This line goes stale faster than it looks, and nothing checks it. A push to `alpha` cuts the next version by itself, so the commit that updates this line will often tag the next version moments later — leaving it wrong the instant it was written. It has been wrong twice already: once saying alpha.65 when the writing commit had just produced .66, and once carrying a beta number a release behind. **Re-read each number from that branch's own `package.json` rather than trusting what is written here.**)
 
@@ -11,7 +11,17 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ---
 
-## ★★★★★★★★★★★★★★★★★★★★★★★★★ LATEST — 2026-12-10: the 9-10 December batch is MERGED and published (alpha.108) — START HERE
+## ★★★★★★★★★★★★★★★★★★★★★★★★★ LATEST — 2026-12-18: GAMDL 5.0 was released; the unused 5.x pieces are refreshed (work package B1) — START HERE
+
+**Done (on `work-in-progress`, not yet independently reviewed):** GAMDL 5.0 (tag `v5.0`, released 18 Dec) is still REFUSED (`HIGHEST_DRIVABLE_MAJOR` 4). Refreshed only the unused 5.x pieces: released Store wording and new messages in `utils/process.rs`; two new failure kinds (`apple_account_device_limit`, `gamdl_needs_an_answer`); `GamdlFeature::LyricsOnlyRun` and `--lyrics-only` for 5.x only; refreshed option-list test; 5.x install check also loads `gamdl._native`; checked list `src-tauri/gamdl-locks/gamdl-5.0.txt` (data only). New audit `.github/audits/gamdl-v5.0-audit.md`; decisions D-119 to D-122 (D-118 is written on the alpha pull request branch for the core-library key). 3.x and 4.x golden files untouched. This branch merged `origin/alpha` (alpha.109); version bumps and lock files were taken from alpha.
+
+**Needs the maintainer:** try GAMDL 5.0 by hand on your own account first (D-120), then decide whether the sign-in (Stage 2) is built. Merge nothing from this note on its own: its pull request to `alpha` waits until #1595 has merged. Pull requests #1594 to #1597 (builds reading the private core library, key not yet created) are another work package, not this one.
+
+**Not run:** anything against a real GAMDL 5 or Apple Account; the 5.0 list installed for real (#1582).
+
+---
+
+## ★★★★★★★★★★★★★★★★★★★★★★★★★ Previous — 2026-12-10: the 9-10 December batch is MERGED and published (alpha.108)
 
 **Done and checked on GitHub:** pull request #1587 merged into `alpha` (06544484); `v1.13.0-alpha.108` published with 22 files for every platform, `latest.json` loads, `npm ci --ignore-scripts` and Tauri CLI 2.13 `.rpm` packaging both worked; CI and CodeQL green; no open code-scanning alerts on `alpha` (alert #94, a made-up test password, dismissed as "used in tests" with the maintainer's approval). It holds all bundles, verified hash-checked GAMDL installs (D-117) and the GAMDL 5 groundwork (5.x stays refused). Issues closed or commented on 10 Dec. This note is on branch `docs/handoff-after-1587` only, so as not to cut another alpha release: carry it in the next pull request.
 

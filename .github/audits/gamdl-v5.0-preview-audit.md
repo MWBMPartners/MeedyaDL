@@ -1,6 +1,9 @@
 <!-- Copyright (c) 2024-2026 MeedyaSuite. MIT licence. -->
 # GAMDL 5.x (preview branch) Audit — 10 Dec 2026
 
+> **Status (18 Dec 2026):** superseded by the audit of the released 5.0, `.github/audits/gamdl-v5.0-audit.md`; where the two differ, that one is right. The text below is kept as written.
+
+
 **Verdict: not installable yet and must stay refused. MeedyaDL can prepare now without changing anything for GAMDL 3.x or 4.x. Every GAMDL 4 download command MeedyaDL builds today would be rejected by 5.x before anything downloads, and the way a person signs in changes completely.**
 
 **This is a reading of source code. Nothing was installed, built or run.** Source read: glomatico/gamdl `origin/5.x` at `6b6514d` (9 Dec 2026), compared with tag `v4.1.3` (19 commits, 135 files); PyPI's data for `gamdl` and `cryptography` (10 Dec 2026); GitHub's licence data for the two new sub-projects; MeedyaDL `alpha` at `94b950c8`. The two sub-projects (`native/vendor/apple-auth`, `vendor/kotone`) were not checked out; they are described from `.gitmodules`, `build_support/` and the notices files.
