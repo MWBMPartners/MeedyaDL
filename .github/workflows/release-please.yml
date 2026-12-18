@@ -127,6 +127,14 @@ jobs:
           ref: release-please--branches--main--components--meedyadl
           token: ${{ secrets.RELEASE_PAT }}
 
+      # Reads the private MeedyaSuite-core library with a read-only key; fails
+      # plainly if the key is missing (see .github/actions/core-access).
+      - name: Set up read access to the private core library
+        if: steps.release.outputs.prs_created == 'true'
+        uses: ./.github/actions/core-access
+        with:
+          token: ${{ secrets.MEEDYASUITE_CORE_READ_TOKEN }}
+
       # Step 3a: Read the version release-please already bumped onto the
       # Release PR branch. release-please-action patches package.json (its
       # native `node` release-type) as part of creating/updating the PR --
