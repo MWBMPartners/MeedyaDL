@@ -37,8 +37,11 @@ runs:
       env:
         CORE_TOKEN: ${{ inputs.token }}
         CORE_IS_FORK: ${{ github.event.pull_request.head.repo.fork }}
-      # Run through `tr -d '\r'` so a copy with Windows line endings (a checkout
+      # Copied through `tr -d '\r'` into the runner's temp folder (a plain file, so it
+      # also works in Git Bash on Windows) so a copy with Windows line endings (a checkout
       # on a Windows runner) still works; .gitattributes also forces LF.
       # GITHUB_ACTION_PATH is an environment variable on every runner system.
       # The key reaches the script through the environment only.
-      run: bash <(tr -d '\r' < "$GITHUB_ACTION_PATH/../../scripts/core_access.sh")
+      run: |
+        tr -d '\r' < "$GITHUB_ACTION_PATH/../../scripts/core_access.sh" > "$RUNNER_TEMP/core_access.sh"
+        bash "$RUNNER_TEMP/core_access.sh"
