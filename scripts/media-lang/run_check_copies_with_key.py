@@ -15,19 +15,22 @@ what it lacks from the outside:
   * every download of a core file from raw.githubusercontent.com is turned into
     GitHub's documented "file contents" request on api.github.com, asking for
     the raw file, and carries the key;
-  * every api.github.com request carries the key (the default GITHUB_TOKEN of a
-    workflow cannot read another private repository, so it is replaced).
+  * every https request to api.github.com carries the key (the default
+    GITHUB_TOKEN of a workflow cannot read another private repository, so it is
+    replaced). The key is sent to no other host and never over plain http, and
+    it is not re-sent if GitHub redirects the request.
 
 Everything else is check_copies.py unchanged: same arguments, same messages,
 same exit code. The key is looked for in this order:
 
   1. MEEDYASUITE_CORE_READ_TOKEN
-  2. GITHUB_TOKEN
-  3. on a developer machine only (not in GitHub Actions): `gh auth token`
+  2. on a developer machine only (not in GitHub Actions): GITHUB_TOKEN, then
+     `gh auth token`
 
-The key is never printed. In GitHub Actions with no MEEDYASUITE_CORE_READ_TOKEN
-the wrapper stops with a plain message instead of letting GitHub's "not found"
-answer look like a mystery.
+In GitHub Actions only MEEDYASUITE_CORE_READ_TOKEN counts: the workflow's own
+GITHUB_TOKEN cannot read core, so falling back to it would only turn a missing
+key into a confusing "not found". The key is never printed. With no usable key
+in GitHub Actions the wrapper stops with a plain message.
 
 Follow-up: give the master script this ability itself (a pull request in core),
 then retire this wrapper at the next `check_copies.py --update`.
@@ -49,11 +52,13 @@ API_HOST = "api.github.com"
 def find_key(env=None, gh_runner=None):
     """Return (key, where_it_came_from) or (None, None). Never prints the key."""
     env = os.environ if env is None else env
-    for name in ("MEEDYASUITE_CORE_READ_TOKEN", "GITHUB_TOKEN"):
-        value = env.get(name, "").strip()
-        if value:
-            return value, name
+    value = env.get("MEEDYASUITE_CORE_READ_TOKEN", "").strip()
+    if value:
+        return value, "MEEDYASUITE_CORE_READ_TOKEN"
     if env.get("GITHUB_ACTIONS") != "true":
+        value = env.get("GITHUB_TOKEN", "").strip()
+        if value:
+            return value, "GITHUB_TOKEN"
         run = gh_runner or _gh_auth_token
         value = (run() or "").strip()
         if value:
@@ -103,7 +108,8 @@ class KeyHandler(urllib.request.BaseHandler):
         if new_url is not None:
             request.full_url = new_url
             request.add_header("Accept", "application/vnd.github.raw")
-        if urllib.parse.urlsplit(request.full_url).netloc == API_HOST:
+        parts = urllib.parse.urlsplit(request.full_url)
+        if parts.scheme == "https" and parts.netloc == API_HOST:
             # Replace, never keep, any other Authorization header: the default
             # workflow token cannot read this private repository.
             request.headers.pop("Authorization", None)
@@ -111,7 +117,6 @@ class KeyHandler(urllib.request.BaseHandler):
             request.add_unredirected_header("X-GitHub-Api-Version", "2022-11-28")
         return request
 
-    http_request = https_request
 
 
 def main():

@@ -726,8 +726,10 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
 
+      - name: Test the key wrapper (no network)
+        run: python3 -I scripts/media-lang/test_run_check_copies_with_key.py
+
       - name: Check the policy copies against the master in MeedyaSuite-core
         env:
           MEEDYASUITE_CORE_READ_TOKEN: ${{ secrets.MEEDYASUITE_CORE_READ_TOKEN }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 scripts/media-lang/run_check_copies_with_key.py

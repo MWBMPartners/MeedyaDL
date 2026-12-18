@@ -33,6 +33,12 @@ class FindKey(unittest.TestCase):
         self.assertEqual(w.find_key({"GITHUB_TOKEN": "b"}, lambda: "c"), ("b", "GITHUB_TOKEN"))
         self.assertEqual(w.find_key({}, lambda: "c\n"), ("c", "gh auth token"))
 
+    def test_github_actions_never_falls_back_to_github_token(self):
+        env = {"GITHUB_ACTIONS": "true", "GITHUB_TOKEN": "b"}
+        self.assertEqual(w.find_key(env, lambda: "c"), (None, None))
+        env["MEEDYASUITE_CORE_READ_TOKEN"] = "a"
+        self.assertEqual(w.find_key(env, lambda: "c"), ("a", "MEEDYASUITE_CORE_READ_TOKEN"))
+
     def test_gh_is_never_asked_in_github_actions(self):
         asked = []
         got = w.find_key({"GITHUB_ACTIONS": "true"}, lambda: asked.append(1) or "c")
@@ -56,6 +62,13 @@ class Handler(unittest.TestCase):
                                      headers={"Authorization": "Bearer OLD"})
         h.https_request(req)
         self.assertEqual(req.get_header("Authorization"), "Bearer KEY")
+
+    def test_plain_http_to_the_api_host_gets_no_key(self):
+        h = w.KeyHandler("KEY")
+        req = urllib.request.Request("http://api.github.com/x")
+        h.https_request(req)
+        self.assertIsNone(req.get_header("Authorization"))
+        self.assertFalse(hasattr(w.KeyHandler, "http_request"))
 
     def test_other_hosts_get_no_key(self):
         h = w.KeyHandler("KEY")

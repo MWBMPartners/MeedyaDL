@@ -78,6 +78,7 @@ trap 'rm -f "$BODY" "$HEAD"' EXIT
 
 STATUS="$(printf 'header = "Authorization: Bearer %s"\n' "${TOKEN}" |
   curl --proto '=https' --tlsv1.2 -sS -K - \
+    --connect-timeout 10 --max-time 30 --retry 3 \
     -H 'Accept: application/vnd.github+json' \
     -H 'X-GitHub-Api-Version: 2022-11-28' \
     -o "$BODY" -D "$HEAD" -w '%{http_code}' "${API_URL}" 2>/dev/null)" || STATUS="000"
@@ -85,9 +86,9 @@ STATUS="$(printf 'header = "Authorization: Bearer %s"\n' "${TOKEN}" |
 case "${STATUS}" in
   200) ;;
   401) fail "GitHub did not accept the read-only key for the core library. It has probably expired or been revoked. Make a new one (DEV_NOTES.md, 'Building with the private core library') and replace MEEDYASUITE_CORE_READ_TOKEN in both Actions and Dependabot secrets." ;;
-  403|404) fail "The read-only key is accepted by GitHub but cannot see ${CORE_REPO} (HTTP ${STATUS}). It was probably made for the wrong repository or without the 'Contents: read-only' permission. Make a new one as described in DEV_NOTES.md." ;;
+  403|404) fail "The read-only key is accepted by GitHub but cannot see ${CORE_REPO} (HTTP ${STATUS}). It was probably made for the wrong repository or without the 'Contents: read-only' permission, or the organisation has not approved the key yet (or single sign-on is not authorised for it). Check the key as described in DEV_NOTES.md." ;;
   000) fail "Could not reach GitHub to check the read-only key. If this keeps happening, check GitHub's status page." ;;
-  *) fail "GitHub answered the key check with an unexpected status (HTTP ${STATUS}). Try the run again; if it keeps happening, check GitHub's status page." ;;
+  *) fail "GitHub answered the key check with an unexpected status (HTTP ${STATUS}). Try the run again. If it keeps happening, check GitHub's status page; a redirect (301) means the repository may have moved, and the address in this script and the git rewrite below are written for the ${CORE_REPO} path and must be updated." ;;
 esac
 
 # Expiry warning. GitHub reports the date in a reply header, for example
@@ -107,7 +108,8 @@ if [ -n "${EXPIRY}" ]; then
 fi
 echo "expires_in_days=${DAYS_LEFT}" >> "${GITHUB_OUTPUT_FILE}"
 
-# 5. Use the key for the core repository ONLY.
+# 5. Use the key for the core repository ONLY. (The path is written out for
+#    MWBMPartners; update CORE_REPO above if core moves to another organisation.)
 git config --global \
   "url.https://x-access-token:${TOKEN}@github.com/${CORE_REPO}.insteadOf" \
   "https://github.com/${CORE_REPO}"

@@ -118,10 +118,14 @@ pub const APP_REPO_SLUGS: [&str; 2] = ["MWBMPartners/MeedyaDL", "MeedyaSuite/Mee
 /// `build_url` turns a slug into the address to ask, `fetch` makes one request
 /// (so tests can supply their own answers and count the requests), and
 /// `status_of` reads the status number out of an answer. A success stops the
-/// loop at once: no further request is made. If no address succeeds, the
-/// *last* non-success answer is returned as `Ok` so callers keep their existing
-/// status handling (e.g. 404 = "no releases yet"); an `Err` is returned only
-/// when every attempt failed before any answer came back.
+/// loop at once: no further request is made.
+///
+/// If no address succeeds: when EVERY address answered 404 the (last) 404 comes
+/// back as `Ok`, because callers read that as "no releases yet". Otherwise the
+/// FIRST real failure (a 5xx or other non-404 answer, or a request that could
+/// not be made) comes back. A 404 from the second, not-yet-existing address
+/// must never hide that the first one could not be checked, or the app would
+/// say "up to date" when it simply could not look.
 async fn first_ok_answer<R, Fut>(
     slugs: &[&str],
     build_url: impl Fn(&str) -> String,
@@ -132,6 +136,7 @@ where
     Fut: std::future::Future<Output = Result<R, String>>,
 {
     let mut last: Option<Result<R, String>> = None;
+    let mut first_real_failure: Option<Result<R, String>> = None;
     for slug in slugs {
         let url = build_url(slug);
         match fetch(url.clone()).await {
@@ -141,15 +146,25 @@ where
                     "{url} returned HTTP {}; trying next repo location",
                     status_of(&r)
                 );
-                last = Some(Ok(r));
+                if status_of(&r) != 404 && first_real_failure.is_none() {
+                    first_real_failure = Some(Ok(r));
+                } else {
+                    last = Some(Ok(r));
+                }
             }
             Err(e) => {
                 log::debug!("{url} request failed: {e}; trying next repo location");
-                last = Some(Err(e));
+                if first_real_failure.is_none() {
+                    first_real_failure = Some(Err(e));
+                } else {
+                    last = Some(Err(e));
+                }
             }
         }
     }
-    last.unwrap_or_else(|| Err("no repository locations configured".to_string()))
+    first_real_failure
+        .or(last)
+        .unwrap_or_else(|| Err("no repository locations configured".to_string()))
 }
 
 /// GET the first of [`APP_REPO_SLUGS`] that answers with a success status.
@@ -3398,22 +3413,46 @@ mod tests {
         assert_eq!(asked.lock().unwrap().len(), 2);
     }
 
-    /// Both fail with an answer: the LAST answer comes back as `Ok`, so a 404
-    /// still means "no releases yet" to the callers.
+    /// Both say 404: it still means "no releases yet".
     #[tokio::test]
-    async fn both_addresses_failing_returns_the_last_answer() {
-        let (asked, fetch) = scripted(vec![Ok(500), Ok(404)]);
+    async fn two_404s_stay_a_404() {
+        let (asked, fetch) = scripted(vec![Ok(404), Ok(404)]);
         let got = super::first_ok_answer(&super::APP_REPO_SLUGS, url_for, fetch, |s| *s).await;
         assert_eq!(got, Ok(404));
         assert_eq!(asked.lock().unwrap().len(), 2);
     }
 
-    /// Both fail with no answer at all: the last error comes back.
+    /// A real failure from the first address is not hidden by a 404 from the
+    /// second (the app would wrongly say "up to date").
     #[tokio::test]
-    async fn both_addresses_erroring_returns_the_last_error() {
+    async fn a_502_then_a_404_stays_the_502() {
+        let (_asked, fetch) = scripted(vec![Ok(502), Ok(404)]);
+        let got = super::first_ok_answer(&super::APP_REPO_SLUGS, url_for, fetch, |s| *s).await;
+        assert_eq!(got, Ok(502));
+    }
+
+    /// Same for a request that could not be made at all.
+    #[tokio::test]
+    async fn an_error_then_a_404_stays_the_error() {
+        let (_asked, fetch) = scripted(vec![Err("offline".to_string()), Ok(404)]);
+        let got = super::first_ok_answer(&super::APP_REPO_SLUGS, url_for, fetch, |s| *s).await;
+        assert_eq!(got, Err("offline".to_string()));
+    }
+
+    /// Two different real failures: the first one is the one reported.
+    #[tokio::test]
+    async fn the_first_real_failure_is_reported() {
+        let (_asked, fetch) = scripted(vec![Ok(500), Ok(503)]);
+        let got = super::first_ok_answer(&super::APP_REPO_SLUGS, url_for, fetch, |s| *s).await;
+        assert_eq!(got, Ok(500));
+    }
+
+    /// Both fail with no answer at all: the first error comes back.
+    #[tokio::test]
+    async fn both_addresses_erroring_returns_the_first_error() {
         let (_asked, fetch) = scripted(vec![Err("one".to_string()), Err("two".to_string())]);
         let got = super::first_ok_answer(&super::APP_REPO_SLUGS, url_for, fetch, |s| *s).await;
-        assert_eq!(got, Err("two".to_string()));
+        assert_eq!(got, Err("one".to_string()));
     }
 
     #[test]
