@@ -70,7 +70,7 @@ feat/* ─→ nightly ─→ weekly ─→ monthly ─→ alpha ─→ beta ─�
 All six channel branches are **long-lived and protected** against deletion and non-fast-forward pushes. The `Auto-Delete Merged Branches` workflow keeps merged `feat/*` / `fix/*` branches from accumulating but exempts the six protected ones.
 
 - Open PRs against `main`. Your branch name should start with `feat/` or `fix/`.
-- The **Nightly Release** workflow (`nightly-release.yml`) automatically merges every `feat/*` branch into `nightly` daily at 00:00 UTC, tags `vX.Y.Z-nightly.YYYYMMDD`, and triggers a nightly build. If your branch conflicts with another, the workflow skips it and files an issue; rebase on `main` and the next nightly will pick it up.
+- The old Nightly, Weekly and Monthly release workflows were retired and their files removed; builds now come from the `alpha`, `beta` and `release-candidate` branches.
 - Weekly / monthly / alpha / beta integrate upward from the channel directly below on their own cadence.
 - See [DEV_NOTES.md → Release Channels](DEV_NOTES.md#release-channels) for the full pipeline and in-app update-channel guard.
 

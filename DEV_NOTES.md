@@ -56,7 +56,6 @@ Run this whenever engines are enabled/disabled or dependencies change.
 | **Release Please** (`release-please.yml`) | Every push to `main` | Creates or updates a "Release PR" that bumps version numbers | **No** — just creates/updates a PR |
 | **Release** (`release.yml`) | Tag push (`v*`) or manual `workflow_dispatch` | Builds the app on all 6 platforms | **Yes** — this is the only workflow that produces installable binaries |
 | **Changelog** (`changelog.yml`) | Tag push (`v*`) or manual `workflow_dispatch` | Regenerates `CHANGELOG.md` via git-cliff | **No** — just updates the changelog file |
-| **Nightly Release** (`nightly-release.yml`) | Cron `0 0 * * *` (daily 00:00 UTC) or manual `workflow_dispatch` | Merges `feat/*` branches into `nightly`, bumps version to `X.Y.Z-nightly.YYYYMMDD`, pushes tag to trigger `release.yml` | **Yes** — via the tag it pushes |
 | **Apply Branch Rulesets** (`apply-branch-rulesets.yml`) | Push to `.github/rulesets/*.json` or manual `workflow_dispatch` | Idempotently applies every ruleset in `.github/rulesets/` via the GitHub API | **No** — repo-config only |
 | **Auto-Delete Merged Branches** (`auto-delete-merged-branches.yml`) | `pull_request` closed (merged) | Deletes merged PR head branches except the protected channels | **No** — repo-config only |
 
@@ -348,7 +347,7 @@ Each channel's source branch is refreshed from the one directly below it plus an
 feat/* ─→ nightly ─→ weekly ─→ monthly ─→ alpha ─→ beta ─→ main (stable)
 ```
 
-`nightly-release.yml` is the live implementation of the first hop: it resets `nightly` to `main`, merges every `origin/feat/*` branch (skipping any that conflict and opening an issue listing them), bumps the version in `package.json` / `tauri.conf.json` / `Cargo.toml`, force-pushes `nightly`, and creates an annotated tag. The tag push triggers `release.yml`, which produces the platform installers. Weekly and monthly use the same pattern with their own crons (`0 0 * * 0` and `0 0 1 * *`).
+The retired cron channels (nightly, weekly, monthly) used to run this first hop from `nightly-release.yml`, `weekly-release.yml` and `monthly-release.yml`. Those three workflow files were removed from this branch in December 2026 (they no longer ran by themselves, and a manual run would now fail because the build cannot read the private core library without the new access step). Their history stays in git.
 
 ### In-app update guard (option 2)
 
