@@ -294,10 +294,11 @@ const GAMDL_V4_FIXED_ERRORS: &[&str] = &[
 // ============================================================
 // GAMDL 5.x messages, known in advance (preparation plan step 1.4).
 //
-// GAMDL 5 is not released and is refused, so nothing below is reached by
-// the app: every use is behind a check that the installed GAMDL is a 5.x.
-// The wording was read from the unreleased `5.x` branch (commit 6b6514d)
-// and may change before release, so it is all kept here. These lists are
+// GAMDL 5 is refused, so nothing below is reached by the app: every use is
+// behind a check that the installed GAMDL is a 5.x. The wording was read
+// from the released GAMDL 5.0 (tag `v5.0`, 18 Dec 2026; it was first read
+// from the preview branch at commit 6b6514d, and the Store refusal wording
+// changed between the two), so it is all kept here. These lists are
 // separate from the 4.x ones on purpose: adding to those could change how
 // a 4.x line is read.
 // ============================================================
@@ -328,8 +329,17 @@ const GAMDL_V5_FIXED_ERRORS: &[&str] = &[
     "Store returned an invalid document.",
     "Store returned an unexpected document.",
     "Store reported a missing FairPlay token",
-    "Store declined the request",
-    "Store reported a failure in its HTTP 200 response.",
+    // `store_document` in `app/client.py` at v5.0 builds
+    // "Store <operation> request declined (...)" or "... request failed
+    // (...)" for these four operations.
+    "Store music token request declined (",
+    "Store music token request failed (",
+    "Store license request declined (",
+    "Store license request failed (",
+    "Store playback lease request declined (",
+    "Store playback lease request failed (",
+    "Store playback metadata request declined (",
+    "Store playback metadata request failed (",
     "Store did not issue a music token.",
     "Store returned an invalid music token.",
     "Apple Store authentication was rejected.",
@@ -337,6 +347,20 @@ const GAMDL_V5_FIXED_ERRORS: &[&str] = &[
     "The Apple Store client is closed.",
     "Store playback did not include the requested song.",
     "Store did not grant a valid playback lease duration.",
+    // `app/playback.py`, `app/drm.py` and `media/stream.py` at v5.0.
+    "The saved Store profile is missing.",
+    "Store identity does not match the saved login.",
+    "Invalid Store hardware binding.",
+    "Invalid Store account identifier.",
+    "Unexpected Store machine header.",
+    "Could not read the Store playback identity.",
+    "Could not create a Store playback proof.",
+    "Unexpected Store playback packet.",
+    "Could not retrieve the FairPlay certificate.",
+    "Invalid FairPlay certificate response.",
+    "Store did not return a valid FairPlay license.",
+    "Could not process the FairPlay license.",
+    "FairPlay key rotation is not supported",
 ];
 
 /// 5.x messages that mean the person has to sign in (again) with their
@@ -359,6 +383,19 @@ const GAMDL_V5_SIGN_IN_PROMPTS: &[&str] = &[
     "Password:",
     "Two-factor authentication code:",
 ];
+
+/// The sentence 5.0 adds to a Store refusal when Apple says the account has
+/// reached its limit of devices (`store_document` in `app/client.py`).
+const GAMDL_V5_OFFLINE_DEVICE_LIMIT: &str = "Apple reported an offline device limit.";
+
+/// How 5.x ends the message when something needs an answer at the keyboard
+/// and MeedyaDL has none to give (`require_terminal` in `cli/prompts.py`).
+const GAMDL_V5_NEEDS_TERMINAL: &str = " requires an interactive terminal";
+
+/// 5.0's lyrics-only run (`cli/commands/runner.py`): a song Apple has no
+/// lyrics for, and media that is not a song.
+const GAMDL_V5_LYRICS_NOT_OFFERED: &[&str] =
+    &["Requested lyrics unavailable", "Lyrics require a song"];
 
 /// Another GAMDL run holds the account file (`app/state.py`).
 const GAMDL_V5_ACCOUNT_BUSY: &str = "Another process is using this Apple Account device.";
@@ -396,7 +433,9 @@ pub fn gamdl_v5_error_core(message: &str) -> &str {
 #[must_use]
 pub fn classify_gamdl_v5_session_failure(message: &str, core: &str) -> Option<&'static str> {
     let trimmed = message.trim_end();
-    if core.starts_with(GAMDL_V5_ACCOUNT_BUSY) {
+    if message.contains(GAMDL_V5_OFFLINE_DEVICE_LIMIT) {
+        Some("apple_account_device_limit")
+    } else if core.starts_with(GAMDL_V5_ACCOUNT_BUSY) {
         Some("apple_account_busy")
     } else if GAMDL_V5_ACCOUNT_FILE.iter().any(|m| core.starts_with(m)) {
         Some("apple_account_file_problem")
@@ -406,9 +445,22 @@ pub fn classify_gamdl_v5_session_failure(message: &str, core: &str) -> Option<&'
             .any(|p| trimmed.ends_with(&format!("{p} requires an interactive terminal")))
     {
         Some("apple_account_sign_in_needed")
+    } else if trimmed.ends_with(GAMDL_V5_NEEDS_TERMINAL) {
+        // Any other question (choosing a stream, for one): MeedyaDL cannot
+        // answer it, and it is not a sign-in problem.
+        Some("gamdl_needs_an_answer")
     } else {
         None
     }
+}
+
+/// Whether a GAMDL 5 output line says a lyrics-only run found nothing to
+/// fetch for a song ("Requested lyrics unavailable") or was pointed at
+/// something that is not a song ("Lyrics require a song"). Both mean "not
+/// offered", not a failure. Call it only for a 5.x lyrics-only run.
+#[must_use]
+pub fn is_gamdl_v5_lyrics_not_offered_line(line: &str) -> bool {
+    GAMDL_V5_LYRICS_NOT_OFFERED.iter().any(|m| line.contains(m))
 }
 
 /// The 4.x errors that mean "this item is not offered in the formats
@@ -1742,6 +1794,8 @@ pub fn error_guidance(category: &str) -> &'static str {
         "apple_account_sign_in_needed" => "Apple needs you to sign in with your Apple Account again. Sign in, then retry the download.",
         "apple_account_busy" => "Your Apple Account sign-in was already in use by another download. Wait for that one to finish, then retry.",
         "apple_account_file_problem" => "The saved Apple Account sign-in could not be read or written. Check there is free disk space, then sign in again.",
+        "apple_account_device_limit" => "Apple says this Apple Account has reached its limit of devices. In Apple Music, open your account's authorizations and remove devices you no longer use, then retry.",
+        "gamdl_needs_an_answer" => "GAMDL stopped to ask a question that MeedyaDL cannot answer for it, so nothing was downloaded. Retry the download; if it keeps happening, report it from Settings > Advanced > Error Reporting.",
         "wrapper_version_mismatch" => WRAPPER_PAIRING_ADVICE,
         "wrapper_session_failed" => "The wrapper did not answer the way GAMDL expected. Check that it is running, that the Wrapper URL in Settings > Advanced is right, and that the wrapper is the version this GAMDL needs. GAMDL 4.1.2 and newer needs Wrapper v2 1.0.0 or a newer 1.x release; GAMDL 4.1.0 and 4.1.1 need exactly 1.0.0; GAMDL 3.8.2 to 4.0.2 needs 0.0.2; GAMDL 3.6 to 3.8.1 needs 0.0.1.",
         "wrapper_unreachable" => "MeedyaDL could not connect to the wrapper. Check that the wrapper is running, that the Wrapper URL in Settings > Advanced is right, and that nothing (a firewall, a different network) is blocking it. Then try again.",
@@ -5177,7 +5231,8 @@ mod golden_tests {
 }
 
 /// GAMDL 5 messages (preparation plan step 1.4), one case per source
-/// string, with the GAMDL file it was read from.
+/// string, with the GAMDL file it was read from. Every sentence below was
+/// checked against the released GAMDL 5.0 (tag `v5.0`, 18 Dec 2026).
 #[cfg(test)]
 mod gamdl5_message_tests {
     use super::*;
@@ -5185,6 +5240,8 @@ mod gamdl5_message_tests {
     const SIGN_IN: &str = "apple_account_sign_in_needed";
     const BUSY: &str = "apple_account_busy";
     const FILE: &str = "apple_account_file_problem";
+    const DEVICE_LIMIT: &str = "apple_account_device_limit";
+    const NEEDS_ANSWER: &str = "gamdl_needs_an_answer";
 
     /// (GAMDL file, message as printed after the label, expected kind)
     const CASES: &[(&str, &str, Option<&str>)] = &[
@@ -5258,13 +5315,48 @@ mod gamdl5_message_tests {
         ),
         (
             "app/client.py",
-            "Store declined the request (HTTP 200, m-allowed=false).",
+            "Store music token request declined (HTTP 200, m-allowed=false, failureType=3).",
             None,
         ),
         (
             "app/client.py",
-            "Store reported a failure in its HTTP 200 response.",
+            "Store music token request failed (HTTP 200, errorCode=-5, status=2).",
             None,
+        ),
+        (
+            "app/client.py",
+            "Store license request declined (HTTP 200, m-allowed=false, failureType=3).",
+            None,
+        ),
+        (
+            "app/client.py",
+            "Store license request failed (HTTP 200, errorCode=-5, status=2).",
+            None,
+        ),
+        (
+            "app/client.py",
+            "Store playback lease request declined (HTTP 200, m-allowed=false, failureType=3).",
+            None,
+        ),
+        (
+            "app/client.py",
+            "Store playback lease request failed (HTTP 200, errorCode=-5, status=2).",
+            None,
+        ),
+        (
+            "app/client.py",
+            "Store playback metadata request declined (HTTP 200, m-allowed=false, failureType=3).",
+            None,
+        ),
+        (
+            "app/client.py",
+            "Store playback metadata request failed (HTTP 200, errorCode=-5, status=2).",
+            None,
+        ),
+        (
+            "app/client.py",
+            "Store license request declined (HTTP 200, m-allowed=false). Apple reported an offline device limit. Check your authorizations in Apple Music.",
+            Some(DEVICE_LIMIT),
         ),
         ("app/client.py", "Store did not issue a music token.", None),
         (
@@ -5286,6 +5378,71 @@ mod gamdl5_message_tests {
         (
             "app/client.py",
             "Store did not grant a valid playback lease duration.",
+            None,
+        ),
+        (
+            "app/playback.py",
+            "The saved Store profile is missing.",
+            None,
+        ),
+        (
+            "app/playback.py",
+            "Store identity does not match the saved login.",
+            None,
+        ),
+        (
+            "app/playback.py",
+            "Invalid Store hardware binding.",
+            None,
+        ),
+        (
+            "app/playback.py",
+            "Invalid Store account identifier.",
+            None,
+        ),
+        (
+            "app/playback.py",
+            "Unexpected Store machine header.",
+            None,
+        ),
+        (
+            "app/playback.py",
+            "Could not read the Store playback identity.",
+            None,
+        ),
+        (
+            "app/playback.py",
+            "Could not create a Store playback proof.",
+            None,
+        ),
+        (
+            "app/playback.py",
+            "Unexpected Store playback packet.",
+            None,
+        ),
+        (
+            "app/drm.py",
+            "Could not retrieve the FairPlay certificate.",
+            None,
+        ),
+        (
+            "app/drm.py",
+            "Invalid FairPlay certificate response.",
+            None,
+        ),
+        (
+            "app/drm.py",
+            "Store did not return a valid FairPlay license.",
+            None,
+        ),
+        (
+            "app/drm.py",
+            "Could not process the FairPlay license.",
+            None,
+        ),
+        (
+            "media/stream.py",
+            "FairPlay key rotation is not supported",
             None,
         ),
         (
@@ -5348,14 +5505,38 @@ mod gamdl5_message_tests {
                 "{message}"
             );
         }
+    }
+
+    #[test]
+    fn any_other_question_gamdl_cannot_be_answered_is_its_own_kind() {
+        // `require_terminal` in `cli/prompts.py` at v5.0, called with
+        // "Stream selection" (and other descriptions) as well as the three
+        // sign-in prompts.
         let other = "Session: Stream selection requires an interactive terminal";
-        assert_eq!(classify_gamdl_v5_session_failure(other, other), None);
+        assert_eq!(
+            classify_gamdl_v5_session_failure(other, other),
+            Some(NEEDS_ANSWER)
+        );
+    }
+
+    #[test]
+    fn lyrics_only_skips_are_not_offered_not_failures() {
+        // `cli/commands/runner.py` at v5.0.
+        assert!(is_gamdl_v5_lyrics_not_offered_line(
+            "↷ Some Song · skipped · Requested lyrics unavailable"
+        ));
+        assert!(is_gamdl_v5_lyrics_not_offered_line(
+            "↷ Some Video · skipped · Lyrics require a song"
+        ));
+        assert!(!is_gamdl_v5_lyrics_not_offered_line(
+            "✓ Some Song · downloaded"
+        ));
     }
 
     #[test]
     fn each_new_kind_has_its_own_plain_advice() {
         let general = error_guidance("unknown");
-        for kind in [SIGN_IN, BUSY, FILE] {
+        for kind in [SIGN_IN, BUSY, FILE, DEVICE_LIMIT, NEEDS_ANSWER] {
             assert_ne!(error_guidance(kind), general, "{kind}");
         }
     }

@@ -687,7 +687,13 @@ pub(crate) fn gamdl_v4_args(
     urls: &[String],
     options: &GamdlOptions,
 ) -> Result<Vec<String>, String> {
-    gamdl_rip_args("GAMDL 4", urls, options, GamdlOptions::to_cli_args_v4)
+    gamdl_rip_args(
+        "GAMDL 4",
+        urls,
+        options,
+        false,
+        GamdlOptions::to_cli_args_v4,
+    )
 }
 
 /// [`gamdl_v4_args`] for GAMDL 5, with the file GAMDL keeps the Apple
@@ -701,9 +707,13 @@ pub(crate) fn gamdl_v5_args(
     options: &GamdlOptions,
     apple_auth_path: &str,
 ) -> Result<Vec<String>, String> {
-    gamdl_rip_args("GAMDL 5", urls, options, |options| {
-        options.to_cli_args_v5(apple_auth_path)
-    })
+    gamdl_rip_args(
+        "GAMDL 5",
+        urls,
+        options,
+        super::gamdl_capabilities::supports(super::gamdl_capabilities::GamdlFeature::LyricsOnlyRun),
+        |options| options.to_cli_args_v5(apple_auth_path),
+    )
 }
 
 /// The checks and the shape shared by GAMDL 4 and 5 (`rip`).
@@ -711,14 +721,15 @@ fn gamdl_rip_args(
     gamdl: &str,
     urls: &[String],
     options: &GamdlOptions,
+    lyrics_only_allowed: bool,
     cli_args: impl FnOnce(&GamdlOptions) -> Vec<String>,
 ) -> Result<Vec<String>, String> {
-    // 4.x has no lyrics-only mode. The builder cannot express the request,
+    // 4.x has no lyrics-only mode (5.0 has one: `lyrics_only_allowed`). The builder cannot express the request,
     // and dropping it would turn "fetch the lyrics" into "download the
     // whole album again". Refused here so that no caller — today's or a
     // future one — can make that mistake (review round 4 found two that
     // would have). Callers already skip on an error from the builder.
-    if options.synced_lyrics_only == Some(true) {
+    if options.synced_lyrics_only == Some(true) && !lyrics_only_allowed {
         return Err(format!(
             "{gamdl} cannot download lyrics on their own (the \"Synced Lyrics Only\" setting \
              and MeedyaDL's extra lyrics steps need that); it would download the whole album \
@@ -2006,7 +2017,9 @@ mod gamdl5_command_tests {
     use crate::services::gamdl_capabilities::{capability_cache_test_lock, set_detected_version};
 
     /// Every `rip` option of GAMDL 5, copied from `cli/options.py` on the
-    /// `5.x` branch at commit 6b6514d, with each on/off spelling.
+    /// tag `v5.0` (`RipOptions`, before the library and search options),
+    /// with each on/off spelling. The only change from the preview list is
+    /// `--lyrics-only` and its alias `--synced-lyrics-only`.
     const V5_OPTIONS: &str = "--select --artist-auto-select --output-dir --temp-path \
         --overwrite --no-overwrite --segment-concurrency --concurrent-downloads --song-codec \
         --use-album-date --no-use-album-date --song-codec-priority --music-video-codec \
@@ -2017,8 +2030,8 @@ mod gamdl5_command_tests {
         --lyrics-file-format --embedded-lyrics-format --date-tag-template --save-playlist \
         --no-save-playlist --fail-fast --database --no-database --database-path \
         --save-metadata --no-save-metadata --no-progress --max-visible-tracks \
-        --no-tracebacks --apple-auth-path --apple-auth-state-dir --storefront --language \
-        --drm-fallback --disable-kotone --no-disable-kotone --widevine-device-path \
+        --no-tracebacks --lyrics-only --synced-lyrics-only --apple-auth-path \
+        --apple-auth-state-dir --storefront --language --drm-fallback --disable-kotone --no-disable-kotone --widevine-device-path \
         --playready-device-path --album-folder-template --compilation-folder-template \
         --no-album-folder-template --playlist-folder-template --single-disc-file-template \
         --multi-disc-file-template --no-album-file-template --playlist-file-template \
@@ -2082,9 +2095,19 @@ mod gamdl5_command_tests {
             synced_lyrics_only: Some(true),
             ..options.clone()
         };
-        let why =
-            gamdl_v5_args(std::slice::from_ref(&link), &lyrics_only, "/a/auth.json").unwrap_err();
-        assert!(why.starts_with("GAMDL 5 cannot"), "{why}");
+        // 5.0 has `--lyrics-only` (cli/options.py at tag v5.0), so the
+        // request is built, not refused.
+        let args =
+            gamdl_v5_args(std::slice::from_ref(&link), &lyrics_only, "/a/auth.json").unwrap();
+        assert!(args.iter().any(|a| a == "--lyrics-only"), "{args:?}");
+        // Below 5.0 (or with no version known) the request is still refused.
+        for older in [Some("4.1.3".to_string()), None] {
+            set_detected_version(older);
+            let why = gamdl_v5_args(std::slice::from_ref(&link), &lyrics_only, "/a/auth.json")
+                .unwrap_err();
+            assert!(why.starts_with("GAMDL 5 cannot"), "{why}");
+        }
+        set_detected_version(Some("5.0".to_string()));
         let bad = ["--wrapper".to_string()];
         assert!(gamdl_v5_args(&bad, &options, "/a/auth.json").is_err());
         set_detected_version(None);
