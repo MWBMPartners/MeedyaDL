@@ -1,0 +1,9 @@
+# Copyright (c) 2024-2026 MeedyaSuite
+# Licensed under the MIT License (see LICENSE).
+#
+# Makes cargo download git dependencies with the ordinary `git` program rather
+# than its built-in copy. MeedyaSuite-core is a private repository: the plain
+# `git` program honours the developer's own `gh auth setup-git` sign-in and the
+# read-only key the CI step `core-access` sets up. This file holds no secret.
+[net]
+git-fetch-with-cli = true

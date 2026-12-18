@@ -6,7 +6,7 @@ originSessionId: 3077ffe9-2509-4112-9e18-ef53b04ad9ea
 ---
 Two GitHub organisations are used:
 - **MWBMPartners** (`github.com/MWBMPartners`) — parent company org. Hosts MeedyaDL main repo and MeedyaSuite-core (shared Rust crates).
-- **MeedyaDL** (`github.com/MeedyaDL`) — project-specific org. Hosts MeedyaDL-Tools (dependency mirrors) and may host more project repos in future.
+- **MeedyaDL** (`github.com/MeedyaDL`) — project-specific org. Hosts MeedyaSuite-tools (dependency mirrors) and may host more project repos in future.
 
 Both orgs are allowed in `deny.toml` via `[sources.allow-org] github = ["MWBMPartners", "MeedyaDL"]` for `cargo-deny` source checks.
 

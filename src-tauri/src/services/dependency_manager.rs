@@ -91,7 +91,7 @@ fn load_tool_version_config(tool_id: &str) -> Option<ToolVersionConfig> {
 /// the dependency manager queries this repo's releases for matching assets.
 #[derive(Debug, serde::Deserialize)]
 struct MirrorConfig {
-    /// GitHub repository in "owner/name" format (e.g., "MeedyaSuite/MeedyaDL-Tools")
+    /// GitHub repository in "owner/name" format (e.g., "MeedyaSuite/MeedyaSuite-tools")
     github_repo: String,
     /// Release tag to query for downloadable assets (e.g., "latest")
     release_tag: String,
@@ -479,7 +479,7 @@ fn get_mirror_asset_prefix(tool_id: &str) -> Result<String, String> {
 
 /// Queries the mirror repository for a tool's download URL.
 ///
-/// The mirror at `MeedyaSuite/MeedyaDL-Tools` hosts pre-built binaries
+/// The mirror at `MeedyaSuite/MeedyaSuite-tools` hosts pre-built binaries
 /// with standardized naming. This function queries the repo's GitHub
 /// Releases API to find the matching asset for the current platform.
 ///
@@ -529,7 +529,7 @@ async fn get_mirror_download_url(
 ///
 /// Resolution order:
 ///   1. Primary upstream source (hardcoded URL or upstream GitHub API)
-///   2. MeedyaSuite/MeedyaDL-Tools mirror repository (fallback)
+///   2. MeedyaSuite/MeedyaSuite-tools mirror repository (fallback)
 ///
 /// # Arguments
 /// * `tool_id` - The tool identifier (e.g., "ffmpeg")
@@ -742,12 +742,12 @@ fn get_ffmpeg_url(os: &str, arch: &str) -> Result<(String, archive::ArchiveForma
 /// The SDK ZIP contains multiple tools; we only need the mp4decrypt binary.
 /// Ref: <https://www.bento4.com>/
 fn get_mp4decrypt_url(_os: &str, _arch: &str) -> Result<(String, archive::ArchiveFormat), String> {
-    // mp4decrypt (Bento4) is distributed exclusively via the MeedyaDL-Tools mirror.
+    // mp4decrypt (Bento4) is distributed exclusively via the MeedyaSuite-tools mirror.
     // The upstream source (bok.net) uses hardcoded version-specific URLs with no
     // "latest" tag or GitHub Releases API, so the URL would go stale on updates.
     // Returning Err here causes download_tool_with_fallback() to fall through
     // to the mirror, which hosts the extracted mp4decrypt binary directly.
-    Err("mp4decrypt is installed from the MeedyaDL-Tools mirror".to_string())
+    Err("mp4decrypt is installed from the MeedyaSuite-tools mirror".to_string())
 }
 
 /// Returns the N_m3u8DL-RE download URL for the given platform.
@@ -830,11 +830,11 @@ fn get_mp4box_url(_os: &str, _arch: &str) -> Result<(String, archive::ArchiveFor
 ///
 /// All platforms fall through to the mirror fallback in `download_tool_with_fallback()`.
 fn get_mediainfo_url(_os: &str, _arch: &str) -> Result<(String, archive::ArchiveFormat), String> {
-    // MediaInfo is distributed exclusively via the MeedyaDL-Tools mirror.
+    // MediaInfo is distributed exclusively via the MeedyaSuite-tools mirror.
     // The upstream .dmg (macOS) format isn't extractable by our archive module.
     // Returning Err here causes download_tool_with_fallback() to fall through
     // to the mirror, which hosts repackaged CLI binaries as tar.gz/zip.
-    Err("MediaInfo is installed from the MeedyaDL-Tools mirror".to_string())
+    Err("MediaInfo is installed from the MeedyaSuite-tools mirror".to_string())
 }
 
 /// Returns the path to a tool's installation directory.
@@ -1008,7 +1008,7 @@ pub async fn install_tool(app: &AppHandle, name_or_id: &str) -> Result<String, S
 
     // Step 1-3: Download with automatic mirror fallback.
     // Tries the primary upstream source first (hardcoded URL or GitHub API),
-    // then falls back to the MeedyaSuite/MeedyaDL-Tools mirror repository.
+    // then falls back to the MeedyaSuite/MeedyaSuite-tools mirror repository.
     let tool_dir = get_tool_dir(app, tool_id);
     download_tool_with_fallback(tool_id, &tool_dir).await?;
 
@@ -1760,7 +1760,7 @@ async fn install_mp4box_linux_inner(
 ///   - Linux ARM (aarch64/armv7): `apt-get install gpac`
 ///
 /// If the platform-specific method fails, falls back to the
-/// MeedyaSuite/MeedyaDL-Tools mirror repository for a generic binary archive.
+/// MeedyaSuite/MeedyaSuite-tools mirror repository for a generic binary archive.
 async fn install_mp4box_with_fallback(app: &AppHandle) -> Result<String, String> {
     // Try platform-specific installer first
     let platform_result = match std::env::consts::OS {

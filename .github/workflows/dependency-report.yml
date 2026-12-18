@@ -36,6 +36,13 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
 
+      # Reads the private MeedyaSuite-core library with a read-only key; fails
+      # plainly if the key is missing (see .github/actions/core-access).
+      - name: Set up read access to the private core library
+        uses: ./.github/actions/core-access
+        with:
+          token: ${{ secrets.MEEDYASUITE_CORE_READ_TOKEN }}
+
       # ── npm dependencies ──────────────────────────────────────
       - name: Setup Node.js
         uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6

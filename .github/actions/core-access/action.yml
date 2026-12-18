@@ -1,0 +1,47 @@
+# Copyright (c) 2024-2026 MeedyaSuite
+# Licensed under the MIT License (see LICENSE).
+#
+# core-access: gives a job the read-only key for the PRIVATE MeedyaSuite-core
+# library, so cargo can download it. Call it first in EVERY job that runs
+# cargo, tauri, or `npm run check:upstream-licences`, straight after checkout:
+#
+#   - uses: ./.github/actions/core-access
+#     with:
+#       token: ${{ secrets.MEEDYASUITE_CORE_READ_TOKEN }}
+#
+# A composite action cannot read secrets itself, which is why every caller
+# passes the secret in. If it is missing the step FAILS with a plain message;
+# it never skips (a skipped check would show a green tick for code that was
+# never built). The logic is in .github/scripts/core_access.sh so it can be
+# tried on a developer machine. Why this design: docs/decisions/D-118.
+name: Core library access
+description: Lets the job read the private MeedyaSuite-core library with a read-only key.
+
+inputs:
+  token:
+    description: The read-only key (the MEEDYASUITE_CORE_READ_TOKEN secret).
+    required: false
+    default: ''
+
+outputs:
+  expires_in_days:
+    description: Days left before the key expires (empty if GitHub did not say).
+    value: ${{ steps.access.outputs.expires_in_days }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up read access to the private core library
+      id: access
+      shell: bash
+      env:
+        CORE_TOKEN: ${{ inputs.token }}
+        CORE_IS_FORK: ${{ github.event.pull_request.head.repo.fork }}
+      # Copied through `tr -d '\r'` into the runner's temp folder (a plain file, so it
+      # also works in Git Bash on Windows) so a copy with Windows line endings (a checkout
+      # on a Windows runner) still works; .gitattributes also forces LF.
+      # GITHUB_ACTION_PATH is an environment variable on every runner system.
+      # The key reaches the script through the environment only.
+      run: |
+        tr -d '\r' < "$GITHUB_ACTION_PATH/../../scripts/core_access.sh" > "$RUNNER_TEMP/core_access.sh"
+        bash "$RUNNER_TEMP/core_access.sh"

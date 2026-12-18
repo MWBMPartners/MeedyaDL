@@ -217,6 +217,13 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
 
+      # Reads the private MeedyaSuite-core library with a read-only key; fails
+      # plainly if the key is missing (see .github/actions/core-access).
+      - name: Set up read access to the private core library
+        uses: ./.github/actions/core-access
+        with:
+          token: ${{ secrets.MEEDYASUITE_CORE_READ_TOKEN }}
+
       # Step 2: Install Linux system dependencies required by Tauri.
       # These are C/C++ libraries that Tauri's Rust code links against.
       # Only runs on Linux (macOS and Windows have these built-in).
@@ -450,16 +457,21 @@ jobs:
       #   - Allowed crate sources (crates.io only)
       # Configuration is in src-tauri/deny.toml. GTK3 unmaintained advisories
       # from Tauri's Linux dependencies are explicitly ignored (no security risk).
-      # Only runs on Linux because cargo-deny-action is a container action
-      # (Docker-based) which is not supported on macOS or Windows runners.
+      # Only runs on Linux: the pinned cargo-deny download is a Linux program.
       # Licence/advisory checks are platform-independent so running once suffices.
-      # @see https://github.com/EmbarkStudios/cargo-deny-action
+      # It used to be EmbarkStudios/cargo-deny-action, a Docker container that
+      # cannot see the git setting `core-access` writes, so it could not read
+      # the private core library. The same version (0.19.0) now runs on the
+      # runner itself with the SAME arguments that action used:
+      # `--log-level warn --manifest-path src-tauri/Cargo.toml --all-features check`.
       # @see https://embarkstudios.github.io/cargo-deny/
+      - name: Install cargo-deny 0.19.0
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/install-cargo-deny
+
       - name: Cargo deny
         if: runner.os == 'Linux'
-        uses: EmbarkStudios/cargo-deny-action@3fd3802e88374d3fe9159b834c7714ec57d6c979 # v2
-        with:
-          manifest-path: src-tauri/Cargo.toml
+        run: cargo deny --log-level warn --manifest-path src-tauri/Cargo.toml --all-features check
 
       # Step 11: Run Rust unit tests.
       # Executes all #[test] functions in the src-tauri/src/ directory.
@@ -479,6 +491,34 @@ jobs:
         run: cargo doc --no-deps
         env:
           RUSTDOCFLAGS: "-A rustdoc::all"
+
+      # Last step: prove the read-only core key did not end up in any folder
+      # that is saved into the cache or sits in the checkout. It looks for the
+      # key itself and for the shape of a key placed in a git address. The
+      # pattern is built from two halves so this file does not match itself.
+      # Build output (`target`) and `node_modules` are skipped for speed: neither
+      # holds git settings. Fails the job if anything is found.
+      - name: Check the core key is not in the cache or the checkout
+        if: runner.os == 'Linux'
+        env:
+          CORE_TOKEN: ${{ secrets.MEEDYASUITE_CORE_READ_TOKEN }}
+        run: |
+          set -u
+          FOUND=0
+          SHAPE="x-access-token:github_p""at_"
+          for DIR in "$HOME/.cargo" "$GITHUB_WORKSPACE"; do
+            [ -d "$DIR" ] || continue
+            if [ -n "${CORE_TOKEN}" ] && grep -rIl --exclude-dir=target --exclude-dir=node_modules -F -e "${CORE_TOKEN}" "$DIR" >/dev/null 2>&1; then
+              echo "::error::The core library key was found in a file under ${DIR}. It must never be written to the checkout or a cached folder."
+              FOUND=1
+            fi
+            if grep -rIl --exclude-dir=target --exclude-dir=node_modules -F -e "${SHAPE}" "$DIR" >/dev/null 2>&1; then
+              echo "::error::A git address with a key in it was found in a file under ${DIR}. It must never be written to the checkout or a cached folder."
+              FOUND=1
+            fi
+          done
+          [ "$FOUND" -eq 0 ] && echo "No core key found in the cargo folder or the checkout."
+          exit "$FOUND"
 
   # ===================================================================
   # Tauri npm/Rust version sync
