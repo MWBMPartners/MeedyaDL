@@ -14,6 +14,7 @@ This changelog is automatically generated from [conventional commits](https://ww
 - Update CHANGELOG.md [skip ci]
 - Update CHANGELOG.md [skip ci]
 - Update CHANGELOG.md [skip ci]
+- Update CHANGELOG.md [skip ci]
 
 ### 🔄 CI/CD
 
@@ -25,6 +26,48 @@ Adds `refs/heads/work-in-progress` to the `protected-stable-branches`
   `work-in-progress` branch was created from `alpha`); this keeps the file
   in step, because `apply-branch-rulesets.yml` re-applies it from `main`
   and would otherwise remove the new entry.
+
+- Let builds read the private core library; rename the tools mirror (main) (#1594)
+
+## Summary
+
+  Two changes, kept together because both are needed before the repository
+  move:
+
+  1. **Builds can read the private core library again.** MeedyaSuite-core
+  became private on 14 Dec 2026, so every job that downloads it failed
+  (tests, licence checks, release builds). Builds now use a read-only key
+  stored as the secret `MEEDYASUITE_CORE_READ_TOKEN` (shared step
+  `.github/actions/core-access`; the key is masked, only used for that one
+  repository, and the step fails with a plain message if the key is
+  missing). Cargo-deny now runs from a pinned, checksum-verified program
+  instead of a container that could not see the key. Dependabot gets the
+  same key through a registry entry.
+  2. **Repository-move preparation.** The tools mirror is spelled
+  `MeedyaSuite-tools` everywhere. The app's release, update-file and
+  service-status requests ask `MWBMPartners/MeedyaDL` first and
+  `MeedyaSuite/MeedyaDL` second; a later "not found" never hides an
+  earlier real failure (tests added).
+
+  ## Needs the owner
+
+  The secret `MEEDYASUITE_CORE_READ_TOKEN` must exist under both Actions
+  and Dependabot secrets. Until it does, checks that fetch the core
+  library stay red.
+
+  ## Test plan
+
+  - [x] actionlint: no new findings against the base
+  - [x] shellcheck on the key-handling script; Opus and Codex review of
+  the shared files
+  - [ ] CI green with the secret in place (not yet run)
+  - [ ] Rust tests and clippy for this branch: not run locally (disk
+  space); CI must confirm
+  - [ ] After merge, check the build that this branch's merge starts
+
+  ## Notes
+
+  - Merging starts this branch's own build/release workflows.
 
 
 ## [1.10.15] - 2026-12-02
