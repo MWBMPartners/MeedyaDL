@@ -1,0 +1,7 @@
+# ---------------------------------------------------------------------------
+# Shell scripts always use Unix line endings
+# ---------------------------------------------------------------------------
+# A Windows checkout would otherwise turn "\n" into "\r\n" and bash would fail
+# on the first line (the CI step .github/scripts/core_access.sh runs on
+# Windows runners). Applies to every shell script in the repository.
+*.sh text eol=lf

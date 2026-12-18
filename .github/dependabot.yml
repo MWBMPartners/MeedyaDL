@@ -18,6 +18,23 @@
 # @see https://docs.github.com/en/code-security/dependabot/dependabot-version-updates
 
 version: 2
+# Private core library access
+# ---------------------------
+# MeedyaSuite-core (MWBM's shared code library) is a PRIVATE repository, and
+# the Rust backend downloads it with git. Dependabot's own Rust update step
+# needs the same read-only key the CI jobs use, or every Rust update fails with
+# "could not fetch git dependency". The key is the secret
+# MEEDYASUITE_CORE_READ_TOKEN, stored under Settings > Secrets > **Dependabot**
+# as well as under Actions (Dependabot cannot see Actions secrets). The cargo
+# entry below names this registry. (GitHub reads only the copy on the default
+# branch; this copy keeps the branches in step for when beta is promoted.)
+registries:
+  core-git:
+    type: git
+    url: https://github.com
+    username: x-access-token
+    password: ${{secrets.MEEDYASUITE_CORE_READ_TOKEN}}
+
 updates:
   # npm dependencies (frontend + build tools)
   - package-ecosystem: "npm"
@@ -51,6 +68,8 @@ updates:
   # Cargo dependencies (Rust backend)
   - package-ecosystem: "cargo"
     directory: "/src-tauri"
+    registries:
+      - "core-git"
     schedule:
       interval: "weekly"
       day: "monday"

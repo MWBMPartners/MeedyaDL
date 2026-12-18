@@ -72,6 +72,13 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
 
+      # Reads the private MeedyaSuite-core library with a read-only key; fails
+      # plainly if the key is missing (see .github/actions/core-access).
+      - name: Set up read access to the private core library
+        uses: ./.github/actions/core-access
+        with:
+          token: ${{ secrets.MEEDYASUITE_CORE_READ_TOKEN }}
+
       # Step 2: Set up Node.js LTS with npm cache.
       # `lts/*` resolves to Node 22.x on current GitHub-hosted runners,
       # which is what the production builds also use.
@@ -117,15 +124,17 @@ jobs:
       # transitive tree. `deny.toml` lives at `src-tauri/deny.toml`.
       # This step is also run by the Backend CI matrix; duplicating
       # here so the compliance picture lives in one workflow.
+      - name: Install cargo-deny 0.19.0
+        uses: ./.github/actions/install-cargo-deny
+
+      # Same arguments the old container action used (it ran
+      # `--log-level warn --manifest-path <manifest> --all-features check licenses`).
+      # Run on the runner itself so it can read the private core library with
+      # the key `core-access` set up; a Docker container could not.
+      # Only the `licenses` check: advisory / bans / sources are run by the
+      # Backend CI job. Keeps this workflow purely about licence compliance.
       - name: Check 3 — cargo-deny licence allowlist
-        uses: EmbarkStudios/cargo-deny-action@3fd3802e88374d3fe9159b834c7714ec57d6c979 # v2
-        with:
-          # Match the ci.yml invocation shape so the two stay aligned.
-          manifest-path: src-tauri/Cargo.toml
-          # Run only the `licenses` check in this workflow — advisory /
-          # bans / sources are run by the Backend CI job. Keeps the
-          # licences workflow purely about licence-string compliance.
-          command: check licenses
+        run: cargo deny --log-level warn --manifest-path src-tauri/Cargo.toml --all-features check licenses
 
       # Step 9: Summary card pinned to the workflow run page. Saves a
       # maintainer one click when they want to confirm all three
