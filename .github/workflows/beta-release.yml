@@ -63,6 +63,13 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.RELEASE_PAT }}
 
+      # Reads the private MeedyaSuite-core library with a read-only key; fails
+      # plainly if the key is missing (see .github/actions/core-access).
+      - name: Set up read access to the private core library
+        uses: ./.github/actions/core-access
+        with:
+          token: ${{ secrets.MEEDYASUITE_CORE_READ_TOKEN }}
+
       - name: Configure git identity
         run: |
           git config user.name "github-actions[bot]"

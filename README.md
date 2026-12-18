@@ -309,6 +309,8 @@ On first launch, the setup wizard will guide you through:
 | **Rust** | Stable (1.77+) | Backend compilation |
 | **Tauri CLI** | 2.x | `npm install` handles this |
 
+> **Building needs access to a private MWBM library.** MeedyaDL uses MeedyaSuite-core, MWBM's shared code library, which is a private repository, so only MWBM developers can build the app from source. Everyone else should use the [released downloads](https://github.com/MWBMPartners/MeedyaDL/releases). MWBM developers sign in once with `gh auth login` and `gh auth setup-git`; the build then fetches the library with that sign-in. See [DEV_NOTES.md](DEV_NOTES.md), "Building with the private core library".
+
 #### Linux Additional Dependencies
 
 ```bash

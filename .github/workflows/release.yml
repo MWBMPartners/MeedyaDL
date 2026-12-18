@@ -312,6 +312,27 @@ jobs:
         with:
           ref: ${{ steps.tag.outputs.name }}
 
+      # The build runs on the files of the tag being built, but a tag cut before
+      # the private-core change has no `.github/actions/core-access`, so a
+      # manual rebuild of such a tag would fail. The access step therefore comes
+      # from the workflow's OWN revision, checked out into a side folder (local
+      # action paths are looked up when the step runs, after this checkout).
+      # `.workflow-src` is outside `src-tauri`, so cargo and Tauri never see it,
+      # and it is not part of the packaged app.
+      - name: Checkout the workflow's own access step
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          ref: ${{ github.sha }}
+          path: .workflow-src
+          persist-credentials: false
+
+      # Reads the private MeedyaSuite-core library with a read-only key; fails
+      # plainly if the key is missing (see .github/actions/core-access).
+      - name: Set up read access to the private core library
+        uses: ./.workflow-src/.github/actions/core-access
+        with:
+          token: ${{ secrets.MEEDYASUITE_CORE_READ_TOKEN }}
+
       # Step 2: Set up Node.js LTS with npm dependency caching.
       # Required for building the frontend (Vite build) before Tauri packaging.
       - name: Setup Node.js
@@ -446,7 +467,7 @@ jobs:
       #
       # Reads engines.toml to determine which pip packages to install
       # (bundled=true AND enabled=true). Binary tools are downloaded from
-      # the MeedyaDL-Tools mirror.
+      # the MeedyaSuite-tools mirror.
       #
       # Skipped for tag-push triggers (always tiny installer).
       # Only activated via: gh workflow run "Release" -f tag=vX.X.X -f bundle_engines=true
@@ -504,8 +525,8 @@ jobs:
             echo "Pip engines installed to $DEPS_DIR/pip-packages/"
           fi
 
-          # --- Download binary tools from MeedyaDL-Tools mirror ---
-          MIRROR_REPO="MeedyaSuite/MeedyaDL-Tools"
+          # --- Download binary tools from MeedyaSuite-tools mirror ---
+          MIRROR_REPO="MeedyaSuite/MeedyaSuite-tools"
           TOOLS=("ffmpeg" "mp4decrypt" "nm3u8dlre" "mp4box" "mediainfo")
 
           # Also download binary engines (bundled=true, install_method=binary)
@@ -628,7 +649,7 @@ jobs:
           fi
 
           # Harvest binary-tool licence text from the tool source archives'
-          # standard layout. The mirror repo (MeedyaDL-Tools) stores the
+          # standard layout. The mirror repo (MeedyaSuite-tools) stores the
           # upstream LICENSE file alongside each tool binary, so the
           # bundle dirs may already contain them — copy any we find.
           if [ -d "$DEPS_DIR/tools" ]; then
@@ -669,7 +690,7 @@ jobs:
             echo ""
             echo "MeedyaDL does NOT currently modify any of these components."
             echo "If a future release does, the modified source tree will be"
-            echo "published in MWBMPartners/MeedyaDL-Tools alongside the binary."
+            echo "published in MeedyaSuite/MeedyaSuite-tools alongside the binary."
             echo ""
             echo "--- Components covered ---"
             echo ""

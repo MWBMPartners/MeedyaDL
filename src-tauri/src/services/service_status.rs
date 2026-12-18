@@ -29,9 +29,12 @@ use crate::models::service_status::ServiceStatusConfig;
 use crate::models::media_service::MediaServiceId;
 use crate::utils::platform;
 
-/// URL for the remote service status configuration file.
-const SERVICE_STATUS_URL: &str =
-    "https://raw.githubusercontent.com/MWBMPartners/MeedyaDL/main/service-status.json";
+/// URLs for the remote service status configuration file, tried in order.
+/// Current home first, planned home as fallback (see `update_checker::APP_REPO_SLUGS`).
+const SERVICE_STATUS_URLS: [&str; 2] = [
+    "https://raw.githubusercontent.com/MWBMPartners/MeedyaDL/main/service-status.json",
+    "https://raw.githubusercontent.com/MeedyaSuite/MeedyaDL/main/service-status.json",
+];
 
 /// Filename for the local cache of the service status config.
 const CACHE_FILENAME: &str = "service-status-cache.json";
@@ -88,16 +91,19 @@ pub async fn fetch_service_status(app: &AppHandle) -> Result<ServiceStatusConfig
 async fn fetch_remote() -> Result<ServiceStatusConfig, String> {
     let client = crate::utils::http_client::build_simple(REQUEST_TIMEOUT_SECS)?;
 
-    let response = client
-        .get(SERVICE_STATUS_URL)
-        .header("User-Agent", "MeedyaDL")
-        .send()
-        .await
-        .map_err(|e| format!("HTTP request failed: {}", e))?;
-
-    if !response.status().is_success() {
-        return Err(format!("HTTP {} from service status endpoint", response.status()));
+    let mut response = None;
+    let mut last_err = String::new();
+    for url in SERVICE_STATUS_URLS {
+        match client.get(url).header("User-Agent", "MeedyaDL").send().await {
+            Ok(r) if r.status().is_success() => {
+                response = Some(r);
+                break;
+            }
+            Ok(r) => last_err = format!("HTTP {} from service status endpoint", r.status()),
+            Err(e) => last_err = format!("HTTP request failed: {}", e),
+        }
     }
+    let response = response.ok_or(last_err)?;
 
     let config: ServiceStatusConfig = response
         .json()
