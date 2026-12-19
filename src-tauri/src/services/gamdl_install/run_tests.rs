@@ -393,3 +393,20 @@ async fn an_unlisted_version_typed_short_passes_the_check_after_installing() {
         .await
         .unwrap();
 }
+
+/// 5.x also loads its compiled part at install time (`gamdl._native`, the
+/// module whose absence makes GAMDL 5.0 say "The bundled Apple Account
+/// client is unavailable", `api/apple_music/app/client.py` at tag `v5.0`).
+/// 3.x and 4.x checks are unchanged.
+#[test]
+fn the_start_check_loads_the_compiled_part_only_on_gamdl_five() {
+    let words = |v: &str| -> Vec<String> {
+        start_check(v)
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    };
+    assert_eq!(words("5.0"), ["-c", "import gamdl.cli, gamdl._native"]);
+    assert_eq!(words("4.1.3"), ["-c", "import gamdl.cli"]);
+    assert_eq!(words("3.9.1"), ["-m", "gamdl", "--version"]);
+}

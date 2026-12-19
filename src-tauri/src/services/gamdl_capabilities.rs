@@ -1509,6 +1509,13 @@ pub enum GamdlFeature {
     /// `--disable-kotone`, and separate Widevine and PlayReady device
     /// options). Nothing sends these yet.
     FallbackUnlockOptions,
+
+    /// GAMDL 5's `--lyrics-only` (alias `--synced-lyrics-only`): fetch only
+    /// a song's lyrics file, with no audio. Back in the released 5.0
+    /// (`cli/options.py` at tag `v5.0`); 3.x had a differently spelled
+    /// option and 4.x had none, so MeedyaDL still refuses lyrics-only
+    /// requests there.
+    LyricsOnlyRun,
 }
 
 impl GamdlFeature {
@@ -1598,7 +1605,7 @@ impl GamdlFeature {
             Self::GamdlFourRestoredOptions => is_version_at_least(version, "4.0.1"),
             Self::GamdlFourSharedAlbumCover => is_version_at_least(version, "4.0.2"),
             Self::GamdlFourWordTimedLyricsFile => is_version_at_least(version, "4.0.2"),
-            Self::AppleAccountSignIn | Self::FallbackUnlockOptions => {
+            Self::AppleAccountSignIn | Self::FallbackUnlockOptions | Self::LyricsOnlyRun => {
                 is_version_at_least(version, "5.0")
             }
         }
@@ -4072,7 +4079,11 @@ mod golden_tests {
 
     /// The gates added for GAMDL 5. They stay out of the pinned table, so
     /// that it needs no editing; the test below keeps them off before 5.
-    const GAMDL_5_FEATURES: [GamdlFeature; 2] = [F::AppleAccountSignIn, F::FallbackUnlockOptions];
+    const GAMDL_5_FEATURES: [GamdlFeature; 3] = [
+        F::AppleAccountSignIn,
+        F::FallbackUnlockOptions,
+        F::LyricsOnlyRun,
+    ];
 
     #[test]
     fn gamdl_5_gates_are_off_before_5() {
@@ -4110,7 +4121,8 @@ mod golden_tests {
             | F::GamdlFourSharedAlbumCover
             | F::GamdlFourWordTimedLyricsFile
             | F::AppleAccountSignIn
-            | F::FallbackUnlockOptions => {}
+            | F::FallbackUnlockOptions
+            | F::LyricsOnlyRun => {}
         }
     }
 

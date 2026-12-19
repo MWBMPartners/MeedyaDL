@@ -522,9 +522,17 @@ fn unlisted_install_args(version: &str, route: Route) -> Vec<OsString> {
 }
 
 fn start_check(version: &str) -> Vec<OsString> {
-    if crate::services::gamdl_capabilities::uses_rip_command(
-        crate::services::gamdl_capabilities::cli_generation_of(version),
-    ) {
+    use crate::services::gamdl_capabilities::{
+        cli_generation_of, uses_rip_command, GamdlCliGeneration,
+    };
+    let generation = cli_generation_of(version);
+    if generation == GamdlCliGeneration::V5 {
+        // 5.x keeps its sign-in and unlocking code in a compiled part,
+        // `gamdl._native`. When that part cannot be loaded, GAMDL only says
+        // "The bundled Apple Account client is unavailable" at the first
+        // download, so load it here, at install time.
+        args(&["-c", "import gamdl.cli, gamdl._native"])
+    } else if uses_rip_command(generation) {
         args(&["-c", "import gamdl.cli"])
     } else {
         args(&["-m", "gamdl", "--version"])

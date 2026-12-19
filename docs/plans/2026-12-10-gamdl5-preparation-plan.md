@@ -1,6 +1,9 @@
 <!-- Copyright (c) 2024-2026 MeedyaSuite. MIT licence. -->
 # Plan: getting MeedyaDL ready for GAMDL 5 without touching 3.x and 4.x
 
+> **Status (18 Dec 2026):** GAMDL 5.0 is released. Stage 1 is done on `alpha` and was refreshed for the release (D-119); Stage 2 waits for the maintainer's own trial (D-120). See `.github/audits/gamdl-v5.0-audit.md`. The text below is kept as written.
+
+
 Read with `audit.md` (same folder). **Ground rule for every step:** commands, settings, messages and decisions for GAMDL 3.x and 4.x stay **byte for byte the same**. Each step's Opus review checks that first, using the golden tests from step 1.1. Builders: Sonnet at medium effort (Haiku where marked). Reviews: Opus at high effort. Name the model in every agent brief.
 
 **Likely to change before 5.0 is released** (the branch is moving; build these as thin, replaceable pieces, or wait): the sign-in option names and prompts, the `AppleStoreError` wording, `--drm-fallback` and `--disable-kotone`, the version string form (`5.0` or `5.0.0.devN`), and the dependency list. **Likely stable:** every other `rip` option, the result-line formats, the exit codes and the `gamdl.cli.main:main` entry point.

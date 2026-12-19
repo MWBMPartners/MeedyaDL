@@ -691,6 +691,8 @@ pub fn short_failure_reason(category: &str) -> &'static str {
         }
         "apple_account_busy" => "Another download was using your Apple Account sign-in.",
         "apple_account_file_problem" => "The saved Apple Account sign-in could not be used.",
+        "apple_account_device_limit" => "Your Apple Account has reached its limit of devices.",
+        "gamdl_needs_an_answer" => "GAMDL stopped to ask a question MeedyaDL cannot answer.",
         _ => DEFAULT_FAILURE_REASON,
     }
 }
