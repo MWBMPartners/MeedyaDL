@@ -123,6 +123,11 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-115](D-115-checking-follow-ups-applied-from-principles.md) | 2026-12-10 | Files whose check was cut short, waiting repairs when repair is off, and a failed download once repaired | In force |
 | [D-116](D-116-a-stuck-run-with-nothing-left-to-do-is-marked-complete.md) | 2026-12-10 | A stuck download whose finishing work had already ended is marked complete, not downloaded again | Carried out on a work branch (not merged) |
 | [D-117](D-117-gamdl-is-installed-from-checked-file-lists.md) | 2026-12-10 | GAMDL is installed from checked file lists; a version with no list is never installed unchecked without asking | Carried out on a work branch (not merged) |
+| [D-118](D-118-builds-read-meedyasuite-core-with-a-read-only-key.md) | 2026-12-18 | Builds read the private MeedyaSuite-core library with a read-only key (secret `MEEDYASUITE_CORE_READ_TOKEN`) | Carried out on a work branch (not merged) |
+| [D-119](D-119-gamdl-5-0-refresh-points-settled-from-principles.md) | 2026-12-18 | GAMDL 5.0 refresh: the unused 5.x pieces follow the released 5.0; open design points settled from principles | Carried out on a work branch (not merged) |
+| [D-120](D-120-gamdl-5-owner-tries-it-by-hand-first.md) | 2026-12-18 | GAMDL 5: the owner tries it by hand first, then decides on building the sign-in | In force |
+| [D-121](D-121-gamdl-5-stuck-run-ended-after-the-existing-hour.md) | 2026-12-18 | On GAMDL 5 only, a stuck run is ended after the existing one-hour limit | In force |
+| [D-122](D-122-delete-dormant-channel-workflows-from-beta-and-release-candidate.md) | 2026-12-18 | Delete the dormant nightly, weekly and monthly workflow files from beta and release-candidate | Carried out in pull requests #1596 and #1597 (not merged) |
 
 ## Forward links
 

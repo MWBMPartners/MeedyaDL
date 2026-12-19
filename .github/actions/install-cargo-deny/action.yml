@@ -1,0 +1,37 @@
+# Copyright (c) 2024-2026 MeedyaSuite
+# Licensed under the MIT License (see LICENSE).
+#
+# install-cargo-deny: installs the cargo-deny program, pinned to version 0.19.0
+# and checked against its published SHA-256 fingerprint before it is trusted.
+# Linux x86_64 only.
+#
+# Why this exists: cargo-deny-action runs inside a Docker container that cannot
+# see the git setting `core-access` writes, so it cannot read the private core
+# library. Running the same program on the runner itself can. 0.19.0 is the
+# exact version that action's own Docker image contains, so results match what
+# the action used to report. The fingerprint was taken from the matching
+# `.sha256` asset of that release.
+name: Install cargo-deny 0.19.0
+description: Installs the pinned, checksum-verified cargo-deny 0.19.0 (Linux x86_64).
+
+runs:
+  using: composite
+  steps:
+    - name: Install cargo-deny 0.19.0
+      shell: bash
+      run: |
+        set -euo pipefail
+        ASSET="cargo-deny-0.19.0-x86_64-unknown-linux-musl.tar.gz"
+        EXPECTED_SHA256="0e8c2aa59128612c90d9e09c02204e912f29a5b8d9a64671b94608cbe09e064f"
+        curl --proto '=https' --tlsv1.2 -sSfL -o "/tmp/${ASSET}" \
+          "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.19.0/${ASSET}"
+        ACTUAL_SHA256=$(sha256sum "/tmp/${ASSET}" | cut -d' ' -f1)
+        if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
+          echo "::error::cargo-deny download checksum mismatch — expected ${EXPECTED_SHA256}, got ${ACTUAL_SHA256}. Refusing to use it."
+          exit 1
+        fi
+        mkdir -p "$HOME/.local/bin"
+        tar -xzf "/tmp/${ASSET}" --strip-components=1 -C "$HOME/.local/bin" \
+          "cargo-deny-0.19.0-x86_64-unknown-linux-musl/cargo-deny"
+        chmod +x "$HOME/.local/bin/cargo-deny"
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"

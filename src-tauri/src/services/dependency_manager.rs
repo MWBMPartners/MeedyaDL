@@ -91,7 +91,7 @@ fn load_tool_version_config(tool_id: &str) -> Option<ToolVersionConfig> {
 /// the dependency manager queries this repo's releases for matching assets.
 #[derive(Debug, serde::Deserialize)]
 struct MirrorConfig {
-    /// GitHub repository in "owner/name" format (e.g., "MeedyaSuite/MeedyaDL-Tools")
+    /// GitHub repository in "owner/name" format (e.g., "MeedyaSuite/MeedyaSuite-tools")
     github_repo: String,
     /// Release tag to query for downloadable assets (e.g., "latest")
     release_tag: String,
@@ -391,7 +391,7 @@ pub(crate) fn normalize_mediainfo_version(raw: &str) -> String {
     raw.trim_start_matches('v').to_string()
 }
 
-/// Fetches the MeedyaSuite/MeedyaDL-Tools mirror repository's
+/// Fetches the MeedyaSuite/MeedyaSuite-tools mirror repository's
 /// `versions.json` — the file the mirror itself uses to record which
 /// version of each tool it currently holds.
 ///
@@ -527,7 +527,7 @@ async fn fetch_mirror_versions_uncached() -> Result<serde_json::Value, String> {
 pub(crate) enum ToolInstallSource {
     /// The tool's own primary/official source succeeded.
     Primary,
-    /// The primary source failed and the MeedyaSuite/MeedyaDL-Tools
+    /// The primary source failed and the MeedyaSuite/MeedyaSuite-tools
     /// mirror was used instead.
     Mirror,
 }
@@ -1186,7 +1186,7 @@ fn pick_asset(
 /// also yields the asset's published SHA-256 fingerprint.
 ///
 /// Used by every download whose source is a GitHub release (BtbN FFmpeg,
-/// N_m3u8DL-RE, rclone and the MeedyaDL-Tools mirror).
+/// N_m3u8DL-RE, rclone and the MeedyaSuite-tools mirror).
 ///
 /// # Arguments
 /// * `repo` - GitHub repo in "owner/name" format (e.g., "nilaoda/N_m3u8DL-RE")
@@ -1487,7 +1487,7 @@ fn get_mirror_asset_prefix(tool_id: &str) -> Result<String, String> {
 
 /// Queries the mirror repository for a tool's download URL.
 ///
-/// The mirror at `MeedyaSuite/MeedyaDL-Tools` hosts pre-built binaries
+/// The mirror at `MeedyaSuite/MeedyaSuite-tools` hosts pre-built binaries
 /// with standardized naming. This function queries the repo's GitHub
 /// Releases API to find the matching asset for the current platform.
 ///
@@ -1691,7 +1691,7 @@ fn tool_display_name(tool_id: &str) -> &str {
 ///
 /// Resolution order:
 ///   1. Primary upstream source (hardcoded URL or upstream GitHub API)
-///   2. MeedyaSuite/MeedyaDL-Tools mirror repository (fallback)
+///   2. MeedyaSuite/MeedyaSuite-tools mirror repository (fallback)
 ///
 /// ## Stage-and-swap (#996)
 ///
@@ -2619,7 +2619,7 @@ async fn get_ffmpeg_url(os: &str, arch: &str) -> Result<ToolDownload, String> {
         ),
         ("macos", _) => {
             // Falls through to the mirror in download_tool_with_fallback().
-            return Err("FFmpeg for macOS is installed from the MeedyaDL-Tools mirror".to_string());
+            return Err("FFmpeg for macOS is installed from the MeedyaSuite-tools mirror".to_string());
         }
         _ => {
             return Err(format!(
@@ -2651,12 +2651,12 @@ async fn get_ffmpeg_url(os: &str, arch: &str) -> Result<ToolDownload, String> {
 /// The SDK ZIP contains multiple tools; we only need the mp4decrypt binary.
 /// Ref: <https://www.bento4.com>/
 fn get_mp4decrypt_url(_os: &str, _arch: &str) -> Result<ToolDownload, String> {
-    // mp4decrypt (Bento4) is distributed exclusively via the MeedyaDL-Tools mirror.
+    // mp4decrypt (Bento4) is distributed exclusively via the MeedyaSuite-tools mirror.
     // The upstream source (bok.net) uses hardcoded version-specific URLs with no
     // "latest" tag or GitHub Releases API, so the URL would go stale on updates.
     // Returning Err here causes download_tool_with_fallback() to fall through
     // to the mirror, which hosts the extracted mp4decrypt binary directly.
-    Err("mp4decrypt is installed from the MeedyaDL-Tools mirror".to_string())
+    Err("mp4decrypt is installed from the MeedyaSuite-tools mirror".to_string())
 }
 
 /// Returns the N_m3u8DL-RE download URL for the given platform.
@@ -2743,11 +2743,11 @@ fn get_mp4box_url(_os: &str, _arch: &str) -> Result<ToolDownload, String> {
 ///
 /// All platforms fall through to the mirror fallback in `download_tool_with_fallback()`.
 fn get_mediainfo_url(_os: &str, _arch: &str) -> Result<ToolDownload, String> {
-    // MediaInfo is distributed exclusively via the MeedyaDL-Tools mirror.
+    // MediaInfo is distributed exclusively via the MeedyaSuite-tools mirror.
     // The upstream .dmg (macOS) format isn't extractable by our archive module.
     // Returning Err here causes download_tool_with_fallback() to fall through
     // to the mirror, which hosts repackaged CLI binaries as tar.gz/zip.
-    Err("MediaInfo is installed from the MeedyaDL-Tools mirror".to_string())
+    Err("MediaInfo is installed from the MeedyaSuite-tools mirror".to_string())
 }
 
 /// Returns the rclone download URL for the given platform.
@@ -2755,8 +2755,8 @@ fn get_mediainfo_url(_os: &str, _arch: &str) -> Result<ToolDownload, String> {
 /// rclone is the cloud-storage transport layer that powers MeedyaDL's
 /// direct-to-cloud upload feature (M11, issue #859). Optional dependency
 /// — only installed when the user enables Cloud Destinations. Source:
-/// official rclone GitHub releases. Mirror fallback: MeedyaSuite/MeedyaDL-Tools
-/// (planned, tracked in MeedyaSuite/MeedyaDL-Tools#17).
+/// official rclone GitHub releases. Mirror fallback: MeedyaSuite/MeedyaSuite-tools
+/// (planned, tracked in MeedyaSuite/MeedyaSuite-tools#17).
 ///
 /// Asset naming convention on upstream:
 ///   `rclone-vX.YY.Z-osx-arm64.zip`
@@ -3120,7 +3120,7 @@ async fn install_new_copy(
 
     // Step 1-3: Download with automatic mirror fallback.
     // Tries the primary upstream source first (hardcoded URL or GitHub API),
-    // then falls back to the MeedyaSuite/MeedyaDL-Tools mirror repository.
+    // then falls back to the MeedyaSuite/MeedyaSuite-tools mirror repository.
     // The return value records which of the two actually supplied the
     // binary — only FFmpeg's install (Step 5b below) acts on it.
     let tool_dir = get_tool_dir(app, tool_id);
@@ -3480,7 +3480,7 @@ async fn install_mp4box_from_pkg_inner(
     std::fs::create_dir_all(&payload_dir)
         .map_err(|e| format!("Failed to create payload directory: {e}"))?;
 
-    // Use a two-step process instead of sh -c to avoid shell injection.
+    // Run two separate programs, never a shell command line, to avoid shell injection.
     // Step 3a: Decompress with gunzip to a temp file.
     // Step 3b: Extract with cpio from the decompressed file.
     // See: https://github.com/MWBMPartners/MeedyaDL/issues/228
@@ -3851,7 +3851,7 @@ async fn copy_and_verify_mp4box(
 /// point at a specific, stable GPAC release rather than the nightly
 /// permalink. When that section is absent (the shipped default), this
 /// function returns an error immediately and [`install_mp4box_with_fallback`]
-/// falls through to the MeedyaSuite/MeedyaDL-Tools mirror instead — the
+/// falls through to the MeedyaSuite/MeedyaSuite-tools mirror instead — the
 /// unverifiable nightly is never executed.
 ///
 /// Source: <https://download.tsi.telecom-paristech.fr/gpac/new_builds>/
@@ -3890,7 +3890,7 @@ async fn install_mp4box_windows_inner(
     // actually built before running it with elevated file-write access.
     // MeedyaDL no longer executes an unverifiable installer: absent a pin,
     // bail out immediately so the caller (`install_mp4box_with_fallback`)
-    // falls through to the MeedyaSuite/MeedyaDL-Tools mirror instead — a
+    // falls through to the MeedyaSuite/MeedyaSuite-tools mirror instead — a
     // fixed copy this project controls. Not a checked one, though: the
     // mirror download is checked against a checksum only for a file listed
     // in `[mirror.asset_hashes]` in tool-versions.toml, that section is
@@ -5949,7 +5949,7 @@ mod tests {
     fn parse_mirror_asset_hash_reads_pinned_entry() {
         let toml_src = r#"
 [mirror]
-github_repo = "MeedyaSuite/MeedyaDL-Tools"
+github_repo = "MeedyaSuite/MeedyaSuite-tools"
 release_tag = "latest"
 
 [mirror.asset_hashes]
@@ -5979,7 +5979,7 @@ release_tag = "latest"
     fn parse_mirror_asset_hash_absent_table_returns_none() {
         let toml_src = r#"
 [mirror]
-github_repo = "MeedyaSuite/MeedyaDL-Tools"
+github_repo = "MeedyaSuite/MeedyaSuite-tools"
 release_tag = "latest"
 "#;
         assert_eq!(

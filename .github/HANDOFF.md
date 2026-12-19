@@ -1,9 +1,9 @@
 # MeedyaDL — Session Handoff
 
-**Last updated:** 2026-12-09 — see the LATEST section below
-**Working branch:** `work/consolidated-2026-12-09` (pushed, NOT yet a pull request; see LATEST). **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
+**Last updated:** 2026-12-18 — see the LATEST section below
+**Working branch:** `work/a1-core-access` (ONE consolidated pull request to `alpha`: #1595 key access + Dependabot #1601 + GAMDL 5.0 refresh; see LATEST). **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
 
-**Channel versions:** `alpha` **1.13.0-alpha.107** (the number moves with every push) · `main` **1.10.15** · `beta` **1.9.4-beta.27** · `release-candidate` **1.0.0-rc.54** — as last read on 2 to 9 Dec 2026; re-read before trusting.
+**Channel versions:** `alpha` **1.13.0-alpha.109** · `main` **1.10.15** · `beta` **1.9.4-beta.32** · `release-candidate` **1.0.0-rc.58** — re-read before trusting.
 
 (This line goes stale faster than it looks, and nothing checks it. A push to `alpha` cuts the next version by itself, so the commit that updates this line will often tag the next version moments later — leaving it wrong the instant it was written. It has been wrong twice already: once saying alpha.65 when the writing commit had just produced .66, and once carrying a beta number a release behind. **Re-read each number from that branch's own `package.json` rather than trusting what is written here.**)
 
@@ -11,7 +11,40 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ---
 
-## ★★★★★★★★★★★★★★★★★★★★★★★★★ LATEST — 2026-12-09: big issue batch in progress on ONE consolidated branch; PAUSED mid-build — START HERE
+## ★★★★★★★★★★★★★★★★★★★★★★★★★ LATEST (1 of 2) — 2026-12-18: builds read the private MeedyaSuite-core library with a read-only key (D-118) — START HERE
+
+**What changed:** MeedyaSuite-core went private on 14 Dec, so every job that makes cargo download it failed. On pull request #1595's branch (`claude/org-prep-alpha`) a shared step `.github/actions/core-access` (script `.github/scripts/core_access.sh`) now runs first in every job that runs cargo, tauri or the upstream-licence check; cargo-deny runs as the pinned binary (`.github/actions/install-cargo-deny`); the language-policy check runs through `scripts/media-lang/run_check_copies_with_key.py`; `.github/dependabot.yml` has a `core-git` registry; the update checker asks `MWBMPartners/MeedyaDL` first; the mirror is spelled `MeedyaSuite-tools`. Not yet independently reviewed.
+
+**Waiting on the maintainer:** create the key and store it as `MEEDYASUITE_CORE_READ_TOKEN` under BOTH Actions and Dependabot secrets (steps: DEV_NOTES.md, "Building with the private core library"). Until then every Rust check fails with the plain "key missing" message, which is the intended behaviour. The same changes were merged into main, beta and release-candidate on 18 Dec (#1594, #1596, #1597); the key now exists under Actions secrets (Dependabot secrets still to be stored: Dependabot pull requests fail until then).
+
+## ★★★★★★★★★★★★★★★★★★★★★★★★★ Also LATEST (2 of 2) — 2026-12-18: GAMDL 5.0 was released; the unused 5.x pieces are refreshed (work package B1) — START HERE
+
+**Done (on `work-in-progress`, not yet independently reviewed):** GAMDL 5.0 (tag `v5.0`, released 18 Dec) is still REFUSED (`HIGHEST_DRIVABLE_MAJOR` 4). Refreshed only the unused 5.x pieces: released Store wording and new messages in `utils/process.rs`; two new failure kinds (`apple_account_device_limit`, `gamdl_needs_an_answer`); `GamdlFeature::LyricsOnlyRun` and `--lyrics-only` for 5.x only; refreshed option-list test; 5.x install check also loads `gamdl._native`; no checked 5.0 list yet (the lock check refuses one above the highest drivable major; make it when that is raised). New audit `.github/audits/gamdl-v5.0-audit.md`; decisions D-119 to D-122 (D-118 is written on the alpha pull request branch for the core-library key). 3.x and 4.x golden files untouched. This branch merged `origin/alpha` (alpha.109); version bumps and lock files were taken from alpha.
+
+**Needs the maintainer:** try GAMDL 5.0 by hand on your own account first (D-120), then decide whether the sign-in (Stage 2) is built. Merge nothing from this note on its own: it travels in the same consolidated pull request to `alpha` as the key-access work.
+
+**Not run:** anything against a real GAMDL 5 or Apple Account; the 5.0 list installed for real (#1582).
+
+---
+
+## ★★★★★★★★★★★★★★★★★★★★★★★★★ Previous — 2026-12-10: the 9-10 December batch is MERGED and published (alpha.108)
+
+**Done and checked on GitHub:** pull request #1587 merged into `alpha` (06544484); `v1.13.0-alpha.108` published with 22 files for every platform, `latest.json` loads, `npm ci --ignore-scripts` and Tauri CLI 2.13 `.rpm` packaging both worked; CI and CodeQL green; no open code-scanning alerts on `alpha` (alert #94, a made-up test password, dismissed as "used in tests" with the maintainer's approval). It holds all bundles, verified hash-checked GAMDL installs (D-117) and the GAMDL 5 groundwork (5.x stays refused). Issues closed or commented on 10 Dec. This note is on branch `docs/handoff-after-1587` only, so as not to cut another alpha release: carry it in the next pull request.
+
+**Needs the maintainer:**
+- Switch **secret scanning** back on (Settings > Code security): it is off since the repository was briefly private.
+- Real-machine sessions (#1522 and the lists on each open issue). Most important new one: **one real verified GAMDL install on each platform** (#1582): nothing has ever installed from the lists for real.
+- Core: merge `feature/bcp47-language-policy` into MeedyaSuite-core `main` (#1527).
+- Decide: should a download that fails its file check show as failed in History (#1583)? Release-cadence questions from 3 Dec are still unanswered. Legal advice for #1509.
+- Plugin repo PR #64.
+
+**Still open work:** #1584 (votify installs unchecked), #1585 (smaller review points), #1581, #1576, #1577, #1504 (real Arch package), #1505 (keyring, Sentry majors, TypeScript 7), #1518/#1520 (listed items), #1517 (two notes), #1580 (GAMDL 5 stage 2 after release), #1448 holding folder. Waiting on core: #1463, #1555, #1564. Forward-port to beta, release-candidate, main: not started (D-045 pattern).
+
+**Disk lesson:** every worktree gets its own `target` of about 7 GB; share `CARGO_TARGET_DIR`, `cargo clean -p meedyadl` before trusting a test count, and delete it afterwards. Give each agent its own worktree: a reviewer once switched the shared one.
+
+---
+
+## ★★★★★★★★★★★★★★★★★★★★★★★★★ Previous — 2026-12-09: big issue batch in progress on ONE consolidated branch; PAUSED mid-build
 
 **STATE ON 10 Dec 2026, later (supersedes the older notes below where they differ):** `work/consolidated-2026-12-09` holds EVERY bundle: B1, B2, B3, B4, B5, B6a, B6b, B6c, B7, the Linux x64 `--bundles` step, the GAMDL 5 preparation, and verified hash-checked GAMDL installs (#1582, D-117, merged f652c082). Two Opus reviews of everything except the verified installs are done; their two serious findings are fixed (0dfdf259: wider library look has its own 8 s limit and never discards the first answer; portable Python update offered only on a new major/minor version); smaller points are #1585. All checks passed on the merged branch from a clean rebuild (3,082 + 8 + 6 backend tests, 1,206 frontend, clippy, deny, format, lint, type-check, build, licences, audit checks). A third Opus review (verified installs + the two fixes) was RUNNING when this was written.
 
@@ -5101,7 +5134,7 @@ Phases 1–2 are DONE (merged to alpha; content-complete at 1.12.0-alpha.35, ful
 A big multi-workstream autonomous run before the prep→alpha PR. **Model tiering in force:** sequential Fable 5 for deep analysis (fallback Opus); Sonnet/Haiku for implementation (Opus for complex). After each chunk: update issue + commit + update this handoff. **PR still NOT opened** — hold until the program's final step (owner: "STAGE COMMIT PUSH" is the last step).
 
 ### DONE this part (all committed + pushed)
-- **Org-wide actionlint CI rollout — DONE.** `.github/workflows/lint.yml` (actionlint, `SHELLCHECK_OPTS=--severity=error` so cosmetic style never fails) rolled out to **17 repos** across MeedyaSuite / MWBMPartners / Skriptey / Salem874 via PRs (alpha→beta→main priority); all 17 actionlint checks green, no deploys fired, tracking issue in each. **3 held repos fixed** (real bugs): Go2My.Link `if:false`→`vars.SFTP_DEPLOY_ENABLED` gate (#154→PR #155), WebMS-Intra broken `release.yml` heredoc + empty choice option + `head_commit.message` injection (#366→PR #367), iHymns empty option + injection (#1563→PR #1564). **2 main-targeted:** MeedyaSuite-core (#63→#64), NetPLAYERapp (#180→#181). Reusable tooling in scratchpad: `lint.yml` + `rollout-actionlint.sh` (idempotent, DRY_RUN=1). Not yet committed to a durable home (offer: MeedyaDL-Tools).
+- **Org-wide actionlint CI rollout — DONE.** `.github/workflows/lint.yml` (actionlint, `SHELLCHECK_OPTS=--severity=error` so cosmetic style never fails) rolled out to **17 repos** across MeedyaSuite / MWBMPartners / Skriptey / Salem874 via PRs (alpha→beta→main priority); all 17 actionlint checks green, no deploys fired, tracking issue in each. **3 held repos fixed** (real bugs): Go2My.Link `if:false`→`vars.SFTP_DEPLOY_ENABLED` gate (#154→PR #155), WebMS-Intra broken `release.yml` heredoc + empty choice option + `head_commit.message` injection (#366→PR #367), iHymns empty option + injection (#1563→PR #1564). **2 main-targeted:** MeedyaSuite-core (#63→#64), NetPLAYERapp (#180→#181). Reusable tooling in scratchpad: `lint.yml` + `rollout-actionlint.sh` (idempotent, DRY_RUN=1). Not yet committed to a durable home (offer: MeedyaSuite-tools).
 - **Rebase — DONE.** Rebased `prep` onto `origin/alpha` (was 52 ahead / 5 behind → **52 ahead / 0 behind**). Kept the session's `1.12.0-alpha.28` (resolved 4 version-manifest conflicts to prep's side, preserved alpha's dep bumps). `cargo check` clean. Force-pushed; **backup at `backup/prep-pre-rebase-2026-07-19`**. NOTE: next alpha auto-computes `1.12.0-alpha.30` (base from manifest 1.12.0 + counter max-tag+1) — verified; nothing to do.
 - **Security secret-scanning — DONE (#1032, `9f6fcc61`).** 2 "Generic" alerts = false positives, neutralised at source: JWT test key assembled via `format!("-----BEGIN {pem_kind}-----…")` (no contiguous PEM literal); `DEV_ACCESS_HASH` → `Option<&str>` with runtime `SHA-256("")` fallback (no hash literal). `.github/secret_scanning.yml` (paths-ignore help/**). CodeQL: **0 open** (16 fixed, 1 dismissed test-cookie); UI warning is staleness (last scan `main` Mar 20). **CAVEAT:** the secret-scanning alerts API returns `[]` with a classic `repo` token — couldn't enumerate/dismiss the exact 2; source fixes should auto-resolve on the scanned branch, else a 1-click UI dismiss closes them.
 - **Release-notes cumulative-template leak — DONE (#1033, `72e7dbfe`).** The cumulative template had a Tera `set` (loop-local) vs `set_global` bug → it ALWAYS rendered raw commit subjects, ignoring `Release-Note:` trailers (would leak commit-speak + internal method names even after merge). Rewrote `.github/cliff-cumulative-body.tera`: untrailered commits collapse to one "Under the hood: N internal changes ([#PR]…)" line; trailers bucket into What's new/fixed/Performance/Notes; PR-number links kept. Validated over `v1.10.1..v1.11.0-alpha.29` (zero commit-speak). **Backfilled v1.11.0-alpha.29** live (was raw git-cliff — #1028 isn't on `alpha` yet, that's WHY it leaked).

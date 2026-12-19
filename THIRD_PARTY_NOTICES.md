@@ -11,7 +11,7 @@ those copies.
 
 **Copies MeedyaDL provides.** MeedyaDL's installers contain MeedyaDL itself
 and one small Python package (construct, below). Some helper tools are downloaded from MeedyaDL's own mirror,
-MeedyaSuite/MeedyaDL-Tools: mp4decrypt and MediaInfo whenever MeedyaDL
+MeedyaSuite/MeedyaSuite-tools: mp4decrypt and MediaInfo whenever MeedyaDL
 downloads them; MP4Box on Windows, and on macOS and Linux when Homebrew or
 apt does not supply it; and FFmpeg when its usual source cannot be reached.
 The "Source Offers" appendix at the end of this file is MeedyaDL's
@@ -440,7 +440,7 @@ permissively MIT-licensed, no source-offer is required for it. Once the
 upload feature exists, pre-built binaries will be fetched on demand from
 rclone's official GitHub releases
 (<https://github.com/rclone/rclone/releases>), with the
-`MeedyaSuite/MeedyaDL-Tools` mirror as a fallback.
+`MeedyaSuite/MeedyaSuite-tools` mirror as a fallback.
 
 ---
 
@@ -462,7 +462,7 @@ that MeedyaDL distributes to you from its mirror:
 >
 > If MeedyaDL ever ships a **modified** build of an LGPL/GPL component,
 > the modified source tree will be published in a sibling repository
-> under <https://github.com/MeedyaSuite/MeedyaDL-Tools> alongside the
+> under <https://github.com/MeedyaSuite/MeedyaSuite-tools> alongside the
 > binary; the link above will redirect there for the affected version.
 > As of the current release, no LGPL/GPL component is modified.
 
@@ -471,7 +471,7 @@ that MeedyaDL distributes to you from its mirror:
 - Upstream source archive: `https://ffmpeg.org/releases/ffmpeg-<VERSION>.tar.xz`
   where `<VERSION>` is the version or build date shown for FFmpeg in
   Settings > Tools, as recorded in the mirror's
-  [`versions.json`](https://github.com/MeedyaSuite/MeedyaDL-Tools/blob/main/versions.json)
+  [`versions.json`](https://github.com/MeedyaSuite/MeedyaSuite-tools/blob/main/versions.json)
   when you downloaded it.
 - Source repository: <https://github.com/FFmpeg/FFmpeg>.
 
@@ -480,7 +480,7 @@ that MeedyaDL distributes to you from its mirror:
 - Upstream tagged release: `https://github.com/gpac/gpac/releases/tag/v<VERSION>`
   where `<VERSION>` is the version or build date shown for MP4Box in
   Settings > Tools, as recorded in the mirror's
-  [`versions.json`](https://github.com/MeedyaSuite/MeedyaDL-Tools/blob/main/versions.json)
+  [`versions.json`](https://github.com/MeedyaSuite/MeedyaSuite-tools/blob/main/versions.json)
   when you downloaded it (where it records one).
 - Source repository: <https://github.com/gpac/gpac>.
 
@@ -594,8 +594,9 @@ metadata convention:
 
 - **Rust crates**: each crate's own licence file comes with its source.
   Published crates can be read at `https://crates.io/crates/<name>`; the
-  crates taken straight from a Git repository (the MeedyaSuite-core ones)
-  carry theirs in that repository. One crate, `rookie` (MIT), is a modified
+  crates taken straight from a Git repository (the MeedyaSuite-core ones,
+  which are MIT-licensed but not published, because that repository is
+  private) carry theirs in that repository. One crate, `rookie` (MIT), is a modified
   copy kept in
   [`src-tauri/vendor/rookie`](src-tauri/vendor/rookie), with its licence
   file.

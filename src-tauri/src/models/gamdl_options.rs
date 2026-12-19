@@ -1682,6 +1682,12 @@ impl GamdlOptions {
     pub fn to_cli_args_v5(&self, apple_auth_path: &str) -> Vec<String> {
         let mut args = self.sign_in_args_v5(apple_auth_path);
         args.extend(self.rip_shared_args());
+        // 5.0 can fetch the lyrics file alone. The caller
+        // (`gamdl_rip_args`) refuses the request below 5.0, so the flag is
+        // only ever reached on a release that has it.
+        if self.synced_lyrics_only == Some(true) {
+            args.push("--lyrics-only".to_string());
+        }
         args
     }
 

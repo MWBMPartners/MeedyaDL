@@ -1,6 +1,9 @@
 <!-- Copyright (c) 2024-2026 MeedyaSuite. MIT licence. -->
 # GAMDL 5.x (preview branch) Audit — 10 Dec 2026
 
+> **Status (18 Dec 2026):** superseded by the audit of the released 5.0, `.github/audits/gamdl-v5.0-audit.md`; where the two differ, that one is right. The text below is kept as written.
+
+
 **Verdict: not installable yet and must stay refused. MeedyaDL can prepare now without changing anything for GAMDL 3.x or 4.x. Every GAMDL 4 download command MeedyaDL builds today would be rejected by 5.x before anything downloads, and the way a person signs in changes completely.**
 
 **This is a reading of source code. Nothing was installed, built or run.** Source read: glomatico/gamdl `origin/5.x` at `6b6514d` (9 Dec 2026), compared with tag `v4.1.3` (19 commits, 135 files); PyPI's data for `gamdl` and `cryptography` (10 Dec 2026); GitHub's licence data for the two new sub-projects; MeedyaDL `alpha` at `94b950c8`. The two sub-projects (`native/vendor/apple-auth`, `vendor/kotone`) were not checked out; they are described from `.gitmodules`, `build_support/` and the notices files.
@@ -104,7 +107,7 @@ New unlocking set-up messages (`drm/service.py`) are shown as `DRM backend confi
 | apple-auth 0.1.3 (`98c862f`) | compiled into `gamdl._native` plus private Python modules | MIT (GitHub) | sign-in library; see the concerns above |
 | Mbed TLS 3.6.8 | compiled in | Apache-2.0 | |
 | nlohmann/json 3.12.0 | compiled in | MIT | |
-| libplist 2.7.0 (Linux, Windows) | **statically linked** | **LGPL-2.1-or-later** | GAMDL ships the source and relink steps in its source package. MeedyaDL installs from PyPI and does not pass the wheel on itself. If the MeedyaDL-Tools mirror ever hosts GAMDL wheels, the LGPL duties apply (#1509). |
+| libplist 2.7.0 (Linux, Windows) | **statically linked** | **LGPL-2.1-or-later** | GAMDL ships the source and relink steps in its source package. MeedyaDL installs from PyPI and does not pass the wheel on itself. If the MeedyaSuite-tools mirror ever hosts GAMDL wheels, the LGPL duties apply (#1509). |
 | Kotone 0.2.0 (`ed1618b`) | copied in (`gamdl._vendor.kotone`) | MIT (GitHub) | default way of unlocking songs |
 | cryptography ≥41 | pip | Apache-2.0 or BSD-3-Clause | now a main requirement |
 | filelock ≥3.20,<4 | pip | MIT (4.4.2; older releases used the Unlicense) | |

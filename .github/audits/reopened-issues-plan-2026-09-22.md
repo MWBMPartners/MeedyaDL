@@ -97,7 +97,7 @@ answers to the questions below.
 - New issues to file (if the maintainer agrees): #759-C (split the inline
   enrichment block so the Apple-Music-dependent stages can be re-run —
   XL); "enrich single-song downloads" (from #95 — L); signed build
-  records on the MeedyaDL-Tools mirror (from #984); tiered session-log
+  records on the MeedyaSuite-tools mirror (from #984); tiered session-log
   retention (only if wanted, from #393 — S).
 
 If the maintainer wants security ahead of features, batch 7 can move up to
@@ -115,7 +115,7 @@ straight after batch 3 without affecting anything else.
    two? *Recommended: yes.*
 3. **#273:** For FFmpeg, record at install time where it came from and that
    build's date, and offer an update only when the same source has a build
-   more than about 30 days newer? And ask the MeedyaDL-Tools mirror to fill
+   more than about 30 days newer? And ask the MeedyaSuite-tools mirror to fill
    in MP4Box's version in its `versions.json` (blank today)?
    *Recommended: yes to both.*
 4. **#329:** Build the FFmpeg copy-with-tags writer for MKV (and WebM, OGV,
@@ -363,7 +363,7 @@ manual check by editing `last_seen_version` in a test settings file.
   (`update_checker.rs:1433-1451`) always answers "no update". In practice
   only N_m3u8DL-RE (tag `v0.6.0-beta`) is really checked: 1 of 5, not 2.
 - How each tool is installed matters for how it can be checked:
-  - mp4decrypt and MediaInfo come only from the MeedyaDL-Tools mirror
+  - mp4decrypt and MediaInfo come only from the MeedyaSuite-tools mirror
     (`dependency_manager.rs:1047-1053` and `:1135-1140`).
   - MP4Box comes from platform installers (Homebrew, `.pkg`, apt) with the
     mirror as a fallback (`:1119-1124`).
@@ -424,7 +424,7 @@ manual check on the Updates page against a machine with an older tool.
   and a daily "update available" would be noise. FFmpeg adopted from a
   package manager is left to that manager, as for the other tools.
 - Should the mirror's `versions.json` also fill in MP4Box (currently blank)?
-  That is a change in the MeedyaDL-Tools repository. **Recommended: yes,
+  That is a change in the MeedyaSuite-tools repository. **Recommended: yes,
   as a small follow-up there; until then, compare MP4Box with GPAC's own
   releases.**
 
@@ -738,10 +738,10 @@ the wrong backend" (CLAUDE.md, "Remote feature availability").
   "No published checksum found" warning path (`:1270`) and is bundled
   unverified.
 - **Found while checking:** two places name the mirror as
-  `MWBMPartners/MeedyaDL-Tools`, which does not exist (GitHub returns 404):
+  `MeedyaSuite/MeedyaSuite-tools`, which does not exist (GitHub returns 404):
   `release.yml:1455` (text written into the offline installer's
   source-offer file) and `THIRD_PARTY_LICENSES.md:426`. The real repository
-  is `MeedyaSuite/MeedyaDL-Tools` (as `release.yml:1156` and
+  is `MeedyaSuite/MeedyaSuite-tools` (as `release.yml:1156` and
   `tool-versions.toml` already say). Both lines only describe what would
   happen if MeedyaDL ever modified a component, so this is a wording fix,
   not a live broken promise — but it is in licence text, so it should be
@@ -782,7 +782,7 @@ agrees, one manual offline-installer build.
   release as the file protects against a damaged download, not against
   someone who can change the release. Real tamper protection would mean
   signed build records on the mirror, checked by this workflow — a change
-  in the MeedyaDL-Tools repository. **Recommended: file that as its own
+  in the MeedyaSuite-tools repository. **Recommended: file that as its own
   follow-up issue; do not hold this fix for it.**
 
 **Recommendation: build now** (batch 2, security quick fix).

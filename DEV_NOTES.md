@@ -2224,7 +2224,7 @@ The `meedyadl-v2` branch (24 commits, Feb 20–25 2026) was an early prototype f
 | 7z GPAC extraction (CI fix) | Reimplemented | dependency_manager.rs |
 | i18n infrastructure | Reimplemented | #111 |
 | Update preferences (auto-check, pre-release toggles) | Reimplemented | update_check_interval_hours, checkPreReleases |
-| Bundled deps extraction on first launch | Superseded | Mirror-based tool management (MeedyaDL-Tools) |
+| Bundled deps extraction on first launch | Superseded | Mirror-based tool management (MeedyaSuite-tools) |
 | Perl runtime + get_iplayer | Superseded | BBC iPlayer deferred to M8 (#102) |
 | aria2c / fpcalc bundling | Superseded | fpcalc replaced by embedded rusty-chromaprint |
 | Signed bundled deps for notarization | Not applicable | No bundled deps approach on main |
@@ -2233,7 +2233,7 @@ The `meedyadl-v2` branch (24 commits, Feb 20–25 2026) was an early prototype f
 
 1. **Don't cherry-pick from `meedyadl-v2`** — the code targets a different architecture (bundled deps, different settings schema, different type definitions). Create fresh feature branches from current `main`.
 2. **The v2 URL parser pattern is useful reference** — `9bcf848` has the multi-service detection logic (Apple Music, YouTube, BBC iPlayer, Spotify) with content type classification. Adapt the pattern, don't copy the code.
-3. **The v2 approach of packaging engines with the app is obsolete** — main uses mirror-based tool management via MeedyaDL-Tools repo. New service engines (yt-dlp, votify) should be installed via pip (like GAMDL) or downloaded from mirrors, not bundled in the installer.
+3. **The v2 approach of packaging engines with the app is obsolete** — main uses mirror-based tool management via MeedyaSuite-tools repo. New service engines (yt-dlp, votify) should be installed via pip (like GAMDL) or downloaded from mirrors, not bundled in the installer.
 4. **The `DownloadOptions` refactor in v2** (commit `96266e3`) has a useful `service_id` field pattern for routing downloads to the correct engine. Worth adapting when implementing #107.
 5. **Start each service milestone on a fresh branch** — `feat/bbc-iplayer` from `main` for M8, `feat/spotify` for M9, `feat/youtube` for M10. Keep PRs focused and mergeable.
 
@@ -2524,7 +2524,24 @@ Corrected all three filename references in `release.yml` (upload step + `latest.
 github = ["MWBMPartners", "MeedyaSuite"]
 ```
 
-This covers `MWBMPartners/MeedyaSuite-core` (shared Rust crates), `MeedyaSuite/MeedyaDL-Tools` (dependency mirrors), and any future repos under either org — regardless of branch, tag, or rev qualifiers. (This section previously named the second org `MeedyaDL` instead of `MeedyaSuite` — a typo that didn't match the actual `deny.toml`, and didn't even match the very next sentence's own example, `MeedyaSuite/MeedyaDL-Tools`.)
+This covers `MWBMPartners/MeedyaSuite-core` (shared Rust crates; private, see "Building with the private core library"), `MeedyaSuite/MeedyaSuite-tools` (dependency mirrors), and any future repos under either org — regardless of branch, tag, or rev qualifiers. (This section previously named the second org `MeedyaDL` instead of `MeedyaSuite` — a typo that didn't match the actual `deny.toml`, and didn't even match the very next sentence's own example, `MeedyaSuite/MeedyaSuite-tools`.)
+
+## Building with the private core library (D-118)
+
+MeedyaSuite-core (the shared code library behind `meedya-core`, `meedya-lang`, `meedya-fingerprint` and `meedya-lyrics`) is a **private** repository. Cargo downloads it with git, so every build, test and release job needs a read-only key. The maintainer's decision and the reasons are in `docs/decisions/D-118`.
+
+**On a developer machine:** sign in once with `gh auth login`, then `gh auth setup-git`. `.cargo/config.toml` makes cargo use the ordinary `git` program, which then uses that sign-in. Never paste a key into a file or a command.
+
+**In GitHub Actions:** the secret `MEEDYASUITE_CORE_READ_TOKEN` (a fine-grained key with *Contents: read-only* on MeedyaSuite-core and nothing else) is stored twice, under Settings > Secrets and variables > **Actions** and again under **Dependabot** (Dependabot cannot see Actions secrets). Every job that runs cargo, tauri or `npm run check:upstream-licences` calls the shared step `.github/actions/core-access` straight after checkout, passing that secret in. The step (`.github/scripts/core_access.sh`):
+
+- stops with one plain message if the key is missing; it never skips, because a skipped check would show a green tick for code nobody built;
+- checks the key works, and warns in the log when fewer than 30 days remain;
+- tells git to use the key for the core repository only, in the runner's own git settings, never in the repository, `Cargo.lock` or a cache;
+- refuses to run on a self-hosted machine.
+
+Other pieces: `.github/actions/install-cargo-deny` (cargo-deny 0.19.0 run on the runner, because the old Docker container action could not see the git setting); `scripts/media-lang/run_check_copies_with_key.py` (runs the language-policy check, which is a copy of core's master and must not be edited, with the key added to its downloads); `registries:` in `.github/dependabot.yml` (the same key for Dependabot's Rust updates); a last step in the CI backend job (Linux only, and only if earlier steps passed) that looks for the raw key, or a git address with a key in it, in the cargo folder and the checkout (not build output or `node_modules`) and fails if found; it is a tripwire, not a proof.
+
+**Renewing:** make a new key the same way (GitHub > Settings > Developer settings > Fine-grained tokens, owner MWBMPartners, only MeedyaSuite-core, Contents read-only), replace both secrets, then delete the old key. Pull requests from other people's copies of the repository get no secret, and the CodeQL Rust leg needs it too, so those checks fail with a plain message when the key is absent (intended: a skipped check would look green). A maintainer runs them from a branch in this repository. The API address in `core_access.sh` and the git rewrite hard-code the `MWBMPartners/MeedyaSuite-core` path; update them (and `run_check_copies_with_key.py`) if core moves to another organisation. `release.yml` takes the access step from the workflow's own revision (`.workflow-src` side checkout), so rebuilding an older tag by hand still works. Settings that only the repository owner can change: Actions > General > *Require approval for all external contributors* (so an outsider's workflow change is read before it runs), and secret scanning.
 
 ## Updater Signing Key Rotation (#401)
 

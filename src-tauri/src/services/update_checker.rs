@@ -28,7 +28,7 @@
 //     +-- check_gamdl_update()   --> PyPI JSON API (https://pypi.org/pypi/gamdl/json)
 //     |                               Compares installed version (pip show) with PyPI latest
 //     |
-//     +-- check_app_update()     --> GitHub Releases API (repos/MWBMPartners/MeedyaDL/releases)
+//     +-- check_app_update()     --> GitHub Releases API (repos/{MeedyaSuite,MWBMPartners}/MeedyaDL/releases)
 //     |                               Compares running version with latest release tag
 //     |                               Supports pre-release channel (releases?per_page=5)
 //     |
@@ -88,6 +88,109 @@ use crate::models::settings::UpdateChannel;
 use crate::services::{gamdl_capabilities, gamdl_service, python_manager, votify_capabilities};
 // platform: provides get_python_dir() for resolving the Python installation directory.
 use crate::utils::platform;
+
+// ============================================================
+// Repository location (org-transfer resilience)
+// ============================================================
+
+/// GitHub `owner/repo` slugs the app queries for its own releases, in order.
+///
+/// MeedyaDL is planned to move from the `MWBMPartners` org to `MeedyaSuite`.
+/// Builds shipped before the transfer must keep working afterwards, and builds
+/// shipped before it must also work once it happens, so every GitHub request
+/// for our own releases has a second address to fall back to.
+///
+/// **The CURRENT home is asked first** (`MWBMPartners/MeedyaDL`), the new one
+/// second. The new address does not exist yet, so asking it first made every
+/// update check send up to four requests that could only fail (release list,
+/// newest stable, release notes, `latest.json`) before the real one. GitHub
+/// only allows 60 unsigned requests an hour per internet connection, so that
+/// halved the headroom for nothing. After a move GitHub keeps the old address
+/// working through a redirect (already seen with the tools mirror), so the
+/// second entry is only a safety net if that redirect ever breaks. Once the
+/// transfer is done and a few releases have shipped, reverse or trim this list
+/// (tracked in a follow-up issue).
+pub const APP_REPO_SLUGS: [&str; 2] = ["MWBMPartners/MeedyaDL", "MeedyaSuite/MeedyaDL"];
+
+/// Ask each of `slugs` in order and return the first answer whose status is a
+/// success (200 to 299).
+///
+/// `build_url` turns a slug into the address to ask, `fetch` makes one request
+/// (so tests can supply their own answers and count the requests), and
+/// `status_of` reads the status number out of an answer. A success stops the
+/// loop at once: no further request is made.
+///
+/// If no address succeeds: when EVERY address answered 404 the (last) 404 comes
+/// back as `Ok`, because callers read that as "no releases yet". Otherwise the
+/// FIRST real failure (a 5xx or other non-404 answer, or a request that could
+/// not be made) comes back. A 404 from the second, not-yet-existing address
+/// must never hide that the first one could not be checked, or the app would
+/// say "up to date" when it simply could not look.
+async fn first_ok_answer<R, Fut>(
+    slugs: &[&str],
+    build_url: impl Fn(&str) -> String,
+    fetch: impl Fn(String) -> Fut,
+    status_of: impl Fn(&R) -> u16,
+) -> Result<R, String>
+where
+    Fut: std::future::Future<Output = Result<R, String>>,
+{
+    let mut last: Option<Result<R, String>> = None;
+    let mut first_real_failure: Option<Result<R, String>> = None;
+    for slug in slugs {
+        let url = build_url(slug);
+        match fetch(url.clone()).await {
+            Ok(r) if (200..300).contains(&status_of(&r)) => return Ok(r),
+            Ok(r) => {
+                log::debug!(
+                    "{url} returned HTTP {}; trying next repo location",
+                    status_of(&r)
+                );
+                if status_of(&r) != 404 && first_real_failure.is_none() {
+                    first_real_failure = Some(Ok(r));
+                } else {
+                    last = Some(Ok(r));
+                }
+            }
+            Err(e) => {
+                log::debug!("{url} request failed: {e}; trying next repo location");
+                if first_real_failure.is_none() {
+                    first_real_failure = Some(Err(e));
+                } else {
+                    last = Some(Err(e));
+                }
+            }
+        }
+    }
+    first_real_failure
+        .or(last)
+        .unwrap_or_else(|| Err("no repository locations configured".to_string()))
+}
+
+/// GET the first of [`APP_REPO_SLUGS`] that answers with a success status.
+///
+/// `build_url` receives each slug and returns the full URL to request. See
+/// [`first_ok_answer`] for what is returned when no address succeeds.
+async fn get_first_ok_for_app_repo(
+    client: &reqwest::Client,
+    build_url: impl Fn(&str) -> String,
+) -> Result<reqwest::Response, String> {
+    first_ok_answer(
+        &APP_REPO_SLUGS,
+        build_url,
+        |url| async move {
+            client
+                .get(&url)
+                .header("User-Agent", crate::utils::http_client::APP_USER_AGENT)
+                .header("Accept", "application/vnd.github.v3+json")
+                .send()
+                .await
+                .map_err(|e| e.to_string())
+        },
+        |r| r.status().as_u16(),
+    )
+    .await
+}
 
 // ============================================================
 // Update status model
@@ -882,15 +985,12 @@ fn get_updater_platform_key() -> &'static str {
 /// `true` if `latest.json` contains a `platforms.{key}` entry for this platform,
 /// `false` if the manifest is missing the entry, unparseable, or unreachable.
 async fn verify_manifest_has_platform(client: &reqwest::Client, tag: &str) -> bool {
-    let url =
-        format!("https://github.com/MWBMPartners/MeedyaDL/releases/download/{tag}/latest.json");
     let platform_key = get_updater_platform_key();
 
-    let response = match client
-        .get(&url)
-        .header("User-Agent", crate::utils::http_client::APP_USER_AGENT)
-        .send()
-        .await
+    let response = match get_first_ok_for_app_repo(client, |slug| {
+        format!("https://github.com/{slug}/releases/download/{tag}/latest.json")
+    })
+    .await
     {
         Ok(r) if r.status().is_success() => r,
         Ok(r) => {
@@ -1157,19 +1257,16 @@ pub async fn check_all_updates(
 
 /// Fetch the latest stable (non-pre-release) GitHub release (#267).
 async fn fetch_latest_stable_release() -> Result<Option<(String, String)>, String> {
-    let url = "https://api.github.com/repos/MWBMPartners/MeedyaDL/releases/latest";
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
         .build()
         .map_err(|e| format!("HTTP client error: {e}"))?;
 
-    let response = client
-        .get(url)
-        .header("User-Agent", crate::utils::http_client::APP_USER_AGENT)
-        .header("Accept", "application/vnd.github.v3+json")
-        .send()
-        .await
-        .map_err(|e| format!("GitHub API request failed: {e}"))?;
+    let response = get_first_ok_for_app_repo(&client, |slug| {
+        format!("https://api.github.com/repos/{slug}/releases/latest")
+    })
+    .await
+    .map_err(|e| format!("GitHub API request failed: {e}"))?;
 
     if !response.status().is_success() {
         return Ok(None);
@@ -1755,16 +1852,10 @@ async fn check_app_update(
     //   the margin from fourteen spare places to ninety-four. If this is
     //   ever not enough, the symptom is somebody being told they are up
     //   to date when they are not — so it is worth being generous.
-    let (url, is_list) = if check_pre_releases {
-        (
-            "https://api.github.com/repos/MWBMPartners/MeedyaDL/releases?per_page=100",
-            true,
-        )
+    let (path, is_list) = if check_pre_releases {
+        ("releases?per_page=100", true)
     } else {
-        (
-            "https://api.github.com/repos/MWBMPartners/MeedyaDL/releases/latest",
-            false,
-        )
+        ("releases/latest", false)
     };
 
     // Query the GitHub Releases API.
@@ -1776,13 +1867,11 @@ async fn check_app_update(
         .timeout(std::time::Duration::from_secs(15))
         .build()
         .map_err(|e| format!("Failed to create HTTP client: {e}"))?;
-    let response = client
-        .get(url)
-        .header("User-Agent", crate::utils::http_client::APP_USER_AGENT)
-        .header("Accept", "application/vnd.github.v3+json")
-        .send()
-        .await
-        .map_err(|e| format!("GitHub API request failed: {e}"))?;
+    let response = get_first_ok_for_app_repo(&client, |slug| {
+        format!("https://api.github.com/repos/{slug}/{path}")
+    })
+    .await
+    .map_err(|e| format!("GitHub API request failed: {e}"))?;
 
     if !response.status().is_success() {
         // 404 means no releases have been published yet — not an error condition.
@@ -2030,14 +2119,11 @@ async fn aggregate_intermediate_release_notes(
     // Always fetch the full release list (up to 20) for aggregation.
     // The initial update check may only fetch 5 releases (per_page=5 in pre-release mode),
     // which is insufficient when the user is many versions behind.
-    let url = "https://api.github.com/repos/MWBMPartners/MeedyaDL/releases?per_page=20";
-    let response = client
-        .get(url)
-        .header("User-Agent", crate::utils::http_client::APP_USER_AGENT)
-        .header("Accept", "application/vnd.github.v3+json")
-        .send()
-        .await
-        .ok()?;
+    let response = get_first_ok_for_app_repo(client, |slug| {
+        format!("https://api.github.com/repos/{slug}/releases?per_page=20")
+    })
+    .await
+    .ok()?;
     if !response.status().is_success() {
         return None;
     }
@@ -2530,7 +2616,7 @@ fn check_did_not_complete(name: &str, tool_id: Option<&str>) -> ComponentUpdate 
 }
 
 /// Checks a tool that is distributed EXCLUSIVELY through the
-/// MeedyaSuite/MeedyaDL-Tools mirror (mp4decrypt, MediaInfo) for an
+/// MeedyaSuite/MeedyaSuite-tools mirror (mp4decrypt, MediaInfo) for an
 /// update, by comparing the installed version against what the
 /// mirror's own `versions.json` currently records — never against the
 /// upstream project's own releases (Bento4's site has no versioned
@@ -2638,7 +2724,7 @@ async fn check_mirror_only_tool_update(
         } else {
             None
         },
-        release_url: Some("https://github.com/MeedyaSuite/MeedyaDL-Tools".to_string()),
+        release_url: Some("https://github.com/MeedyaSuite/MeedyaSuite-tools".to_string()),
         release_body: None,
         is_prerelease: false,
         tag_name: None,
@@ -2947,7 +3033,7 @@ fn ffmpeg_source_release_url(source: &str) -> String {
     match source {
         "btbn" => "https://github.com/BtbN/FFmpeg-Builds/releases/latest".to_string(),
         "evermeet" => "https://evermeet.cx/ffmpeg/".to_string(),
-        "mirror" => "https://github.com/MeedyaSuite/MeedyaDL-Tools".to_string(),
+        "mirror" => "https://github.com/MeedyaSuite/MeedyaSuite-tools".to_string(),
         _ => "https://ffmpeg.org/".to_string(),
     }
 }
@@ -3255,6 +3341,120 @@ async fn check_pip_engine_update(
 
 #[cfg(test)]
 mod tests {
+
+    /// The CURRENT home is asked first and the planned one second, so an update
+    /// check costs one request today (the planned address does not exist yet).
+    #[test]
+    fn app_repo_slugs_ask_the_current_home_first() {
+        assert_eq!(super::APP_REPO_SLUGS[0], "MWBMPartners/MeedyaDL");
+        assert_eq!(super::APP_REPO_SLUGS[1], "MeedyaSuite/MeedyaDL");
+    }
+
+    /// Every address the fake `fetch` below was asked, in order.
+    type AskedLog = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
+
+    /// Builds a fake `fetch` that answers from a script and records every
+    /// address asked. No network is used.
+    fn scripted(
+        answers: Vec<Result<u16, String>>,
+    ) -> (
+        AskedLog,
+        impl Fn(String) -> std::future::Ready<Result<u16, String>>,
+    ) {
+        let asked = AskedLog::default();
+        let log = asked.clone();
+        let answers = std::sync::Mutex::new(answers.into_iter());
+        let fetch = move |url: String| {
+            log.lock().unwrap().push(url);
+            std::future::ready(
+                answers
+                    .lock()
+                    .unwrap()
+                    .next()
+                    .expect("more requests than scripted answers"),
+            )
+        };
+        (asked, fetch)
+    }
+
+    fn url_for(slug: &str) -> String {
+        format!("https://example.test/{slug}/x")
+    }
+
+    /// First address answers: the second is never asked.
+    #[tokio::test]
+    async fn first_address_answering_means_no_second_request() {
+        let (asked, fetch) = scripted(vec![Ok(200)]);
+        let got = super::first_ok_answer(&super::APP_REPO_SLUGS, url_for, fetch, |s| *s).await;
+        assert_eq!(got, Ok(200));
+        assert_eq!(
+            *asked.lock().unwrap(),
+            vec!["https://example.test/MWBMPartners/MeedyaDL/x".to_string()]
+        );
+    }
+
+    /// First address says 404: the second is used and its answer returned.
+    #[tokio::test]
+    async fn a_404_from_the_first_address_uses_the_second() {
+        let (asked, fetch) = scripted(vec![Ok(404), Ok(200)]);
+        let got = super::first_ok_answer(&super::APP_REPO_SLUGS, url_for, fetch, |s| *s).await;
+        assert_eq!(got, Ok(200));
+        let asked = asked.lock().unwrap();
+        assert_eq!(asked.len(), 2);
+        assert!(asked[1].contains("MeedyaSuite/MeedyaDL"));
+    }
+
+    /// A request that fails outright (no answer) also moves on to the second.
+    #[tokio::test]
+    async fn a_failed_request_on_the_first_address_uses_the_second() {
+        let (asked, fetch) = scripted(vec![Err("offline".to_string()), Ok(200)]);
+        let got = super::first_ok_answer(&super::APP_REPO_SLUGS, url_for, fetch, |s| *s).await;
+        assert_eq!(got, Ok(200));
+        assert_eq!(asked.lock().unwrap().len(), 2);
+    }
+
+    /// Both say 404: it still means "no releases yet".
+    #[tokio::test]
+    async fn two_404s_stay_a_404() {
+        let (asked, fetch) = scripted(vec![Ok(404), Ok(404)]);
+        let got = super::first_ok_answer(&super::APP_REPO_SLUGS, url_for, fetch, |s| *s).await;
+        assert_eq!(got, Ok(404));
+        assert_eq!(asked.lock().unwrap().len(), 2);
+    }
+
+    /// A real failure from the first address is not hidden by a 404 from the
+    /// second (the app would wrongly say "up to date").
+    #[tokio::test]
+    async fn a_502_then_a_404_stays_the_502() {
+        let (_asked, fetch) = scripted(vec![Ok(502), Ok(404)]);
+        let got = super::first_ok_answer(&super::APP_REPO_SLUGS, url_for, fetch, |s| *s).await;
+        assert_eq!(got, Ok(502));
+    }
+
+    /// Same for a request that could not be made at all.
+    #[tokio::test]
+    async fn an_error_then_a_404_stays_the_error() {
+        let (_asked, fetch) = scripted(vec![Err("offline".to_string()), Ok(404)]);
+        let got = super::first_ok_answer(&super::APP_REPO_SLUGS, url_for, fetch, |s| *s).await;
+        assert_eq!(got, Err("offline".to_string()));
+    }
+
+    /// Two different real failures: the first one is the one reported.
+    #[tokio::test]
+    async fn the_first_real_failure_is_reported() {
+        let (_asked, fetch) = scripted(vec![Ok(500), Ok(503)]);
+        let got = super::first_ok_answer(&super::APP_REPO_SLUGS, url_for, fetch, |s| *s).await;
+        assert_eq!(got, Ok(500));
+    }
+
+    /// Both fail with no answer at all: the first error comes back.
+    #[tokio::test]
+    async fn both_addresses_erroring_returns_the_first_error() {
+        let (_asked, fetch) = scripted(vec![Err("one".to_string()), Err("two".to_string())]);
+        let got = super::first_ok_answer(&super::APP_REPO_SLUGS, url_for, fetch, |s| *s).await;
+        assert_eq!(got, Err("one".to_string()));
+    }
+
     #[test]
     fn a_patch_release_of_python_is_not_offered_as_an_update() {
         assert!(!super::portable_python_needs_update("3.12.8", "3.12.16"));

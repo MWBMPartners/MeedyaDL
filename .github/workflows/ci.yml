@@ -241,6 +241,13 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
 
+      # Reads the private MeedyaSuite-core library with a read-only key; fails
+      # plainly if the key is missing (see .github/actions/core-access).
+      - name: Set up read access to the private core library
+        uses: ./.github/actions/core-access
+        with:
+          token: ${{ secrets.MEEDYASUITE_CORE_READ_TOKEN }}
+
       # Step 2: Install Linux system dependencies required by Tauri.
       # These are C/C++ libraries that Tauri's Rust code links against.
       # Only runs on Linux (macOS and Windows have these built-in).
@@ -487,16 +494,21 @@ jobs:
       #   - Allowed crate sources (crates.io only)
       # Configuration is in src-tauri/deny.toml. GTK3 unmaintained advisories
       # from Tauri's Linux dependencies are explicitly ignored (no security risk).
-      # Only runs on Linux because cargo-deny-action is a container action
-      # (Docker-based) which is not supported on macOS or Windows runners.
+      # Only runs on Linux: the pinned cargo-deny download is a Linux program.
       # Licence/advisory checks are platform-independent so running once suffices.
-      # @see https://github.com/EmbarkStudios/cargo-deny-action
+      # It used to be EmbarkStudios/cargo-deny-action, a Docker container that
+      # cannot see the git setting `core-access` writes, so it could not read
+      # the private core library. The same version (0.19.0) now runs on the
+      # runner itself with the SAME arguments that action used:
+      # `--log-level warn --manifest-path src-tauri/Cargo.toml --all-features check`.
       # @see https://embarkstudios.github.io/cargo-deny/
+      - name: Install cargo-deny 0.19.0
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/install-cargo-deny
+
       - name: Cargo deny
         if: runner.os == 'Linux'
-        uses: EmbarkStudios/cargo-deny-action@3fd3802e88374d3fe9159b834c7714ec57d6c979 # v2
-        with:
-          manifest-path: src-tauri/Cargo.toml
+        run: cargo deny --log-level warn --manifest-path src-tauri/Cargo.toml --all-features check
 
       # Step 11: Run Rust unit tests.
       # Executes all #[test] functions in the src-tauri/src/ directory.
@@ -641,6 +653,34 @@ jobs:
         env:
           RUSTDOCFLAGS: "-A rustdoc::all"
 
+      # Last step: prove the read-only core key did not end up in any folder
+      # that is saved into the cache or sits in the checkout. It looks for the
+      # key itself and for the shape of a key placed in a git address. The
+      # pattern is built from two halves so this file does not match itself.
+      # Build output (`target`) and `node_modules` are skipped for speed: neither
+      # holds git settings. Fails the job if anything is found.
+      - name: Check the core key is not in the cache or the checkout
+        if: runner.os == 'Linux'
+        env:
+          CORE_TOKEN: ${{ secrets.MEEDYASUITE_CORE_READ_TOKEN }}
+        run: |
+          set -u
+          FOUND=0
+          SHAPE="x-access-token:github_p""at_"
+          for DIR in "$HOME/.cargo" "$GITHUB_WORKSPACE"; do
+            [ -d "$DIR" ] || continue
+            if [ -n "${CORE_TOKEN}" ] && grep -rIl --exclude-dir=target --exclude-dir=node_modules -F -e "${CORE_TOKEN}" "$DIR" >/dev/null 2>&1; then
+              echo "::error::The core library key was found in a file under ${DIR}. It must never be written to the checkout or a cached folder."
+              FOUND=1
+            fi
+            if grep -rIl --exclude-dir=target --exclude-dir=node_modules -F -e "${SHAPE}" "$DIR" >/dev/null 2>&1; then
+              echo "::error::A git address with a key in it was found in a file under ${DIR}. It must never be written to the checkout or a cached folder."
+              FOUND=1
+            fi
+          done
+          [ "$FOUND" -eq 0 ] && echo "No core key found in the cargo folder or the checkout."
+          exit "$FOUND"
+
   # ============================================================
   # Language Policy Copies Job (#1245)
   # ============================================================
@@ -670,11 +710,15 @@ jobs:
   # Python (already on the runner, standard library only) and a few seconds,
   # and asking GitHub the same question three times would add nothing.
   #
-  # GITHUB_TOKEN: the core repository is public, so no secret is needed to
-  # read it — the token is passed only so the commit lookup is authenticated.
-  # GitHub allows just 60 unauthenticated lookups an hour per address, and
-  # shared runners share addresses, so without it the job would fail at
-  # random. The workflow's `permissions: contents: read` above is all it uses.
+  # The core repository is now PRIVATE, so the checker cannot read it
+  # anonymously. `check_copies.py` is itself an exact copy of core's master and
+  # must not be edited (its fingerprint is checked), so this job runs it through
+  # `run_check_copies_with_key.py`, which adds the read-only key to every
+  # download and otherwise runs it unchanged. The key comes from the
+  # MEEDYASUITE_CORE_READ_TOKEN secret; GITHUB_TOKEN is passed as well only as
+  # the fallback it was before (it cannot read another private repository, so
+  # without the secret the job fails with a plain message, never silently).
+  # The workflow's `permissions: contents: read` above is all it uses.
   language-policy-copies:
     name: Language policy copies
     runs-on: ubuntu-latest
@@ -682,7 +726,10 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
 
+      - name: Test the key wrapper (no network)
+        run: python3 -I scripts/media-lang/test_run_check_copies_with_key.py
+
       - name: Check the policy copies against the master in MeedyaSuite-core
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 scripts/media-lang/check_copies.py
+          MEEDYASUITE_CORE_READ_TOKEN: ${{ secrets.MEEDYASUITE_CORE_READ_TOKEN }}
+        run: python3 scripts/media-lang/run_check_copies_with_key.py

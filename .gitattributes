@@ -52,3 +52,12 @@ src-tauri/src/services/download_queue/lyrics_steps_golden/*.txt -text
 src-tauri/src/models/golden/*.txt -text
 src-tauri/src/services/golden/*.txt -text
 src-tauri/src/utils/golden/*.txt -text
+
+# ---------------------------------------------------------------------------
+# Shell scripts always use Unix line endings
+# ---------------------------------------------------------------------------
+# A Windows checkout would otherwise turn "\n" into "\r\n" and bash would fail
+# on the first line (the CI step .github/scripts/core_access.sh runs on
+# Windows runners). Placed after the policy copies above; none of them is a
+# shell script, so nothing there is overridden.
+*.sh text eol=lf
