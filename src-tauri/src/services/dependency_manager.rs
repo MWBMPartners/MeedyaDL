@@ -3480,7 +3480,7 @@ async fn install_mp4box_from_pkg_inner(
     std::fs::create_dir_all(&payload_dir)
         .map_err(|e| format!("Failed to create payload directory: {e}"))?;
 
-    // Use a two-step process instead of sh -c to avoid shell injection.
+    // Run two separate programs, never a shell command line, to avoid shell injection.
     // Step 3a: Decompress with gunzip to a temp file.
     // Step 3b: Extract with cpio from the decompressed file.
     // See: https://github.com/MWBMPartners/MeedyaDL/issues/228
