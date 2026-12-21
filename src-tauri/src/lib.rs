@@ -335,6 +335,19 @@ fn setup_panic_handler() {
     }));
 }
 
+/// The label of the main window (see `tauri.conf.json`).
+const MAIN_WINDOW_LABEL: &str = "main";
+
+/// The label of the optional progress panel window (#1603).
+pub(crate) const PROGRESS_PANEL_LABEL: &str = "progress-panel";
+
+/// True only for the main window. The shutdown on `Destroyed` must run for
+/// this window alone: before #1603 any window's close was treated as the
+/// app quitting.
+fn is_main_window(label: &str) -> bool {
+    label == MAIN_WINDOW_LABEL
+}
+
 /// Creates and configures the system tray icon with its context menu and
 /// event handlers.
 ///
@@ -414,11 +427,9 @@ fn setup_system_tray(
     app: &tauri::App,
 ) -> Result<tauri::tray::TrayIcon, Box<dyn std::error::Error>> {
     use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem};
-    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder};
+    use tauri::tray::TrayIconBuilder;
     // `Manager` trait provides `.get_webview_window()` on AppHandle
     use tauri::Manager;
-    // `Emitter` trait provides `.emit()` for sending events to the frontend
-    use tauri::Emitter;
 
     // Build the tray menu items
     // "Show Window" -- brings the main window to focus
@@ -463,62 +474,30 @@ fn setup_system_tray(
     // for the lifetime of its enclosing scope.
     //
     // Reference: https://docs.rs/tauri/latest/tauri/tray/struct.TrayIconBuilder.html
-    let tray = TrayIconBuilder::new()
-        .menu(&tray_menu)
-        // Register a handler for clicks on items within the tray
-        // context menu. The `event.id()` corresponds to the string
-        // ID passed to `MenuItemBuilder::with_id(...)` above.
-        .on_menu_event(|app, event| {
-            match event.id().as_ref() {
-                // Show and focus the main window
-                "show" => {
-                    if let Some(window) = app.get_webview_window("main") {
-                        let _ = window.show();
-                        let _ = window.set_focus();
-                    }
-                }
-                // Trigger an update check by emitting an event to the frontend
-                "check_updates" => {
-                    if let Some(window) = app.get_webview_window("main") {
-                        let _ = window.emit("tray-check-updates", ());
-                    }
-                }
-                // Cleanly exit the application.
-                // Trigger the shutdown signal first so background tasks
-                // stop starting new work before the process exits.
-                "quit" => {
-                    let shutdown = app.state::<services::download_queue::ShutdownSignal>();
-                    shutdown.trigger();
-                    log::info!("Tray quit — shutdown signal sent to background tasks");
-                    app.exit(0);
-                }
-                _ => {}
+    // The configuration in `tauri.conf.json` (`app.trayIcon`) already makes
+    // Tauri build ONE icon, id `main`, with a picture and no menu. Building a
+    // second icon here left two icons (one with no picture) and put the
+    // tooltip and "Downloads:" line on the wrong one. So: use that icon when
+    // it exists, and build a new one (with the app's own picture) only when
+    // there is none.
+    let tray = match app.tray_by_id("main") {
+        Some(existing) => {
+            existing.set_menu(Some(tray_menu.clone()))?;
+            existing.on_menu_event(handle_tray_menu_event);
+            existing.on_tray_icon_event(handle_tray_icon_event);
+            existing
+        }
+        None => {
+            let mut builder = TrayIconBuilder::new()
+                .menu(&tray_menu)
+                .on_menu_event(handle_tray_menu_event)
+                .on_tray_icon_event(handle_tray_icon_event);
+            if let Some(icon) = app.default_window_icon() {
+                builder = builder.icon(icon.clone());
             }
-        })
-        // Handle direct clicks on the tray icon itself (not the context
-        // menu). This uses Rust's pattern matching with struct
-        // destructuring to match only left-button-up events, ignoring
-        // right-clicks (which open the context menu), double-clicks,
-        // and mouse-down events.
-        //
-        // On macOS, a left-click on the tray icon shows the context
-        // menu by default; this handler provides an additional
-        // "show window" shortcut on platforms where left-click is
-        // separate from menu display (Windows, some Linux DEs).
-        .on_tray_icon_event(|tray, event| {
-            if let tauri::tray::TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..  // Ignore position and other fields via `..` rest pattern
-            } = event
-            {
-                if let Some(window) = tray.app_handle().get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
-            }
-        })
-        .build(app)?;
+            builder.build(app)?
+        }
+    };
 
     log::info!("System tray icon initialized");
 
@@ -529,6 +508,55 @@ fn setup_system_tray(
         downloads_item,
     });
     Ok(tray)
+}
+
+/// Handles a click on an item in the tray menu (shared by both ways the
+/// icon can come into being; see `setup_system_tray`).
+fn handle_tray_menu_event(app: &tauri::AppHandle, event: tauri::menu::MenuEvent) {
+    use tauri::Emitter;
+    use tauri::Manager;
+    match event.id().as_ref() {
+        // Show and focus the main window
+        "show" => {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }
+        // Trigger an update check by emitting an event to the frontend
+        "check_updates" => {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.emit("tray-check-updates", ());
+            }
+        }
+        // Cleanly exit the application. Trigger the shutdown signal first
+        // so background tasks stop starting new work before the process exits.
+        "quit" => {
+            let shutdown = app.state::<services::download_queue::ShutdownSignal>();
+            shutdown.trigger();
+            log::info!("Tray quit — shutdown signal sent to background tasks");
+            app.exit(0);
+        }
+        _ => {}
+    }
+}
+
+/// Handles a click on the tray icon itself: a left-button release shows the
+/// main window (right-clicks open the menu; other events are ignored).
+fn handle_tray_icon_event(tray: &tauri::tray::TrayIcon, event: tauri::tray::TrayIconEvent) {
+    use tauri::tray::{MouseButton, MouseButtonState};
+    use tauri::Manager;
+    if let tauri::tray::TrayIconEvent::Click {
+        button: MouseButton::Left,
+        button_state: MouseButtonState::Up,
+        ..
+    } = event
+    {
+        if let Some(window) = tray.app_handle().get_webview_window("main") {
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+    }
 }
 
 /// Restores persisted download queue items and schedules delayed processing.
@@ -1639,6 +1667,17 @@ pub fn run() {
             if let tauri::WindowEvent::Destroyed = event {
                 use tauri::Manager;
                 let app = window.app_handle();
+                // Only the main window going away means the app is quitting.
+                // Any other window (the progress panel) closing must not
+                // start the shutdown or the exit backup.
+                if !is_main_window(window.label()) {
+                    return;
+                }
+                // The main window is gone: close the progress panel too,
+                // or the app would stay alive with shutdown already sent.
+                if let Some(panel) = app.get_webview_window(PROGRESS_PANEL_LABEL) {
+                    let _ = panel.destroy();
+                }
                 let shutdown = app.state::<services::download_queue::ShutdownSignal>();
                 shutdown.trigger();
                 log::info!("Window destroyed — shutdown signal sent to background tasks");
@@ -2296,5 +2335,37 @@ mod startup_settings_once_tests {
             .filter(|l| l.contains(concat!("config_service::", "load_settings_at_startup(")))
             .count();
         assert_eq!(calls, 1, "lib.rs must load the start-up settings once");
+    }
+}
+
+#[cfg(test)]
+mod window_close_tests {
+    use super::is_main_window;
+
+    #[test]
+    fn only_the_main_window_counts_as_quitting() {
+        assert!(is_main_window("main"));
+        assert!(!is_main_window("progress-panel"));
+        assert!(!is_main_window(""));
+    }
+
+    /// The `Destroyed` handler must look at the window's label before it
+    /// starts the shutdown (#1603).
+    #[test]
+    fn the_destroyed_handler_checks_the_label() {
+        let source = include_str!("lib.rs");
+        let handler = source
+            .split("WindowEvent::Destroyed = event")
+            .nth(1)
+            .expect("handler present");
+        let before_shutdown = handler.split("shutdown.trigger()").next().unwrap();
+        assert!(before_shutdown.contains("is_main_window(window.label())"));
+    }
+
+    /// The tray must reuse the configured icon rather than build a second.
+    #[test]
+    fn the_tray_reuses_the_configured_icon() {
+        let source = include_str!("lib.rs");
+        assert!(source.contains("app.tray_by_id(\"main\")"));
     }
 }
