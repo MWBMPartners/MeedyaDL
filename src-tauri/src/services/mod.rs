@@ -184,6 +184,15 @@ pub mod apple_music_api;
 /// present and non-trivially sized.
 pub mod cover_art_fallback;
 
+/// Reads one MusicBrainz release's approved front cover from the Cover Art
+/// Archive (#1621). Used only to fill in a cover an album arrived without.
+pub mod cover_art_archive;
+
+/// Rules and lookups for filling in a cover an album arrived without
+/// (#1621, D-144). Steps S1 to S4 are built; the part that ties them
+/// together and its Spotify hook are not (see the module's own note).
+pub mod missing_cover;
+
 /// Best-cover-art picker (M9-3).
 ///
 /// Asks each supported music platform in turn (not in parallel),

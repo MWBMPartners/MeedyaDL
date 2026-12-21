@@ -523,6 +523,204 @@ pub async fn fetch_itunes_lookup(
 }
 
 // ============================================================
+// Finding an album in Apple's public catalogue (#1621, D-144)
+// ============================================================
+//
+// Used only to fill in a cover for an album that arrived without one.
+// Both calls are public (no key). They return plain facts about the
+// albums found; deciding whether one of them really is THE album is the
+// job of `services/missing_cover/match_rules.rs`, never of these calls.
+
+/// One album as Apple's public catalogue describes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItunesAlbum {
+    /// Apple's number for the album (`collectionId`).
+    pub collection_id: String,
+    /// The album artist as Apple spells it.
+    pub artist_name: String,
+    /// The album name as Apple spells it.
+    pub collection_name: String,
+    /// How many songs Apple says the album has.
+    pub track_count: Option<u32>,
+    /// `explicit`, `cleaned` or `notExplicit`, when Apple says.
+    pub explicitness: Option<String>,
+    /// The 100-pixel picture address; the size is swapped in the address
+    /// to ask for a bigger one (see [`itunes_artwork_url_at_size`]).
+    pub artwork_url_100: Option<String>,
+}
+
+/// Reads the albums out of an iTunes search or lookup answer. Entries that
+/// are not albums, or have no number, artist or name, are skipped.
+pub(crate) fn parse_itunes_albums(body: &serde_json::Value) -> Vec<ItunesAlbum> {
+    let Some(results) = body.get("results").and_then(|r| r.as_array()) else {
+        return Vec::new();
+    };
+    results
+        .iter()
+        .filter_map(|r| {
+            // A lookup by barcode answers with `wrapperType: collection`;
+            // a search with `entity=album` does too. Anything else (a
+            // track, an artist) is not an album.
+            if r.get("wrapperType").and_then(|w| w.as_str()) != Some("collection") {
+                return None;
+            }
+            let id = r.get("collectionId").and_then(|v| v.as_u64())?;
+            let artist = r.get("artistName").and_then(|v| v.as_str())?.to_string();
+            let name = r
+                .get("collectionName")
+                .and_then(|v| v.as_str())?
+                .to_string();
+            if artist.trim().is_empty() || name.trim().is_empty() {
+                return None;
+            }
+            Some(ItunesAlbum {
+                collection_id: id.to_string(),
+                artist_name: artist,
+                collection_name: name,
+                track_count: r
+                    .get("trackCount")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| u32::try_from(v).ok()),
+                explicitness: r
+                    .get("collectionExplicitness")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string),
+                artwork_url_100: r
+                    .get("artworkUrl100")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string),
+            })
+        })
+        .collect()
+}
+
+/// The address for the same picture at another size. Apple's picture
+/// addresses end in `/100x100bb.jpg`; the size part is replaced. `None`
+/// when the address has no such part (nothing is guessed).
+pub fn itunes_artwork_url_at_size(url_100: &str, size: u32) -> Option<String> {
+    let (head, tail) = url_100.rsplit_once('/')?;
+    let (dims, ext) = tail.split_once('.')?;
+    let (w, h_and_suffix) = dims.split_once('x')?;
+    if w.is_empty() || !w.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let suffix: String = h_and_suffix
+        .chars()
+        .skip_while(|c| c.is_ascii_digit())
+        .collect();
+    if h_and_suffix
+        .chars()
+        .next()
+        .is_none_or(|c| !c.is_ascii_digit())
+    {
+        return None;
+    }
+    Some(format!("{head}/{size}x{size}{suffix}.{ext}"))
+}
+
+/// A barcode is 8 to 14 digits (UPC, EAN). Anything else is refused before
+/// any request is made.
+pub(crate) fn is_plausible_barcode(code: &str) -> bool {
+    (8..=14).contains(&code.len()) && code.chars().all(|c| c.is_ascii_digit())
+}
+
+/// The shortest gap between two name searches, app-wide (D-144 plan): the
+/// public search is meant for occasional lookups, so searches are spaced.
+const ITUNES_SEARCH_GAP: std::time::Duration = std::time::Duration::from_secs(3);
+
+static ITUNES_SEARCH_LAST: std::sync::LazyLock<tokio::sync::Mutex<Option<std::time::Instant>>> =
+    std::sync::LazyLock::new(|| tokio::sync::Mutex::new(None));
+
+/// Waits until at least [`ITUNES_SEARCH_GAP`] has passed since the last
+/// name search, then stamps now. The lock is held while waiting, so
+/// searches queue up in order.
+async fn pace_itunes_search() {
+    let mut last = ITUNES_SEARCH_LAST.lock().await;
+    if let Some(prev) = *last {
+        let elapsed = prev.elapsed();
+        if elapsed < ITUNES_SEARCH_GAP {
+            tokio::time::sleep(ITUNES_SEARCH_GAP - elapsed).await;
+        }
+    }
+    *last = Some(std::time::Instant::now());
+}
+
+/// Finds albums by barcode in the public catalogue (no key). An empty list
+/// means Apple has none; `Err` means the request failed.
+pub async fn itunes_albums_by_barcode(
+    barcode: &str,
+    storefront: Option<&str>,
+) -> Result<Vec<ItunesAlbum>, String> {
+    if !is_plausible_barcode(barcode) {
+        return Err("not a barcode".to_string());
+    }
+    let mut query: Vec<(&str, String)> = vec![
+        ("upc", barcode.to_string()),
+        ("entity", "album".to_string()),
+    ];
+    if let Some(c) =
+        storefront.filter(|s| s.len() == 2 && s.chars().all(|c| c.is_ascii_alphabetic()))
+    {
+        query.push(("country", c.to_ascii_lowercase()));
+    }
+    itunes_get_albums("https://itunes.apple.com/lookup", &query).await
+}
+
+/// Searches the public catalogue for albums by artist and album name (no
+/// key), at most 25 results, in the person's store country. Searches are
+/// spaced at least three seconds apart across the whole app.
+pub async fn itunes_search_albums(
+    artist: &str,
+    album: &str,
+    storefront: Option<&str>,
+) -> Result<Vec<ItunesAlbum>, String> {
+    let term = format!("{artist} {album}");
+    if term.trim().is_empty() {
+        return Err("nothing to search for".to_string());
+    }
+    let mut query: Vec<(&str, String)> = vec![
+        ("term", term),
+        ("entity", "album".to_string()),
+        ("media", "music".to_string()),
+        ("limit", "25".to_string()),
+    ];
+    if let Some(c) =
+        storefront.filter(|s| s.len() == 2 && s.chars().all(|c| c.is_ascii_alphabetic()))
+    {
+        query.push(("country", c.to_ascii_lowercase()));
+    }
+    pace_itunes_search().await;
+    itunes_get_albums("https://itunes.apple.com/search", &query).await
+}
+
+/// One GET to the public catalogue, read as a list of albums.
+async fn itunes_get_albums(
+    base: &str,
+    query: &[(&str, String)],
+) -> Result<Vec<ItunesAlbum>, String> {
+    let client = crate::utils::http_client::build_simple(15)?;
+    let response = client
+        .get(base)
+        .query(query)
+        .header(
+            "User-Agent",
+            crate::utils::http_client::SAFARI_MACOS_USER_AGENT.as_str(),
+        )
+        .send()
+        .await
+        .map_err(|e| format!("iTunes request failed: {e}"))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("iTunes returned HTTP {status}"));
+    }
+    let body: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|e| format!("Failed to parse iTunes answer: {e}"))?;
+    Ok(parse_itunes_albums(&body))
+}
+
+// ============================================================
 // URL Parsing
 // ============================================================
 
@@ -3423,6 +3621,64 @@ pub async fn fetch_artist_promo_video(
 
 #[cfg(test)]
 mod tests {
+    // ── #1621: finding an album in the public catalogue ──
+    //
+    // The answers below are built from Apple's documented search and lookup
+    // answer shapes. They are NOT recorded answers: whether Apple's real
+    // answers tell a clean and an explicit edition apart still needs a check
+    // on a real machine (listed in the #1621 plan).
+
+    #[test]
+    fn albums_are_read_from_a_documented_search_answer() {
+        let body = serde_json::json!({"resultCount":2,"results":[
+            {"wrapperType":"collection","collectionType":"Album","collectionId":123u64,
+             "artistName":"Some Artist","collectionName":"Some Album","trackCount":10,
+             "collectionExplicitness":"notExplicit",
+             "artworkUrl100":"https://is1-ssl.mzstatic.com/image/thumb/Music/a/b/c/100x100bb.jpg"},
+            {"wrapperType":"artist","artistName":"Someone"}]});
+        let albums = super::parse_itunes_albums(&body);
+        assert_eq!(albums.len(), 1);
+        assert_eq!(albums[0].collection_id, "123");
+        assert_eq!(albums[0].track_count, Some(10));
+        assert_eq!(albums[0].explicitness.as_deref(), Some("notExplicit"));
+    }
+
+    #[test]
+    fn empty_and_broken_answers_give_no_albums() {
+        assert!(
+            super::parse_itunes_albums(&serde_json::json!({"resultCount":0,"results":[]}))
+                .is_empty()
+        );
+        assert!(super::parse_itunes_albums(&serde_json::json!({})).is_empty());
+        assert!(super::parse_itunes_albums(&serde_json::json!("oops")).is_empty());
+        // An album with no name is not usable.
+        let body = serde_json::json!({"results":[
+            {"wrapperType":"collection","collectionId":1u64,"artistName":"A"}]});
+        assert!(super::parse_itunes_albums(&body).is_empty());
+    }
+
+    #[test]
+    fn picture_address_size_is_swapped_only_when_the_shape_is_known() {
+        assert_eq!(
+            super::itunes_artwork_url_at_size("https://x/a/b/100x100bb.jpg", 1400).as_deref(),
+            Some("https://x/a/b/1400x1400bb.jpg")
+        );
+        assert_eq!(
+            super::itunes_artwork_url_at_size("https://x/a/b/cover.jpg", 1400),
+            None
+        );
+        assert_eq!(super::itunes_artwork_url_at_size("nonsense", 1400), None);
+    }
+
+    #[test]
+    fn only_plausible_barcodes_are_sent() {
+        assert!(super::is_plausible_barcode("0602537123456"));
+        assert!(!super::is_plausible_barcode("123"));
+        assert!(!super::is_plausible_barcode("12345678901234567"));
+        assert!(!super::is_plausible_barcode("06025371234ab"));
+        assert!(!super::is_plausible_barcode(""));
+    }
+
     // ── #1210: which album a song link belongs to ──
 
     #[test]
