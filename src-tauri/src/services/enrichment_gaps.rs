@@ -471,7 +471,7 @@ fn all_have_sibling(audio_files: &[std::path::PathBuf], ext: &str) -> bool {
 }
 
 /// Collect every audio file directly under `album_dir` (non-recursive).
-fn collect_audio_files(album_dir: &Path) -> Vec<std::path::PathBuf> {
+pub(crate) fn collect_audio_files(album_dir: &Path) -> Vec<std::path::PathBuf> {
     const AUDIO_EXTS: &[&str] = &["m4a", "flac", "mp3", "ogg", "opus", "wav"];
     let Ok(entries) = std::fs::read_dir(album_dir) else {
         return Vec::new();

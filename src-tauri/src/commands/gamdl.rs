@@ -3588,6 +3588,27 @@ pub fn scan_enrichment_gaps(
     crate::services::enrichment_gaps::scan_album_dir(&dir, manifest.as_ref())
 }
 
+/// Finishes the after-download steps an album is still missing, without
+/// downloading anything (#759 part B, D-142). Waits for the queue's
+/// maintenance slot, so it never runs beside a download. Never renames or
+/// deletes a file. `busy` in the answer means the slot was not free in time
+/// and nothing was changed.
+///
+/// **Frontend caller:** `fillEnrichmentGaps(albumDir)` in
+/// `src/lib/tauri-commands.ts`.
+#[tauri::command]
+pub async fn fill_enrichment_gaps(
+    app: tauri::AppHandle,
+    queue: State<'_, QueueHandle>,
+    album_dir: String,
+) -> Result<crate::services::enrichment_fill::FillSummary, String> {
+    let dir = std::path::PathBuf::from(&album_dir);
+    if !dir.is_dir() || !dir.join("manifest.meedyadl").is_file() {
+        return Err("This album folder has no download record to fill from.".to_string());
+    }
+    crate::services::enrichment_fill::fill_with_slot(app, queue.inner().clone(), dir).await
+}
+
 // ============================================================
 // Queue import: checks on what a queue file may contain (#229)
 // ============================================================

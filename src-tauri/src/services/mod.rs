@@ -522,6 +522,7 @@ pub mod odesli_service;
 /// Stages whose output is tag-embedded with no manifest record
 /// return "unknown" — Phase 2 adds ffprobe-based tag detection.
 /// Runner that re-executes missing stages is deferred to Phase 2.
+pub mod enrichment_fill;
 pub mod enrichment_gaps;
 pub mod enrichment_record;
 

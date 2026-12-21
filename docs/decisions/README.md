@@ -147,6 +147,7 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-139](D-139-single-song-links-change-only-their-own-song.md) | 2026-12-21 | A single-song link changes only its own song | In force |
 | [D-140](D-140-the-manifest-records-what-each-enrichment-stage-did.md) | 2026-12-21 | The manifest records what each enrichment step did, per file | In force |
 | [D-141](D-141-tools-mirror-signs-itself-and-the-app-checks-the-signature.md) | 2026-12-21 | Tools mirror: it signs itself on publish; the app checks the signature | In force (not built; needs the owner's key) |
+| [D-142](D-142-fill-gaps-finishes-missing-steps-without-downloading.md) | 2026-12-21 | Fill gaps finishes an album's missing steps without downloading | In force |
 
 ## Forward links
 
