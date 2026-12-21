@@ -15,7 +15,7 @@ nothing said so (#1135).
 
 The dangerous shape is not a crash. It is a field that goes missing and
 is then read as "false" or "empty", so the run ends green having done
-nothing. This check looks for the four shapes that do that:
+nothing. This check looks for the five shapes that do that:
 
   1. SWALLOWED  a `gh ... --json` command whose error is thrown away
                 (`2>/dev/null`, `|| true`, `|| continue`, `|| :`);
@@ -163,7 +163,7 @@ def check_file(path: Path, shown: str) -> list[str]:
                 while start > 0 and "subprocess.run(" not in lines[start]:
                     start -= 1
                 end = n
-                while end < len(lines) - 1 and "capture_output" not in lines[end] and ")" not in lines[end + 1:end + 2]:
+                while end < len(lines) - 1 and "capture_output" not in lines[end] and ")" not in "".join(lines[end + 1:end + 2]):
                     end += 1
                 if marked(lines, start + 1, n + 1):
                     continue

@@ -61,6 +61,18 @@ def main() -> int:
         if not cond:
             failures.append(f"{label}\n{out}")
 
+    # An unexpected failure (an unreadable list file) is "could not check" (2),
+    # never "drift" (1).
+    bad_root = make_repo({b: {"a.yml": "one\n"} for b in BRANCHES})
+    bad_list = bad_root / "bad.txt"
+    bad_list.write_bytes(b"same \xff\xfe.yml\n")
+    p = subprocess.run(
+        [sys.executable, "-I", str(SCRIPT), "--list", str(bad_list), "--root", str(bad_root)],
+        capture_output=True,
+        text=True,
+    )
+    expect("an unexpected error exits 2", p.returncode == 2, p.stdout + p.stderr)
+
     same_all = {b: {"a.yml": "one\n", "b.yml": "two\n"} for b in BRANCHES}
     root = make_repo(same_all)
     rc, out = run(root, "same a.yml\nsame b.yml\n")

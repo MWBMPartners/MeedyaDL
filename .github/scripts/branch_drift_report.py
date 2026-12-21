@@ -138,7 +138,7 @@ def inventory(root: Path, remote: str, branches: tuple[str, ...], prefixes: list
     return "\n".join(rows)
 
 
-def main() -> int:
+def _run() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--list", required=True, type=Path)
     ap.add_argument("--root", type=Path, default=Path("."))
@@ -169,6 +169,17 @@ def main() -> int:
         args.out.write_text(text + "\n", encoding="utf-8")
     print(text)
     return 1
+
+
+def main() -> int:
+    """Any unexpected failure is "could not check" (2), never "drift" (1)."""
+    try:
+        return _run()
+    except SystemExit:
+        raise
+    except Exception as error:  # noqa: BLE001 - deliberately broad
+        print(f"::error::Branch drift report could not run: unexpected {type(error).__name__}: {error}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
