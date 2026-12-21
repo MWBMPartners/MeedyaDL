@@ -57,7 +57,10 @@ pub fn sync_service_of(path: &Path) -> Option<SyncService> {
         })
         .collect();
     for (i, name) in names.iter().enumerate() {
-        let name = name.as_str();
+        // macOS shows the folder under a plain name but stores it with
+        // `.localized` ("Automatically Add to Music.localized"); older
+        // iTunes versions called it "Automatically Add to iTunes".
+        let name = name.as_str().trim_end_matches(".localized");
         if name == "automatically add to music" || name == "automatically add to itunes" {
             return Some(SyncService::MusicAutoAdd);
         }
@@ -122,7 +125,11 @@ mod tests {
         );
         assert_eq!(
             svc("/Users/a/Music/Music/Media.localized/Automatically Add to Music.localized"),
-            None
+            Some(SyncService::MusicAutoAdd)
+        );
+        assert_eq!(
+            svc("/Users/a/Music/iTunes/iTunes Media/Automatically Add to iTunes/x"),
+            Some(SyncService::MusicAutoAdd)
         );
         assert_eq!(
             svc("/Users/a/Music/Media/Automatically Add to Music/x"),
