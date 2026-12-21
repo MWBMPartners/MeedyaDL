@@ -1,0 +1,44 @@
+# Files that are meant to be the same on every channel branch (alpha, beta,
+# release-candidate, main), read by .github/scripts/branch_drift_report.py
+# and the weekly "Branch Drift Report" workflow (#1137 part B, D-133).
+#
+# Two kinds of line. Anything else (blank lines, # comments) is ignored.
+#
+#   same     <path>             must be byte-for-byte identical on all four
+#                               branches; a branch that lacks it counts as
+#                               different
+#   differs  <path>  # reason   deliberately different. Never reported; the
+#                               line is only here so the next person knows
+#                               it was decided, and why
+#
+# A file named on NO line is ignored. That is on purpose: a new file must
+# never make this report cry wolf, and a list nobody trusts gets ignored.
+#
+# HOW TO USE IT: when alpha has been promoted and a file really is the same
+# everywhere, add a `same` line for it. From then on any branch drifting
+# away from it is reported once a week, in ONE tracking issue.
+#
+# Measured on 2026-12-21 (blob comparison of origin/alpha, beta,
+# release-candidate and main): only the three files below were identical on
+# all four branches. Most others differ because alpha is ahead of the
+# other branches until it is promoted, which is expected, not drift. They
+# are listed as comments in "Not yet" so they are easy to promote later.
+
+same .github/actions/core-access/action.yml
+same .github/actions/install-cargo-deny/action.yml
+same .github/scripts/core_access.sh
+
+# Not yet (differ today because alpha is ahead; move up to `same` once
+# alpha has been promoted and they match):
+#   .github/workflows/forward-port-security.yml
+#   .github/workflows/pr-security.yml
+#   .github/workflows/release-note-gate.yml
+#   .github/workflows/pr-title.yml
+#   .github/workflows/version-bump.yml
+#   .github/workflows/update-security-policy.yml
+
+# Deliberately different by design:
+differs .github/workflows/alpha-release.yml  # each channel has its own release workflow body
+differs .github/workflows/beta-release.yml  # each channel has its own release workflow body
+differs .github/workflows/release-candidate-release.yml  # each channel has its own release workflow body
+differs .github/dependabot.yml  # each branch's file names its own target-branch entries

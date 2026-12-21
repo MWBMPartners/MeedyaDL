@@ -79,6 +79,17 @@ that needs repository admin rights the CI job does not have, and should not
 have. It only checks the wiring, which is the half that lives in the
 repository and the half that was missing all three times.
 
+SECRETS ONLY A WORKFLOW READS (#1171)
+-------------------------------------
+Everything above is about values the APP code reads. The macOS signing secrets
+(`APPLE_*`) are read only by workflows, so the same silent-inert shape could
+hide there, and was mistaken for "never created" in #1171 because the repository
+secret list does not show organisation secrets. So the second half of this
+script compares every `secrets.NAME` a workflow reads with the list in
+`tools/audit-checks/workflow_secrets.txt`: a secret read but not listed, or
+listed but no longer read, is a finding. It cannot tell whether a secret has a
+value on GitHub; it makes sure each one is a named, noted decision.
+
 Exit code:
   0 — no findings, OR findings without --strict
   1 — at least one finding AND --strict was passed
@@ -733,5 +744,90 @@ def check() -> int:
     return 0
 
 
+WORKFLOWS_DIR = ROOT / ".github" / "workflows"
+WORKFLOW_SECRETS_LIST = Path(__file__).resolve().parent / "workflow_secrets.txt"
+
+# `secrets.NAME`. GITHUB_TOKEN is made by GitHub for every run and is never a
+# secret somebody has to create, so it is not listed anywhere.
+_SECRET_REF = re.compile(r"\bsecrets\.([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def read_workflow_secrets(workflows_dir: Path) -> dict[str, list[str]]:
+    """`{secret name: ["file:line", ...]}` for every `secrets.NAME` a workflow
+    reads, ignoring comment lines and GITHUB_TOKEN."""
+    found: dict[str, list[str]] = {}
+    for path in sorted(workflows_dir.glob("*.yml")):
+        for n, line in enumerate(path.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+            if line.lstrip().startswith("#"):
+                continue
+            for name in _SECRET_REF.findall(line):
+                if name != "GITHUB_TOKEN":
+                    found.setdefault(name, []).append(f"{path.name}:{n}")
+    return found
+
+
+def read_workflow_secrets_list(path: Path) -> dict[str, str] | None:
+    """`{name: note}` from the list file, or None if it cannot be read."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    listed: dict[str, str] = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        body, _, note = line.partition("#")
+        name = body.strip()
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+            listed[name] = note.strip()
+    return listed
+
+
+def check_workflow_secrets(
+    workflows_dir: Path = WORKFLOWS_DIR, list_path: Path = WORKFLOW_SECRETS_LIST
+) -> list[str]:
+    """Findings for secrets only workflows read. Empty means clean.
+
+    An unreadable or empty list, or no workflows, is itself a finding: with
+    nothing to compare against, "no findings" would be agreement with a guess.
+    """
+    listed = read_workflow_secrets_list(list_path)
+    if not listed:
+        return [f"{list_path.name} — the list of workflow secrets is missing or empty, so this check has nothing to compare against"]
+    if not list(workflows_dir.glob("*.yml")):
+        return [f"{workflows_dir} — no workflow files found, so this check has nothing to read"]
+    read = read_workflow_secrets(workflows_dir)
+    findings: list[str] = []
+    for name, sites in sorted(read.items()):
+        if name not in listed:
+            findings.append(
+                f"{sites[0]} — secret {name} is read by a workflow but is not in "
+                f"tools/audit-checks/workflow_secrets.txt. Add it there with a note on "
+                f"what goes wrong silently if it is missing."
+            )
+    for name in sorted(listed):
+        if name not in read:
+            findings.append(
+                f"tools/audit-checks/workflow_secrets.txt — {name} is listed but no workflow "
+                f"reads it any more. Remove the line (and the secret, if nothing else uses it)."
+            )
+    return findings
+
+
+def main() -> int:
+    code = check()
+    findings = check_workflow_secrets()
+    if findings:
+        print("### Workflow secrets list does not match what the workflows read")
+        print()
+        for f in findings:
+            print(f"  • {f}")
+        print()
+        if "--strict" in sys.argv:
+            code = 1
+    return code
+
+
 if __name__ == "__main__":
-    sys.exit(check())
+    sys.exit(main())

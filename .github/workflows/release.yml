@@ -2008,6 +2008,16 @@ jobs:
           fi
 
           IS_DRAFT=$(gh release view "$TAG" --repo "$REPO" --json isDraft --jq .isDraft)
+          # Only "true" and "false" are answers. An empty or other value
+          # means the field went missing, which must not be read as "already
+          # published" and leave the draft hidden from users (#1137).
+          case "$IS_DRAFT" in
+            true|false) ;;
+            *)
+              echo "::error::Could not tell whether $TAG is a draft (isDraft came back as '${IS_DRAFT}'). Stopping instead of guessing."
+              exit 1
+              ;;
+          esac
           if [ "$IS_DRAFT" != "true" ]; then
             echo "Prerelease $TAG is already published — no action"
             exit 0

@@ -309,6 +309,43 @@ def end_to_end_failure() -> str | None:
     return None
 
 
+def workflow_secret_failures() -> list[str]:
+    """The workflow-only secrets half (#1171): real tree clean, each planted fault caught."""
+    import tempfile
+
+    bad: list[str] = []
+    real = check.check_workflow_secrets()
+    if real:
+        bad.append(f"workflow secrets: the real repository should be clean, got {real}")
+
+    def run(workflow_text: str, list_text: str | None) -> list[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            wf = Path(tmp) / "workflows"
+            wf.mkdir()
+            (wf / "a.yml").write_text(workflow_text, encoding="utf-8")
+            lst = Path(tmp) / "list.txt"
+            if list_text is not None:
+                lst.write_text(list_text, encoding="utf-8")
+            return check.check_workflow_secrets(wf, lst)
+
+    wf = "      env:\n        X: ${{ secrets.NEW_THING }}\n        T: ${{ secrets.GITHUB_TOKEN }}\n"
+    if run(wf, "NEW_THING  # note\n"):
+        bad.append("workflow secrets: a listed, read secret should be clean (and GITHUB_TOKEN ignored)")
+    out = run(wf, "OTHER  # note\n")
+    if not any("NEW_THING" in f and "not in" in f for f in out):
+        bad.append(f"workflow secrets: a secret read but not listed was not reported: {out}")
+    if not any("OTHER" in f and "no workflow reads" in f for f in out):
+        bad.append(f"workflow secrets: a listed secret nothing reads was not reported: {out}")
+    if not run(wf, None):
+        bad.append("workflow secrets: a missing list must be a finding, not a pass")
+    if not run(wf, "# only comments\n"):
+        bad.append("workflow secrets: an empty list must be a finding, not a pass")
+    commented = "      # X: ${{ secrets.COMMENTED_OUT }}\n      env:\n        X: ${{ secrets.NEW_THING }}\n"
+    if run(commented, "NEW_THING  # note\n"):
+        bad.append("workflow secrets: a commented-out reference should not count")
+    return bad
+
+
 def main() -> int:
     failures: list[str] = []
     problem = end_to_end_failure()
@@ -327,6 +364,7 @@ def main() -> int:
                 f"{description}: counted as reaching={got_certain} (want {want_certain}), "
                 f"reported as unconfirmed={got_uncertain} (want {want_uncertain})"
             )
+    failures.extend(workflow_secret_failures())
     if failures:
         print("FAILED:")
         for f in failures:
