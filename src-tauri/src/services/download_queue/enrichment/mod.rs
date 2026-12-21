@@ -5,6 +5,15 @@
 // renames, artwork, fingerprints, loudness, links. Moved out of
 // `processing.rs` without any change to what it does (#1209); the steps run
 // in the same order as before, pinned by `enrichment_golden/step_outline.txt`.
+//
+// Steps are moved out one group at a time (D-143, D-153): Step 0 (`itunes.rs`),
+// the cover-art post-steps and the verbose dump (`cover_art.rs`), Steps 2 to
+// 2g (`lyrics.rs`), Steps 3 and 3b (`media.rs`), Steps 6 and 6b
+// (`music_videos.rs`) and Steps 6c and 6d (`song_links.rs`). Still in `run`:
+// the setup, Step 1b and the GAMDL 4.0.2 word-lyrics pass, Step 1 tagging and
+// the other album folders, the per-file renames, and Steps 4, 5 and the
+// MusicBrainz lookup (they share local values and run together), and the
+// manifest write.
 
 use super::*;
 
