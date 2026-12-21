@@ -3586,6 +3586,7 @@ pub struct RedownloadInfo {
 /// falsely flagged as missing (Phase 1 limitation).
 #[tauri::command]
 pub fn scan_enrichment_gaps(
+    app: tauri::AppHandle,
     album_dir: String,
 ) -> crate::services::enrichment_gaps::EnrichmentGapReport {
     let dir = std::path::PathBuf::from(&album_dir);
@@ -3594,7 +3595,15 @@ pub fn scan_enrichment_gaps(
     let manifest = std::fs::read_to_string(&manifest_path)
         .ok()
         .and_then(|s| serde_json::from_str::<crate::models::manifest::ManifestFile>(&s).ok());
-    crate::services::enrichment_gaps::scan_album_dir(&dir, manifest.as_ref())
+    let mut report = crate::services::enrichment_gaps::scan_album_dir(&dir, manifest.as_ref());
+    // A step that is switched off is left alone, so it is not a gap (D-142).
+    if let Ok(settings) = crate::services::config_service::load_settings(&app) {
+        let key = crate::services::acoustid_service::resolve_api_key(&settings.acoustid_api_key);
+        let switches =
+            crate::services::enrichment_fill::Switches::from_settings(&settings, key.is_some());
+        crate::services::enrichment_fill::leave_out_switched_off(&mut report, switches);
+    }
+    report
 }
 
 /// Finishes the after-download steps an album is still missing, without

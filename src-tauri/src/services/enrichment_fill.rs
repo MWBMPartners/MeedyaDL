@@ -118,6 +118,14 @@ impl Switches {
         }
     }
 
+    /// True when `stage` is one Fill gaps could do but is switched off now.
+    /// A step switched off is left alone everywhere (D-142).
+    pub fn is_switched_off_stage(self, stage: EnrichmentStage) -> bool {
+        FillStep::ALL
+            .iter()
+            .any(|&step| step.stage() == stage && !self.is_on(step))
+    }
+
     fn is_on(self, step: FillStep) -> bool {
         match step {
             FillStep::EnhancedLrc => self.enhanced_lrc,
@@ -150,14 +158,36 @@ pub fn plan_steps(report: &EnrichmentGapReport, switches: Switches) -> Vec<FillS
         .collect()
 }
 
-/// The labels of stages the report calls missing that Fill gaps does not do
-/// (or that are switched off), so the answer can point to Re-download.
-pub fn left_for_redownload(report: &EnrichmentGapReport, done: &[FillStep]) -> Vec<String> {
+/// Turns every missing stage that is switched off now into "unknown" and
+/// recounts, so a step nobody asked for never counts as a gap.
+pub fn leave_out_switched_off(report: &mut EnrichmentGapReport, switches: Switches) {
+    for s in report.stages.iter_mut() {
+        if s.status == "missing" && switches.is_switched_off_stage(s.stage) {
+            s.status = "unknown";
+        }
+    }
+    report.missing_count = report.stages.iter().filter(|s| s.status == "missing").count();
+    report.complete_count = report.stages.iter().filter(|s| s.status == "complete").count();
+    report.unknown_count = report.stages.len() - report.missing_count - report.complete_count;
+}
+
+/// The labels of stages the report calls missing that Fill gaps does not do,
+/// so the answer can point to Re-download. A stage that is switched off is
+/// left out: a Re-download would not do it either.
+pub fn left_for_redownload(
+    report: &EnrichmentGapReport,
+    done: &[FillStep],
+    switches: Switches,
+) -> Vec<String> {
     let handled: Vec<EnrichmentStage> = done.iter().map(|s| s.stage()).collect();
     report
         .stages
         .iter()
-        .filter(|s| s.status == "missing" && !handled.contains(&s.stage))
+        .filter(|s| {
+            s.status == "missing"
+                && !handled.contains(&s.stage)
+                && !switches.is_switched_off_stage(s.stage)
+        })
         .map(|s| s.label.to_string())
         .collect()
 }
@@ -245,7 +275,7 @@ pub async fn fill_gaps(app: &AppHandle, album_dir: &Path) -> Result<FillSummary,
 
     let mut summary = FillSummary {
         album_dir: album_dir.to_string_lossy().into_owned(),
-        left_for_redownload: left_for_redownload(&report, &planned),
+        left_for_redownload: left_for_redownload(&report, &planned, switches),
         ..FillSummary::default()
     };
     if planned.is_empty() {
@@ -669,8 +699,35 @@ mod tests {
             (EnrichmentStage::AnimatedArtworkSquare, "missing"),
         ]);
         assert!(plan_steps(&r, all_on()).is_empty());
-        let left = left_for_redownload(&r, &[]);
+        let left = left_for_redownload(&r, &[], all_on());
         assert_eq!(left.len(), 4);
+    }
+
+    #[test]
+    fn switched_off_steps_are_not_offered_for_redownload() {
+        let r = report(&[
+            (EnrichmentStage::WebVtt, "missing"),
+            (EnrichmentStage::ReplayGain, "missing"),
+            (EnrichmentStage::LyricsFallback, "missing"),
+        ]);
+        let mut sw = all_on();
+        sw.webvtt = false;
+        sw.replaygain = false;
+        let left = left_for_redownload(&r, &[], sw);
+        assert_eq!(left, vec![EnrichmentStage::LyricsFallback.display_name()]);
+    }
+
+    #[test]
+    fn switched_off_steps_do_not_count_as_gaps() {
+        let mut r = report(&[
+            (EnrichmentStage::WebVtt, "missing"),
+            (EnrichmentStage::EnhancedLrc, "missing"),
+        ]);
+        let mut sw = all_on();
+        sw.webvtt = false;
+        leave_out_switched_off(&mut r, sw);
+        assert_eq!(r.missing_count, 1);
+        assert_eq!(r.stages[0].status, "unknown");
     }
 
     #[test]
@@ -685,7 +742,7 @@ mod tests {
             (EnrichmentStage::EnhancedLrc, "missing"),
             (EnrichmentStage::LyricsFallback, "missing"),
         ]);
-        let left = left_for_redownload(&r, &[FillStep::EnhancedLrc]);
+        let left = left_for_redownload(&r, &[FillStep::EnhancedLrc], all_on());
         assert_eq!(left, vec![EnrichmentStage::LyricsFallback.display_name()]);
     }
 
