@@ -4112,19 +4112,19 @@ mod tests {
     // JWT tests
     // ----------------------------------------------------------
 
+    // A made-up EC P-256 key, freshly generated for these tests and used
+    // nowhere else. It unlocks nothing: it belongs to no Apple account and
+    // pairs only with the fake TEAM123456 / KEY1234567 IDs below. For tests
+    // only. (Written as one piece, not assembled from parts.)
+    const TEST_ONLY_PRIVATE_KEY: &str = "-----BEGIN PRIVATE KEY-----\n\
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgu3rPud1ZG4hX8sWm\n\
+8Y0rS0t5uFvN1VSwNPI6ku5c4XahRANCAAQAi+kJoXTDoxEfHlO3vBfzbXkie8Eu\n\
+pPmB+o//vxvLhcs1dsghGM6fUjGJcx2C+bMTceRxifbaBVbvO9sSH4U9\n\
+-----END PRIVATE KEY-----\n";
+
     #[test]
     fn generate_jwt_produces_three_part_token() {
-        // Throwaway EC P-256 key for this test only — NOT a real credential
-        // (paired with the fake TEAM123456 / KEY1234567 IDs below). Assembled
-        // from parts so the PEM marker never appears as a contiguous literal in
-        // source, which otherwise trips a false-positive secret-scanning match.
-        let pem_kind = "PRIVATE KEY";
-        let body = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgeh6KDqvJ79pjAOBV\n\
-aSqMvySOY7Z/xSeiIvUA6uSA0a2hRANCAATuO7iI++EWLlqR8bBjpW3tGnOQnNXi\n\
-FJPkH0mNKDTBHi2UUm8qku8mDfB7vmFMjIbzhMqurhYu6/mjzGKIADEv";
-        let test_key = format!("-----BEGIN {pem_kind}-----\n{body}\n-----END {pem_kind}-----");
-
-        let result = generate_musickit_jwt("TEAM123456", "KEY1234567", &test_key);
+        let result = generate_musickit_jwt("TEAM123456", "KEY1234567", TEST_ONLY_PRIVATE_KEY);
         assert!(result.is_ok(), "JWT generation failed: {:?}", result.err());
 
         let token = result.unwrap();
@@ -4138,10 +4138,10 @@ FJPkH0mNKDTBHi2UUm8qku8mDfB7vmFMjIbzhMqurhYu6/mjzGKIADEv";
     // Known-answer tests (#1505): a token made with the OLD jsonwebtoken must
     // still verify, and a new one must carry the same header and claims.
     const KAT_JWT_PUBLIC_KEY: &str = "-----BEGIN PUBLIC KEY-----\n\
-MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7ju4iPvhFi5akfGwY6Vt7RpzkJzV\n\
-4hST5B9JjSg0wR4tlFJvKpLvJg3we75hTIyG84TKrq4WLuv5o8xiiAAxLw==\n\
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEAIvpCaF0w6MRHx5Tt7wX8215InvB\n\
+LqT5gfqP/78by4XLNXbIIRjOn1IxiXMdgvmzE3HkcYn22gVW7zvbEh+FPQ==\n\
 -----END PUBLIC KEY-----\n";
-    const KAT_JWT: &str = "eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiIsImtpZCI6IktFWTEyMzQ1NjcifQ.eyJpc3MiOiJURUFNMTIzNDU2IiwiaWF0IjoxNzAwMDAwMDAwLCJleHAiOjE3MDAwMDM2MDAsImF1ZCI6Imh0dHBzOi8vbXVzaWMuYXBwbGUuY29tIn0.1spKM7oDGn13CiM0WU0lSGgcvbqKlYRF6nCzT92HBaca5dBKasfLCl_N0dAo9M0fQFCHmuao0mRlBqqn25BEpQ";
+    const KAT_JWT: &str = "eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiIsImtpZCI6IktFWTEyMzQ1NjcifQ.eyJpc3MiOiJURUFNMTIzNDU2IiwiaWF0IjoxNzAwMDAwMDAwLCJleHAiOjE3MDAwMDM2MDAsImF1ZCI6Imh0dHBzOi8vbXVzaWMuYXBwbGUuY29tIn0.BFXoVqzbrWtqr3bz1xXqRRVfkhcnO7Wx7JWQnL39LmlS9HPn_GSKusbazi-_ukEZEr2sTDv-I4Cfa-hEc14UEA";
 
     fn kat_verify(token: &str, check_expiry: bool) -> serde_json::Value {
         use jsonwebtoken::{decode, Algorithm, DecodingKey, Validation};
@@ -4164,12 +4164,8 @@ MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7ju4iPvhFi5akfGwY6Vt7RpzkJzV\n\
     #[test]
     fn known_answer_new_jwt_has_same_header_claims_and_verifies() {
         use base64::Engine;
-        let pem_kind = "PRIVATE KEY";
-        let body = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgeh6KDqvJ79pjAOBV\n\
-aSqMvySOY7Z/xSeiIvUA6uSA0a2hRANCAATuO7iI++EWLlqR8bBjpW3tGnOQnNXi\n\
-FJPkH0mNKDTBHi2UUm8qku8mDfB7vmFMjIbzhMqurhYu6/mjzGKIADEv";
-        let key = format!("-----BEGIN {pem_kind}-----\n{body}\n-----END {pem_kind}-----");
-        let token = generate_musickit_jwt("TEAM123456", "KEY1234567", &key).unwrap();
+        let token =
+            generate_musickit_jwt("TEAM123456", "KEY1234567", TEST_ONLY_PRIVATE_KEY).unwrap();
         let header_b64 = token.split('.').next().unwrap();
         let header: serde_json::Value = serde_json::from_slice(
             &base64::engine::general_purpose::URL_SAFE_NO_PAD
