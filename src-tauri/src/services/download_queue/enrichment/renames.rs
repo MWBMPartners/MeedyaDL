@@ -40,7 +40,7 @@ pub(super) async fn per_file(
     let Shared {
         app: _,
         dl_id: enrich_dl_id,
-        urls: enrich_urls,
+        manifest_urls: enrich_urls,
         settings: enrich_settings,
         queue: enrich_queue,
         album_metadata,

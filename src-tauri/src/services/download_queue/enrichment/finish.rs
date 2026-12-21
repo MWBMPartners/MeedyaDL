@@ -28,7 +28,7 @@ pub(super) fn write_manifest_and_record(
     let Shared {
         app: enrich_app,
         dl_id: enrich_dl_id,
-        urls: enrich_urls,
+        manifest_urls: enrich_urls,
         settings: enrich_settings,
         album_dir,
         album_metadata,

@@ -75,6 +75,9 @@ pub(super) struct Shared<'a> {
     pub(super) app: &'a AppHandle,
     pub(super) dl_id: &'a String,
     pub(super) urls: &'a Vec<String>,
+    /// The links as the person gave them, for the download record (a
+    /// stand-alone `/song/` link is read as an album link only for the steps).
+    pub(super) manifest_urls: &'a Vec<String>,
     pub(super) settings: &'a AppSettings,
     pub(super) shutdown: &'a ShutdownSignal,
     pub(super) queue: &'a QueueHandle,
@@ -127,6 +130,7 @@ pub(super) async fn run(ctx: EnrichCtx) {
     // {song}` from here on, like a song picked inside
     // an album. GAMDL was already given the original
     // link; this copy only feeds the steps below.
+    let manifest_urls: Vec<String> = enrich_urls.clone();
     let enrich_urls: Vec<String> = {
         let mut out = Vec::with_capacity(enrich_urls.len());
         for u in &enrich_urls {
@@ -584,7 +588,7 @@ pub(super) async fn run(ctx: EnrichCtx) {
         });
     write_manifest(
         &album_dir,
-        &enrich_urls,
+        &manifest_urls,
         album_metadata.as_ref(),
         &enrich_settings,
         &enrich_started_at,
@@ -613,6 +617,7 @@ pub(super) async fn run(ctx: EnrichCtx) {
             app: &enrich_app,
             dl_id: &enrich_dl_id,
             urls: &enrich_urls,
+            manifest_urls: &manifest_urls,
             settings: &enrich_settings,
             shutdown: &enrich_shutdown,
             queue: &enrich_queue,
@@ -640,6 +645,7 @@ pub(super) async fn run(ctx: EnrichCtx) {
             app: &enrich_app,
             dl_id: &enrich_dl_id,
             urls: &enrich_urls,
+            manifest_urls: &manifest_urls,
             settings: &enrich_settings,
             shutdown: &enrich_shutdown,
             queue: &enrich_queue,
@@ -674,6 +680,7 @@ pub(super) async fn run(ctx: EnrichCtx) {
             app: &enrich_app,
             dl_id: &enrich_dl_id,
             urls: &enrich_urls,
+            manifest_urls: &manifest_urls,
             settings: &enrich_settings,
             shutdown: &enrich_shutdown,
             queue: &enrich_queue,
@@ -698,6 +705,7 @@ pub(super) async fn run(ctx: EnrichCtx) {
             app: &enrich_app,
             dl_id: &enrich_dl_id,
             urls: &enrich_urls,
+            manifest_urls: &manifest_urls,
             settings: &enrich_settings,
             shutdown: &enrich_shutdown,
             queue: &enrich_queue,
@@ -884,6 +892,7 @@ pub(super) async fn run(ctx: EnrichCtx) {
             app: &enrich_app,
             dl_id: &enrich_dl_id,
             urls: &enrich_urls,
+            manifest_urls: &manifest_urls,
             settings: &enrich_settings,
             shutdown: &enrich_shutdown,
             queue: &enrich_queue,
@@ -971,6 +980,7 @@ pub(super) async fn run(ctx: EnrichCtx) {
             app: &enrich_app,
             dl_id: &enrich_dl_id,
             urls: &enrich_urls,
+            manifest_urls: &manifest_urls,
             settings: &enrich_settings,
             shutdown: &enrich_shutdown,
             queue: &enrich_queue,
@@ -996,7 +1006,7 @@ pub(super) async fn run(ctx: EnrichCtx) {
     // Save what Steps 4, 5 and 6b did (#759).
     record_stages(
         &album_dir,
-        &enrich_urls,
+        &manifest_urls,
         manifest_primary_id.as_deref(),
         &stage_log.lock().unwrap_or_else(|e| e.into_inner()),
     );
@@ -1042,6 +1052,7 @@ pub(super) async fn run(ctx: EnrichCtx) {
             app: &enrich_app,
             dl_id: &enrich_dl_id,
             urls: &enrich_urls,
+            manifest_urls: &manifest_urls,
             settings: &enrich_settings,
             shutdown: &enrich_shutdown,
             queue: &enrich_queue,
@@ -1068,6 +1079,7 @@ pub(super) async fn run(ctx: EnrichCtx) {
             app: &enrich_app,
             dl_id: &enrich_dl_id,
             urls: &enrich_urls,
+            manifest_urls: &manifest_urls,
             settings: &enrich_settings,
             shutdown: &enrich_shutdown,
             queue: &enrich_queue,
@@ -1087,6 +1099,7 @@ pub(super) async fn run(ctx: EnrichCtx) {
             app: &enrich_app,
             dl_id: &enrich_dl_id,
             urls: &enrich_urls,
+            manifest_urls: &manifest_urls,
             settings: &enrich_settings,
             shutdown: &enrich_shutdown,
             queue: &enrich_queue,
@@ -1262,6 +1275,16 @@ mod single_song_tests {
             "https://music.apple.com/us/album/x/123?i=457".to_string(),
         ];
         assert!(!links_are_single_song(&u, true));
+    }
+
+    /// The download record keeps the link the person gave, not the album
+    /// link a stand-alone song link is read as for the steps.
+    #[test]
+    fn the_record_is_written_from_the_original_links() {
+        let code = include_str!("mod.rs").split("#[cfg(test)]").next().unwrap();
+        assert!(code.contains("write_manifest(\n        &album_dir,\n        &manifest_urls,"));
+        assert!(include_str!("finish.rs").contains("manifest_urls: enrich_urls"));
+        assert!(include_str!("renames.rs").contains("manifest_urls: enrich_urls"));
     }
 
     #[test]
