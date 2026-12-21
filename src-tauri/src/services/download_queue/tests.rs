@@ -9356,3 +9356,47 @@ fn a_given_up_install_wait_cannot_stick() {
     drop(second);
     assert!(q.next_pending().is_some());
 }
+
+#[test]
+fn a_music_video_says_so_when_it_falls_back_from_playready() {
+    use super::companions::music_video_playready_fallback_line;
+    use super::options::DrmPlan;
+    let line = music_video_playready_fallback_line(&DrmPlan::FallBackToBuiltIn {
+        reason: "PlayReady is switched on, but no .prd device file has been chosen for it."
+            .to_string(),
+    })
+    .expect("a fallback is reported");
+    assert!(line.starts_with("Music video: PlayReady is switched on"));
+    assert!(music_video_playready_fallback_line(&DrmPlan::LeaveToGamdl).is_none());
+    assert!(music_video_playready_fallback_line(&DrmPlan::PlayReady {
+        prd_path: "x.prd".to_string()
+    })
+    .is_none());
+}
+
+#[test]
+fn hints_that_are_paths_are_refused() {
+    assert!(is_plain_name_hint("Blue"));
+    assert!(is_plain_name_hint("Too Close - EP"));
+    assert!(!is_plain_name_hint(""));
+    assert!(!is_plain_name_hint(".."));
+    assert!(!is_plain_name_hint("."));
+    assert!(!is_plain_name_hint("../Other"));
+    assert!(!is_plain_name_hint("a/b"));
+    assert!(!is_plain_name_hint("a\\b"));
+    assert!(!is_plain_name_hint("/etc"));
+}
+
+#[test]
+fn a_path_shaped_hint_cannot_reach_outside_the_download_folder() {
+    // The audio sits OUTSIDE the download folder; a `..` hint must not find it.
+    let outer = tempfile::tempdir().unwrap();
+    let base = outer.path().join("downloads");
+    std::fs::create_dir_all(&base).unwrap();
+    let elsewhere = outer.path().join("Other");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join("01 Track.m4a"), b"fake").unwrap();
+
+    let result = find_album_directory(&base, Some(".."), Some("Other"));
+    assert_eq!(result, None);
+}

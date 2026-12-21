@@ -539,6 +539,17 @@ pub(crate) fn normalize_url_for_dedup(url: &str) -> String {
     )
 }
 
+/// Whether an artist or album hint is a plain folder name: not empty, not
+/// absolute, no path separator, and not `.` or `..`.
+pub(crate) fn is_plain_name_hint(hint: &str) -> bool {
+    !hint.is_empty()
+        && hint != "."
+        && hint != ".."
+        && !hint.contains('/')
+        && !hint.contains('\\')
+        && !std::path::Path::new(hint).is_absolute()
+}
+
 /// Finds the deepest (leaf) subdirectory containing audio files (.m4a/.m4v).
 ///
 /// GAMDL creates an `Artist/Album/` directory structure under the base output
@@ -560,6 +571,11 @@ pub(crate) fn find_album_directory(
 ) -> Option<String> {
     // --- Targeted search: use artist/album names to find the exact directory ---
     // GAMDL's default template creates: base_dir/Artist/Album/
+    // A hint that is a path (absolute, with a separator, or `..`) could walk
+    // out of the download folder, so such a hint is refused and the search
+    // carries on as if there were none (#1240).
+    let artist_hint = artist_hint.filter(|h| is_plain_name_hint(h));
+    let album_hint = album_hint.filter(|h| is_plain_name_hint(h));
     if let (Some(artist), Some(album)) = (artist_hint, album_hint) {
         let targeted = base_dir.join(artist).join(album);
         let in_working_folder = [artist, album]

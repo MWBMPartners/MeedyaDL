@@ -2020,6 +2020,20 @@ pub(crate) fn sanitize_fs_segment(raw: &str) -> String {
         .to_string()
 }
 
+/// The one plain line for a music video that wanted PlayReady but cannot use
+/// it: the music video then uses the built-in unlocking. `None` when nothing
+/// fell back.
+pub(crate) fn music_video_playready_fallback_line(
+    plan: &super::options::DrmPlan,
+) -> Option<String> {
+    match plan {
+        super::options::DrmPlan::FallBackToBuiltIn { reason } => {
+            Some(format!("Music video: {reason}"))
+        }
+        _ => None,
+    }
+}
+
 /// Shared helper used by both the MusicKit-based video companion pipeline
 /// (Step 6) and the MusicBrainz fallback discovery (Step 6b). Builds a
 /// minimal `GamdlOptions` using the user's video quality settings and
@@ -2212,9 +2226,12 @@ pub(crate) async fn download_music_video_by_url(
     // Decided through the same function as everywhere else, so a device
     // file that has since been deleted is handled identically here.
     let mut opts = opts;
-    if let super::options::DrmPlan::PlayReady { prd_path } =
-        super::options::plan_drm_backend_for_now(settings)
-    {
+    let drm_plan = super::options::plan_drm_backend_for_now(settings);
+    if let Some(line) = music_video_playready_fallback_line(&drm_plan) {
+        // Say so, instead of quietly using the built-in unlocking (#1240).
+        emit_download_log(app, dl_id, &line);
+    }
+    if let super::options::DrmPlan::PlayReady { prd_path } = drm_plan {
         opts.drm_backend = Some(crate::models::settings::DrmBackend::PlayReady);
         opts.prd_path = Some(prd_path);
     }
