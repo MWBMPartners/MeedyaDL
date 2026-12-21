@@ -533,6 +533,11 @@ pub async fn download_and_install_app_update(
         })
         .collect::<Result<Vec<_>, String>>()?;
 
+    // Install the TLS crypto provider here, once, rather than relying on the
+    // updater plugin doing it inside its own check(). Installing twice is
+    // harmless: the second attempt is refused and ignored.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
     let updater = app
         .updater_builder()
         .endpoints(endpoints)
@@ -813,6 +818,10 @@ mod tls_stack_tests {
         let code = source.split("mod tls_stack_tests").next().unwrap_or("");
         assert_eq!(code.matches(".updater_builder()").count(), 1);
         assert!(code.contains(".configure_client(reqwest::ClientBuilder::tls_backend_rustls)"));
+        // The crypto provider is installed by us, before the updater is built.
+        let install = code.find("rustls::crypto::ring::default_provider().install_default()");
+        let build = code.find(".updater_builder()");
+        assert!(install.is_some() && install < build);
     }
 
     /// Our own requests stay on the system TLS stack over HTTP/1.1.

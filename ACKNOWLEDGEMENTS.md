@@ -81,6 +81,7 @@ exact number.
 | rand | 0.8 | MIT/Apache-2.0 | Random number generation (salt + nonce derivation, retry jitter, temporary file names that never repeat) |
 | regex | 1.13 | MIT/Apache-2.0 | Regular expression parsing |
 | reqwest | 0.13 | MIT/Apache-2.0 | HTTP client |
+| rustls | 0.23 | Apache-2.0/ISC/MIT | TLS crypto provider for the updater |
 | rookie | 0.5 | MIT | Browser cookie extraction (our own copy of 0.5.6 in `src-tauri/vendor/rookie`, moved to a fixed SQLite; #1413; Internet Explorer support removed, #1449) |
 | roxmltree | 0.21 | MIT/Apache-2.0 | XML parsing (TTML lyrics) |
 | rusqlite | 0.43 | MIT | SQLite bindings (Library Index database + Profile Bundle export manifests) |

@@ -271,6 +271,11 @@ tokio = { version = "1", features = ["full"] }
 #   - "charset" and "system-proxy" are the other defaults 0.12 had.
 reqwest = { version = "0.13", default-features = false, features = ["native-tls-no-alpn", "rustls-no-provider", "charset", "system-proxy", "stream", "json", "query"] }
 
+# rustls -- named directly (issue 1585 item g) so commands/updates.rs can install
+# its crypto provider itself, instead of relying on the updater plugin doing it
+# inside check(). Only the "ring" provider, which the lock file already holds.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
 # ---- Archive Extraction ----
 # These three crates work together to extract downloaded tool archives.
 
@@ -421,7 +426,19 @@ tracing-appender = "0.2"
 # ever sent without explicit user consent.
 # @see https://docs.rs/sentry/ -- sentry SDK documentation
 # @see https://docs.sentry.io/platforms/rust/ -- Sentry Rust platform guide
-sentry = { version = "0.46", features = ["tracing"] }
+#
+# 0.49's default features add "logs" and "metrics", which collect MORE than
+# 0.46 did (D-109 point 4: today's privacy stays exactly as it is). So default
+# features are off and the list below is the 0.46 default set plus "tracing".
+sentry = { version = "0.49", default-features = false, features = [
+    "backtrace",
+    "contexts",
+    "debug-images",
+    "panic",
+    "transport",
+    "release-health",
+    "tracing",
+] }
 
 # sentry-tracing -- Sentry integration layer for the `tracing` ecosystem.
 # Bridges `tracing` events and spans to Sentry, sending `error!()` events
@@ -429,7 +446,7 @@ sentry = { version = "0.46", features = ["tracing"] }
 # optional layer in the tracing subscriber stack, only active when Sentry
 # is initialized (i.e., when the user has opted in).
 # @see https://docs.rs/sentry-tracing/ -- sentry-tracing documentation
-sentry-tracing = "0.46"
+sentry-tracing = "0.49"
 
 # ---- Error Handling ----
 

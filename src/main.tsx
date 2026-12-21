@@ -63,7 +63,7 @@ import { setUpI18n } from './lib/i18n';
  * crash report before it is sent — see the file header on this module
  * for why that is necessary here specifically.
  */
-import { scrubCrashReportEvent } from './lib/crashReportRedaction';
+import { crashReportInitOptions } from './lib/sentryInitOptions';
 
 /**
  * The friendly screen shown in place of the app when a component fails to
@@ -98,25 +98,7 @@ import './styles/globals.css';
       const dsn = import.meta.env.VITE_SENTRY_DSN;
       if (dsn && !dsn.includes('examplePublicKey')) {
         const Sentry = await import('@sentry/browser');
-        Sentry.init({
-          dsn,
-          release: `meedyadl@${__APP_VERSION__}`,
-          environment: import.meta.env.DEV ? 'development' : 'production',
-          sampleRate: 1.0,
-          tracesSampleRate: 0.2,
-          // Settings promises the user that a crash report never
-          // includes personal data. Without this, that was not quite
-          // true: a failed call into the Rust backend rejects with
-          // Rust's own error text, and some of that text is written to
-          // include the download folder on purpose (so the activity log
-          // is useful) -- which means it includes the user's account
-          // name. `beforeSend` runs on every event just before it
-          // leaves the machine; `scrubCrashReportEvent` (see
-          // `./lib/crashReportRedaction.ts`) replaces the folder's
-          // username with a placeholder and drops any address's query
-          // string, wherever in the report either happens to appear.
-          beforeSend: (event) => scrubCrashReportEvent(event),
-        });
+        Sentry.init(crashReportInitOptions(dsn, __APP_VERSION__, import.meta.env.DEV));
       }
       // No address configured (local and fork builds): crash reporting
       // simply stays off. A console.debug line used to say so; nothing
