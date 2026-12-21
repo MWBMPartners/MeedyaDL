@@ -404,15 +404,6 @@ pub(crate) fn app_env(app: &AppHandle, cancel: Arc<AtomicBool>) -> Option<Repair
     })
 }
 
-/// The History message for a download found at start-up still waiting for
-/// repair. It starts with the shared prefix so a repair can find it again.
-fn startup_check_failed_message() -> String {
-    format!(
-        "{}some files were damaged and are waiting to be repaired.",
-        crate::services::download_check::ALL_FAILED_PREFIX
-    )
-}
-
 /// At start-up: finishes what earlier runs left to do. It takes the queue's
 /// slot, so no download runs alongside, and stops when MeedyaDL quits.
 pub async fn run_pending_repairs(app: AppHandle, queue: QueueHandle) {
@@ -430,19 +421,6 @@ pub async fn run_pending_repairs(app: AppHandle, queue: QueueHandle) {
     if no_repairs && no_saves {
         repair::remove_unowned_folders(&data_dir, &cache_dir(&app));
         return;
-    }
-    // The entry in History is written as a success before the check, so a
-    // quit between that and the failure being recorded would leave a failed
-    // download shown as a success. Every download still waiting for repair
-    // is failed, so say so in History now (D-123). A repair turns it back.
-    if let Ok(pending) = repair::load(&data_dir) {
-        for item in &pending.failed_items {
-            crate::services::history_service::mark_check_failed(
-                &app,
-                &item.url,
-                &startup_check_failed_message(),
-            );
-        }
     }
     let slot = loop {
         if shutdown.is_triggered() {
@@ -557,19 +535,6 @@ async fn retry_subtitles(app: &AppHandle, data_dir: &Path, shutdown: &ShutdownSi
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_start_up_history_message_can_be_found_by_a_repair() {
-        assert!(startup_check_failed_message()
-            .starts_with(crate::services::download_check::ALL_FAILED_PREFIX));
-    }
-
-    #[test]
-    fn start_up_marks_history_for_downloads_still_waiting_for_repair() {
-        let source = include_str!("repair_app.rs");
-        let body = &source[source.find("pub async fn run_pending_repairs").unwrap()..];
-        assert!(body.contains("history_service::mark_check_failed"));
-    }
 
     #[test]
     fn a_repair_waits_through_silence_as_long_as_any_download() {

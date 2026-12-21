@@ -217,17 +217,23 @@ pub fn previous_success<'a>(entries: &'a [HistoryEntry], url: &str) -> Option<&'
         .find(|e| e.url == url && e.status == "success")
 }
 
-/// True when History knows `url` only as failed (for example it failed its
-/// file check), so the download index must not call it already downloaded.
-/// A link History has never heard of is not "failed" (#1583).
+/// True when History knows `url` only as a download that failed its file
+/// check (the entry's message starts with `ALL_FAILED_PREFIX`), so the
+/// download index must not call it already downloaded. Links are compared
+/// exactly, as `previous_success` does. A link History has never heard of,
+/// or one that failed for another reason, is not counted (#1583).
 pub fn is_known_only_as_failed(entries: &[HistoryEntry], url: &str) -> bool {
-    let wanted = normalize_url_for_history_dedup(url);
     let mut seen = false;
-    for entry in entries {
-        if normalize_url_for_history_dedup(&entry.url) == wanted {
-            if entry.status == "success" {
-                return false;
-            }
+    for entry in entries.iter().filter(|e| e.url == url) {
+        if entry.status == "success" {
+            return false;
+        }
+        if entry.status == "failed"
+            && entry
+                .error_message
+                .as_deref()
+                .is_some_and(|m| m.starts_with(crate::services::download_check::ALL_FAILED_PREFIX))
+        {
             seen = true;
         }
     }
@@ -252,6 +258,11 @@ fn mark_check_failed_in(entries: &mut [HistoryEntry], url: &str, message: &str) 
 }
 
 /// Records in History that a download failed its file check (D-123, #1583).
+///
+/// Known limit: it runs only when the item fails. If MeedyaDL quits between
+/// the success entry being written and this call, History keeps showing
+/// success. Marking by link at start-up was rejected because it could turn a
+/// later good download of the same link to failed for ever.
 pub fn mark_check_failed(app: &AppHandle, url: &str, message: &str) {
     let mut entries = load_history_from_disk(app);
     if mark_check_failed_in(&mut entries, url, message) {
@@ -407,13 +418,21 @@ mod tests {
 
     #[test]
     fn a_link_known_only_as_failed_is_not_trusted_from_the_index() {
-        let failed = make_entry("one", "failed");
+        let mut failed = make_entry("one", "failed");
+        failed.error_message = Some(format!(
+            "{}x",
+            crate::services::download_check::ALL_FAILED_PREFIX
+        ));
         let link = failed.url.clone();
+        let mut network = make_entry("three", "failed");
+        network.error_message = Some("the network went away".to_string());
+        let network_link = network.url.clone();
         let ok = make_entry("two", "success");
         let ok_link = ok.url.clone();
-        let entries = vec![failed, ok];
+        let entries = vec![failed, ok, network];
         assert!(is_known_only_as_failed(&entries, &link));
         assert!(!is_known_only_as_failed(&entries, &ok_link));
+        assert!(!is_known_only_as_failed(&entries, &network_link));
         assert!(!is_known_only_as_failed(&entries, "https://never.seen/x"));
     }
 
