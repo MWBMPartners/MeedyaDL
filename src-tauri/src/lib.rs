@@ -233,13 +233,12 @@ fn clear_old_logs(app_data_dir: &std::path::Path, extra_log_dir: Option<&std::pa
 ///   than crashing — a non-functional log override must not prevent
 ///   the app from starting.
 fn resolve_activity_log_dir(
-    app: &tauri::AppHandle,
+    startup_settings: Option<&models::settings::AppSettings>,
     app_data_dir: &std::path::Path,
 ) -> std::path::PathBuf {
     let default_dir = app_data_dir.join("logs");
-    let override_path = services::config_service::load_settings_at_startup(app)
-        .ok()
-        .map(|s| s.activity_log_path_override)
+    let override_path = startup_settings
+        .map(|s| s.activity_log_path_override.clone())
         .unwrap_or_default();
     let trimmed = override_path.trim();
     if trimmed.is_empty() {
@@ -536,7 +535,7 @@ fn setup_system_tray(
 /// This provides crash recovery: if the app closes (or crashes) while
 /// downloads are queued/active, those items are restored and automatically
 /// resumed on next launch.
-fn setup_queue_recovery(app: &tauri::App) {
+fn setup_queue_recovery(app: &tauri::App, settings: &models::settings::AppSettings) {
     use tauri::Manager;
 
     let app_handle = app.handle().clone();
@@ -547,9 +546,6 @@ fn setup_queue_recovery(app: &tauri::App) {
     }
 
     let count = persisted_items.len();
-    let settings =
-        services::config_service::load_settings_at_startup(&app_handle).unwrap_or_default();
-
     // Get the queue handle from managed state
     let queue_handle: tauri::State<'_, services::download_queue::QueueHandle> = app.state();
     let queue_arc = queue_handle.inner().clone();
@@ -561,7 +557,7 @@ fn setup_queue_recovery(app: &tauri::App) {
     // callback). `blocking_lock()` works without an active Tokio context.
     {
         let mut q = queue_arc.blocking_lock();
-        q.restore_items(persisted_items, &settings);
+        q.restore_items(persisted_items, settings);
     }
 
     log::info!("Queue restored: {count} item(s) will resume after frontend initialises");
@@ -1784,7 +1780,14 @@ pub fn run() {
             // Resolve the on-disk activity log directory, honouring the
             // user's `activity_log_path_override` setting when set.
             // Falls back to `{app_data_dir}/logs/` on error or when empty.
-            let activity_log_dir = resolve_activity_log_dir(app.handle(), &app_data_dir);
+            // Settings are loaded ONCE for the whole start-up. The load carries
+            // start-up actions (version record, `config.ini` rewrite, verbose
+            // logging reset), so doing it three times ran them three times
+            // (#1240). Every later start-up step reuses this result.
+            let startup_settings =
+                services::config_service::load_settings_at_startup(app.handle()).ok();
+            let activity_log_dir =
+                resolve_activity_log_dir(startup_settings.as_ref(), &app_data_dir);
 
             // Clean up log files older than their retention period. The
             // override dir (if set and different from default) is also
@@ -1915,7 +1918,7 @@ pub fn run() {
             services::gamdl_install::recover_at_start(app.handle());
 
             // Restore any persisted queue items and schedule delayed processing
-            setup_queue_recovery(app);
+            setup_queue_recovery(app, &startup_settings.clone().unwrap_or_default());
 
             // Finish checks and repairs of damaged downloads that an earlier
             // run left to do (#1508). After saving has started above, and
@@ -2002,6 +2005,7 @@ pub fn run() {
             // the frontend is listening.
             let startup_handle = app.handle().clone();
             let version = app.package_info().version.to_string();
+            let startup_settings_for_summary = startup_settings.clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(tokio::time::Duration::from_secs(3)).await;
                 utils::activity_log::emit_app_log(
@@ -2014,7 +2018,7 @@ pub fn run() {
                 );
 
                 // Log concise settings summary at startup for diagnostics
-                if let Ok(s) = services::config_service::load_settings_at_startup(&startup_handle) {
+                if let Some(s) = startup_settings_for_summary {
                     emit_startup_settings_summary(&startup_handle, &s);
                     // Once per launch: a metadata language that is not a
                     // language tag is reported, never changed (#1246).
@@ -2279,5 +2283,22 @@ mod tray_tests {
         );
         assert_eq!(tray_tooltip_text(0, 0, 3), "MeedyaDL — 3 completed");
         assert_eq!(tray_tooltip_text(0, 0, 0), "MeedyaDL");
+    }
+}
+
+#[cfg(test)]
+mod startup_settings_once_tests {
+    /// The start-up load carries side effects (version record, `config.ini`
+    /// rewrite, verbose-logging reset), so `lib.rs` must call it exactly once
+    /// and hand the result to every later start-up step (#1240).
+    #[test]
+    fn startup_settings_are_loaded_once() {
+        let source = include_str!("lib.rs");
+        let calls = source
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .filter(|l| l.contains(concat!("config_service::", "load_settings_at_startup(")))
+            .count();
+        assert_eq!(calls, 1, "lib.rs must load the start-up settings once");
     }
 }

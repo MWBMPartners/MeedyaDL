@@ -37,6 +37,8 @@ pub fn list_crash_reports(app: AppHandle) -> Vec<CrashReport> {
 ///
 /// Returns `Ok(report)` if found, or `Err` if the ID does not match
 /// any stored report.
+///
+/// **Reserved for future use (D-132, #1160):** the screen lists every report in one call and shows the detail from that, so fetching one by name has not been needed yet.
 #[tauri::command]
 pub fn get_crash_report(app: AppHandle, id: String) -> Result<CrashReport, String> {
     crash_report_service::get_crash_report(&app, &id)
