@@ -183,9 +183,6 @@ async fn a_listed_install_is_strict_and_records_the_check() {
     let record = read_record(&paths.data_dir).unwrap();
     assert!(record.checked && record.version == "3.9.1" && record.lock_sha256.is_some());
     assert!(leftovers(&paths).is_empty());
-
-    mark_unchecked(&paths.data_dir);
-    assert!(!read_record(&paths.data_dir).unwrap().checked);
 }
 
 #[tokio::test]

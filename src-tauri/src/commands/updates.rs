@@ -253,7 +253,10 @@ pub async fn upgrade_votify(
 /// [`upgrade_pip_engine`] route because they have a bounded route of their
 /// own. Pure, for testing.
 fn refuses_unbounded_upgrade(package: &str) -> bool {
-    package.trim().eq_ignore_ascii_case("gamdl")
+    // votify is bounded too (#1584): the tested range and its own checked
+    // list, through `upgrade_votify`.
+    let package = package.trim();
+    package.eq_ignore_ascii_case("gamdl") || package.eq_ignore_ascii_case("votify")
 }
 
 /// Upgrades any pip-based engine to the latest version.
@@ -791,11 +794,11 @@ mod unbounded_upgrade_tests {
     use super::refuses_unbounded_upgrade;
 
     #[test]
-    fn gamdl_is_never_upgraded_without_its_version_limits() {
-        for name in ["gamdl", "GAMDL", " gamdl "] {
+    fn gamdl_and_votify_are_never_upgraded_without_their_version_limits() {
+        for name in ["gamdl", "GAMDL", " gamdl ", "votify", " Votify "] {
             assert!(refuses_unbounded_upgrade(name), "{name}");
         }
-        for name in ["votify", "yt-dlp", "gamdl-extra"] {
+        for name in ["yt-dlp", "gamdl-extra"] {
             assert!(!refuses_unbounded_upgrade(name), "{name}");
         }
     }

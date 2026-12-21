@@ -40,8 +40,7 @@ use tokio::process::Command;
 
 use crate::models::votify_options::VotifyOptions;
 use crate::services::dependency_manager;
-use crate::utils::platform;
-use crate::utils::python_env::{pip_command, python_command};
+use crate::utils::python_env::python_command;
 
 // ============================================================
 // pip — install
@@ -72,46 +71,32 @@ pub async fn install_votify(
     app: &AppHandle,
     target_version: Option<&str>,
 ) -> Result<String, String> {
-    log::info!("Installing votify via pip...");
+    log::info!("Installing votify...");
 
-    let python_dir = platform::get_python_dir(app);
-    // Venv-aware resolver (#1017 / A3 fix) — a reused system Python is
-    // provisioned as a venv, which on Windows puts `python.exe` under
-    // `Scripts/` rather than at the portable root. Using the pure
-    // `get_python_binary_path` here made votify installs silently fail
-    // with "Python is not installed" on Windows + system-venv setups.
-    let python_bin = platform::resolve_managed_python_binary(&python_dir);
-
-    if !python_bin.exists() {
-        return Err(
-            "Cannot install votify: Python is not installed. Run the setup wizard first."
-                .to_string(),
-        );
-    }
-
-    let pip_spec = match target_version {
-        Some(v) => super::votify_capabilities::pip_target_spec(v),
-        None => super::votify_capabilities::pip_version_spec(),
+    // votify lives in an environment of its own (#1584, D-128), so nothing it
+    // brings can replace a package GAMDL's checked list pins. A routine
+    // install is the tested recommended version; an explicit target is the
+    // version the person chose on the Updates page.
+    let version = match target_version {
+        Some(v) => v.to_string(),
+        None => super::votify_capabilities::support_window()
+            .recommended
+            .clone(),
     };
-    log::info!("Installing votify with version spec: {pip_spec}");
+    log::info!("Installing votify {version} in its own environment");
 
-    // The same Python as GAMDL: see `pip_engine_service::install_pip_engine`.
-    let _one = crate::services::gamdl_install::one_install_at_a_time().await;
-    crate::services::gamdl_install::mark_unchecked(app);
-
-    let output = pip_command(&python_bin)
-        .args(["install", "--upgrade", &pip_spec])
-        .output()
-        .await
-        .map_err(|e| format!("Failed to run pip install: {e}"))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("pip install votify failed: {}", stderr.trim()));
-    }
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    log::info!("pip install output: {}", stdout.trim());
+    // From MeedyaDL's checked list when there is one. With none, the install
+    // is binary-only (no package code runs while installing) and recorded as
+    // not checked; Spotify is a developer-only preview, so this does not ask
+    // first, as the earlier shared install never did either.
+    super::engine_env::service::install_engine(
+        app,
+        super::engine_env::VOTIFY,
+        "votify",
+        Some(&version),
+        true,
+    )
+    .await?;
 
     // Post-install probe — also refreshes the capability cache.
     let version = get_votify_version(app)
@@ -144,30 +129,10 @@ pub async fn install_votify(
 ///   possibly be installed in that case).
 /// * `pip show` failed to spawn / timed out → `Err(_)`.
 pub async fn get_votify_version(app: &AppHandle) -> Result<Option<String>, String> {
-    let python_dir = platform::get_python_dir(app);
-    // Venv-aware resolver (#1017 / A3 fix) — see `install_votify` above.
-    let python_bin = platform::resolve_managed_python_binary(&python_dir);
-
-    if !python_bin.exists() {
-        return Ok(None);
-    }
-
-    let output = tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        pip_command(&python_bin).args(["show", "votify"]).output(),
-    )
-    .await
-    .map_err(|_| {
-        "pip show votify timed out (10s) — Python environment may be unresponsive".to_string()
-    })?
-    .map_err(|e| format!("Failed to run pip show: {e}"))?;
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-
-    let version = stdout
-        .lines()
-        .find(|line| line.starts_with("Version:"))
-        .map(|line| line.trim_start_matches("Version:").trim().to_string());
+    // votify's own environment. Never the shared Python: a copy left there is
+    // not the one that runs.
+    let version =
+        super::engine_env::service::version_in_env(app, super::engine_env::VOTIFY, "votify").await;
 
     // Keep the shared capability cache in sync.
     super::votify_capabilities::set_detected_version(version.clone());
@@ -248,17 +213,11 @@ fn build_votify_command(
     urls: &[String],
     options: &VotifyOptions,
 ) -> Result<Command, String> {
-    let python_dir = platform::get_python_dir(app);
-    // Venv-aware resolver (#1017 / A3 fix) — see `install_votify` above.
-    // This call site matters most in practice: it's the one that builds
-    // the actual `python -m votify` subprocess for every real Spotify
-    // download, so a Windows + system-venv user would have every download
-    // fail at this exact check without the fix.
-    let python_bin = platform::resolve_managed_python_binary(&python_dir);
-
-    if !python_bin.exists() {
-        return Err("Python is not installed. Run the setup wizard first.".to_string());
-    }
+    // votify's own environment (#1584), the one that builds the actual
+    // `python -m votify` subprocess for every real Spotify download. There is
+    // deliberately no fall-back to the shared Python.
+    let python_bin = super::engine_env::python_for(app, super::engine_env::VOTIFY)
+        .map_err(|_| "Spotify support is not installed yet.".to_string())?;
 
     let mut cmd = python_command(&python_bin);
     cmd.args(["-m", "votify"]);

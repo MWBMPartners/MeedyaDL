@@ -7,6 +7,7 @@
 
 fn main() {
     embed_gamdl_locks();
+    embed_engine_locks();
 
     // On Windows (MSVC), put the application manifest into every program
     // this package links -- the app AND the `cargo test` programs -- instead
@@ -101,4 +102,64 @@ fn embed_gamdl_locks() {
     let out = std::path::Path::new(&std::env::var("OUT_DIR").expect("Cargo sets OUT_DIR"))
         .join("gamdl_locks.rs");
     std::fs::write(out, code).expect("write gamdl_locks.rs");
+}
+
+/// Writes `$OUT_DIR/engine_locks.rs`, which compiles the checked file lists of
+/// the other Python engines (`engine-locks/<engine>/`, #1584) into the app,
+/// the same way [`embed_gamdl_locks`] does for GAMDL. A folder with an index
+/// and no list files is fine: it means no list has been made yet.
+fn embed_engine_locks() {
+    use std::fmt::Write as _;
+
+    let root = std::path::Path::new(
+        &std::env::var("CARGO_MANIFEST_DIR").expect("Cargo sets CARGO_MANIFEST_DIR"),
+    )
+    .join("engine-locks");
+    println!("cargo:rerun-if-changed={}", root.display());
+
+    let mut engines: Vec<(String, std::path::PathBuf)> = std::fs::read_dir(&root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .filter_map(|e| Some((e.file_name().into_string().ok()?, e.path())))
+        .collect();
+    engines.sort();
+
+    let mut code = String::from(
+        "pub type EngineEntry = (&'static str, &'static str, &'static [(&'static str, &'static str)]);\n\
+         pub static ENGINES: &[EngineEntry] = &[\n",
+    );
+    for (engine, folder) in engines {
+        println!("cargo:rerun-if-changed={}", folder.display());
+        let index = folder.join("index.toml");
+        if !index.is_file() {
+            continue;
+        }
+        println!("cargo:rerun-if-changed={}", index.display());
+        let prefix = format!("{engine}-");
+        let mut texts: Vec<(String, std::path::PathBuf)> = std::fs::read_dir(&folder)
+            .expect("engine-locks folder")
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().into_string().ok()?;
+                let version = name
+                    .strip_prefix(&prefix)?
+                    .strip_suffix(".txt")?
+                    .to_string();
+                Some((version, e.path()))
+            })
+            .collect();
+        texts.sort();
+        let _ = writeln!(code, "    ({engine:?}, include_str!({index:?}), &[");
+        for (version, path) in texts {
+            println!("cargo:rerun-if-changed={}", path.display());
+            let _ = writeln!(code, "        ({version:?}, include_str!({path:?})),");
+        }
+        code.push_str("    ]),\n");
+    }
+    code.push_str("];\n");
+    let out = std::path::Path::new(&std::env::var("OUT_DIR").expect("Cargo sets OUT_DIR"))
+        .join("engine_locks.rs");
+    std::fs::write(out, code).expect("write engine_locks.rs");
 }

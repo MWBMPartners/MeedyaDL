@@ -1916,6 +1916,10 @@ pub fn run() {
             // use it.
             services::python_manager::recover_unfinished_python(app.handle());
             services::gamdl_install::recover_at_start(app.handle());
+            // Give each other Python engine (votify) an environment of its
+            // own and rebuild one that was lost (#1584). In the background:
+            // nothing waits for it.
+            services::engine_env::migrate::start(app.handle());
 
             // Restore any persisted queue items and schedule delayed processing
             setup_queue_recovery(app, &startup_settings.clone().unwrap_or_default());

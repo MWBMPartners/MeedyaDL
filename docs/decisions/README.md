@@ -134,6 +134,7 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-126](D-126-tools-mirror-signing-key-with-attestation-fallback.md) | 2026-12-21 | The tools mirror is signed with our own key, with GitHub attestations as a fallback | In force |
 | [D-127](D-127-spotify-uses-the-existing-silence-limit.md) | 2026-12-21 | Spotify downloads reuse the existing silence limit setting | In force |
 | [D-128](D-128-spotify-addon-own-environment-and-checked-lists.md) | 2026-12-21 | Spotify's add-on gets its own Python environment and a checked file list | In force |
+| [D-135](D-135-gamdl-put-back-to-checked-after-votify-moves-out.md) | 2026-12-21 | After votify moves out of the shared Python, GAMDL is put back to "checked" automatically | In force |
 | [D-129](D-129-remove-spotify-cover-art-branch-add-apple-music-fallback.md) | 2026-12-21 | Remove the unreachable Spotify cover-art branch; fall back to Apple Music, then MusicBrainz | In force |
 | [D-130](D-130-loudness-tags-for-mkv-and-mka.md) | 2026-12-21 | Loudness tags are saved into MKV and MKA files | In force |
 | [D-131](D-131-usage-statistics-design-document-first.md) | 2026-12-21 | Anonymous usage statistics: draft one design document before building | In force |
