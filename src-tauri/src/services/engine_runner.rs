@@ -339,8 +339,10 @@ pub(crate) async fn run_engine_with_queue(
                     );
                     let _ = child.kill().await;
                     let _ = child.wait().await;
-                    let _ = stdout_task.await;
-                    let _ = stderr_task.await;
+                    // A grandchild holding the pipes open must not hold the
+                    // queue slot: wait for the readers only a short while.
+                    let _ = wait_for_reader(stdout_task).await;
+                    let _ = wait_for_reader(stderr_task).await;
                     return Err(silence_stop_message(silence_limit));
                 }
                 tokio::time::sleep(tokio::time::Duration::from_millis(250)).await;
@@ -394,6 +396,30 @@ impl SilenceClock {
         self.last_output
             .lock()
             .map_or(std::time::Duration::ZERO, |at| at.elapsed())
+    }
+}
+
+/// How long to wait for an output reader after its program was killed.
+pub(crate) const READER_WAIT_AFTER_KILL: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Waits for a reader task, but never longer than [`READER_WAIT_AFTER_KILL`];
+/// a reader still stuck after that is stopped and its lines are dropped.
+async fn wait_for_reader(handle: tokio::task::JoinHandle<Vec<String>>) -> Vec<String> {
+    wait_for_reader_for(handle, READER_WAIT_AFTER_KILL).await
+}
+
+/// [`wait_for_reader`] with the wait given, so a test need not wait ten seconds.
+async fn wait_for_reader_for(
+    handle: tokio::task::JoinHandle<Vec<String>>,
+    wait: std::time::Duration,
+) -> Vec<String> {
+    let abort = handle.abort_handle();
+    match tokio::time::timeout(wait, handle).await {
+        Ok(joined) => joined.unwrap_or_default(),
+        Err(_) => {
+            abort.abort();
+            Vec::new()
+        }
     }
 }
 
@@ -828,6 +854,18 @@ For more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/St
         assert!(clock.quiet_for() < std::time::Duration::from_millis(50));
     }
 
+    #[tokio::test]
+    async fn a_stuck_reader_is_given_up_on_after_the_wait() {
+        let stuck = tokio::spawn(async {
+            std::future::pending::<()>().await;
+            Vec::new()
+        });
+        let w = std::time::Duration::from_millis(50);
+        assert!(wait_for_reader_for(stuck, w).await.is_empty());
+        let done = tokio::spawn(async { vec!["x".to_string()] });
+        assert_eq!(wait_for_reader_for(done, w).await, vec!["x".to_string()]);
+    }
+
     #[test]
     fn the_silence_message_is_plain_and_names_no_service() {
         let m = silence_stop_message(std::time::Duration::from_secs(300));
@@ -840,8 +878,13 @@ For more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/St
     #[test]
     fn the_queue_runner_applies_the_silence_limit() {
         let src = include_str!("engine_runner.rs");
-        assert!(src.contains("silence_limit_reached(clock.quiet_for(), silence_limit)"));
-        assert!(src.contains("clock.touch();"));
+        // The needles are built with concat!() so this test's own text does
+        // not contain them; only the real code can satisfy it.
+        assert!(src.contains(concat!(
+            "if silence_limit_reached(",
+            "clock.quiet_for(), silence_limit)"
+        )));
+        assert!(src.contains(concat!("clock.", "touch();\n            let event")));
     }
 
     #[test]
