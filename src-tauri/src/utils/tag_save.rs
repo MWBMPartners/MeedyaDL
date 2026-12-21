@@ -231,7 +231,8 @@ fn share_out(
     outside_since: Option<std::time::Instant>,
 ) -> (Vec<SaveProblem>, Vec<SaveProblem>, Vec<SaveProblem>) {
     let (mine, others): (Vec<_>, Vec<_>) = all.into_iter().partition(|p| {
-        roots.iter().any(|root| p.path.starts_with(root)) || outside_since.is_some_and(|t| p.at >= t)
+        roots.iter().any(|root| p.path.starts_with(root))
+            || outside_since.is_some_and(|t| p.at >= t)
     });
     let (stale, keep) = others
         .into_iter()
@@ -2223,7 +2224,8 @@ mod tests {
         let mine = problem(ProblemKind::Busy, "mine.m4a");
         let aged = old.at.elapsed() >= UNCLAIMED_AFTER;
 
-        let (taken, stale, keep) = share_out(vec![old, new, mine], &[PathBuf::from("/music")], None);
+        let (taken, stale, keep) =
+            share_out(vec![old, new, mine], &[PathBuf::from("/music")], None);
 
         assert_eq!(taken.len(), 1);
         assert!(taken[0].path.ends_with("mine.m4a"));
@@ -2243,7 +2245,9 @@ mod tests {
         video.at = std::time::Instant::now();
         let mut earlier = problem(ProblemKind::Busy, "before.m4a");
         earlier.path = PathBuf::from("/videos/before.m4a");
-        earlier.at = began.checked_sub(Duration::from_secs(5)).unwrap_or(earlier.at);
+        earlier.at = began
+            .checked_sub(Duration::from_secs(5))
+            .unwrap_or(earlier.at);
         let all = vec![video.clone(), earlier.clone()];
 
         let (taken, _, keep) = share_out(all.clone(), &[PathBuf::from("/music")], Some(began));
