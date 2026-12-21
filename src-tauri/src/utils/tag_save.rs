@@ -198,18 +198,9 @@ const UNCLAIMED_AFTER: Duration = Duration::from_secs(2 * 3600);
 /// and leaves the rest for whoever they belong to. A problem nobody has
 /// claimed in two hours (an abandoned save, or a stuck download that finished
 /// late) is shown in the activity log instead of waiting for ever.
-///
-/// `outside_since`: when this download is the only one running, a problem for
-/// a file outside `roots` (a music video or extra copy saved elsewhere) that
-/// was recorded since the download began is its own too, so the item still
-/// finishes with warnings. `None` when other downloads are running, so one
-/// cannot take another's.
-pub fn take_problems_under(
-    roots: &[PathBuf],
-    outside_since: Option<std::time::Instant>,
-) -> Vec<SaveProblem> {
+pub fn take_problems_under(roots: &[PathBuf]) -> Vec<SaveProblem> {
     let mut list = locked(&PROBLEMS);
-    let (mine, stale, keep) = share_out(std::mem::take(&mut *list), roots, outside_since);
+    let (mine, stale, keep) = share_out(std::mem::take(&mut *list), roots);
     *list = keep;
     drop(list);
     if !stale.is_empty() {
@@ -228,12 +219,10 @@ pub fn take_problems_under(
 fn share_out(
     all: Vec<SaveProblem>,
     roots: &[PathBuf],
-    outside_since: Option<std::time::Instant>,
 ) -> (Vec<SaveProblem>, Vec<SaveProblem>, Vec<SaveProblem>) {
-    let (mine, others): (Vec<_>, Vec<_>) = all.into_iter().partition(|p| {
-        roots.iter().any(|root| p.path.starts_with(root))
-            || outside_since.is_some_and(|t| p.at >= t)
-    });
+    let (mine, others): (Vec<_>, Vec<_>) = all
+        .into_iter()
+        .partition(|p| roots.iter().any(|root| p.path.starts_with(root)));
     let (stale, keep) = others
         .into_iter()
         .partition(|p| p.at.elapsed() >= UNCLAIMED_AFTER);
@@ -2224,8 +2213,7 @@ mod tests {
         let mine = problem(ProblemKind::Busy, "mine.m4a");
         let aged = old.at.elapsed() >= UNCLAIMED_AFTER;
 
-        let (taken, stale, keep) =
-            share_out(vec![old, new, mine], &[PathBuf::from("/music")], None);
+        let (taken, stale, keep) = share_out(vec![old, new, mine], &[PathBuf::from("/music")]);
 
         assert_eq!(taken.len(), 1);
         assert!(taken[0].path.ends_with("mine.m4a"));
@@ -2233,31 +2221,6 @@ mod tests {
         // be named, so nothing is old there.
         assert_eq!(stale.len(), usize::from(aged));
         assert_eq!(keep.len(), 2 - usize::from(aged));
-    }
-
-    #[test]
-    fn a_save_outside_the_folders_is_claimed_by_the_only_running_download() {
-        let began = std::time::Instant::now()
-            .checked_sub(Duration::from_secs(60))
-            .unwrap_or_else(std::time::Instant::now);
-        let mut video = problem(ProblemKind::Busy, "clip.mp4");
-        video.path = PathBuf::from("/videos/clip.mp4");
-        video.at = std::time::Instant::now();
-        let mut earlier = problem(ProblemKind::Busy, "before.m4a");
-        earlier.path = PathBuf::from("/videos/before.m4a");
-        earlier.at = began
-            .checked_sub(Duration::from_secs(5))
-            .unwrap_or(earlier.at);
-        let all = vec![video.clone(), earlier.clone()];
-
-        let (taken, _, keep) = share_out(all.clone(), &[PathBuf::from("/music")], Some(began));
-        assert_eq!(taken.len(), 1);
-        assert!(taken[0].path.ends_with("clip.mp4"));
-        assert_eq!(keep.len(), 1);
-
-        // With another download running, nothing outside the folders is taken.
-        let (taken, _, _) = share_out(all, &[PathBuf::from("/music")], None);
-        assert!(taken.is_empty());
     }
 
     #[test]

@@ -495,7 +495,10 @@ pub fn process_queue(
         // Capture download start time for the manifest file. This is when
         // the first file begins downloading, not when enrichment finishes.
         let download_started_at = crate::utils::time_compat::now_rfc3339();
-        let download_started_instant = std::time::Instant::now();
+        // The History entry this attempt writes on success; kept so a failed
+        // file check changes only that entry, never a newer one for the same
+        // link.
+        let history_entry_id = uuid::Uuid::new_v4().to_string();
 
         // M9-7: Look up this item's engine for the new top-of-loop
         // dispatch fork. Branching on engine (not service) is
@@ -2114,7 +2117,7 @@ pub fn process_queue(
                     history_service::save_history_entry(
                         &app_clone,
                         history_service::HistoryEntry {
-                            id: uuid::Uuid::new_v4().to_string(),
+                            id: history_entry_id.clone(),
                             url: urls.first().cloned().unwrap_or_default(),
                             title: history_track_name,
                             artist: None,
@@ -5153,7 +5156,7 @@ pub fn process_queue(
                         let completion_is_apple_music = is_apple_music;
                         // The link History was written under, so a failed
                         // file check can turn that entry to failed (#1583).
-                        let completion_first_url = urls.first().cloned().unwrap_or_default();
+                        let completion_history_id = history_entry_id.clone();
                         // What tells this run's files from the ones that
                         // were there before, for the check (#1508).
                         let completion_run_files = super::checking::RunFiles {
@@ -5681,19 +5684,22 @@ pub fn process_queue(
                             // folders are taken; a stuck run finishing late
                             // cannot take another item's, and a problem nobody
                             // claims is shown on its own after two hours.
-                            let (save_roots, only_running) = {
+                            //
+                            // Known limit: a failed save in a music video or
+                            // extra copy saved OUTSIDE these folders is not
+                            // claimed by timing (it could belong to another
+                            // download); it is shown on its own after two
+                            // hours. An issue tracks a safer way.
+                            let save_roots = {
                                 let q = completion_queue.lock().await;
-                                let only_running = q.active_len() <= 1;
                                 let mut roots = q.output_roots_of(&completion_dl_id);
                                 if roots.is_empty() {
                                     roots.extend(completion_folder_root.clone().map(PathBuf::from));
                                 }
-                                (roots, only_running)
+                                roots
                             };
-                            let save_problems = crate::utils::tag_save::take_problems_under(
-                                &save_roots,
-                                only_running.then_some(download_started_instant),
-                            );
+                            let save_problems =
+                                crate::utils::tag_save::take_problems_under(&save_roots);
                             for problem in &save_problems {
                                 emit_download_warn(
                                     &completion_app,
@@ -5787,7 +5793,7 @@ pub fn process_queue(
                                 if result_to_announce.is_some() {
                                     history_service::mark_check_failed(
                                         &completion_app,
-                                        &completion_first_url,
+                                        &completion_history_id,
                                         &msg,
                                     );
                                 }

@@ -3240,7 +3240,9 @@ pub async fn check_redownload_status(
     let db_path = crate::utils::platform::get_app_data_dir(&app).join("meedyadl.db");
     // The index does not record whether a download succeeded. When History
     // knows this link only as failed (for instance it failed its file
-    // check), the index must not call it already downloaded (#1583).
+    // check), the index must not call it already downloaded (#1583). Links
+    // are compared in the same normalised form History uses for repeats, so
+    // a differently written copy of the same link counts.
     let history = crate::services::history_service::list_history(&app);
     let failed_in_history =
         crate::services::history_service::is_known_only_as_failed(&history, &url);
