@@ -1,0 +1,23 @@
+// Copyright (c) 2024-2026 MeedyaSuite
+// Licensed under the MIT License. See LICENSE file in the project root.
+//
+// Putting a download together in a hidden folder, then moving it in (#1448).
+// =========================================================================
+//
+// Steps S4a to S4c of `docs/plans/2026-12-21-1448-holding-folder-plan.md`:
+//
+//   - `journal` — the record of one run and the lock that stops two copies of
+//     the app acting on it;
+//   - `plan` — the PURE planner: from the staged files and the facts read
+//     once from the library it says what happens to each file. It reads no
+//     disk and moves nothing.
+//
+// Nothing here is called by the live download path, and nothing here moves or
+// deletes a person's file. The part that carries a plan out waits for shared
+// code in MeedyaSuite-core (issue #125). Where the folders live and their
+// marker files are in `utils::working_folders`.
+
+#![allow(dead_code)]
+
+pub(crate) mod journal;
+pub(crate) mod plan;
