@@ -163,6 +163,18 @@ mod tests {
                 include_str!("../services/python_manager.rs"),
             ),
             (
+                "engine_env/install.rs",
+                include_str!("../services/engine_env/install.rs"),
+            ),
+            (
+                "engine_env/migrate.rs",
+                include_str!("../services/engine_env/migrate.rs"),
+            ),
+            (
+                "engine_env/service.rs",
+                include_str!("../services/engine_env/service.rs"),
+            ),
+            (
                 "gamdl_install/run.rs",
                 include_str!("../services/gamdl_install/run.rs"),
             ),
@@ -194,9 +206,10 @@ mod tests {
         }
     }
 
-    /// Only the install code and the two other engines run `pip install`.
+    /// Only the one install module runs `pip install` (#1584): GAMDL and every
+    /// other engine go through it, the others into their own environments.
     #[test]
-    fn pip_install_happens_in_three_places_only() {
+    fn pip_install_happens_in_one_place_only() {
         fn walk(dir: &std::path::Path, found: &mut Vec<String>) {
             for entry in std::fs::read_dir(dir).expect("src").flatten() {
                 let path = entry.path();
@@ -226,13 +239,6 @@ mod tests {
             .iter()
             .map(|p| p.rsplit_once("src/").map_or(p.as_str(), |(_, r)| r))
             .collect();
-        assert_eq!(
-            names,
-            [
-                "services/gamdl_install/run.rs",
-                "services/pip_engine_service.rs",
-                "services/spotify_service.rs",
-            ]
-        );
+        assert_eq!(names, ["services/gamdl_install/run.rs"]);
     }
 }

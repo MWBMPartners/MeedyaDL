@@ -1219,43 +1219,13 @@ pub struct ComponentVersion {
 /// version string so the activity log + Updates page + capability cache
 /// have something meaningful to display.
 async fn probe_votify_version(app: &AppHandle) -> Option<String> {
-    use crate::utils::platform;
-
-    let python_dir = platform::get_python_dir(app);
-    // Use the venv-aware resolver (#1017 / A3 fix) — a system-Python venv
-    // on Windows puts `python.exe` under `Scripts/`, not at the portable
-    // root. The pure `get_python_binary_path` only knows the portable
-    // layout and would report "not installed" for a perfectly valid
-    // system-venv Python, silently breaking votify version detection.
-    let python_bin = platform::resolve_managed_python_binary(&python_dir);
-    if !python_bin.exists() {
-        return None;
-    }
-
-    let output = tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        python_command(&python_bin)
-            .args(["-m", "pip", "show", "votify"])
-            .output(),
+    // votify's own environment (#1584), never the shared Python.
+    crate::services::engine_env::service::version_in_env(
+        app,
+        crate::services::engine_env::VOTIFY,
+        "votify",
     )
     .await
-    .ok()?
-    .ok()?;
-
-    if !output.status.success() {
-        return None;
-    }
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    for line in stdout.lines() {
-        if let Some(rest) = line.strip_prefix("Version:") {
-            let version = rest.trim().to_string();
-            if !version.is_empty() {
-                return Some(version);
-            }
-        }
-    }
-    None
 }
 
 /// Retrieves the version information for all MeedyaDL components.

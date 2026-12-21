@@ -63,6 +63,7 @@ pub mod gamdl_service;
 
 /// GAMDL is installed from checked file lists, with the previous copy put
 /// back if anything fails.
+pub mod engine_env;
 pub mod gamdl_install;
 
 /// Version-aware capability flags for the installed GAMDL release.
