@@ -77,12 +77,10 @@ pub fn keep(
         n += 1;
         target = hold_dir.join(format!("{n}-{name}"));
     }
-    if std::fs::rename(file, &target).is_err() {
-        // Another drive: copy, then remove only after the copy is complete.
-        std::fs::copy(file, &target).map_err(|e| format!("Could not keep the song: {e}"))?;
-        std::fs::remove_file(file)
-            .map_err(|e| format!("Could not remove the working copy: {e}"))?;
-    }
+    // The list is written FIRST, so a stop part-way never leaves a song in
+    // the holding folder that nothing lists. (A listed song that is not there
+    // yet is taken off the list at the next start, with a line.)
+    let before = list.clone();
     list.push(FailedSong {
         held: target.clone(),
         intended: intended.to_path_buf(),
@@ -90,7 +88,40 @@ pub fn keep(
         kept_at: now,
     });
     write_list(data_dir, &list)?;
+    if let Err(e) = move_file(file, &target) {
+        let _ = write_list(data_dir, &before);
+        return Err(e);
+    }
     Ok(target)
+}
+
+/// Moves `file` to `target`: a rename on one drive; across drives a copy that
+/// is written under a temporary name, read back and compared, synced and only
+/// then renamed into place, after which the original is removed. The original
+/// is never removed unless the copy is complete.
+fn move_file(file: &Path, target: &Path) -> Result<(), String> {
+    if std::fs::rename(file, target).is_ok() {
+        return Ok(());
+    }
+    let temp = target.with_file_name(format!(
+        ".{}.copying",
+        target
+            .file_name()
+            .map_or_else(|| "song".into(), |n| n.to_string_lossy().into_owned())
+    ));
+    let copied = (|| -> std::io::Result<()> {
+        std::fs::copy(file, &temp)?;
+        std::fs::File::open(&temp)?.sync_all()?;
+        if std::fs::read(file)? != std::fs::read(&temp)? {
+            return Err(std::io::Error::other("the copy did not match"));
+        }
+        std::fs::rename(&temp, target)
+    })();
+    if let Err(e) = copied {
+        let _ = std::fs::remove_file(&temp);
+        return Err(format!("Could not keep the song: {e}"));
+    }
+    std::fs::remove_file(file).map_err(|e| format!("Could not remove the working copy: {e}"))
 }
 
 /// What one start did.
@@ -129,18 +160,21 @@ pub fn at_start(
             ));
             continue;
         }
-        if passes(&song.held) {
-            match publish(&song) {
-                Ok(()) => {
-                    report.published.push(song.intended.clone());
-                    continue;
+        // Only the next three starts look again (D-146); after that the song
+        // just waits for its days to run out.
+        if song.runs_left > 0 {
+            if passes(&song.held) {
+                match publish(&song) {
+                    Ok(()) => {
+                        report.published.push(song.intended.clone());
+                        continue;
+                    }
+                    Err(e) => report.lines.push(format!(
+                        "A kept song now passes but could not be moved in yet: {e}"
+                    )),
                 }
-                Err(e) => report.lines.push(format!(
-                    "A kept song now passes but could not be moved in yet: {e}"
-                )),
             }
-        } else {
-            song.runs_left = song.runs_left.saturating_sub(1);
+            song.runs_left -= 1;
         }
         if now - song.kept_at >= KEEP_DAYS * 86_400 {
             match to_trash(&song.held) {

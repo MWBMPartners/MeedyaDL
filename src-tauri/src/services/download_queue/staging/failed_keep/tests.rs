@@ -50,12 +50,52 @@ fn a_song_that_still_fails_is_tried_three_starts_and_then_waits_for_its_time() {
     let d = tempfile::tempdir().unwrap();
     let data = d.path().join("data");
     kept(d.path(), 0);
+    let looked = std::cell::Cell::new(0);
     for expected in [2, 1, 0, 0] {
-        let r = at_start(&data, DAY, |_| false, |_| Ok(()), trash).unwrap();
+        let r = at_start(
+            &data,
+            DAY,
+            |_| {
+                looked.set(looked.get() + 1);
+                false
+            },
+            |_| Ok(()),
+            trash,
+        )
+        .unwrap();
         assert!(r.published.is_empty() && r.trashed.is_empty());
         assert_eq!(read_list(&data).unwrap()[0].runs_left, expected);
     }
     assert!(!is_retried(&read_list(&data).unwrap()[0]));
+    // The fourth start did not look again.
+    assert_eq!(looked.get(), 3);
+}
+
+#[test]
+fn a_move_on_one_drive_is_a_plain_rename() {
+    let d = tempfile::tempdir().unwrap();
+    let from = d.path().join("a.m4a");
+    let to = d.path().join("b.m4a");
+    std::fs::write(&from, "data").unwrap();
+    // Across drives the copy is read back and compared before the original goes.
+    move_file(&from, &to).unwrap();
+    assert!(!from.exists() && to.is_file());
+}
+
+#[test]
+fn the_list_is_written_before_the_move_and_put_back_if_the_move_fails() {
+    let d = tempfile::tempdir().unwrap();
+    let data = d.path().join("data");
+    let missing = d.path().join("nothing-here.m4a");
+    let r = keep(
+        &data,
+        &d.path().join("held"),
+        &missing,
+        Path::new("A/x.m4a"),
+        0,
+    );
+    assert!(r.is_err());
+    assert!(read_list(&data).unwrap().is_empty());
 }
 
 #[test]
