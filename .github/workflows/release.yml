@@ -1323,10 +1323,18 @@ jobs:
         shell: bash
         run: |
           v="${{ steps.version.outputs.number }}"
+          # Run as the runner's own user id, so the files the container
+          # makes belong to the runner and can be moved afterwards. (The old
+          # `chown -R b /build` made the folder the runner could not write.)
+          # makepkg refuses to run as root, and a plain user id with no
+          # account needs a writable home, so HOME points into the folder.
           docker run --rm --network none \
+            --user "$(id -u):$(id -g)" \
+            -e HOME=/build \
             -v "$RUNNER_TEMP/arch:/build" \
+            -w /build \
             archlinux:base-devel@sha256:77c25013573c376b92eb96021aa0e2920d7430c0cb81c44dcfe98838d4b05b4a \
-            bash -c 'useradd -m b && chown -R b /build && su b -c "cd /build && makepkg -f --nodeps"'
+            makepkg -f --nodeps
           pkgs=("$RUNNER_TEMP"/arch/*.pkg.tar.zst)
           if [ "${#pkgs[@]}" -ne 1 ] || [ ! -f "${pkgs[0]}" ]; then
             echo "::error::Expected exactly one package, found ${#pkgs[@]}"
