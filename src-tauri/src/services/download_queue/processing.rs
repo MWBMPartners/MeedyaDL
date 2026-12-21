@@ -2185,6 +2185,13 @@ pub fn process_queue(
                         if let Some(output_dir) = output_path_for_artwork.clone() {
                             let enrich_app = app_clone.clone();
                             let enrich_urls = urls.clone();
+                            let enrich_urls_rewritten: bool = {
+                                let q = queue_clone.lock().await;
+                                q.items
+                                    .iter()
+                                    .find(|i| i.status.id == dl_id)
+                                    .is_some_and(|i| i.request.urls_rewritten)
+                            };
                             // What GAMDL was asked for: the word-level lyrics
                             // pass must not fetch songs the library check left
                             // out.
@@ -2236,6 +2243,7 @@ pub fn process_queue(
                                 super::enrichment::EnrichCtx {
                                     enrich_app,
                                     enrich_urls,
+                                    enrich_urls_rewritten,
                                     enrich_run_urls,
                                     enrich_lookup,
                                     enrich_keeps_folder_name,

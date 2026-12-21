@@ -35,6 +35,9 @@ mod word_lyrics;
 pub(super) struct EnrichCtx {
     pub(super) enrich_app: AppHandle,
     pub(super) enrich_urls: Vec<String>,
+    /// The links were rewritten by duplicate detection (D-156): not a real
+    /// single-song download.
+    pub(super) enrich_urls_rewritten: bool,
     pub(super) enrich_run_urls: Vec<String>,
     pub(super) enrich_lookup: Option<crate::services::library_check::Lookup>,
     pub(super) enrich_keeps_folder_name: bool,
@@ -86,6 +89,7 @@ pub(super) async fn run(ctx: EnrichCtx) {
     let EnrichCtx {
         enrich_app,
         enrich_urls,
+        enrich_urls_rewritten,
         enrich_run_urls,
         enrich_lookup,
         enrich_keeps_folder_name,
@@ -743,10 +747,7 @@ pub(super) async fn run(ctx: EnrichCtx) {
                 .find(|t| t.song_id == id)
                 .map(|t| (t.disc_number, t.track_number))
         });
-    let is_song_link = enrich_urls.iter().any(|u| {
-        super::apple_music_api::parse_apple_music_url(u)
-            .is_some_and(|p| p.song_id.is_some() || p.content_type == "song")
-    });
+    let is_song_link = links_are_single_song(&enrich_urls, enrich_urls_rewritten);
     let this_download_paths: Vec<std::path::PathBuf> = primary_files
         .iter()
         .filter(|path| {
@@ -1230,4 +1231,42 @@ fn processing_source() -> String {
 pub(crate) fn processing_text() -> &'static str {
     static TEXT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     TEXT.get_or_init(processing_source)
+}
+
+/// Whether the person asked for one song (a real `/album/X?i=Y` or `/song/Y`
+/// link, D-139). Links that duplicate detection rewrote from album, playlist
+/// or artist links are per-song links only inside the app (D-156), so a whole
+/// album is never treated as a single song.
+pub(super) fn links_are_single_song(urls: &[String], rewritten: bool) -> bool {
+    !rewritten
+        && urls.iter().any(|u| {
+            super::apple_music_api::parse_apple_music_url(u)
+                .is_some_and(|p| p.song_id.is_some() || p.content_type == "song")
+        })
+}
+
+#[cfg(test)]
+mod single_song_tests {
+    use super::links_are_single_song;
+
+    #[test]
+    fn a_real_song_link_is_a_single_song() {
+        let u = vec!["https://music.apple.com/us/album/x/123?i=456".to_string()];
+        assert!(links_are_single_song(&u, false));
+    }
+
+    #[test]
+    fn links_rewritten_by_duplicate_detection_are_not() {
+        let u = vec![
+            "https://music.apple.com/us/album/x/123?i=456".to_string(),
+            "https://music.apple.com/us/album/x/123?i=457".to_string(),
+        ];
+        assert!(!links_are_single_song(&u, true));
+    }
+
+    #[test]
+    fn an_album_link_is_not() {
+        let u = vec!["https://music.apple.com/us/album/x/123".to_string()];
+        assert!(!links_are_single_song(&u, false));
+    }
 }

@@ -158,6 +158,7 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-153](D-153-moved-steps-are-marked-so-the-source-text-tests-read-them-in-place.md) | 2026-12-21 | Moved enrichment steps carry marks so the source-text tests read them in place | In force |
 | [D-154](D-154-moved-steps-take-one-shared-values-argument-and-may-be-plain-functions.md) | 2026-12-21 | Moved enrichment steps take one shared-values argument, may be plain functions, and hand values back | In force |
 | [D-155](D-155-replaced-files-can-be-kept-hidden-without-the-staging-route.md) | 2026-12-21 | Replaced cover pictures and lyrics files can be kept in the hidden folder before the new download route exists | In force |
+| [D-156](D-156-rewritten-links-are-not-single-song-links.md) | 2026-12-21 | Links the app rewrote into per-song links are not single-song links | In force |
 
 ## Forward links
 
@@ -172,3 +173,4 @@ Records are never edited, so where a later record replaces part of an earlier on
 - D-107 note: the approval it records was passed on by an assistant; the maintainer's own words in chat on 1 December 2026 were "Then build the testing helpers in 1521" (#1525).
 - D-100 is also replaced in part by D-110 (point 3: a failed save is redone from a stored change).
 - D-130 is built as described, with the extra rule in D-136 (only files FFmpeg made are rewritten).
+- D-139 is added to by D-156 (links rewritten by duplicate detection are not single-song links).

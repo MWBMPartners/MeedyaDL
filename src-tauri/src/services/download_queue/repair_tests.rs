@@ -1145,6 +1145,7 @@ fn repairs_never_run_while_a_download_does() {
             urls: vec![ALBUM.to_string()],
             options: None,
             mv_companion_override: None,
+            urls_rewritten: false,
         },
         &AppSettings::default(),
     );
@@ -1162,6 +1163,7 @@ fn repairs_never_run_while_a_download_does() {
             urls: vec!["https://music.apple.com/gb/album/y/200".to_string()],
             options: None,
             mv_companion_override: None,
+            urls_rewritten: false,
         },
         &AppSettings::default(),
     );

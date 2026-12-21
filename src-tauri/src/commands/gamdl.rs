@@ -740,6 +740,10 @@ pub async fn start_download(
                     ),
                 });
             }
+            request.urls_rewritten |= batch_plan
+                .per_url
+                .iter()
+                .any(|a| matches!(a, crate::services::duplicate_detector::BatchUrlAction::Replace(_)));
             request.urls = new_urls;
         }
     }
@@ -868,6 +872,7 @@ pub async fn start_download(
                             // track. Drop --artist-auto-select because it's
                             // meaningless for non-artist URLs.
                             split_request.urls = urls.clone();
+                            split_request.urls_rewritten = true;
                             let overrides =
                                 split_request.options.get_or_insert_with(Default::default);
                             overrides.artist_auto_select = None;
@@ -1044,6 +1049,7 @@ pub async fn start_download(
                 match plan.plan {
                     crate::services::duplicate_detector::PlaylistPlan::TrackUrls(urls) => {
                         request.urls = urls;
+                        request.urls_rewritten = true;
                         emit_app_log(
                             &app,
                             &format!(
@@ -1142,6 +1148,7 @@ pub async fn start_download(
                     match plan.plan {
                         crate::services::duplicate_detector::AlbumPlan::TrackUrls(urls) => {
                             request.urls = urls;
+                            request.urls_rewritten = true;
                             emit_app_log(
                                 &app,
                                 &format!(
