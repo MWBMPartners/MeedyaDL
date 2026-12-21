@@ -206,8 +206,11 @@ pub mod language;
 /// into host and port (#1433).
 pub mod wrapper_address;
 
+/// Recognising sync-service folders from a path's names (#1448, S4a).
+pub mod sync_folders;
+
 /// MeedyaDL's own working folders (#1448): the two folder names every search
-/// through the download folder must step over.
+/// through the download folder must step over, and where they live.
 pub mod working_folders;
 
 /// Date and time helpers (#1449): the one place that writes and reads
