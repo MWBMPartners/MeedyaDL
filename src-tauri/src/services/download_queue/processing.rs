@@ -5154,7 +5154,7 @@ pub fn process_queue(
                         // copy (`enrich_is_apple_music`, see #452 / Step 1
                         // above) by move.
                         let completion_is_apple_music = is_apple_music;
-                        // The link History was written under, so a failed
+                        // The id of the History entry written above, so a failed
                         // file check can turn that entry to failed (#1583).
                         let completion_history_id = history_entry_id.clone();
                         // What tells this run's files from the ones that

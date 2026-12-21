@@ -96,7 +96,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          set -uo pipefail
+          set -euo pipefail
           REPORT="$(mktemp)"
           RC=0
           python3 -I .github/scripts/branch_drift_report.py \
