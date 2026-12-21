@@ -142,6 +142,7 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-133](D-133-weekly-workflow-drift-report-easy-to-disable.md) | 2026-12-21 | A weekly report of workflow-file differences between branches, easy to switch off | In force |
 | [D-134](D-134-one-pull-request-for-the-enhancement-work.md) | 2026-12-21 | All the enhancement work goes into a single pull request to alpha | In force |
 | [D-136](D-136-loudness-tags-only-into-matroska-files-ffmpeg-made.md) | 2026-12-21 | Loudness tags are written only into Matroska files that FFmpeg itself made | In force |
+| [D-137](D-137-usage-statistics-event-list-and-retention.md) | 2026-12-21 | Usage statistics: the event list and how long reports are kept | In force (not built; waits for the server address) |
 
 ## Forward links
 
