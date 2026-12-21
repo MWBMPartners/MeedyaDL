@@ -215,6 +215,10 @@ pub mod working_folders;
 /// of the app wrote.
 pub mod time_compat;
 
+/// Saving loudness values into Matroska files (MKV, MKA) by an FFmpeg rewrite
+/// that is checked before it replaces anything (#329, D-135).
+pub mod matroska_tags;
+
 /// Saving changes to music and video files (#1444): the only caller of the
 /// shared library's save functions, with the records, the later tries and the
 /// plain wording for what could not be saved.
