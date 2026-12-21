@@ -452,11 +452,10 @@ pub fn standard_atoms() -> StandardAtoms {
 fn current_config() -> SaveConfig {
     match APP.get() {
         Some((app, _)) => {
-            let mut config = SaveConfig::from_settings(
-                &crate::services::download_queue::load_settings_for_queue(app),
-            );
-            let ffmpeg = crate::services::dependency_manager::get_tool_binary_path(app, "ffmpeg");
-            config.ffmpeg = ffmpeg.exists().then_some(ffmpeg);
+            let settings = crate::services::download_queue::load_settings_for_queue(app);
+            let mut config = SaveConfig::from_settings(&settings);
+            let managed = crate::services::dependency_manager::get_tool_binary_path(app, "ffmpeg");
+            config.ffmpeg = chosen_ffmpeg(settings.ffmpeg_path.as_deref(), managed);
             config
         }
         None => SaveConfig::from_settings(&AppSettings::default()),
@@ -1413,6 +1412,32 @@ impl Drop for TempCopy {
     }
 }
 
+/// The FFmpeg to use: the person's own path from Settings when it names a
+/// file that is there, else MeedyaDL's own copy when that is there.
+fn chosen_ffmpeg(own: Option<&str>, managed: PathBuf) -> Option<PathBuf> {
+    own.map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+        .or_else(|| managed.exists().then_some(managed))
+}
+
+/// FFmpeg's `ffprobe`, which sits beside it; a plain refusal saying so when
+/// it is not there (rather than "FFmpeg is not installed").
+fn ffprobe_for(ffmpeg: &Path) -> Result<PathBuf, matroska_tags::Refused> {
+    let probe = ffprobe_beside(ffmpeg);
+    // A bare name (`ffprobe`) is looked up on the PATH when it is started;
+    // only a full path can be checked here.
+    if probe.components().count() <= 1 || probe.is_file() {
+        Ok(probe)
+    } else {
+        Err(matroska_tags::Refused::Other(
+            "ffprobe, which comes with FFmpeg, was not found beside it, so it could not be changed safely"
+                .into(),
+        ))
+    }
+}
+
 /// FFmpeg's `ffprobe`, which sits beside it.
 fn ffprobe_beside(ffmpeg: &Path) -> PathBuf {
     let mut probe = ffmpeg.with_file_name("ffprobe");
@@ -1463,7 +1488,7 @@ fn matroska_save(
             names.push((name, value.clone()));
         }
         let ffmpeg = config.ffmpeg.clone().ok_or(Refused::NoFfmpeg)?;
-        let ffprobe = ffprobe_beside(&ffmpeg);
+        let ffprobe = ffprobe_for(&ffmpeg)?;
         // 2. The facts, before anything reads the file.
         let facts = mm::file_facts(path)
             .map_err(|e| Refused::Other(format!("the file could not be read: {e}")))?;
@@ -2126,6 +2151,41 @@ pub fn read_tag_guarded(path: &Path) -> Option<mp4ameta::Tag> {
         in_library(|| mp4ameta::Tag::read_from_path(path).ok())
     }))
     .unwrap_or(None)
+}
+
+#[cfg(test)]
+mod ffmpeg_choice_tests {
+    use super::*;
+
+    #[test]
+    fn the_persons_own_ffmpeg_wins_when_it_is_there() {
+        let d = tempfile::tempdir().unwrap();
+        let own = d.path().join("ffmpeg");
+        std::fs::write(&own, b"x").unwrap();
+        let managed = d.path().join("managed-ffmpeg");
+        std::fs::write(&managed, b"x").unwrap();
+        assert_eq!(
+            chosen_ffmpeg(own.to_str(), managed.clone()),
+            Some(own.clone())
+        );
+        // A path that is not a file falls back to the managed copy.
+        assert_eq!(
+            chosen_ffmpeg(Some("/no/such/ffmpeg"), managed.clone()),
+            Some(managed)
+        );
+        assert_eq!(chosen_ffmpeg(None, d.path().join("absent")), None);
+    }
+
+    #[test]
+    fn a_missing_ffprobe_is_reported_as_missing_ffprobe() {
+        let d = tempfile::tempdir().unwrap();
+        let ffmpeg = d.path().join("ffmpeg");
+        std::fs::write(&ffmpeg, b"x").unwrap();
+        let reason = ffprobe_for(&ffmpeg).unwrap_err().reason();
+        assert!(reason.contains("ffprobe"), "{reason}");
+        std::fs::write(d.path().join("ffprobe"), b"x").unwrap();
+        assert!(ffprobe_for(&ffmpeg).is_ok());
+    }
 }
 
 #[cfg(test)]

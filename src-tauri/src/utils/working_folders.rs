@@ -201,9 +201,11 @@ pub fn write_markers(dir: &Path) -> Result<(), String> {
 fn hide_on_windows(dir: &Path) {
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
         let _ = std::process::Command::new("attrib")
             .arg("+H")
             .arg(dir)
+            .creation_flags(0x0800_0000) // no console window
             .status();
     }
     #[cfg(not(windows))]
