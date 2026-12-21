@@ -149,6 +149,9 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-141](D-141-tools-mirror-signs-itself-and-the-app-checks-the-signature.md) | 2026-12-21 | Tools mirror: it signs itself on publish; the app checks the signature | In force (not built; needs the owner's key) |
 | [D-142](D-142-fill-gaps-finishes-missing-steps-without-downloading.md) | 2026-12-21 | Fill gaps finishes an album's missing steps without downloading | In force |
 | [D-143](D-143-the-tidying-up-task-is-split-in-small-proved-moves.md) | 2026-12-21 | The tidying-up task is split in small moves, each proved unchanged | In force |
+| [D-144](D-144-cover-fallback-barcode-first-own-cover-saved-first.md) | 2026-12-21 | Cover art fallback (#1621): how is the album found, and is the service's own cover saved first? | In force (not built) |
+| [D-145](D-145-menu-bar-progress-phase-one-applied-from-principles.md) | 2026-12-21 | Menu-bar progress phase 1 (#1603): what is built and how? | In force (not built) |
+| [D-146](D-146-holding-folder-failed-songs-kept-and-album-loudness-measured.md) | 2026-12-21 | Holding folder (#1448): what happens to a song that fails its check and cannot be repaired, and to album loudness? | In force (not built) |
 
 ## Forward links
 
