@@ -166,8 +166,16 @@ pub fn leave_out_switched_off(report: &mut EnrichmentGapReport, switches: Switch
             s.status = "unknown";
         }
     }
-    report.missing_count = report.stages.iter().filter(|s| s.status == "missing").count();
-    report.complete_count = report.stages.iter().filter(|s| s.status == "complete").count();
+    report.missing_count = report
+        .stages
+        .iter()
+        .filter(|s| s.status == "missing")
+        .count();
+    report.complete_count = report
+        .stages
+        .iter()
+        .filter(|s| s.status == "complete")
+        .count();
     report.unknown_count = report.stages.len() - report.missing_count - report.complete_count;
 }
 

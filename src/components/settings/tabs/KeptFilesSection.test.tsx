@@ -72,9 +72,7 @@ describe('KeptFilesSection', () => {
     await waitFor(() => expect(api.putBackKeptFile).toHaveBeenCalled());
     await waitFor(() =>
       expect(
-        useUiStore
-          .getState()
-          .toasts.some((t) => t.message.includes('as "Cover (2).jpg"'))
+        useUiStore.getState().toasts.some((t) => t.message.includes('as "Cover (2).jpg"'))
       ).toBe(true)
     );
   });
