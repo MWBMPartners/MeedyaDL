@@ -51,6 +51,11 @@ pub struct RunJournal {
     /// The library the files are going to.
     pub library_root: PathBuf,
     pub state: RunState,
+    /// Staged path → the name the file really got in the library, written
+    /// after each step that moved a file in. A stop part-way is carried on
+    /// from this, never from a guess that a name in the library is ours.
+    #[serde(default)]
+    pub finals: Vec<(PathBuf, PathBuf)>,
 }
 
 /// What start-up should do with a record.
@@ -184,6 +189,7 @@ mod tests {
 
     fn journal(state: RunState, machine: &str) -> RunJournal {
         RunJournal {
+            finals: Vec::new(),
             run_id: "abcd1234".into(),
             machine_id: machine.into(),
             staging_dir: PathBuf::from("/lib/.MeedyaDL_temp.nosync/abcd1234"),

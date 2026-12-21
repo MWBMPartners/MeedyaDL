@@ -75,7 +75,11 @@ impl Publisher<'_> {
         let hold_place = move |_: &Path| Some(place.clone());
         let mut out = Outcome::default();
         for (i, step) in plan.steps.iter().enumerate().skip(start) {
+            let before = out.renamed.len();
             self.one_step(journal, step, &hold_place, &mut out)?;
+            // Write down the name each file really got, so a resume never
+            // has to guess.
+            journal.finals.extend(out.renamed[before..].iter().cloned());
             journal.state = RunState::Publishing {
                 plan: plan.clone(),
                 done: i + 1,
@@ -102,9 +106,25 @@ impl Publisher<'_> {
             Step::Publish { from, to } | Step::PublishBeside { from, to, .. } => {
                 let (src, dst) = (stage(from), lib(to));
                 if !src.exists() {
-                    // Done before a stop: the file is in the library already.
-                    if dst.exists() {
-                        out.renamed.push((from.clone(), to.clone()));
+                    // Stopped after this file moved: take the name the record
+                    // says it got, and check that file is there. A numbered
+                    // name that nothing recorded is not assumed to be ours.
+                    match journal.finals.iter().find(|(f, _)| f == from) {
+                        Some((_, got)) if lib(got).exists() => {
+                            out.renamed.push((from.clone(), got.clone()));
+                        }
+                        Some((_, got)) => out.left.push(format!(
+                            "{} was moved into your library as {}, but that file is not there now.",
+                            from.display(),
+                            got.display()
+                        )),
+                        None if matches!(step, Step::Publish { .. }) && dst.exists() => {
+                            out.renamed.push((from.clone(), to.clone()));
+                        }
+                        None => out.left.push(format!(
+                            "{} may already be in your library, but under which number was not recorded, so it was not counted.",
+                            from.display()
+                        )),
                     }
                     return Ok(());
                 }
@@ -161,12 +181,30 @@ impl Publisher<'_> {
                     Err(e) => return Err(e.to_string()),
                 }
             }
-            Step::Discard { from, existing, .. } => {
+            Step::Discard {
+                from,
+                existing,
+                why,
+            } => {
                 let src = stage(from);
-                let there = existing.as_ref().is_some_and(|e| lib(e).is_file());
                 if !src.exists() {
                     return Ok(());
                 }
+                // Looked at again just now: the library's copy must still be
+                // there, and for a true duplicate it must still be the same
+                // bytes.
+                let there = existing.as_ref().is_some_and(|e| {
+                    let lib_file = lib(e);
+                    if !lib_file.is_file() {
+                        return false;
+                    }
+                    match why {
+                        super::plan::DiscardWhy::TrueDuplicate => same_bytes(&src, &lib_file),
+                        super::plan::DiscardWhy::AlreadyThere => {
+                            lib_file.metadata().is_ok_and(|m| m.len() > 0)
+                        }
+                    }
+                });
                 if there {
                     std::fs::remove_file(&src)
                         .map_err(|e| format!("Could not remove a working file: {e}"))?;
@@ -179,6 +217,16 @@ impl Publisher<'_> {
             }
         }
         Ok(())
+    }
+}
+
+/// Whether two files hold the same bytes.
+fn same_bytes(a: &Path, b: &Path) -> bool {
+    match (a.metadata(), b.metadata()) {
+        (Ok(x), Ok(y)) if x.len() == y.len() => {
+            matches!((std::fs::read(a), std::fs::read(b)), (Ok(p), Ok(q)) if p == q)
+        }
+        _ => false,
     }
 }
 

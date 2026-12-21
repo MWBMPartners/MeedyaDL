@@ -46,6 +46,7 @@ fn p(s: &str) -> PathBuf {
 
 fn journal(r: &Rig, plan: &PublishPlan, done: Option<usize>) -> RunJournal {
     RunJournal {
+        finals: Vec::new(),
         run_id: "run1".into(),
         machine_id: "m".into(),
         staging_dir: r.dir.path().join("stage/run1"),
@@ -226,5 +227,48 @@ fn a_duplicate_is_kept_if_its_library_twin_has_gone() {
     let mut j = journal(&r, &pl, None);
     let out = publisher(&r, &passed).run(&mut j, &pl).unwrap();
     assert_eq!(read(&r, "stage/run1/A/dup.m4a"), "same");
+    assert_eq!(out.left.len(), 1);
+}
+
+#[test]
+fn a_true_duplicate_is_only_discarded_while_the_library_copy_still_matches() {
+    let r = rig();
+    write(&r, "stage/run1/A/dup.m4a", "same");
+    write(&r, "lib/A/dup.m4a", "changed since");
+    let plan = PublishPlan {
+        steps: vec![Step::Discard {
+            from: p("A/dup.m4a"),
+            why: DiscardWhy::TrueDuplicate,
+            existing: Some(p("A/dup.m4a")),
+        }],
+        rename_map: vec![],
+        ask: None,
+    };
+    let passed = HashMap::new();
+    let mut j = journal(&r, &plan, None);
+    let out = publisher(&r, &passed).run(&mut j, &plan).unwrap();
+    assert_eq!(out.left.len(), 1);
+    assert_eq!(read(&r, "stage/run1/A/dup.m4a"), "same", "kept");
+}
+
+#[test]
+fn a_resume_does_not_call_a_numbered_name_done_without_a_record() {
+    let r = rig();
+    // The staged file is gone and a file sits at the planned numbered name,
+    // but nothing recorded that this run put it there.
+    write(&r, "lib/A/02 (2).m4a", "someone else's");
+    let plan = PublishPlan {
+        steps: vec![Step::PublishBeside {
+            from: p("A/02.m4a"),
+            to: p("A/02 (2).m4a"),
+            why: BesideWhy::NameTaken,
+        }],
+        rename_map: vec![],
+        ask: None,
+    };
+    let passed = HashMap::new();
+    let mut j = journal(&r, &plan, None);
+    let out = publisher(&r, &passed).run(&mut j, &plan).unwrap();
+    assert!(out.renamed.is_empty());
     assert_eq!(out.left.len(), 1);
 }
