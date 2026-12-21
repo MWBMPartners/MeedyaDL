@@ -1459,6 +1459,7 @@ pub fn run() {
             commands::gamdl::abort_all_downloads,
             // Non-destructive pause/resume scheduler controls (#889).
             commands::gamdl::pause_queue,
+            commands::live_progress::set_live_progress_words,
             commands::gamdl::resume_queue,
             commands::gamdl::is_queue_paused,
             commands::gamdl::get_queue_status,
@@ -1804,6 +1805,9 @@ pub fn run() {
             // The `_tray` binding keeps the TrayIcon alive for the app's lifetime;
             // dropping it would remove the icon from the system tray.
             let _tray = setup_system_tray(app)?;
+
+            // The figure beside the menu-bar icon (Mac only, off by default).
+            services::live_progress::start(app.handle());
 
             // Clean up crash reports older than 30 days
             services::crash_report_service::clear_old_reports(app.handle());

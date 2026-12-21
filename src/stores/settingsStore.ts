@@ -105,6 +105,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   library_check_mode: 'shadow' as const, // Library check: compare only (#1448)
   download_check_depths: { audio: 'full', video: 'quick', sound_in_video: 'full' }, // Recommended checks of new files (#1508)
   repair_damaged_downloads: true, // Repair damaged downloads automatically (#1508)
+  menu_bar_progress: 'off' as const, // Nothing beside the menu-bar icon (#1603)
+  progress_panel: false, // No small progress panel (#1603)
   save_link_folders: [], // No extra folders searched for a file's other names
   save_retries_immediate: 2, // Tries straight away when a file is busy
   save_retries_later_runs: 3, // More tries when the file is next saved

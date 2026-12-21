@@ -144,6 +144,8 @@ impl SettingsCache {
         if let Ok(mut guard) = self.inner.write() {
             *guard = Some(settings);
         }
+        // The menu-bar figure follows the saved settings (#1603).
+        crate::services::live_progress::kick();
     }
 
     /// Apply an in-place transformation to the cached settings.
@@ -163,7 +165,10 @@ impl SettingsCache {
         let mut guard = self.inner.write().ok()?;
         let settings = guard.as_mut()?;
         f(settings);
-        Some(settings.clone())
+        let snapshot = settings.clone();
+        drop(guard);
+        crate::services::live_progress::kick();
+        Some(snapshot)
     }
 }
 

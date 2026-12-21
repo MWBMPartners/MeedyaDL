@@ -1148,6 +1148,18 @@ pub struct AppSettings {
     #[serde(default = "default_true")]
     pub repair_damaged_downloads: bool,
 
+    // --- Progress outside the window (settings v19, #1603) ---
+    /// What to show beside MeedyaDL's menu-bar icon on a Mac: nothing, the
+    /// queue's percentage, or the percentage and the items left. Other
+    /// systems ignore it. Default: off.
+    #[serde(default, deserialize_with = "lenient_enum")]
+    pub menu_bar_progress: MenuBarProgress,
+
+    /// Show the small progress panel while downloading (Mac only, #1603).
+    /// Default: off.
+    #[serde(default)]
+    pub progress_panel: bool,
+
     // --- Saving changes to files (settings v16) ---
     /// Folders, besides the download folder, to search for a file's other
     /// names (hard links) before changing it, so every name keeps showing
@@ -2278,6 +2290,19 @@ pub enum NativeNotificationWhen {
     Always,
 }
 
+/// What MeedyaDL shows beside its menu-bar icon on a Mac (#1603).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum MenuBarProgress {
+    /// Nothing.
+    #[default]
+    Off,
+    /// The whole queue's progress, such as `42%`.
+    Percent,
+    /// The percentage and the items left, such as `42% · 3 left`.
+    PercentAndCount,
+}
+
 /// Which messages may become system notifications (#1431).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -2386,7 +2411,7 @@ const fn default_save_retries_later_runs() -> u32 {
 
 /// Current settings schema version.
 /// Increment this when making backwards-incompatible changes to AppSettings.
-pub const CURRENT_SETTINGS_VERSION: u32 = 18;
+pub const CURRENT_SETTINGS_VERSION: u32 = 19;
 
 impl Default for AppSettings {
     /// Creates default settings that match the project brief requirements.
@@ -2476,6 +2501,8 @@ impl Default for AppSettings {
             // let a changed file show today's date.
             download_check_depths: meedya_core::metadata::check::CheckDepths::STANDARD,
             repair_damaged_downloads: true,
+            menu_bar_progress: MenuBarProgress::Off,
+            progress_panel: false,
             save_link_folders: Vec::new(),
             save_retries_immediate: default_save_retries_immediate(),
             save_retries_later_runs: default_save_retries_later_runs(),

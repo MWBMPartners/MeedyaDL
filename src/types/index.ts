@@ -621,6 +621,10 @@ export interface AppSettings {
   download_check_depths: CheckDepths;
   /** Repair a download that fails its check by itself. */
   repair_damaged_downloads: boolean;
+  /** What to show beside the menu-bar icon on a Mac (#1603). */
+  menu_bar_progress: MenuBarProgress;
+  /** Show the small progress panel while downloading, Mac only (#1603). */
+  progress_panel: boolean;
   /** Folders, besides the download folder, searched for a file's other names
    * (hard links) before changing it. */
   save_link_folders: string[];
@@ -1972,6 +1976,9 @@ export type ToastType = 'success' | 'error' | 'warning' | 'info';
  * - `other_screen_only`: only when the pointer is on another screen.
  * - `always`: every time.
  */
+/** Mirrors the `MenuBarProgress` enum in `models/settings.rs` (#1603). */
+export type MenuBarProgress = 'off' | 'percent' | 'percent_and_count';
+
 export type NativeNotificationWhen = 'background_or_other_screen' | 'other_screen_only' | 'always';
 
 /** How deeply one part of a downloaded file is checked. */
