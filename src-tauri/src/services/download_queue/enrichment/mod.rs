@@ -625,65 +625,33 @@ pub(super) async fn run(ctx: EnrichCtx) {
         return;
     }
 
-    // --- Step 1b (GAMDL 4.0.2+): fill in what Step 1b could not check ---
-    // Only for tracks Step 1b could not ask about or
-    // could not save, never for "Apple Music has none",
-    // and not at all when nothing needs it. GAMDL skips
-    // every track whose file exists and refreshes its
-    // `.ttml`, so no music is downloaded again — which
-    // is why it must run before any per-file rename.
-    let pass_conditions = super::lyrics_pass::WordLyricsPassConditions {
-        gamdl_can: gamdl_capabilities::supports(
-            gamdl_capabilities::GamdlFeature::GamdlFourWordTimedLyricsFile,
-        ),
-        enhanced_lrc: enrich_settings.enhanced_lrc,
-        lyrics_files_on: enrich_primary_options.no_synced_lyrics != Some(true),
-        links_allow: super::lyrics_pass::links_allow_word_lyrics_pass(&enrich_urls),
+    // [moved: call word_lyrics::word_pass]
+    word_lyrics::word_pass(
+        &Shared {
+            app: &enrich_app,
+            dl_id: &enrich_dl_id,
+            urls: &enrich_urls,
+            settings: &enrich_settings,
+            shutdown: &enrich_shutdown,
+            queue: &enrich_queue,
+            in_flight: &enrich_in_flight,
+            album_dir: &album_dir,
+            album_metadata: &album_metadata,
+        },
+        &enrich_primary_options,
+        enrich_primary_clean,
+        &enrich_primary_version,
+        &enrich_download_folder,
+        &enrich_run_folder,
+        &enrich_run_urls,
+        &enrich_attempt,
+        &step_1b,
+        &primary_files,
         is_library,
-        primary_clean: enrich_primary_clean,
-        stopping: enrich_shutdown.is_triggered()
-            || !enrich_queue
-                .lock()
-                .await
-                .should_keep_running(&enrich_attempt),
-        needed: super::lyrics_pass::needs_gamdl_fallback(&step_1b),
-        same_gamdl_version: enrich_primary_version.is_some()
-            && gamdl_capabilities::detected_version() == enrich_primary_version,
-        download_folder_known: enrich_download_folder.is_some(),
-    };
-    if super::lyrics_pass::should_run_word_lyrics_pass(&pass_conditions) {
-        // Checked right before the run: GAMDL would
-        // download again any track whose file moved.
-        if let (true, true) = (
-            super::lyrics_pass::primary_files_unmoved(&primary_files),
-            enrich_download_folder.is_some(),
-        ) {
-            set_label(
-                "Adding word-level lyrics…",
-                ProgressStage::WordLyrics.weight(),
-            );
-            let pass_options = super::lyrics_pass::plan_word_lyrics_pass(
-                &enrich_primary_options,
-                &enrich_run_folder,
-            );
-            super::lyrics_pass::run_word_lyrics_pass(
-                &enrich_app,
-                &enrich_attempt,
-                &enrich_run_urls,
-                &pass_options,
-                &enrich_run_folder,
-                &enrich_queue,
-                &enrich_shutdown,
-                &album_dir,
-                &primary_files,
-            )
-            .await;
-        } else {
-            log::info!(
-                "Word-level lyrics pass skipped for {enrich_dl_id}: a downloaded file has moved, so GAMDL would download it again"
-            );
-        }
-    }
+        &set_label,
+    )
+    .await;
+    // [moved: call end]
 
     tokio::task::yield_now().await;
     if enrich_shutdown.is_triggered() {
