@@ -200,6 +200,7 @@ describe('computeQueueProgress (shared case file with the menu-bar figure, #1603
       const q = computeQueueProgress(items);
       expect(q.percent).toBe(c.percent);
       expect(q.left).toBe(c.left);
+      expect(q.completed).toBe(c.completed);
       expect(q.total).toBe(c.total);
     });
   }

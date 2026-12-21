@@ -97,7 +97,8 @@ pub fn summarise(items: &[QueueItemStatus], paused: bool) -> LiveSummary {
     for item in items {
         match item.state {
             DownloadState::Complete | DownloadState::Error | DownloadState::Cancelled => {
-                done += 1.0
+                done += 1.0;
+                completed += 1;
             }
             DownloadState::Processing => {
                 let p = f64::from(item.processing_progress.unwrap_or(0.5));
@@ -261,6 +262,7 @@ mod tests {
         items: Vec<CaseItem>,
         percent: u32,
         left: usize,
+        completed: usize,
         total: usize,
         text_percent: Option<String>,
         text_both: Option<String>,
@@ -298,6 +300,7 @@ mod tests {
             let s = summarise(&items, case.paused);
             assert_eq!(s.percent, case.percent, "{}", case.name);
             assert_eq!(s.left, case.left, "{}", case.name);
+            assert_eq!(s.completed, case.completed, "{}", case.name);
             assert_eq!(s.total, case.total, "{}", case.name);
             assert_eq!(
                 menu_bar_text(&s, MenuBarProgress::Percent, &words),
