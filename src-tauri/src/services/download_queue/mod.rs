@@ -213,6 +213,7 @@ mod processing;
 pub(crate) mod repair;
 mod repair_app;
 pub(crate) mod run_folder;
+pub(crate) mod staging;
 mod stuck_runs;
 use crate::models::settings::LibraryCheckMode;
 use crate::services::library_check::plan::Links;
