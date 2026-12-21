@@ -42,6 +42,7 @@ use tauri::Emitter;
 // config_service: loads user settings (including the chosen update channel)
 // from the app data directory.
 use crate::models::settings::UpdateChannel;
+use crate::services::app_install_kind::{self, InstallKind};
 use crate::services::config_service;
 // update_checker module contains the core update checking logic.
 // ComponentUpdate: per-component update status (name, current version,
@@ -538,14 +539,23 @@ pub async fn download_and_install_app_update(
     // harmless: the second attempt is refused and ignored.
     let _ = rustls::crypto::ring::default_provider().install_default();
 
-    let updater = app
+    let mut builder = app
         .updater_builder()
         .endpoints(endpoints)
         .map_err(|e| format!("Failed to set updater endpoints: {e}"))?
         // The plugin shares MeedyaDL's copy of reqwest, whose default is the
         // system TLS stack. Keep the updater on rustls, as it has always been.
         // Applies to the manifest check and the download.
-        .configure_client(reqwest::ClientBuilder::tls_backend_rustls)
+        .configure_client(reqwest::ClientBuilder::tls_backend_rustls);
+
+    // A copy installed from the Arch Linux package asks for exactly the Arch
+    // entry and nothing else. Every other install asks as it always has.
+    let install_kind = InstallKind::current();
+    let (updater_os, updater_arch) = update_checker::updater_os_arch();
+    if let Some(key) = app_install_kind::updater_key(updater_os, updater_arch, install_kind) {
+        builder = builder.target(key);
+    }
+    let updater = builder
         .build()
         .map_err(|e| format!("Failed to build updater: {e}"))?;
 
@@ -573,6 +583,13 @@ pub async fn download_and_install_app_update(
         update.current_version,
         update.version
     );
+
+    // An Arch-package copy is downloaded through the add-on (which checks the
+    // signature) but installed by MeedyaDL with the system's package tool. The
+    // add-on's own install step is never used for it.
+    if install_kind == InstallKind::Pacman {
+        return install_pacman_update(&app, &update).await;
+    }
 
     // Clone the app handle for use in the progress callback closures.
     let app_for_progress = app.clone();
@@ -620,6 +637,117 @@ pub async fn download_and_install_app_update(
     );
 
     Ok("Update installed successfully. Restart the application to apply.".to_string())
+}
+
+/// Downloads an update for an Arch-package copy and installs it with the
+/// system's package tool (#1504, D-138).
+///
+/// The download goes through the update add-on, which refuses the file unless
+/// its signature matches our key. The install step is ours: the file is kept in
+/// a private folder in the app's cache and handed to `pacman -U` through the
+/// graphical password prompt (`pkexec`), as an argument list, never a shell
+/// line. If the prompt is missing, refused, or the package tool is busy, the
+/// file is kept and the person gets one plain message with the command to run.
+async fn install_pacman_update(
+    app: &AppHandle,
+    update: &tauri_plugin_updater::Update,
+) -> Result<String, String> {
+    use tauri::Manager;
+
+    let app_for_progress = app.clone();
+    let bytes = update
+        .download(
+            move |chunk_length: usize, content_length: Option<u64>| {
+                let _ = app_for_progress.emit(
+                    "app-update-progress",
+                    serde_json::json!({
+                        "event": "progress",
+                        "chunk_length": chunk_length,
+                        "content_length": content_length,
+                    }),
+                );
+            },
+            || log::info!("Arch package download complete"),
+        )
+        .await
+        .map_err(|e| {
+            let msg = format!("Failed to download update: {e}");
+            log::error!("{msg}");
+            emit_app_log(app, &msg);
+            categorize_update_error(&e.to_string())
+        })?;
+
+    if !app_install_kind::looks_like_zstd(&bytes) {
+        let msg = "Update failed: the downloaded file is not an Arch package. \
+                   Try again later, or download it from the release page."
+            .to_string();
+        log::error!("{msg}");
+        emit_app_log(app, &msg);
+        return Err(msg);
+    }
+
+    // A private folder in the app's cache, readable only by this user.
+    let dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| format!("Update failed: no place to keep the file ({e})"))?
+        .join("updates");
+    create_private_dir(&dir)
+        .map_err(|e| format!("Update failed: could not prepare {} ({e})", dir.display()))?;
+    let file = dir.join(app_install_kind::package_file_name(&update.version));
+    std::fs::write(&file, &bytes)
+        .map_err(|e| format!("Update failed: could not save the file ({e})"))?;
+
+    let manual = app_install_kind::manual_install_message(&file);
+    let pacman = std::path::Path::new(app_install_kind::PACMAN_PATH);
+    if !crate::services::dependency_manager::is_trusted_binary(pacman) {
+        emit_app_log(app, &manual);
+        return Err(manual);
+    }
+    let Some(pkexec) = crate::services::dependency_manager::find_pkexec().await else {
+        emit_app_log(app, &manual);
+        return Err(manual);
+    };
+
+    log::info!("Installing the Arch package update with the system package tool");
+    let status = tokio::process::Command::new(&pkexec)
+        .arg(app_install_kind::PACMAN_PATH)
+        .args(app_install_kind::pacman_install_args(&file))
+        .status()
+        .await;
+    match status {
+        Ok(s) if s.success() => {
+            emit_app_log(app, "App update installed — restart required");
+            let _ = app.emit(
+                "app-update-progress",
+                serde_json::json!({ "event": "finished" }),
+            );
+            Ok("Update installed successfully. Restart the application to apply.".to_string())
+        }
+        other => {
+            log::warn!("pacman -U did not finish: {other:?}");
+            emit_app_log(app, &manual);
+            Err(manual)
+        }
+    }
+}
+
+/// Creates the folder (and its parents) readable only by this user.
+fn create_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
+        // An older folder may have been made with looser rights.
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir_all(dir)
+    }
 }
 
 /// Categorizes an update error into a user-friendly message with actionable guidance.
@@ -822,6 +950,30 @@ mod tls_stack_tests {
         let install = code.find("rustls::crypto::ring::default_provider().install_default()");
         let build = code.find(".updater_builder()");
         assert!(install.is_some() && install < build);
+    }
+
+    /// An Arch-package copy is installed by MeedyaDL itself: the add-on's own
+    /// install step must never be reached for it (#1504).
+    #[test]
+    fn the_pacman_route_never_uses_the_add_ons_installer() {
+        let source = include_str!("updates.rs");
+        let code = source.split("mod tls_stack_tests").next().unwrap_or("");
+        let start = code
+            .find("async fn install_pacman_update")
+            .expect("pacman route exists");
+        let end = code[start..]
+            .find("fn create_private_dir")
+            .map(|e| start + e)
+            .expect("end marker");
+        let route = &code[start..end];
+        assert!(route.contains(".download("));
+        assert!(!route.contains("download_and_install"));
+        assert!(!route.contains(".install("));
+        assert!(!route.contains("\"sh\""), "no shell");
+        // The caller returns into it before the add-on's own install runs.
+        let call = code.find("install_pacman_update(&app, &update)").unwrap();
+        let add_on = code.find(".download_and_install(").unwrap();
+        assert!(call < add_on);
     }
 
     /// Our own requests stay on the system TLS stack over HTTP/1.1.
