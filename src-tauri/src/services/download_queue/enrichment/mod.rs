@@ -23,6 +23,7 @@ mod lyrics;
 mod media;
 mod music_videos;
 mod song_links;
+mod tagging;
 mod word_lyrics;
 
 /// Everything the task needs from the download that started it. Read-only
@@ -659,105 +660,29 @@ pub(super) async fn run(ctx: EnrichCtx) {
         return;
     }
 
-    // --- Step 1: Enriched metadata tagging ---
-    // Tags the primary download's files. The renames
-    // (advisory, format suffix) are deferred until every
-    // lyrics step has run, so the lyrics files are built
-    // beside the names GAMDL gave and then move with
-    // their tracks.
-    set_label(
-        "Enriching metadata tags…",
-        ProgressStage::WordLyrics.weight(),
-    );
-    emit_download_log(
-        &enrich_app,
-        &enrich_dl_id,
-        "Enriching metadata (codec tags, source tags, channel detection, Apple Music API)…",
-    );
-    // Each album's last-updated date goes on this
-    // download's own files only. With one album that is
-    // every fresh file; with several, a file also needs
-    // its song number to match one album before it gets
-    // that album's date (#1444, #1446).
-    let date_stamp_files = fresh_files.clone();
-    let (file_codecs, album_matched_files, file_albums) = if let Some(ref codec) = codec {
-        match super::metadata_tag_service::apply_enriched_metadata_tags(
-            &enrich_app,
-            &album_dir,
-            codec,
-            &download_albums,
-            Some((&enrich_app, &enrich_dl_id)),
-            enrich_native_priority,
-            enrich_settings.content_advisory_in_filenames,
-            Some(&primary_files),
-            Some(&enrich_in_flight),
-            &date_stamp_files,
-            false,
-            itunes_tracks.as_deref(),
-        )
-        .await
-        {
-            Ok(result) => {
-                if result.itunes_count > 0 {
-                    emit_download_log(
-                        &enrich_app,
-                        &enrich_dl_id,
-                        &format!("iTunes API: enriched {} file(s) with supplementary metadata (country, disc count)", result.itunes_count),
-                    );
-                }
-                let count = result.tagged_count;
-                if count > 0 {
-                    let api_note = if album_metadata.is_some() {
-                        " (including Apple Music API metadata: ISRC, UPC, genre)"
-                    } else {
-                        " (Apple Music API metadata unavailable)"
-                    };
-                    log::info!("Enriched {count} file(s) with metadata for {enrich_dl_id}");
-                    emit_download_log(
-                        &enrich_app,
-                        &enrich_dl_id,
-                        &format!("Enriched {count} file(s) with metadata tags{api_note}"),
-                    );
-                }
-                (
-                    result.file_codecs,
-                    result.album_matched_files,
-                    result.file_albums,
-                )
-            }
-            Err(e) => {
-                log::debug!("Metadata enrichment failed for {enrich_dl_id}: {e}");
-                emit_download_log(
-                    &enrich_app,
-                    &enrich_dl_id,
-                    &format!("Metadata enrichment failed: {e}"),
-                );
-                (Vec::new(), Vec::new(), Vec::new())
-            }
-        }
-    } else {
-        // No format to tag for: the iTunes details
-        // still go in, on their own. The writes can wait
-        // on a slow drive and on the app-wide write lock,
-        // so they run on a blocking thread, held in the
-        // in-flight tracker like the other writing jobs.
-        if let Some(tracks) = itunes_tracks.take() {
-            let itunes_dir = album_dir.clone();
-            let count = super::lyrics_steps::run_blocking_held(&enrich_in_flight, move || {
-                super::metadata_tag_service::apply_itunes_supplementary_tags(&itunes_dir, &tracks)
-            })
-            .await
-            .unwrap_or(0);
-            if count > 0 {
-                emit_download_log(
-                    &enrich_app,
-                    &enrich_dl_id,
-                    &format!("iTunes API: enriched {count} file(s) with supplementary metadata (country, disc count)"),
-                );
-            }
-        }
-        (Vec::new(), Vec::new(), Vec::new())
-    };
+    // [moved: call tagging::step_1]
+    let (file_codecs, album_matched_files, file_albums) = tagging::step_1(
+        &Shared {
+            app: &enrich_app,
+            dl_id: &enrich_dl_id,
+            urls: &enrich_urls,
+            settings: &enrich_settings,
+            shutdown: &enrich_shutdown,
+            queue: &enrich_queue,
+            in_flight: &enrich_in_flight,
+            album_dir: &album_dir,
+            album_metadata: &album_metadata,
+        },
+        &set_label,
+        &fresh_files,
+        &codec,
+        &download_albums,
+        enrich_native_priority,
+        &primary_files,
+        &mut itunes_tracks,
+    )
+    .await;
+    // [moved: call end]
 
     // --- Other album folders (#1446): Step 1 only ---
     // A download can write songs into more than one album
@@ -1991,6 +1916,7 @@ fn processing_source() -> String {
         ("lyrics", include_str!("lyrics.rs")),
         ("music_videos", include_str!("music_videos.rs")),
         ("song_links", include_str!("song_links.rs")),
+        ("tagging", include_str!("tagging.rs")),
         ("word_lyrics", include_str!("word_lyrics.rs")),
     ];
     let open = "    // [moved: call ";
