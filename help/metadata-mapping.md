@@ -239,7 +239,7 @@ This is MeedyaDL's own group. Many of the tags above are also written here, unde
 | `MeedyaMeta:AppleMusicSongId` | The song's current Apple Music number. Written only when the song is known. |
 | `MeedyaMeta:AppleMusicFormerSongIds` | The numbers the song had before, kept and added to on each download, never removed. Appears when Apple Music sends an earlier number for the song, or when the song's number changes (the old number then moves here). |
 | `MeedyaMeta:SpatialAudioCodec` | The spatial format (Dolby Atmos, Dolby Digital or binaural), worked out from the audio file |
-| `MeedyaMeta:SpatialType`, `MeedyaMeta:isBinaural`, `MeedyaMeta:isDownmix` | The same quality marks as in the `com.apple.iTunes` group: written to both groups |
+| `MeedyaMeta:SpatialType`, `MeedyaMeta:isBinaural`, `MeedyaMeta:isDownmix` | The same quality marks as in the `com.apple.iTunes` group: written to both groups. `isBinaural` is set to Y on a binaural AAC or AAC-HE track: a stereo mix made to sound as if it comes from around you when played on headphones. Other tracks have it removed. |
 | `MeedyaMeta:SongLinkSpotifyUrl`, `MeedyaMeta:SongLinkTidalUrl`, `MeedyaMeta:SongLinkYouTubeMusicUrl` and so on | Where the album can be found on another music service, as reported by song.link: one tag named `SongLink…Url` for each service that has a match. Written only when you turn on the song.link links option in **Settings > Metadata** and have an access key. |
 | `MeedyaMeta:SubtitlesSrtLanguage`, `MeedyaMeta:SubtitlesSrtPurpose`, `MeedyaMeta:SubtitlesVttLanguage`, `MeedyaMeta:SubtitlesVttPurpose` | The language and purpose of embedded subtitle text. Only when subtitle embedding is turned on. |
 
