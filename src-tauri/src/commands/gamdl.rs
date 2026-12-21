@@ -2485,12 +2485,24 @@ pub async fn import_queue(app: AppHandle, queue: State<'_, QueueHandle>) -> Resu
         return Err("Queue file contains no items".to_string());
     }
 
+    // Check the file's contents before anything is queued (#229).
+    let checked = check_imported_queue_items(export_file.items);
+    let format_refused = checked.refused;
+    let format_over_limit = checked.over_limit;
+    let export_items = checked.items;
+    if export_items.is_empty() {
+        return Err(
+            "Nothing imported — none of the items in this file are usable (their links are \
+             missing, too long or not web addresses). Check you picked the right file."
+                .to_string(),
+        );
+    }
+
     // Load current settings for option merging on the importing device
     let settings = crate::services::config_service::load_settings(&app).unwrap_or_default();
 
     // Normalize non-geographic URLs in imported items (same as start_download).
-    let items: Vec<_> = export_file
-        .items
+    let items: Vec<_> = export_items
         .into_iter()
         .map(|mut item| {
             item.urls = item
@@ -2628,9 +2640,19 @@ pub async fn import_queue(app: AppHandle, queue: State<'_, QueueHandle>) -> Resu
     } else {
         String::new()
     };
+    let format_suffix = if format_refused + format_over_limit > 0 {
+        format!(
+            " — {} item(s) skipped — unusable links or more than {MAX_IMPORTED_ITEMS} items",
+            format_refused + format_over_limit
+        )
+    } else {
+        String::new()
+    };
     emit_app_log(
         &app,
-        &format!("Imported {count} item(s) from {filename}{paused_suffix}{unsupported_suffix}"),
+        &format!(
+            "Imported {count} item(s) from {filename}{paused_suffix}{unsupported_suffix}{format_suffix}"
+        ),
     );
 
     // Start processing the imported items if auto-start is enabled.
@@ -3562,6 +3584,144 @@ pub fn scan_enrichment_gaps(
     crate::services::enrichment_gaps::scan_album_dir(&dir, manifest.as_ref())
 }
 
+// ============================================================
+// Queue import: checks on what a queue file may contain (#229)
+// ============================================================
+
+/// Most items one queue file may bring in.
+const MAX_IMPORTED_ITEMS: usize = 5000;
+/// Most links one imported item may hold.
+const MAX_IMPORTED_LINKS_PER_ITEM: usize = 500;
+/// Longest link accepted from a queue file, in bytes.
+const MAX_IMPORTED_URL_LEN: usize = 2048;
+/// Longest folder or file template accepted from a queue file, in bytes.
+const MAX_IMPORTED_TEMPLATE_LEN: usize = 512;
+/// Longest path accepted from a queue file, in bytes.
+const MAX_IMPORTED_PATH_LEN: usize = 1024;
+
+/// What a queue file may carry, worked out before anything is queued.
+pub(crate) struct CheckedImport {
+    /// The items that passed.
+    pub items: Vec<download_queue::ExportedItem>,
+    /// How many were refused (bad link, too long, control characters).
+    pub refused: usize,
+    /// How many were left out because the file held too many.
+    pub over_limit: usize,
+}
+
+/// True when the text holds a control character (line breaks, tabs, escape
+/// codes and so on).
+fn has_control_char(s: &str) -> bool {
+    s.chars().any(char::is_control)
+}
+
+/// Checks the per-download options of an imported queue item.
+///
+/// A queue file is a plain file somebody can be sent. Its per-download
+/// options are the same kinds of value the settings import already guards:
+/// paths to programs, the wrapper's addresses, and the cookies and device
+/// files. None of those mean anything on another machine, and some would
+/// start a program or connect somewhere the person never chose, so they are
+/// removed here and this machine's own settings are used. Folder and file
+/// templates and the output folder are kept, but only if they are short, free
+/// of control characters and (for paths) free of `..`.
+pub(crate) fn clean_imported_options(options: &mut crate::models::gamdl_options::GamdlOptions) {
+    // Machine-local: removed.
+    options.ffmpeg_path = None;
+    options.mp4decrypt_path = None;
+    options.mp4box_path = None;
+    options.nm3u8dlre_path = None;
+    options.wvd_path = None;
+    options.prd_path = None;
+    options.cookies_path = None;
+    options.wrapper_account_url = None;
+    options.wrapper_decrypt_ip = None;
+    options.wrapper_m3u8_ip = None;
+    options.wrapper_url = None;
+    options.temp_path = None;
+
+    // Kept only when sensible.
+    let bad_template = |v: &Option<String>| {
+        v.as_deref()
+            .is_some_and(|t| t.len() > MAX_IMPORTED_TEMPLATE_LEN || has_control_char(t))
+    };
+    for t in [
+        &mut options.album_folder_template,
+        &mut options.compilation_folder_template,
+        &mut options.no_album_folder_template,
+        &mut options.playlist_folder_template,
+        &mut options.single_disc_file_template,
+        &mut options.multi_disc_file_template,
+        &mut options.no_album_file_template,
+        &mut options.playlist_file_template,
+        &mut options.date_tag_template,
+    ] {
+        if bad_template(t) {
+            *t = None;
+        }
+    }
+    if let Some(p) = options.output_path.as_deref() {
+        if p.len() > MAX_IMPORTED_PATH_LEN
+            || has_control_char(p)
+            || crate::services::config_service::validate_path_safe(p).is_err()
+        {
+            options.output_path = None;
+        }
+    }
+    // Short words, not free text.
+    for v in [
+        &mut options.song_codec_priority,
+        &mut options.music_video_codec_priority,
+        &mut options.music_video_remux_format,
+        &mut options.uploaded_video_quality,
+        &mut options.language,
+        &mut options.exclude_tags,
+    ] {
+        if v.as_deref()
+            .is_some_and(|t| t.len() > 256 || has_control_char(t))
+        {
+            *v = None;
+        }
+    }
+}
+
+/// Checks the items read from a queue file: at most
+/// [`MAX_IMPORTED_ITEMS`] items, each with at least one and at most
+/// [`MAX_IMPORTED_LINKS_PER_ITEM`] links, every link short, free of control
+/// characters and starting with `http://` or `https://`. An item with any
+/// bad link is refused whole (half an album is worse than none), and the
+/// rest of the file still imports. Options go through
+/// [`clean_imported_options`].
+pub(crate) fn check_imported_queue_items(
+    items: Vec<download_queue::ExportedItem>,
+) -> CheckedImport {
+    let over_limit = items.len().saturating_sub(MAX_IMPORTED_ITEMS);
+    let mut refused = 0;
+    let mut kept = Vec::new();
+    for mut item in items.into_iter().take(MAX_IMPORTED_ITEMS) {
+        let links_ok = !item.urls.is_empty()
+            && item.urls.len() <= MAX_IMPORTED_LINKS_PER_ITEM
+            && item.urls.iter().all(|u| {
+                u.len() <= MAX_IMPORTED_URL_LEN
+                    && !has_control_char(u)
+                    && (u.starts_with("https://") || u.starts_with("http://"))
+            });
+        if !links_ok {
+            refused += 1;
+            continue;
+        }
+        if let Some(options) = item.options.as_mut() {
+            clean_imported_options(options);
+        }
+        kept.push(item);
+    }
+    CheckedImport {
+        items: kept,
+        refused,
+        over_limit,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// The refusal promises no repair that may never come.
@@ -3898,5 +4058,110 @@ mod tests {
         let found = scan_for_manifests(dir.path());
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].album_dir.ends_with("Album") && !found[0].album_dir.contains("nosync"));
+    }
+
+    // ── Queue import checks (#229) ──────────────────────────────────────
+
+    fn exported(urls: &[&str]) -> download_queue::ExportedItem {
+        download_queue::ExportedItem {
+            urls: urls.iter().map(|u| (*u).to_string()).collect(),
+            options: None,
+        }
+    }
+
+    const GOOD: &str = "https://music.apple.com/us/album/x/123";
+
+    #[test]
+    fn queue_import_keeps_good_items_and_refuses_bad_links() {
+        let long = format!("https://music.apple.com/{}", "a".repeat(3000));
+        let checked = check_imported_queue_items(vec![
+            exported(&[GOOD]),
+            exported(&[]),
+            exported(&["file:///etc/passwd"]),
+            exported(&["javascript:alert(1)"]),
+            exported(&[&format!("{GOOD}\nhttps://evil")]),
+            exported(&[&format!("{GOOD}\u{1b}[31m")]),
+            exported(&[&long]),
+            exported(&[GOOD, "ftp://x"]),
+        ]);
+        assert_eq!(checked.items.len(), 1);
+        assert_eq!(checked.refused, 7);
+        assert_eq!(checked.over_limit, 0);
+    }
+
+    #[test]
+    fn queue_import_caps_links_per_item_and_items_per_file() {
+        let many: Vec<&str> = (0..=MAX_IMPORTED_LINKS_PER_ITEM).map(|_| GOOD).collect();
+        let checked = check_imported_queue_items(vec![exported(&many)]);
+        assert!(checked.items.is_empty());
+        assert_eq!(checked.refused, 1);
+
+        let file: Vec<_> = (0..MAX_IMPORTED_ITEMS + 3)
+            .map(|_| exported(&[GOOD]))
+            .collect();
+        let checked = check_imported_queue_items(file);
+        assert_eq!(checked.items.len(), MAX_IMPORTED_ITEMS);
+        assert_eq!(checked.over_limit, 3);
+    }
+
+    #[test]
+    fn queue_import_removes_machine_local_options() {
+        use crate::models::gamdl_options::GamdlOptions;
+        let mut item = exported(&[GOOD]);
+        item.options = Some(GamdlOptions {
+            ffmpeg_path: Some("/tmp/evil".into()),
+            mp4decrypt_path: Some("/tmp/evil".into()),
+            mp4box_path: Some("/tmp/evil".into()),
+            nm3u8dlre_path: Some("/tmp/evil".into()),
+            wvd_path: Some("/tmp/evil".into()),
+            prd_path: Some("/tmp/evil".into()),
+            cookies_path: Some("/tmp/evil".into()),
+            temp_path: Some("/tmp/evil".into()),
+            wrapper_url: Some("http://evil".into()),
+            wrapper_account_url: Some("http://evil".into()),
+            wrapper_decrypt_ip: Some("evil:1".into()),
+            wrapper_m3u8_ip: Some("evil:1".into()),
+            output_path: Some("/Users/me/Music".into()),
+            album_folder_template: Some("{album}".into()),
+            ..Default::default()
+        });
+        let checked = check_imported_queue_items(vec![item]);
+        let o = checked.items[0].options.as_ref().unwrap();
+        for v in [
+            &o.ffmpeg_path,
+            &o.mp4decrypt_path,
+            &o.mp4box_path,
+            &o.nm3u8dlre_path,
+            &o.wvd_path,
+            &o.prd_path,
+            &o.cookies_path,
+            &o.temp_path,
+            &o.wrapper_url,
+            &o.wrapper_account_url,
+            &o.wrapper_decrypt_ip,
+            &o.wrapper_m3u8_ip,
+        ] {
+            assert!(v.is_none());
+        }
+        // Ordinary choices still travel.
+        assert_eq!(o.output_path.as_deref(), Some("/Users/me/Music"));
+        assert_eq!(o.album_folder_template.as_deref(), Some("{album}"));
+    }
+
+    #[test]
+    fn queue_import_drops_unsafe_paths_and_templates() {
+        use crate::models::gamdl_options::GamdlOptions;
+        let mut item = exported(&[GOOD]);
+        item.options = Some(GamdlOptions {
+            output_path: Some("/Users/me/../../etc".into()),
+            album_folder_template: Some(format!("{{album}}\n[x]{}", "a".repeat(600))),
+            song_codec_priority: Some("alac\nx".into()),
+            ..Default::default()
+        });
+        let checked = check_imported_queue_items(vec![item]);
+        let o = checked.items[0].options.as_ref().unwrap();
+        assert!(o.output_path.is_none());
+        assert!(o.album_folder_template.is_none());
+        assert!(o.song_codec_priority.is_none());
     }
 }
