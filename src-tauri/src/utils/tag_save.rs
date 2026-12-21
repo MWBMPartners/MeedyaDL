@@ -1422,7 +1422,7 @@ fn ffprobe_beside(ffmpeg: &Path) -> PathBuf {
     probe
 }
 
-/// Saves loudness values into a Matroska file (#329, D-135).
+/// Saves loudness values into a Matroska file (#329, D-136).
 ///
 /// Only a file FFmpeg itself made is rewritten. FFmpeg copies every track as
 /// it is into a new file in the app's own folder; the copy is accepted only
@@ -3087,7 +3087,7 @@ mod tests {
     }
 
     // ------------------------------------------------------------
-    // Matroska loudness saves (#329, D-135)
+    // Matroska loudness saves (#329, D-136)
     // ------------------------------------------------------------
 
     fn loudness() -> Vec<(mm::CommonTag, String)> {
