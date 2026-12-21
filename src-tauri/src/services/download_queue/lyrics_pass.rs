@@ -500,6 +500,12 @@ pub(crate) fn this_downloads_videos(
 // Step 1b: the lookup
 // ============================================================
 
+/// Whether a track is one the download's links ask for: every track when no
+/// link names a song, otherwise only the named songs (#1210).
+pub(crate) fn track_is_requested(requested: Option<&[String]>, song_id: &str) -> bool {
+    requested.is_none_or(|ids| ids.iter().any(|id| id == song_id))
+}
+
 /// MeedyaDL's own word-level lyrics lookup (enrichment Step 1b), for the
 /// primary download's files only.
 ///
@@ -539,7 +545,13 @@ pub(crate) async fn run_step_1b(
     let mut results: Vec<TrackLyricsResult> = Vec::new();
     // Tracks to look up, with the `.ttml` to write (None: no single file).
     let mut to_ask: Vec<(&TrackMetadata, Option<PathBuf>)> = Vec::new();
+    // A song link looks up the requested song only, never every album track
+    // that happens to be in the folder (#1210).
+    let requested_songs = crate::services::apple_music_api::requested_song_ids(urls);
     for track in &metadata.tracks {
+        if !track_is_requested(requested_songs.as_deref(), &track.song_id) {
+            continue;
+        }
         let placement = place_track(track.disc_number, track.track_number, &numbers, single_disc);
         if placement == Placement::NotInDownload {
             continue;

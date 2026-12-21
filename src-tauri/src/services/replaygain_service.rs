@@ -109,9 +109,42 @@ pub async fn process_replaygain_for_directory(
     file_locks: Option<&std::sync::Arc<crate::utils::file_locks::FileWriteLocks>>,
     in_flight: Option<&std::sync::Arc<tokio::sync::RwLock<()>>>,
 ) -> Result<usize, String> {
+    process_replaygain_for_scope(
+        app,
+        output_path,
+        None,
+        reference_level,
+        prevent_clipping,
+        include_album_gain,
+        on_progress,
+        file_locks,
+        in_flight,
+    )
+    .await
+}
+
+/// Like [`process_replaygain_for_directory`], but with `only_files` given it
+/// handles exactly those files and leaves the rest of the folder alone: a
+/// single-song download must not rewrite the album's other songs (#1210).
+/// `None` means every audio file in the folder, as before.
+#[allow(clippy::too_many_arguments)]
+pub async fn process_replaygain_for_scope(
+    app: &AppHandle,
+    output_path: &str,
+    only_files: Option<&[PathBuf]>,
+    reference_level: f64,
+    prevent_clipping: bool,
+    include_album_gain: bool,
+    on_progress: impl Fn(usize, usize) + Send,
+    file_locks: Option<&std::sync::Arc<crate::utils::file_locks::FileWriteLocks>>,
+    in_flight: Option<&std::sync::Arc<tokio::sync::RwLock<()>>>,
+) -> Result<usize, String> {
     let ffmpeg_path = get_ffmpeg_path(app)?;
 
-    let audio_files = collect_audio_files(output_path);
+    let audio_files = match only_files {
+        Some(files) => files.to_vec(),
+        None => collect_audio_files(output_path),
+    };
     if audio_files.is_empty() {
         return Ok(0);
     }

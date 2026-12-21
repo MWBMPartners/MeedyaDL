@@ -2238,6 +2238,48 @@ pub fn process_queue(
                             // return, panic or abort below drops it and lets
                             // the companions start.
                             let companion_gate = enrich_gate;
+                            // A stand-alone `/song/` link names no album, so
+                            // every album-based step below would do nothing
+                            // for it (#1210). Ask the public lookup which album
+                            // the song is on and read it as `album/_/{album}?i=
+                            // {song}` from here on, like a song picked inside
+                            // an album. GAMDL was already given the original
+                            // link; this copy only feeds the steps below.
+                            let enrich_urls: Vec<String> = {
+                                let mut out = Vec::with_capacity(enrich_urls.len());
+                                for u in &enrich_urls {
+                                    let song_only = super::apple_music_api::parse_apple_music_url(
+                                        u,
+                                    )
+                                    .filter(|p| p.content_type == "song" && p.album_id.is_empty());
+                                    let album = match song_only {
+                                        Some(p) => match p.song_id.as_deref() {
+                                            Some(id) => {
+                                                super::apple_music_api::fetch_song_album(
+                                                    id,
+                                                    &p.storefront,
+                                                )
+                                                .await
+                                            }
+                                            None => None,
+                                        },
+                                        None => None,
+                                    };
+                                    let link = super::apple_music_api::enrichment_link(
+                                        u,
+                                        album.as_deref(),
+                                    );
+                                    if link != *u {
+                                        emit_download_log(
+                                            &enrich_app,
+                                            &enrich_dl_id,
+                                            "Song link: found the album this song is on, so its album details are used",
+                                        );
+                                    }
+                                    out.push(link);
+                                }
+                                out
+                            };
                             // Determine the album directory from the output path.
                             // For single tracks, output_path is a file -- use its parent.
                             // For albums, output_path is already the directory.
@@ -4399,9 +4441,19 @@ pub fn process_queue(
                                 Vec<super::musicbrainz_service::TrackLookupInfo>,
                             > = if run_musicbrainz_lookup {
                                 album_metadata.as_ref().map(|metadata| {
+                                    // A song link looks up that song only,
+                                    // never the whole album (#1210).
+                                    let requested_songs =
+                                        super::apple_music_api::requested_song_ids(&enrich_urls);
                                     metadata
                                         .tracks
                                         .iter()
+                                        .filter(|t| {
+                                            super::lyrics_pass::track_is_requested(
+                                                requested_songs.as_deref(),
+                                                &t.song_id,
+                                            )
+                                        })
                                         .map(|t| super::musicbrainz_service::TrackLookupInfo {
                                             song_id: t.song_id.clone(),
                                             apple_music_url: None,
@@ -4460,6 +4512,11 @@ pub fn process_queue(
                             // next queued item and actions such as a Library
                             // re-download can all be writing the same files.
                             let enrich_file_locks = crate::utils::file_locks::global().clone();
+                            // A song link changes this download's files only,
+                            // never the whole folder (#1210); an album link
+                            // keeps the folder-wide pass.
+                            let song_link_files: Option<Vec<std::path::PathBuf>> =
+                                is_song_link.then(|| this_download_paths.clone());
                             let acoustid_file_locks = enrich_file_locks.clone();
                             let replaygain_file_locks = enrich_file_locks.clone();
 
@@ -4487,8 +4544,9 @@ pub fn process_queue(
                                     &enrich_dl_id,
                                     "Running AcoustID fingerprinting…",
                                 );
-                                match super::acoustid_service::process_acoustid_for_directory(
+                                match super::acoustid_service::process_acoustid_for_scope(
                                     &album_dir,
+                                    song_link_files.as_deref(),
                                     &api_key,
                                     // Per-track caption update (#574). Both
                                     // AcoustID and ReplayGain now race to
@@ -4649,12 +4707,15 @@ pub fn process_queue(
                                         if enrich_settings.replaygain_album_gain { "on" } else { "off" }
                                     ),
                                 );
-                                match super::replaygain_service::process_replaygain_for_directory(
+                                match super::replaygain_service::process_replaygain_for_scope(
                                     &enrich_app,
                                     &album_dir,
+                                    song_link_files.as_deref(),
                                     enrich_settings.replaygain_reference_level,
                                     enrich_settings.replaygain_prevent_clipping,
-                                    enrich_settings.replaygain_album_gain,
+                                    // One song says nothing about the album's
+                                    // loudness: track gain only (#1210).
+                                    enrich_settings.replaygain_album_gain && !is_song_link,
                                     |current, total| {
                                         set_label(
                                             &format!(
