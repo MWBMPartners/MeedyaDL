@@ -196,7 +196,7 @@ pub(crate) async fn save_queue_to_disk_inner(app: &AppHandle, queue: &QueueHandl
     // current queue status
     crate::update_tray_status(app, active, queued, completed);
     // Wake the menu-bar figure (takes no lock, never waits) (#1603).
-    crate::services::live_progress::kick();
+    crate::services::live_progress::kick_for_queue();
 
     // Write to disk after releasing the lock. Atomic via the shared
     // `utils::atomic_write::atomic_write_json` helper (#716 finding #8).

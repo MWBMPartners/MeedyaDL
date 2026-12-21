@@ -181,10 +181,24 @@ fn remember_position(app: &tauri::AppHandle) {
     }
 }
 
+/// Whether the panel window may be created now.
+fn may_create_window(shutting_down: bool, main_window_exists: bool) -> bool {
+    !shutting_down && main_window_exists
+}
+
 /// Creates the window (hidden) the first time it is needed.
 fn ensure_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
     if let Some(w) = app.get_webview_window(crate::PROGRESS_PANEL_LABEL) {
         return Some(w);
+    }
+    // Never make the panel again once the app is closing or the main window
+    // is gone: a new window would keep the program from quitting.
+    if !may_create_window(
+        app.try_state::<crate::services::download_queue::ShutdownSignal>()
+            .is_some_and(|s| s.is_triggered()),
+        app.get_webview_window("main").is_some(),
+    ) {
+        return None;
     }
     tauri::WebviewWindowBuilder::new(
         app,
@@ -322,6 +336,13 @@ fn set_tray_item(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_panel_is_never_made_while_closing_or_without_the_main_window() {
+        assert!(super::may_create_window(false, true));
+        assert!(!super::may_create_window(true, true));
+        assert!(!super::may_create_window(false, false));
+    }
+
     use super::*;
 
     fn summary(left: usize, total: usize) -> LiveSummary {

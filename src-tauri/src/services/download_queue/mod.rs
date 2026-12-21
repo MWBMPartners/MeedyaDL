@@ -1616,7 +1616,7 @@ impl DownloadQueue {
     pub fn pause(&mut self) -> bool {
         let was_paused = self.paused;
         self.paused = true;
-        crate::services::live_progress::kick();
+        crate::services::live_progress::kick_for_queue();
         was_paused
     }
 
@@ -1635,7 +1635,7 @@ impl DownloadQueue {
     pub fn resume(&mut self) -> bool {
         let was_paused = self.paused;
         self.paused = false;
-        crate::services::live_progress::kick();
+        crate::services::live_progress::kick_for_queue();
         was_paused
     }
 
@@ -1954,7 +1954,7 @@ impl DownloadQueue {
             .find(|i| i.status.id == download_id && is_running_state(&i.status.state))
         {
             item.status.processing_progress = Some(progress.clamp(0.0, 1.0));
-            crate::services::live_progress::kick();
+            crate::services::live_progress::kick_for_queue();
         }
     }
 

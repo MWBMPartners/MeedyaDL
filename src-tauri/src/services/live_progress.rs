@@ -14,6 +14,7 @@
 //! most once a second and sets it only when it changed. While the feature is
 //! off (or off a Mac) nothing runs but one wait for the next kick.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, RwLock};
 
 use tauri::Manager;
@@ -82,6 +83,24 @@ pub fn set_words(left: &str, paused: &str) {
 /// from anywhere, including while the queue lock is held.
 pub fn kick() {
     WAKE.notify_one();
+}
+
+/// True while at least one of the two features (menu-bar figure, progress
+/// panel) is switched on. Starts true so the first look happens; the worker
+/// keeps it right after every look.
+static ACTIVE: AtomicBool = AtomicBool::new(true);
+
+/// A wake for a change in the QUEUE (an item moved, progress ticked, paused).
+/// Does nothing while both features are off, so a busy queue does not wake the
+/// worker for nothing. A change of settings uses [`kick`], which always wakes.
+pub fn kick_for_queue() {
+    if wakes_for_queue(ACTIVE.load(Ordering::Relaxed)) {
+        kick();
+    }
+}
+
+const fn wakes_for_queue(active: bool) -> bool {
+    active
 }
 
 /// Sums up the queue. Same rule as the lower bar of `GlobalProgressBar.tsx`:
@@ -176,7 +195,19 @@ pub fn start(app: &tauri::AppHandle) {
                 }
                 None => WAKE.notified().await,
             }
+            if app
+                .try_state::<crate::services::download_queue::ShutdownSignal>()
+                .is_some_and(|s| s.is_triggered())
+            {
+                break;
+            }
             let snapshot = take_snapshot(&app).await;
+            ACTIVE.store(
+                snapshot.as_ref().is_none_or(|s| {
+                    s.settings.menu_bar_progress != MenuBarProgress::Off || s.settings.progress_panel
+                }),
+                Ordering::Relaxed,
+            );
             let text = snapshot.as_ref().and_then(|s| {
                 menu_bar_text(&s.summary, s.settings.menu_bar_progress, &current_words())
             });
@@ -328,6 +359,12 @@ mod tests {
         set_words("", "Paused");
         set_words("left", &"x".repeat(40));
         assert_eq!(*WORDS.read().unwrap(), Words::default());
+    }
+
+    #[test]
+    fn queue_wakes_are_skipped_while_both_features_are_off() {
+        assert!(wakes_for_queue(true));
+        assert!(!wakes_for_queue(false));
     }
 
     #[test]
