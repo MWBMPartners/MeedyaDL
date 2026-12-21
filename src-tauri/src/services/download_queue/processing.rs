@@ -3311,11 +3311,6 @@ pub fn process_queue(
                                     let request =
                                         crate::services::best_cover_art_service::BestCoverArtRequest {
                                             apple_metadata: Some(metadata),
-                                            // No Spotify link is known on this path yet. The
-                                            // picker handles its absence, and this is where a
-                                            // link would be threaded in once Spotify downloads
-                                            // reach the enrichment pipeline.
-                                            spotify_url: None,
                                             // The release barcode, when Apple Music supplied
                                             // one. Lets other platforms be asked about this
                                             // exact release rather than searched by name.
