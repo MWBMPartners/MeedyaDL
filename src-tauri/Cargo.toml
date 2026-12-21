@@ -271,6 +271,11 @@ tokio = { version = "1", features = ["full"] }
 #   - "charset" and "system-proxy" are the other defaults 0.12 had.
 reqwest = { version = "0.13", default-features = false, features = ["native-tls-no-alpn", "rustls-no-provider", "charset", "system-proxy", "stream", "json", "query"] }
 
+# rustls -- named directly (issue 1585 item g) so commands/updates.rs can install
+# its crypto provider itself, instead of relying on the updater plugin doing it
+# inside check(). Only the "ring" provider, which the lock file already holds.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
 # ---- Archive Extraction ----
 # These three crates work together to extract downloaded tool archives.
 

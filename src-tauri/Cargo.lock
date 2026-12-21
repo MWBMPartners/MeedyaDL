@@ -3495,6 +3495,7 @@ dependencies = [
  "rookie",
  "roxmltree",
  "rusqlite",
+ "rustls",
  "sentry",
  "sentry-tracing",
  "serde",
