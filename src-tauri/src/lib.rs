@@ -141,7 +141,13 @@ fn setup_tracing(sentry_enabled: bool) -> tracing_appender::non_blocking::Worker
 
     // Conditionally add the Sentry tracing layer
     if sentry_enabled {
-        registry.with(sentry_tracing::layer()).init();
+        // The older all-in-one layer is kept on purpose: it is exactly what
+        // was sent before the 0.49 upgrade (errors as events, the rest as
+        // breadcrumbs). The newer span and log layers would send more
+        // (D-109 point 4), so they are not used.
+        #[allow(deprecated)]
+        let sentry_layer = sentry_tracing::layer();
+        registry.with(sentry_layer).init();
     } else {
         registry.init();
     }
@@ -1206,22 +1212,7 @@ pub fn run() {
         if sentry_enabled && !sentry_dsn.is_empty() && !sentry_dsn.contains("examplePublicKey") {
             Some(sentry::init((
                 sentry_dsn,
-                sentry::ClientOptions {
-                    release: Some(std::borrow::Cow::Borrowed(env!("CARGO_PKG_VERSION"))),
-                    environment: Some(std::borrow::Cow::Borrowed(if cfg!(debug_assertions) {
-                        "development"
-                    } else {
-                        "production"
-                    })),
-                    sample_rate: 1.0,
-                    traces_sample_rate: 0.2,
-                    // Clean personal details out of every event before it
-                    // leaves the machine, the same as GitHub reports (#1510).
-                    before_send: Some(std::sync::Arc::new(|event| {
-                        Some(services::crash_report_service::scrub_sentry_event(event))
-                    })),
-                    ..Default::default()
-                },
+                services::crash_report_service::sentry_client_options(),
             )))
         } else {
             None

@@ -165,6 +165,39 @@ pub(crate) fn scrub_sentry_event(
     event
 }
 
+/// The one place the Rust crash-reporting settings are written down (#1505).
+///
+/// Crash reporting stays exactly as private as it was before the Sentry 0.49
+/// upgrade (D-109 point 4). Newer versions can collect more by default, so
+/// every such switch is set here by hand, and a test pins the whole list:
+/// no personal details, no sessions, no logs, no metrics, no extra stack
+/// traces, no request bodies, no computer name, and the same sampling.
+/// Every event still goes through `scrub_sentry_event` first.
+#[allow(deprecated)] // `enable_logs` / `enable_metrics` are no-ops now, set off anyway.
+pub(crate) fn sentry_client_options() -> sentry::ClientOptions {
+    let mut options = sentry::ClientOptions::default();
+    options.release = Some(std::borrow::Cow::Borrowed(env!("CARGO_PKG_VERSION")));
+    options.environment = Some(std::borrow::Cow::Borrowed(if cfg!(debug_assertions) {
+        "development"
+    } else {
+        "production"
+    }));
+    options.event_sampling_strategy = sentry::EventSamplingStrategy::FixedRate(1.0);
+    options.traces_sampling_strategy = sentry::TracesSamplingStrategy::FixedRate(0.2);
+    // The privacy switches, all off on purpose.
+    options.send_default_pii = false;
+    options.attach_stacktrace = false;
+    options.auto_session_tracking = false;
+    options.enable_logs = false;
+    options.enable_metrics = false;
+    options.server_name = None;
+    options.max_request_body_size = sentry::MaxRequestBodySize::None;
+    options.max_breadcrumbs = 100;
+    options.default_integrations = true;
+    options.before_send = Some(std::sync::Arc::new(|event| Some(scrub_sentry_event(event))));
+    options
+}
+
 /// Returns the path to the crash reports directory.
 /// Creates the directory if it does not exist.
 fn crashes_dir(app: &AppHandle) -> PathBuf {
@@ -599,6 +632,56 @@ mod tests {
     /// including an auth token query parameter. The redacted text must
     /// keep enough of the URL to be diagnostically useful (host + path)
     /// while dropping the token entirely.
+    #[test]
+    fn sentry_options_keep_exactly_the_old_privacy_settings() {
+        let o = sentry_client_options();
+        assert!(!o.send_default_pii);
+        assert!(!o.attach_stacktrace);
+        assert!(!o.auto_session_tracking);
+        #[allow(deprecated)]
+        {
+            assert!(!o.enable_logs);
+            assert!(!o.enable_metrics);
+        }
+        assert!(o.server_name.is_none());
+        assert!(matches!(
+            o.max_request_body_size,
+            sentry::MaxRequestBodySize::None
+        ));
+        assert_eq!(o.max_breadcrumbs, 100);
+        assert!(o.default_integrations);
+        assert!(o.before_send.is_some());
+        assert!(matches!(
+            o.event_sampling_strategy,
+            sentry::EventSamplingStrategy::FixedRate(r) if r == 1.0
+        ));
+        assert!(matches!(
+            o.traces_sampling_strategy,
+            sentry::TracesSamplingStrategy::FixedRate(r) if r == 0.2
+        ));
+        assert!(o.before_send_log.is_none() && o.before_send_metric.is_none());
+    }
+
+    /// The crate's own "collect more" features stay switched off.
+    #[test]
+    fn sentry_extra_collection_features_stay_off() {
+        let manifest = include_str!("../../Cargo.toml");
+        let block = manifest
+            .split("sentry = {")
+            .nth(1)
+            .unwrap_or("")
+            .split(
+                "]
+",
+            )
+            .next()
+            .unwrap_or("");
+        assert!(block.contains("default-features = false"));
+        for banned in ["\"logs\"", "\"metrics\"", "\"log\""] {
+            assert!(!block.contains(banned), "{banned} must stay off");
+        }
+    }
+
     #[test]
     fn redacts_query_string_token_from_url() {
         let input = "httpx.ConnectError: ... for url 'http://pi.local:30020/account?token=SECRET'";
