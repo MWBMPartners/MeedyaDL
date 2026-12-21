@@ -9367,6 +9367,12 @@ fn a_music_video_says_so_when_it_falls_back_from_playready() {
     })
     .expect("a fallback is reported");
     assert!(line.starts_with("Music video: PlayReady is switched on"));
+    let worded = music_video_playready_fallback_line(&DrmPlan::FallBackToBuiltIn {
+        reason: "x. This download used the built-in unlocking instead.".to_string(),
+    })
+    .unwrap();
+    assert!(worded.contains("will use the built-in unlocking"));
+    assert!(!worded.contains("used"));
     assert!(music_video_playready_fallback_line(&DrmPlan::LeaveToGamdl).is_none());
     assert!(music_video_playready_fallback_line(&DrmPlan::PlayReady {
         prd_path: "x.prd".to_string()
@@ -9377,6 +9383,7 @@ fn a_music_video_says_so_when_it_falls_back_from_playready() {
 #[test]
 fn hints_that_are_paths_are_refused() {
     assert!(is_plain_name_hint("Blue"));
+    assert!(!is_plain_name_hint("C:Music"));
     assert!(is_plain_name_hint("Too Close - EP"));
     assert!(!is_plain_name_hint(""));
     assert!(!is_plain_name_hint(".."));

@@ -540,13 +540,15 @@ pub(crate) fn normalize_url_for_dedup(url: &str) -> String {
 }
 
 /// Whether an artist or album hint is a plain folder name: not empty, not
-/// absolute, no path separator, and not `.` or `..`.
+/// absolute, no path separator, no `:` (a Windows drive-relative name such as
+/// `C:Music` would escape the folder), and not `.` or `..`.
 pub(crate) fn is_plain_name_hint(hint: &str) -> bool {
     !hint.is_empty()
         && hint != "."
         && hint != ".."
         && !hint.contains('/')
         && !hint.contains('\\')
+        && !hint.contains(':')
         && !std::path::Path::new(hint).is_absolute()
 }
 

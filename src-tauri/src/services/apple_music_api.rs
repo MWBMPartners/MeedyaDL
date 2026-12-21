@@ -4135,8 +4135,9 @@ pPmB+o//vxvLhcs1dsghGM6fUjGJcx2C+bMTceRxifbaBVbvO9sSH4U9\n\
         assert!(!parts[2].is_empty());
     }
 
-    // Known-answer tests (#1505): a token made with the OLD jsonwebtoken must
-    // still verify, and a new one must carry the same header and claims.
+    // Known-answer tests (#1505): a token that the older JWT library made,
+    // saved here as a fixed string, must still verify against its public key,
+    // and a new one must carry the same header and claims.
     const KAT_JWT_PUBLIC_KEY: &str = "-----BEGIN PUBLIC KEY-----\n\
 MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEAIvpCaF0w6MRHx5Tt7wX8215InvB\n\
 LqT5gfqP/78by4XLNXbIIRjOn1IxiXMdgvmzE3HkcYn22gVW7zvbEh+FPQ==\n\

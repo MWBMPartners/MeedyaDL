@@ -637,6 +637,16 @@ fn rename_with_suffixes(file_path: &Path, advisory: Option<&str>, codec: Option<
     current
 }
 
+/// The four formats that carry spatial sound: Dolby Atmos, Dolby Digital
+/// (AC3), binaural AAC and binaural HE-AAC (#1586 added the HE form). A file
+/// in one of these gets the `MeedyaMeta:SpatialAudioCodec` marker.
+const SPATIAL_CODECS: [SongCodec; 4] = [
+    SongCodec::Atmos,
+    SongCodec::Ac3,
+    SongCodec::AacBinaural,
+    SongCodec::AacHeBinaural,
+];
+
 // ============================================================
 // Internal: Per-File Enrichment
 // ============================================================
@@ -661,15 +671,6 @@ fn rename_with_suffixes(file_path: &Path, advisory: Option<&str>, codec: Option<
 /// own catalogue does not: a single is listed as `"Title - Single"` and a
 /// short release as `"Title - EP"`. Compared in lower case, so these are
 /// written in lower case too.
-/// Formats that carry spatial sound; files in these get the
-/// `MeedyaMeta:SpatialAudioCodec` marker (#1586 added the HE binaural form).
-const SPATIAL_CODECS: [SongCodec; 4] = [
-    SongCodec::Atmos,
-    SongCodec::Ac3,
-    SongCodec::AacBinaural,
-    SongCodec::AacHeBinaural,
-];
-
 const ITUNES_RELEASE_KIND_SUFFIXES: [&str; 2] = [" - single", " - ep"];
 
 /// Do these two album names refer to the same album?
@@ -1022,7 +1023,8 @@ async fn enrich_single_file(
         mm::writer::extract_isrc_from_vendor(tag);
 
         // --- Layer 5b: Spatial ISRC annotation ---
-        // When the detected codec is Atmos or AC3 (spatial), tag the file
+        // When the detected codec is a spatial one (Atmos, AC3, binaural AAC or
+        // binaural HE-AAC), tag the file
         // with MeedyaMeta:SpatialAudioCodec so downstream tools know this
         // ISRC is from the spatial version of the track. The Apple Music API
         // returns a single ISRC per track — this marker helps identify
