@@ -34,6 +34,6 @@ export function describeFill(
   }
   return {
     message: parts.join(' '),
-    type: summary.steps.length === 0 || failed > 0 ? 'info' : 'success',
+    type: failed > 0 ? 'warning' : summary.steps.length === 0 ? 'info' : 'success',
   };
 }

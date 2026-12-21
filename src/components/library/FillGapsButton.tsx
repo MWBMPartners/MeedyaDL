@@ -15,7 +15,7 @@ import { useTranslation } from 'react-i18next';
 import { Wand2 } from 'lucide-react';
 
 import { Button } from '@/components/common';
-import { fillEnrichmentGaps } from '@/lib/tauri-commands';
+import { fillEnrichmentGaps, type FillSummary } from '@/lib/tauri-commands';
 import { describeFill } from '@/lib/fillSummary';
 import { showBackendError } from '@/lib/errorMessages';
 import { useUiStore } from '@/stores/uiStore';
@@ -76,26 +76,29 @@ export function FillAllGapsButton({
 
   const run = async () => {
     setBusy(true);
-    let steps = 0;
-    let waiting = false;
+    // One combined answer for every album: steps that failed are not counted
+    // as finished, and the steps that need Re-download are listed once.
+    const combined: FillSummary = {
+      album_dir: '',
+      steps: [],
+      left_for_redownload: [],
+      busy: false,
+    };
     try {
       for (const dir of albumDirs) {
         const summary = await fillEnrichmentGaps(dir);
         if (summary.busy) {
-          waiting = true;
+          combined.busy = true;
           break;
         }
-        steps += summary.steps.length;
+        combined.steps.push(...summary.steps);
+        for (const item of summary.left_for_redownload) {
+          if (!combined.left_for_redownload.includes(item)) combined.left_for_redownload.push(item);
+        }
         onDone(dir);
       }
-      addToast(
-        waiting
-          ? t('library.fillGaps.busy')
-          : steps === 0
-            ? t('library.fillGaps.nothing')
-            : t('library.fillGaps.done', { count: steps }),
-        waiting ? 'warning' : steps === 0 ? 'info' : 'success'
-      );
+      const { message, type } = describeFill(combined, t);
+      addToast(message, type);
     } catch (err) {
       showBackendError(t('library.fillGaps.failed'), err);
     } finally {

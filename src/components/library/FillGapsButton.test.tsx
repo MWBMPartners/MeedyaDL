@@ -42,6 +42,20 @@ describe('describeFill', () => {
     expect(r.type).toBe('warning');
     expect(r.message).toContain('nothing was changed');
   });
+  it('warns, and invites another press, when some steps failed', () => {
+    const r = describeFill(
+      done({
+        steps: [
+          { key: 'a', label: 'A', outcome: 'done', files: 1 },
+          { key: 'b', label: 'B', outcome: 'failed', files: 0 },
+        ],
+      }),
+      t
+    );
+    expect(r.type).toBe('warning');
+    expect(r.message).toContain('1 missing step');
+    expect(r.message).toContain('again');
+  });
   it('is informational when nothing could be filled', () => {
     expect(describeFill(done({ steps: [] }), t).type).toBe('info');
   });
@@ -69,6 +83,36 @@ describe('FillGapsButton', () => {
     });
     expect(onDone).not.toHaveBeenCalled();
     expect(useUiStore.getState().toasts[0]?.type).toBe('error');
+  });
+});
+
+describe('FillAllGapsButton (failures)', () => {
+  it('does not count failed steps as finished and still lists Re-download items', async () => {
+    fill.mockResolvedValue(
+      done({
+        steps: [
+          { key: 'a', label: 'A', outcome: 'done', files: 1 },
+          { key: 'b', label: 'B', outcome: 'failed', files: 0 },
+        ],
+        left_for_redownload: ['Music video companions'],
+      })
+    );
+    render(<FillAllGapsButton albumDirs={['/m/A', '/m/B']} onDone={vi.fn()} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button'));
+    });
+    const toast = useUiStore.getState().toasts[0];
+    expect(toast?.type).toBe('warning');
+    expect(toast?.message).toContain('2 missing steps');
+    expect(toast?.message).toContain('Music video companions');
+  });
+});
+
+describe('the one-album button name', () => {
+  it('contains the visible text', () => {
+    fill.mockResolvedValue(done());
+    render(<FillGapsButton albumDir="/m/A" albumName="A" onDone={vi.fn()} />);
+    expect(screen.getByRole('button', { name: /Fill gaps/ })).toBeInTheDocument();
   });
 });
 

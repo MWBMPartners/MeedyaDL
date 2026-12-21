@@ -245,7 +245,7 @@
     "fillGaps": {
       "button": "Fill gaps",
       "buttonAll": "Fill all gaps",
-      "buttonLabel": "Fill the missing steps for {{album}}",
+      "buttonLabel": "Fill gaps for {{album}}",
       "working": "Filling…",
       "done_one": "Finished 1 missing step.",
       "done_other": "Finished {{count}} missing steps.",
@@ -253,7 +253,7 @@
       "needsRedownload": "These need Re-download: {{list}}.",
       "busy": "Downloads are still running, so nothing was changed. Try again when they finish.",
       "failed": "MeedyaDL could not fill the gaps for this album.",
-      "someFailed": "{{count}} step(s) could not be finished and will be tried again next time."
+      "someFailed": "{{count}} step(s) could not be finished. Press the button again to try them again."
     }
   },
   "liveProgress": {
