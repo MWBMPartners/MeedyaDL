@@ -120,3 +120,14 @@ fn removing_an_engine_removes_its_folder_and_nothing_else() {
     // Nothing there is fine.
     remove_engine(dir.path(), VOTIFY).unwrap();
 }
+
+#[test]
+fn nothing_is_removed_when_the_record_cannot_be_read() {
+    let dir = tempfile::tempdir().unwrap();
+    make_env(dir.path(), VOTIFY, "env-a");
+    make_env(dir.path(), VOTIFY, "env-b");
+    std::fs::write(record_path(dir.path(), VOTIFY), "{ not json").unwrap();
+    remove_leftovers(dir.path(), VOTIFY);
+    assert!(engine_dir(dir.path(), VOTIFY).join("env-a").is_dir());
+    assert!(engine_dir(dir.path(), VOTIFY).join("env-b").is_dir());
+}

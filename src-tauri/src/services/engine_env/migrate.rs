@@ -15,6 +15,11 @@
 //!    list, through the existing install code.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::LazyLock;
+use std::time::Duration;
+
+use tokio::sync::Notify;
 
 use tauri::AppHandle;
 
@@ -160,13 +165,46 @@ pub(crate) async fn repair<M: Runner, E: Runner>(
 /// then puts GAMDL's check right if the move left it unchecked.
 pub(crate) fn start(app: &AppHandle) {
     let app = app.clone();
+    // Set before the task starts, so nothing that begins right after start-up
+    // can slip in ahead of the move.
+    MOVING.store(true, Ordering::SeqCst);
     tauri::async_runtime::spawn(async move {
         for (engine, package) in KNOWN {
             if let Err(e) = one(&app, engine, package).await {
                 log::warn!("Engine environment for {package}: {e}");
             }
         }
+        MOVING.store(false, Ordering::SeqCst);
+        SETTLED.notify_waiters();
     });
+}
+
+/// True from [`start`] until the repairs and moves have all finished.
+static MOVING: AtomicBool = AtomicBool::new(false);
+static SETTLED: LazyLock<Notify> = LazyLock::new(Notify::new);
+
+/// How long a Spotify download waits for the move before going ahead anyway.
+const SETTLE_LIMIT: Duration = Duration::from_secs(600);
+
+/// Waits until the start-up move of the engines has finished, so a Spotify
+/// download never starts in an environment that is being replaced. Returns at
+/// once when nothing is moving; gives up after ten minutes.
+pub(crate) async fn wait_until_settled() {
+    let wait = async {
+        loop {
+            // Ask to be told BEFORE looking, so a finish in between is not missed.
+            let told = SETTLED.notified();
+            tokio::pin!(told);
+            told.as_mut().enable();
+            if !MOVING.load(Ordering::SeqCst) {
+                return;
+            }
+            told.await;
+        }
+    };
+    if tokio::time::timeout(SETTLE_LIMIT, wait).await.is_err() {
+        log::warn!("The engine move is taking long; going ahead");
+    }
 }
 
 async fn one(app: &AppHandle, engine: &str, package: &str) -> Result<(), String> {

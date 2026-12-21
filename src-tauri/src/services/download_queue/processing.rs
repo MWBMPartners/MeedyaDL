@@ -4077,6 +4077,9 @@ pub(crate) async fn run_spotify_dispatch_arm(
     // change below is checked against the attempt, and only its own slot is
     // given back.
     let download_id = attempt.id.clone();
+    // At start-up votify's environment may still be being moved or rebuilt:
+    // wait for that rather than start in an environment about to be replaced.
+    crate::services::engine_env::migrate::wait_until_settled().await;
     // Emit the standard download separator (Spotify-flavoured — the
     // generic separator includes a GAMDL "Codec / Auth" line that
     // would be meaningless for a Spotify item).

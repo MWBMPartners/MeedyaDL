@@ -218,3 +218,21 @@ async fn leftovers_of_a_stopped_install_are_cleaned_up_at_start() {
     let _ = write_record; // keep the import used in both configurations
     let _ = a_record("env-1", false);
 }
+
+#[tokio::test]
+async fn waiting_returns_at_once_when_nothing_is_moving_and_after_a_finish_otherwise() {
+    // Nothing moving: no wait.
+    tokio::time::timeout(Duration::from_secs(1), wait_until_settled())
+        .await
+        .expect("returns at once");
+    MOVING.store(true, Ordering::SeqCst);
+    let waiter = tokio::spawn(wait_until_settled());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!waiter.is_finished(), "it waits while the move runs");
+    MOVING.store(false, Ordering::SeqCst);
+    SETTLED.notify_waiters();
+    tokio::time::timeout(Duration::from_secs(1), waiter)
+        .await
+        .expect("wakes after the move")
+        .unwrap();
+}

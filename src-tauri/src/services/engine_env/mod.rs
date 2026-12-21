@@ -145,6 +145,12 @@ pub(crate) fn python_for(app: &AppHandle, engine: &str) -> Result<PathBuf, Engin
 /// rebuilt, and the record only ever names a finished one.
 pub(crate) fn remove_leftovers(data_dir: &Path, engine: &str) {
     let keep = read_record(data_dir, engine).map(|r| r.env);
+    // A record that is there but cannot be read (damaged, or on a drive that
+    // answered badly) does not say which environment is in use: keep them all.
+    if keep.is_none() && record_path(data_dir, engine).exists() {
+        log::warn!("The record for {engine} could not be read, so no environment was removed");
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(engine_dir(data_dir, engine)) else {
         return;
     };
