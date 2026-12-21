@@ -255,5 +255,16 @@
       "failed": "MeedyaDL could not fill the gaps for this album.",
       "someFailed": "{{count}} step(s) could not be finished and will be tried again next time."
     }
+  },
+  "liveProgress": {
+    "sectionTitle": "Progress Outside the Window",
+    "sectionDescription": "Show how far your downloads have got without opening MeedyaDL. Both are off by default and only appear on a Mac.",
+    "menuBarLabel": "Download progress in the menu bar",
+    "menuBarDescription": "Shows a short figure beside the MeedyaDL icon at the top of the screen while downloads are running.",
+    "optionOff": "Off",
+    "optionPercent": "Percentage (42%)",
+    "optionPercentAndCount": "Percentage and items left (42% · 3 left)",
+    "left": "left",
+    "paused": "Paused"
   }
 }

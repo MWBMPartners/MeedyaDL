@@ -255,5 +255,16 @@
       "failed": "MeedyaDL n’a pas pu combler les manques de cet album.",
       "someFailed": "{{count}} étape(s) n’ont pas pu être terminées et seront retentées la prochaine fois."
     }
+  },
+  "liveProgress": {
+    "sectionTitle": "Progression hors de la fenêtre",
+    "sectionDescription": "Affiche l'avancement de vos téléchargements sans ouvrir MeedyaDL. Les deux options sont désactivées par défaut et n'apparaissent que sur un Mac.",
+    "menuBarLabel": "Progression des téléchargements dans la barre des menus",
+    "menuBarDescription": "Affiche un court chiffre à côté de l'icône MeedyaDL en haut de l'écran pendant les téléchargements.",
+    "optionOff": "Désactivé",
+    "optionPercent": "Pourcentage (42 %)",
+    "optionPercentAndCount": "Pourcentage et éléments restants (42 % · 3 restants)",
+    "left": "restants",
+    "paused": "En pause"
   }
 }

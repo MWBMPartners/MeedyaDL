@@ -255,5 +255,16 @@
       "failed": "MeedyaDL konnte die Lücken dieses Albums nicht füllen.",
       "someFailed": "{{count}} Schritt(e) konnten nicht abgeschlossen werden und werden beim nächsten Mal erneut versucht."
     }
+  },
+  "liveProgress": {
+    "sectionTitle": "Fortschritt außerhalb des Fensters",
+    "sectionDescription": "Zeigt, wie weit Ihre Downloads sind, ohne MeedyaDL zu öffnen. Beides ist standardmäßig aus und erscheint nur auf einem Mac.",
+    "menuBarLabel": "Download-Fortschritt in der Menüleiste",
+    "menuBarDescription": "Zeigt neben dem MeedyaDL-Symbol oben auf dem Bildschirm eine kurze Zahl, während Downloads laufen.",
+    "optionOff": "Aus",
+    "optionPercent": "Prozent (42 %)",
+    "optionPercentAndCount": "Prozent und verbleibende Einträge (42 % · 3 übrig)",
+    "left": "übrig",
+    "paused": "Pausiert"
   }
 }

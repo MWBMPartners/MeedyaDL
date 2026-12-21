@@ -2963,6 +2963,16 @@ export function readClipboard(): Promise<string | null> {
 }
 
 /**
+ * Gives the desktop app the two words used in the menu-bar progress figure
+ * ("left", "Paused") in the chosen language (#1603).
+ *
+ * IPC target: `set_live_progress_words` → `commands::live_progress::set_live_progress_words`
+ */
+export function setLiveProgressWords(left: string, paused: string): Promise<void> {
+  return invoke<void>('set_live_progress_words', { left, paused });
+}
+
+/**
  * Saves trimmed activity log entries to a session log file for debugging.
  *
  * Called when the activity store trims entries beyond MAX_ENTRIES.

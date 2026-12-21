@@ -23,7 +23,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { useDownloadStore } from '@/stores/downloadStore';
 import { formatActiveItemCaption } from '@/lib/progress-caption';
-import { computeItemProgress } from '@/lib/progress-percent';
+import { computeItemProgress, computeQueueProgress } from '@/lib/progress-percent';
 import {
   detectPlatform,
   loadPlatformConfig,
@@ -63,70 +63,17 @@ export function GlobalProgressBar() {
    * queue-level stats from the queue items array.
    */
   const { activeItem, queueProgress, totalItems, completedItems, hasWork } = useMemo(() => {
-    const active = queueItems.find((i) => i.state === 'downloading' || i.state === 'processing');
-    const total = queueItems.filter(
-      (i) =>
-        i.state === 'downloading' ||
-        i.state === 'processing' ||
-        i.state === 'queued' ||
-        i.state === 'complete' ||
-        i.state === 'error' ||
-        i.state === 'cancelled'
-    ).length;
-    // Integer completed-count for the numeric "N of M complete" caption.
-    // A `processing` item has produced its primary files (audio on disk)
-    // but is still mid-enrichment — counted as "done" in the integer
-    // display because the user's expectation of "download complete"
-    // tracks the audio landing, not every last ReplayGain / AcoustID /
-    // manifest-write tick. This preserves the pre-#576 integer caption
-    // behaviour.
-    const completed = queueItems.filter(
-      (i) =>
-        i.state === 'complete' ||
-        i.state === 'processing' ||
-        i.state === 'error' ||
-        i.state === 'cancelled'
-    ).length;
-
-    // Weighted progress fraction (#576). Unlike the integer caption
-    // above, this gives `processing` items credit based on where they
-    // are INSIDE the enrichment pipeline, not just binary 0/1. The
-    // backend emits `processing_progress` at every enrichment stage
-    // start (see ENRICHMENT_STAGE_WEIGHTS in download_queue.rs) so the
-    // bar ticks up 0.05 → 0.15 → 0.25 → 0.40 → 0.55 → 0.75 → 1.0 as
-    // metadata / lyrics / artwork / AcoustID / ReplayGain land.
-    //
-    // Without this, large box sets (200-track Beethoven etc.) showed
-    // the queue bar pinned at a single partial-credit value for the
-    // entire 15–40 min enrichment phase. Progress updates via the
-    // `queue-updated` event listener in App.tsx refresh the store,
-    // and the derived aggregate here picks up the new fraction on
-    // the next render.
-    const weightedDone = queueItems.reduce((acc, i) => {
-      if (i.state === 'complete' || i.state === 'error' || i.state === 'cancelled') {
-        return acc + 1.0;
-      }
-      if (i.state === 'processing') {
-        // processing_progress is null until the first enrichment stage
-        // ticks over; default to 0.5 so the bar at least reflects the
-        // audio-landed milestone. Matches the pre-#576 flat partial
-        // credit but upgrades over time.
-        const p = i.processing_progress ?? 0.5;
-        // Clamp defensively — a mis-computed weight > 1 would falsely
-        // inflate queue progress past its integer denominator.
-        return acc + Math.min(Math.max(p, 0), 1);
-      }
-      return acc;
-    }, 0);
-    const progress = total > 0 ? Math.round((weightedDone / total) * 100) : 0;
-    const working = total > 0 && (active !== undefined || completed < total);
-
+    // The sums live in `computeQueueProgress` so the menu-bar figure and
+    // this strip read the same rule (#1603). The weighted fraction was
+    // added in #576: a `processing` item gets credit by enrichment stage,
+    // not just 0 or 1, so a 200-track box set's bar keeps moving.
+    const q = computeQueueProgress(queueItems);
     return {
-      activeItem: active ?? null,
-      queueProgress: progress,
-      totalItems: total,
-      completedItems: completed,
-      hasWork: working,
+      activeItem: q.active,
+      queueProgress: q.percent,
+      totalItems: q.total,
+      completedItems: q.completed,
+      hasWork: q.hasWork,
     };
   }, [queueItems]);
 
