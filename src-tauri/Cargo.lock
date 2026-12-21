@@ -290,7 +290,7 @@ dependencies = [
  "objc2-foundation",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
  "x11rb",
 ]
 
@@ -1461,7 +1461,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -1672,7 +1672,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -1716,6 +1716,18 @@ checksum = "8be9f3dfaaffdae2972880079a491a1a8bb7cbed0b8dd7a347f668b4150a3b93"
 dependencies = [
  "event-listener 5.4.2",
  "pin-project-lite",
+]
+
+[[package]]
+name = "exacl"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22be12de19decddab85d09f251ec8363f060ccb22ec9c81bc157c0c8433946d8"
+dependencies = [
+ "bitflags 2.13.2",
+ "log",
+ "scopeguard",
+ "uuid",
 ]
 
 [[package]]
@@ -2215,7 +2227,7 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps 9.0.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -2934,9 +2946,24 @@ version = "0.2.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "175dc66334db3b9ab9985bf8b61cfed50dc16d20964bb47f9e479adcae984a7f"
 dependencies = [
- "jiff-core",
- "jiff-static",
+ "jiff-core 0.1.8",
+ "jiff-static 0.2.46",
  "jiff-tzdb-platform",
+ "log",
+ "portable-atomic",
+ "portable-atomic-util",
+ "serde_core",
+ "windows-link",
+]
+
+[[package]]
+name = "jiff"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
+dependencies = [
+ "jiff-core 1.1.1",
+ "jiff-static 1.1.1",
  "log",
  "portable-atomic",
  "portable-atomic-util",
@@ -2954,15 +2981,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "jiff-core"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b1f918f02a7e79250969f68b51dd20caaf737427f9d48d66067690338cbce62c"
+dependencies = [
+ "log",
+]
+
+[[package]]
 name = "jiff-static"
 version = "0.2.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c7b1af7547d47354bc438d797e3854601bde8f8d185780c5ba4ab27afa54f1ba"
 dependencies = [
- "jiff-core",
+ "jiff-core 0.1.8",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "jiff-static"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b59343d353d716f83000dd6cb7aad197cdb44001e4ada78d71f93d4e57bb851b"
+dependencies = [
+ "jiff-core 1.1.1",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -3382,8 +3430,8 @@ dependencies = [
 
 [[package]]
 name = "meedya-codecs"
-version = "0.3.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=eb0c45daca025bc3f9c6758fe850c8d45e3a69ee#eb0c45daca025bc3f9c6758fe850c8d45e3a69ee"
+version = "0.4.0"
+source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=72b1cf36d389c09a28321539dd94e0ba9cf34575#72b1cf36d389c09a28321539dd94e0ba9cf34575"
 dependencies = [
  "serde",
  "serde_json",
@@ -3397,16 +3445,16 @@ dependencies = [
 
 [[package]]
 name = "meedya-core"
-version = "0.3.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=eb0c45daca025bc3f9c6758fe850c8d45e3a69ee#eb0c45daca025bc3f9c6758fe850c8d45e3a69ee"
+version = "0.4.0"
+source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=72b1cf36d389c09a28321539dd94e0ba9cf34575#72b1cf36d389c09a28321539dd94e0ba9cf34575"
 dependencies = [
  "meedya-metadata",
 ]
 
 [[package]]
 name = "meedya-fingerprint"
-version = "0.3.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=eb0c45daca025bc3f9c6758fe850c8d45e3a69ee#eb0c45daca025bc3f9c6758fe850c8d45e3a69ee"
+version = "0.4.0"
+source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=72b1cf36d389c09a28321539dd94e0ba9cf34575#72b1cf36d389c09a28321539dd94e0ba9cf34575"
 dependencies = [
  "base64 0.22.1",
  "log",
@@ -3421,8 +3469,8 @@ dependencies = [
 
 [[package]]
 name = "meedya-lang"
-version = "0.2.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=aaaa585aa145634c057c0bbdd9bd5fc11c3274a0#aaaa585aa145634c057c0bbdd9bd5fc11c3274a0"
+version = "0.4.0"
+source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=72b1cf36d389c09a28321539dd94e0ba9cf34575#72b1cf36d389c09a28321539dd94e0ba9cf34575"
 dependencies = [
  "serde",
  "serde_json",
@@ -3430,11 +3478,12 @@ dependencies = [
 
 [[package]]
 name = "meedya-lyrics"
-version = "0.3.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=eb0c45daca025bc3f9c6758fe850c8d45e3a69ee#eb0c45daca025bc3f9c6758fe850c8d45e3a69ee"
+version = "0.4.0"
+source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=72b1cf36d389c09a28321539dd94e0ba9cf34575#72b1cf36d389c09a28321539dd94e0ba9cf34575"
 dependencies = [
  "async-trait",
  "lofty",
+ "meedya-lang",
  "meedya-metadata",
  "quick-xml 0.36.2",
  "reqwest 0.12.28",
@@ -3445,21 +3494,30 @@ dependencies = [
 
 [[package]]
 name = "meedya-metadata"
-version = "0.3.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=eb0c45daca025bc3f9c6758fe850c8d45e3a69ee#eb0c45daca025bc3f9c6758fe850c8d45e3a69ee"
+version = "0.4.0"
+source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=72b1cf36d389c09a28321539dd94e0ba9cf34575#72b1cf36d389c09a28321539dd94e0ba9cf34575"
 dependencies = [
+ "exacl",
  "libc",
  "lofty",
  "log",
  "meedya-codecs",
  "meedya-fingerprint",
+ "meedya-lang",
  "mp4ameta",
+ "objc2-foundation",
+ "regex",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "strum",
  "tempfile",
  "thiserror 2.0.21",
  "time",
  "toml 0.8.2",
+ "trash",
+ "unicode-normalization",
  "winapi-util",
  "windows-sys 0.61.2",
  "xattr",
@@ -3633,7 +3691,7 @@ dependencies = [
  "png",
  "serde",
  "thiserror 2.0.21",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -3802,7 +3860,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -4268,7 +4326,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d8fae84b431384b68627d0f9b3b1245fcf9f46f6c0e3dc902e9dce64edd1967"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.45.0",
 ]
 
 [[package]]
@@ -4727,7 +4785,7 @@ dependencies = [
  "once_cell",
  "socket2 0.6.5",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -5200,7 +5258,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -5257,7 +5315,7 @@ dependencies = [
  "security-framework 3.7.0",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -5698,7 +5756,7 @@ dependencies = [
  "hex",
  "indexmap 1.9.3",
  "indexmap 2.14.2",
- "jiff",
+ "jiff 0.2.46",
  "schemars 0.9.0",
  "schemars 1.2.3",
  "serde_core",
@@ -5920,7 +5978,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -6914,10 +6972,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand 2.5.0",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -7352,6 +7410,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "trash"
+version = "5.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9e1720ba5e47e99caccf9c4ffa27fff6721ef3739be724bca9f1cff22e6a4e79"
+dependencies = [
+ "jiff 1.1.1",
+ "libc",
+ "log",
+ "objc2",
+ "objc2-foundation",
+ "urlencoding",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "tray-icon"
 version = "0.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7369,7 +7442,7 @@ dependencies = [
  "png",
  "serde",
  "thiserror 2.0.21",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -7410,7 +7483,7 @@ checksum = "f2f6fb2847f6742cd76af783a2a2c49e9375d0a111c7bef6f71cd9e738c72d6e"
 dependencies = [
  "memoffset 0.9.1",
  "tempfile",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -7427,6 +7500,15 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "unicode-normalization"
+version = "0.1.26"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
+dependencies = [
+ "tinyvec",
+]
 
 [[package]]
 name = "unicode-segmentation"
@@ -7519,6 +7601,12 @@ dependencies = [
  "serde",
  "serde_derive",
 ]
+
+[[package]]
+name = "urlencoding"
+version = "2.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "daf8dba3b7eb870caf1ddeed7bc9d2a049f3cfdfae7cb521b087cc33ae4c49da"
 
 [[package]]
 name = "urlpattern"
@@ -7925,7 +8013,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]
@@ -7946,7 +8034,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-quartz-core",
  "raw-window-handle",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
  "windows-version",
 ]
 
@@ -8421,7 +8509,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d6f32a0ff4a9f6f01231eb2059cc85479330739333e0e58cadf03b6af2cca10"
 dependencies = [
  "cfg-if",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -8934,7 +9022,7 @@ dependencies = [
  "sha1 0.11.0",
  "time",
  "typed-path",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
  "zeroize",
  "zopfli",
  "zstd",
