@@ -661,6 +661,15 @@ fn rename_with_suffixes(file_path: &Path, advisory: Option<&str>, codec: Option<
 /// own catalogue does not: a single is listed as `"Title - Single"` and a
 /// short release as `"Title - EP"`. Compared in lower case, so these are
 /// written in lower case too.
+/// Formats that carry spatial sound; files in these get the
+/// `MeedyaMeta:SpatialAudioCodec` marker (#1586 added the HE binaural form).
+const SPATIAL_CODECS: [SongCodec; 4] = [
+    SongCodec::Atmos,
+    SongCodec::Ac3,
+    SongCodec::AacBinaural,
+    SongCodec::AacHeBinaural,
+];
+
 const ITUNES_RELEASE_KIND_SUFFIXES: [&str; 2] = [" - single", " - ep"];
 
 /// Do these two album names refer to the same album?
@@ -1018,8 +1027,7 @@ async fn enrich_single_file(
         // ISRC is from the spatial version of the track. The Apple Music API
         // returns a single ISRC per track — this marker helps identify
         // spatial variants for future cross-platform ISRC matching.
-        let spatial_codecs = [SongCodec::Atmos, SongCodec::Ac3, SongCodec::AacBinaural];
-        if spatial_codecs.contains(&effective_codec) {
+        if SPATIAL_CODECS.contains(&effective_codec) {
             let spatial_ident = FreeformIdent::new_static(names::MEEDYA_NAMESPACE, names::SPATIAL_AUDIO_CODEC);
             tag.set_data(
                 spatial_ident,
@@ -3003,6 +3011,13 @@ pub(crate) mod test_support {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn spatial_list_includes_both_binaural_forms() {
+        assert!(SPATIAL_CODECS.contains(&SongCodec::AacBinaural));
+        assert!(SPATIAL_CODECS.contains(&SongCodec::AacHeBinaural));
+        assert!(!SPATIAL_CODECS.contains(&SongCodec::Alac));
+    }
+
     /// With several audio streams the main programme is used, not the first
     /// (#1254): commentary and audio description are passed over, and the
     /// original wins over the default.
