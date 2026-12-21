@@ -325,38 +325,14 @@ pub fn album_files(album_dir: &Path, stop: &AtomicBool) -> (Vec<PathBuf>, bool) 
     (files, complete)
 }
 
-/// macOS's mark for a file whose contents are only in the cloud
-/// (`SF_DATALESS` in the file's flags).
-#[cfg(any(target_os = "macos", test))]
-const MAC_DATALESS: u32 = 0x4000_0000;
-
-/// Windows' marks for the same: offline, recall on open, recall on data
-/// access.
-#[cfg(any(windows, test))]
-const WINDOWS_CLOUD_ATTRIBUTES: u32 = 0x0000_1000 | 0x0004_0000 | 0x0040_0000;
-
 /// Whether the file at `path` is only in the cloud. Reads the file's listing
-/// information only, never its contents. Always false on Linux, which has no
-/// standard mark for this.
+/// information only, never its contents. This is the shared library's own
+/// test (`meedya_core::metadata::publish::is_cloud_only`), so MeedyaDL and the
+/// library judge it alike; a file that cannot be looked at counts as not
+/// cloud-only (opening it fails by itself). Always false on Linux, which has
+/// no standard mark for this.
 pub fn is_cloud_only(path: &Path) -> bool {
-    let Ok(meta) = std::fs::metadata(path) else {
-        return false;
-    };
-    #[cfg(target_os = "macos")]
-    {
-        use std::os::macos::fs::MetadataExt;
-        meta.st_flags() & MAC_DATALESS != 0
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        meta.file_attributes() & WINDOWS_CLOUD_ATTRIBUTES != 0
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        let _ = meta;
-        false
-    }
+    meedya_core::metadata::publish::is_cloud_only(path).unwrap_or(false)
 }
 
 /// What can be told about one music file. A cloud-only file is not opened.
@@ -897,7 +873,7 @@ mod tests {
         assert!(f.song_ids.is_empty() && f.track.is_none() && !f.unreadable);
         // An ordinary file on this machine is not cloud-only.
         assert!(!is_cloud_only(&path));
-        assert_eq!(MAC_DATALESS, 0x4000_0000);
-        assert_eq!(WINDOWS_CLOUD_ATTRIBUTES, 0x0044_1000);
+        // A file that is not there is not cloud-only either.
+        assert!(!is_cloud_only(&dir.path().join("missing.m4a")));
     }
 }
