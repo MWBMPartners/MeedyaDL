@@ -37,8 +37,9 @@ of the `mp4decrypt` program that MeedyaDL distributes), are in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md#mp4decrypt--bento4).
 
 **FFmpeg**: the FFmpeg project's own default posture is LGPL-2.1+, but
-the specific pre-built copy MeedyaDL downloads (on every platform) is a
-"gpl" build — treat it as GPL. See the FFmpeg entry in
+the specific pre-built copy MeedyaDL downloads on Linux (x86_64) and Windows is
+BtbN's "gpl" build; the macOS copy comes from MeedyaDL's own mirror. Treat those
+copies as GPL. See the FFmpeg entry in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md#ffmpeg) for why, and
 why that's fine for how MeedyaDL uses it.
 
@@ -157,4 +158,4 @@ For questions about licence compliance, please open an issue on the [GitHub repo
 
 ---
 
-*Last updated: 2026-11-17.*
+*Last updated: 2026-12-21.*

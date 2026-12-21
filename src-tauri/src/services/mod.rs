@@ -259,7 +259,8 @@ pub mod replaygain_service;
 /// Detects BPM from audio files using bpm-analyzer crate (wavelet decomposition)
 /// and writes the `tmpo` tag into M4A/MP4 files only.
 ///
-/// Used by: `download_queue` (post-download enrichment, when `bpm_analysis_enabled`)
+/// Not active yet: nothing calls this module today, so the `bpm_analysis_enabled`
+/// setting has no effect (#1160).
 pub mod bpm_service;
 
 /// Enhanced LRC lyrics conversion service.
