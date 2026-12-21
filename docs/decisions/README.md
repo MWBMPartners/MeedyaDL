@@ -141,6 +141,7 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-132](D-132-keep-the-unused-commands-as-reserved.md) | 2026-12-21 | Keep the seven unused backend commands; mark them reserved for future use | In force |
 | [D-133](D-133-weekly-workflow-drift-report-easy-to-disable.md) | 2026-12-21 | A weekly report of workflow-file differences between branches, easy to switch off | In force |
 | [D-134](D-134-one-pull-request-for-the-enhancement-work.md) | 2026-12-21 | All the enhancement work goes into a single pull request to alpha | In force |
+| [D-136](D-136-loudness-tags-only-into-matroska-files-ffmpeg-made.md) | 2026-12-21 | Loudness tags are written only into Matroska files that FFmpeg itself made | In force |
 
 ## Forward links
 
@@ -154,3 +155,4 @@ Records are never edited, so where a later record replaces part of an earlier on
 - D-100 is replaced in part by D-109 (point 3 of its answer: a failed save is tried again on its own, on a file unchanged since).
 - D-107 note: the approval it records was passed on by an assistant; the maintainer's own words in chat on 1 December 2026 were "Then build the testing helpers in 1521" (#1525).
 - D-100 is also replaced in part by D-110 (point 3: a failed save is redone from a stored change).
+- D-130 is built as described, with the extra rule in D-136 (only files FFmpeg made are rewritten).

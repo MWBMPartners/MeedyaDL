@@ -36,7 +36,7 @@ use tauri::AppHandle;
 
 use crate::models::settings::AppSettings;
 use crate::utils::atomic_write::atomic_write_private_io;
-use crate::utils::{platform, working_folders};
+use crate::utils::{matroska_tags, platform, working_folders};
 
 /// Temporary files an earlier save left behind are removed only once they are
 /// at least this old.
@@ -367,6 +367,9 @@ pub struct SaveConfig {
     retries: mm::RetrySettings,
     keep_modification_time: bool,
     standard: StandardAtoms,
+    /// FFmpeg, for saving loudness values into Matroska files (#329). `None`
+    /// when it is not installed.
+    ffmpeg: Option<PathBuf>,
 }
 
 fn standard_of(settings: &AppSettings) -> StandardAtoms {
@@ -415,6 +418,7 @@ impl SaveConfig {
             },
             keep_modification_time: settings.save_keep_modified_date,
             standard: standard_of(settings),
+            ffmpeg: None,
         }
     }
 
@@ -447,9 +451,14 @@ pub fn standard_atoms() -> StandardAtoms {
 /// no running app (tests).
 fn current_config() -> SaveConfig {
     match APP.get() {
-        Some((app, _)) => SaveConfig::from_settings(
-            &crate::services::download_queue::load_settings_for_queue(app),
-        ),
+        Some((app, _)) => {
+            let mut config = SaveConfig::from_settings(
+                &crate::services::download_queue::load_settings_for_queue(app),
+            );
+            let ffmpeg = crate::services::dependency_manager::get_tool_binary_path(app, "ffmpeg");
+            config.ffmpeg = ffmpeg.exists().then_some(ffmpeg);
+            config
+        }
         None => SaveConfig::from_settings(&AppSettings::default()),
     }
 }
@@ -749,6 +758,8 @@ pub struct Store {
     journal: FileJournal,
     retries: PathBuf,
     changes: PathBuf,
+    /// New copies of Matroska files being made by FFmpeg (#329).
+    rewrites: PathBuf,
     retry_lock: Mutex<()>,
     run: String,
 }
@@ -760,8 +771,25 @@ impl Store {
             journal: FileJournal::new(folder.join("records.json")),
             retries: folder.join("retries.json"),
             changes: folder.join("changes"),
+            rewrites: folder.join("rewrites"),
             retry_lock: Mutex::new(()),
             run: uuid::Uuid::new_v4().to_string(),
+        }
+    }
+
+    /// Removes every file in the folder of new Matroska copies. Each is only a
+    /// derived copy made beside the real file, never the last copy of anything,
+    /// so one left by a run that ended early is safe to delete. Called before
+    /// saving opens, so no rewrite is running.
+    fn empty_rewrites(&self) {
+        let Ok(entries) = std::fs::read_dir(&self.rewrites) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file() {
+                let _ = std::fs::remove_file(&path);
+            }
         }
     }
 
@@ -1221,9 +1249,14 @@ fn redo_record(
         if tally.cancelled {
             left.common = change.common.clone();
         } else {
-            let result = in_library(|| {
-                mm::write_tags_with(path, &change.common, &settings, previous.as_ref())
-            });
+            let result = write_tags_any(
+                config,
+                store,
+                path,
+                &change.common,
+                &settings,
+                previous.as_ref(),
+            );
             if tally.judge(path, "tags", result) {
                 left.common = change.common.clone();
             }
@@ -1354,6 +1387,167 @@ pub fn edit_mp4_with(
     )
 }
 
+/// Writes common tags to a file: a Matroska file by a checked FFmpeg rewrite,
+/// any other by the shared library.
+fn write_tags_any(
+    config: &SaveConfig,
+    store: &Store,
+    path: &Path,
+    tags: &[(mm::CommonTag, String)],
+    settings: &mm::SaveSettings<'_>,
+    previous: Option<&mm::PendingRetry>,
+) -> Result<(), mm::SaveFailure> {
+    if matroska_tags::is_matroska(path) {
+        matroska_save(config, store, path, tags, settings, previous)
+    } else {
+        in_library(|| mm::write_tags_with(path, tags, settings, previous))
+    }
+}
+
+/// Deletes a new Matroska copy however the save ends.
+struct TempCopy(PathBuf);
+
+impl Drop for TempCopy {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// FFmpeg's `ffprobe`, which sits beside it.
+fn ffprobe_beside(ffmpeg: &Path) -> PathBuf {
+    let mut probe = ffmpeg.with_file_name("ffprobe");
+    if let Some(ext) = ffmpeg.extension() {
+        probe.set_extension(ext);
+    }
+    probe
+}
+
+/// Saves loudness values into a Matroska file (#329, D-136).
+///
+/// Only a file FFmpeg itself made is rewritten. FFmpeg copies every track as
+/// it is into a new file in the app's own folder; the copy is accepted only
+/// if every packet and every detail is the same apart from the new tags, and
+/// then goes in through the library's own swap (`replace_with_checked`), which
+/// compares the copy byte for byte, keeps permissions, handles every name of a
+/// hard-linked file and keeps the records. The file is untouched on every
+/// failure. The caller holds the file's write lock throughout.
+fn matroska_save(
+    config: &SaveConfig,
+    store: &Store,
+    path: &Path,
+    tags: &[(mm::CommonTag, String)],
+    settings: &mm::SaveSettings<'_>,
+    previous: Option<&mm::PendingRetry>,
+) -> Result<(), mm::SaveFailure> {
+    use matroska_tags::Refused;
+    let fail = |refused: Refused| {
+        let error = match refused {
+            Refused::Cancelled => mm::SaveError::Cancelled { path: path.into() },
+            Refused::NoSpace => mm::SaveError::NotEnoughSpace { path: path.into() },
+            other => mm::SaveError::NotConfirmed {
+                path: path.into(),
+                reason: other.reason(),
+            },
+        };
+        mm::after_failure(previous, path, error, 1, &config.retries)
+    };
+    let cancel = settings.cancel;
+    let work = || -> Result<(PathBuf, mm::FileFacts, TempCopy), Refused> {
+        // 1. Only the five loudness values are written this way.
+        let mut names = Vec::new();
+        for (tag, value) in tags {
+            let name = tag.vorbis_comment_name().to_ascii_uppercase();
+            if !matroska_tags::LOUDNESS_NAMES.contains(&name.as_str()) {
+                return Err(Refused::NotLoudness);
+            }
+            names.push((name, value.clone()));
+        }
+        let ffmpeg = config.ffmpeg.clone().ok_or(Refused::NoFfmpeg)?;
+        let ffprobe = ffprobe_beside(&ffmpeg);
+        // 2. The facts, before anything reads the file.
+        let facts = mm::file_facts(path)
+            .map_err(|e| Refused::Other(format!("the file could not be read: {e}")))?;
+        // 3. Only a file FFmpeg made.
+        let head = {
+            use std::io::Read;
+            let mut head = Vec::new();
+            std::fs::File::open(path)
+                .and_then(|f| {
+                    f.take(matroska_tags::HEAD_BYTES as u64)
+                        .read_to_end(&mut head)
+                })
+                .map_err(|e| Refused::Other(format!("the file could not be read: {e}")))?;
+            head
+        };
+        if !matroska_tags::made_by_ffmpeg(&head) {
+            return Err(Refused::NotMadeByFfmpeg);
+        }
+        // 4. FFmpeg makes the new copy in the app's own folder.
+        std::fs::create_dir_all(&store.rewrites).map_err(|e| {
+            Refused::Other(format!("a place for the new copy could not be made: {e}"))
+        })?;
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("mkv")
+            .to_ascii_lowercase();
+        let copy = store
+            .rewrites
+            .join(format!("{}.{ext}", uuid::Uuid::new_v4()));
+        let guard = TempCopy(copy.clone());
+        let made = matroska_tags::run_tool(
+            &ffmpeg,
+            &matroska_tags::rewrite_args(path, &copy, &names),
+            cancel,
+            matroska_tags::REWRITE_LIMIT,
+        )?;
+        if !made.success {
+            log::debug!(
+                "FFmpeg rewrite of {} failed: {}",
+                path.display(),
+                made.stderr
+            );
+            return Err(if matroska_tags::says_no_space(&made.stderr) {
+                Refused::NoSpace
+            } else {
+                Refused::Other("FFmpeg could not make a new copy of it".into())
+            });
+        }
+        // 5. Every packet the same.
+        let limit = matroska_tags::REWRITE_LIMIT;
+        let listing = |file: &Path| -> Result<String, Refused> {
+            let out = matroska_tags::run_tool(
+                &ffmpeg,
+                &matroska_tags::framehash_args(file),
+                cancel,
+                limit,
+            )?;
+            if out.success {
+                Ok(out.stdout)
+            } else {
+                Err(Refused::NotIdentical)
+            }
+        };
+        if !matroska_tags::listings_match(&listing(path)?, &listing(&copy)?) {
+            return Err(Refused::NotIdentical);
+        }
+        // 6. Every track, chapter and detail the same.
+        let probe = |file: &Path| -> Result<serde_json::Value, Refused> {
+            let out =
+                matroska_tags::run_tool(&ffprobe, &matroska_tags::probe_args(file), cancel, limit)?;
+            if !out.success {
+                return Err(Refused::LostDetails);
+            }
+            serde_json::from_str(&out.stdout).map_err(|_| Refused::LostDetails)
+        };
+        matroska_tags::compare_probes(&probe(path)?, &probe(&copy)?, &names)?;
+        Ok((copy, facts, guard))
+    };
+    let (copy, facts, _guard) = work().map_err(fail)?;
+    // 7. The library's own swap.
+    in_library(|| mm::replace_with_checked(path, &copy, &facts, settings, previous))
+}
+
 /// [`write_common`] with the settings and store given, and no start-up gate.
 pub fn write_common_with(
     config: &SaveConfig,
@@ -1369,7 +1563,7 @@ pub fn write_common_with(
         cancel,
         path,
         what,
-        |settings, previous| in_library(|| mm::write_tags_with(path, tags, settings, previous)),
+        |settings, previous| write_tags_any(config, store, path, tags, settings, previous),
         || {
             Some(StoredChange {
                 mp4: Vec::new(),
@@ -1654,6 +1848,8 @@ pub fn start(app: &AppHandle) {
                      finished: {e}"
                 )),
             }
+            // Old new-copies of Matroska files are only derived copies.
+            STORE.empty_rewrites();
             drop(opened);
 
             // Walking the whole download folder is slow on a cloud or network
@@ -2888,5 +3084,254 @@ mod tests {
     #[test]
     fn there_is_no_second_tag_list() {
         assert!(!crate_dir().join("tags.toml").exists());
+    }
+
+    // ------------------------------------------------------------
+    // Matroska loudness saves (#329, D-136)
+    // ------------------------------------------------------------
+
+    fn loudness() -> Vec<(mm::CommonTag, String)> {
+        vec![
+            (mm::CommonTag::ReplayGainTrackGain, "-4.20 dB".to_owned()),
+            (mm::CommonTag::ReplayGainTrackPeak, "0.933254".to_owned()),
+            (
+                mm::CommonTag::ReplayGainReferenceLoudness,
+                "-18.0 LUFS".to_owned(),
+            ),
+        ]
+    }
+
+    /// FFmpeg and ffprobe when both run here; the real-file tests say so and
+    /// pass without doing anything when they do not.
+    fn real_ffmpeg() -> Option<PathBuf> {
+        let ffmpeg = PathBuf::from("ffmpeg");
+        for tool in ["ffmpeg", "ffprobe"] {
+            let ok = std::process::Command::new(tool)
+                .arg("-version")
+                .output()
+                .is_ok_and(|o| o.status.success());
+            if !ok {
+                eprintln!("NOT RUN: {tool} is not on the PATH");
+                return None;
+            }
+        }
+        Some(ffmpeg)
+    }
+
+    /// A tiny file made by FFmpeg itself, with built-in codecs only.
+    fn make_matroska(path: &Path, video: bool) {
+        let mut args: Vec<&str> = vec!["-v", "error", "-y"];
+        if video {
+            args.extend(["-f", "lavfi", "-i", "testsrc=duration=1:size=64x64:rate=5"]);
+        }
+        args.extend(["-f", "lavfi", "-i", "sine=duration=1:frequency=440"]);
+        if video {
+            args.extend(["-c:v", "ffv1"]);
+        }
+        args.extend(["-c:a", "flac"]);
+        let status = std::process::Command::new("ffmpeg")
+            .args(&args)
+            .arg(path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    fn matroska_config(link_folders: &[&Path], ffmpeg: Option<PathBuf>) -> SaveConfig {
+        let mut cfg = config(link_folders);
+        cfg.ffmpeg = ffmpeg;
+        cfg
+    }
+
+    fn packets_of(path: &Path) -> String {
+        let out = matroska_tags::run_tool(
+            Path::new("ffmpeg"),
+            &matroska_tags::framehash_args(path),
+            None,
+            Duration::from_secs(60),
+        )
+        .unwrap();
+        assert!(out.success, "{}", out.stderr);
+        matroska_tags::normalise_listing(&out.stdout)
+    }
+
+    fn file_tags_of(path: &Path) -> serde_json::Value {
+        let out = matroska_tags::run_tool(
+            Path::new("ffprobe"),
+            &matroska_tags::probe_args(path),
+            None,
+            Duration::from_secs(60),
+        )
+        .unwrap();
+        let json: serde_json::Value = serde_json::from_str(&out.stdout).unwrap();
+        json["format"]["tags"].clone()
+    }
+
+    #[test]
+    fn matroska_loudness_is_saved_into_ffmpeg_made_files() {
+        let Some(ffmpeg) = real_ffmpeg() else { return };
+        for (name, video) in [("a.mkv", true), ("a.mka", false)] {
+            let music = tempfile::tempdir().unwrap();
+            let data = tempfile::tempdir().unwrap();
+            let store = Store::at(data.path());
+            let file = music.path().join(name);
+            make_matroska(&file, video);
+            let before = packets_of(&file);
+
+            write_common_with(
+                &matroska_config(&[music.path()], Some(ffmpeg.clone())),
+                &store,
+                None,
+                &file,
+                SaveWhat::Loudness,
+                &loudness(),
+            )
+            .unwrap();
+
+            let tags = file_tags_of(&file);
+            assert_eq!(tags["REPLAYGAIN_TRACK_GAIN"], "-4.20 dB", "{name}");
+            assert_eq!(tags["REPLAYGAIN_TRACK_PEAK"], "0.933254", "{name}");
+            assert_eq!(
+                tags["REPLAYGAIN_REFERENCE_LOUDNESS"], "-18.0 LUFS",
+                "{name}"
+            );
+            assert_eq!(
+                packets_of(&file),
+                before,
+                "{name}: sound or picture changed"
+            );
+            let rewrites = data.path().join("rewrites");
+            let left = std::fs::read_dir(&rewrites).map_or(0, Iterator::count);
+            assert_eq!(left, 0, "{name}: the new copy was left behind");
+            assert_eq!(leftovers(music.path()), Vec::<String>::new());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn matroska_loudness_changes_every_name_of_a_linked_file() {
+        let Some(ffmpeg) = real_ffmpeg() else { return };
+        let music = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let store = Store::at(data.path());
+        let first = music.path().join("a.mka");
+        let second = music.path().join("b.mka");
+        make_matroska(&first, false);
+        std::fs::hard_link(&first, &second).unwrap();
+
+        write_common_with(
+            &matroska_config(&[music.path()], Some(ffmpeg)),
+            &store,
+            None,
+            &first,
+            SaveWhat::Loudness,
+            &loudness(),
+        )
+        .unwrap();
+
+        for p in [&first, &second] {
+            assert_eq!(file_tags_of(p)["REPLAYGAIN_TRACK_GAIN"], "-4.20 dB");
+        }
+    }
+
+    #[test]
+    fn a_matroska_file_from_another_program_is_left_alone() {
+        let Some(ffmpeg) = real_ffmpeg() else { return };
+        let music = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let store = Store::at(data.path());
+        let file = music.path().join("other.mka");
+        make_matroska(&file, false);
+        // Same-length rename of the writing program, as another tool would leave.
+        let mut bytes = std::fs::read(&file).unwrap();
+        let head = bytes.len().min(matroska_tags::HEAD_BYTES);
+        let mut at = 0;
+        while let Some(i) = bytes[at..head].windows(4).position(|w| w == b"Lavf") {
+            bytes[at + i..at + i + 4].copy_from_slice(b"mkvm");
+            at += i + 4;
+        }
+        std::fs::write(&file, &bytes).unwrap();
+
+        let result = write_common_with(
+            &matroska_config(&[music.path()], Some(ffmpeg)),
+            &store,
+            None,
+            &file,
+            SaveWhat::Loudness,
+            &loudness(),
+        );
+
+        assert_eq!(kind_of(result), ProblemKind::Failed);
+        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+        assert!(take_problems().iter().any(|p| p.path == file
+            && p.kind == ProblemKind::Failed
+            && p.detail.contains("program other than FFmpeg")));
+    }
+
+    #[test]
+    fn a_matroska_file_is_left_alone_when_ffmpeg_is_missing() {
+        let music = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let store = Store::at(data.path());
+        let file = music.path().join("a.mka");
+        std::fs::write(&file, b"not really a file").unwrap();
+
+        let result = write_common_with(
+            &matroska_config(&[music.path()], None),
+            &store,
+            None,
+            &file,
+            SaveWhat::Loudness,
+            &loudness(),
+        );
+
+        assert_eq!(kind_of(result), ProblemKind::Failed);
+        assert_eq!(std::fs::read(&file).unwrap(), b"not really a file");
+        assert!(take_problems()
+            .iter()
+            .any(|p| p.path == file && p.detail.contains("FFmpeg is not installed")));
+    }
+
+    #[test]
+    fn only_loudness_values_are_written_into_matroska() {
+        let music = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let store = Store::at(data.path());
+        let file = music.path().join("a.mkv");
+        std::fs::write(&file, b"x").unwrap();
+
+        let result = write_common_with(
+            &matroska_config(&[music.path()], Some(PathBuf::from("ffmpeg"))),
+            &store,
+            None,
+            &file,
+            SaveWhat::Loudness,
+            &[(mm::CommonTag::Title, "T".to_owned())],
+        );
+
+        assert_eq!(kind_of(result), ProblemKind::Failed);
+        assert_eq!(std::fs::read(&file).unwrap(), b"x");
+    }
+
+    #[test]
+    fn leftover_matroska_copies_are_emptied_at_start_up() {
+        let data = tempfile::tempdir().unwrap();
+        let store = Store::at(data.path());
+        std::fs::create_dir_all(&store.rewrites).unwrap();
+        std::fs::write(store.rewrites.join("old.mkv"), b"x").unwrap();
+        store.empty_rewrites();
+        assert_eq!(std::fs::read_dir(&store.rewrites).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn the_probe_is_found_beside_ffmpeg() {
+        assert_eq!(
+            ffprobe_beside(Path::new("ffmpeg")),
+            PathBuf::from("ffprobe")
+        );
+        assert_eq!(
+            ffprobe_beside(Path::new("/t/ffmpeg.exe")),
+            PathBuf::from("/t/ffprobe.exe")
+        );
     }
 }
