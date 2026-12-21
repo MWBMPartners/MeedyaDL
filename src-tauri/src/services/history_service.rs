@@ -217,6 +217,23 @@ pub fn previous_success<'a>(entries: &'a [HistoryEntry], url: &str) -> Option<&'
         .find(|e| e.url == url && e.status == "success")
 }
 
+/// True when History knows `url` only as failed (for example it failed its
+/// file check), so the download index must not call it already downloaded.
+/// A link History has never heard of is not "failed" (#1583).
+pub fn is_known_only_as_failed(entries: &[HistoryEntry], url: &str) -> bool {
+    let wanted = normalize_url_for_history_dedup(url);
+    let mut seen = false;
+    for entry in entries {
+        if normalize_url_for_history_dedup(&entry.url) == wanted {
+            if entry.status == "success" {
+                return false;
+            }
+            seen = true;
+        }
+    }
+    seen
+}
+
 /// Turns the success entry for `url` into a failed one, because every file
 /// of that download failed its check. The message must start with
 /// `ALL_FAILED_PREFIX`, which is how a later repair finds the entry again.
@@ -386,6 +403,18 @@ mod tests {
         assert!(previous_success(&entries, &link).is_some());
         mark_check_failed_in(&mut entries, &link, "All files failed their check: x");
         assert!(previous_success(&entries, &link).is_none());
+    }
+
+    #[test]
+    fn a_link_known_only_as_failed_is_not_trusted_from_the_index() {
+        let failed = make_entry("one", "failed");
+        let link = failed.url.clone();
+        let ok = make_entry("two", "success");
+        let ok_link = ok.url.clone();
+        let entries = vec![failed, ok];
+        assert!(is_known_only_as_failed(&entries, &link));
+        assert!(!is_known_only_as_failed(&entries, &ok_link));
+        assert!(!is_known_only_as_failed(&entries, "https://never.seen/x"));
     }
 
     #[test]

@@ -3216,7 +3216,13 @@ pub async fn check_redownload_status(
     //     downloaded item that hasn't been ingested or M3-dual-written
     //     to the DB yet.
     let db_path = crate::utils::platform::get_app_data_dir(&app).join("meedyadl.db");
-    if db_path.exists() {
+    // The index does not record whether a download succeeded. When History
+    // knows this link only as failed (for instance it failed its file
+    // check), the index must not call it already downloaded (#1583).
+    let history = crate::services::history_service::list_history(&app);
+    let failed_in_history =
+        crate::services::history_service::is_known_only_as_failed(&history, &url);
+    if db_path.exists() && !failed_in_history {
         match crate::services::download_index::queries::find_download_by_url(&db_path, &url) {
             Ok(Some(row)) => {
                 return Ok(Some(RedownloadInfo {
@@ -3236,7 +3242,6 @@ pub async fn check_redownload_status(
         }
     }
 
-    let history = crate::services::history_service::list_history(&app);
     let previous = crate::services::history_service::previous_success(&history, &url);
 
     Ok(previous.map(|entry| RedownloadInfo {
