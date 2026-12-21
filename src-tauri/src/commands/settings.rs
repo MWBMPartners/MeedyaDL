@@ -1613,6 +1613,10 @@ pub(crate) fn preserve_local_only_settings(imported: &mut AppSettings, current: 
     // asked. Re-picking a channel is one dropdown; being moved onto one
     // silently is not something they would think to check.
     imported.update_channel = current.update_channel;
+    // The version this machine last ran is something the app records about
+    // itself (the "what's new" notice is worked out from it), not a
+    // preference, so an imported file cannot set it (#229).
+    imported.last_seen_version = current.last_seen_version.clone();
 }
 
 /// Cleans a settings object that came from OUTSIDE this machine (an imported
@@ -1699,6 +1703,7 @@ pub(crate) fn sanitize_imported_settings(settings: &mut AppSettings) {
     truncate(&mut settings.multi_disc_file_template, MAX_TEMPLATE);
     truncate(&mut settings.no_album_file_template, MAX_TEMPLATE);
     truncate(&mut settings.playlist_file_template, MAX_TEMPLATE);
+    truncate(&mut settings.playlist_folder_template, MAX_TEMPLATE);
 
     // Language/storefront (short strings)
     //
@@ -1717,6 +1722,11 @@ pub(crate) fn sanitize_imported_settings(settings: &mut AppSettings) {
     // A tag in standard form contains only letters, digits and hyphens, so
     // the line-break removal this cut also did is not needed for either.
     truncate(&mut settings.storefront, 10);
+    // The storefront inside the Apple Music settings is the same kind of
+    // value as the one above and was left uncut (#229).
+    truncate(&mut settings.service_settings.apple_music.storefront, 10);
+    // Votify's session type is free text passed on its command line (#229).
+    truncate_opt(&mut settings.service_settings.spotify.session_type, 32);
 
     // Exclude tags (prevent excessively large arrays)
     if settings.exclude_tags.len() > 50 {
@@ -1724,6 +1734,25 @@ pub(crate) fn sanitize_imported_settings(settings: &mut AppSettings) {
     }
     for tag in &mut settings.exclude_tags {
         truncate(tag, 100);
+    }
+
+    // Settings that are stored as text but only ever hold one of a few
+    // words (#229). Anything else goes back to the plain default rather than
+    // reaching the page's styling or the command line.
+    if !["mp4", "m4v"].contains(&settings.default_video_remux_format.as_str()) {
+        settings.default_video_remux_format =
+            crate::models::settings::AppSettings::default().default_video_remux_format;
+    }
+    if !matches!(
+        settings.theme_override.as_deref(),
+        None | Some("dark" | "light")
+    ) {
+        settings.theme_override = None;
+    }
+    if !["", "normal", "deuteranopia", "protanopia", "tritanopia"]
+        .contains(&settings.colour_blind_mode.as_str())
+    {
+        settings.colour_blind_mode = String::new();
     }
 
     // Validate notification_style enum value
@@ -2591,5 +2620,159 @@ mod tests {
         assert!(svc.spotify.wvd_path.is_none());
         assert!(svc.spotify.spotify_dll_path.is_none());
         assert!(svc.youtube.cookies_path.is_none());
+    }
+
+    // ── Coverage: every text setting is handled on import (#229) ────────
+    //
+    // The point of this test is that a NEW text setting cannot be added
+    // without somebody deciding what an imported file may do to it. Every
+    // text value in the settings (found by reading the settings as JSON, so
+    // nested per-service settings and lists are included) is filled with a
+    // hostile value, run through both import steps, and must come out with
+    // no line breaks, no longer than the longest limit, and (for lists)
+    // no more than 50 entries -- or be on the exempt list below with a
+    // reason.
+
+    /// Settings whose text is not cleaned by the two import steps, and why
+    /// that is acceptable. A value that is not valid for its setting (a
+    /// closed list such as a codec name) is refused when the file is read,
+    /// so those never appear here.
+    const IMPORT_EXEMPT_TEXT_SETTINGS: &[(&str, &str)] = &[];
+
+    fn hostile_text() -> String {
+        format!("evil\r\nkey = injected\n{}", "\u{e9}".repeat(3000))
+    }
+
+    /// Every place in `value` that holds text (or an empty optional, or a
+    /// list of text), as a JSON pointer.
+    fn text_leaf_pointers(value: &serde_json::Value, at: String, out: &mut Vec<String>) {
+        match value {
+            serde_json::Value::String(_) | serde_json::Value::Null => out.push(at),
+            serde_json::Value::Array(items) => {
+                if items.iter().all(|i| i.is_string()) {
+                    out.push(at);
+                }
+            }
+            serde_json::Value::Object(map) => {
+                for (k, v) in map {
+                    text_leaf_pointers(v, format!("{at}/{k}"), out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn every_text_setting_is_handled_on_import() {
+        let defaults = crate::models::settings::AppSettings::default();
+        let base = serde_json::to_value(&defaults).unwrap();
+        let mut pointers = Vec::new();
+        text_leaf_pointers(&base, String::new(), &mut pointers);
+        assert!(pointers.len() > 20, "the walk found too few text settings");
+
+        let mut unhandled = Vec::new();
+        let mut checked = 0;
+        for pointer in pointers {
+            let is_list = base.pointer(&pointer).is_some_and(|v| v.is_array());
+            let hostile = if is_list {
+                serde_json::json!((0..80).map(|_| hostile_text()).collect::<Vec<_>>())
+            } else {
+                serde_json::json!(hostile_text())
+            };
+            let mut doc = base.clone();
+            *doc.pointer_mut(&pointer).unwrap() = hostile;
+            // A value the setting's own type refuses (a closed list, or an
+            // optional that is not text) never gets past reading the file.
+            let Ok(mut imported) =
+                serde_json::from_value::<crate::models::settings::AppSettings>(doc)
+            else {
+                continue;
+            };
+            checked += 1;
+            sanitize_imported_settings(&mut imported);
+            preserve_local_only_settings(&mut imported, &defaults);
+            let after = serde_json::to_value(&imported).unwrap();
+            let got = after.pointer(&pointer).cloned().unwrap_or_default();
+            let clean = |s: &str| !s.contains(['\n', '\r']) && s.len() <= 2048;
+            let ok = match &got {
+                serde_json::Value::String(s) => clean(s),
+                serde_json::Value::Array(a) => {
+                    a.len() <= 50 && a.iter().all(|i| i.as_str().is_some_and(clean))
+                }
+                _ => true,
+            };
+            if !ok
+                && !IMPORT_EXEMPT_TEXT_SETTINGS
+                    .iter()
+                    .any(|(n, _)| *n == pointer)
+            {
+                unhandled.push(pointer);
+            }
+        }
+        assert!(checked > 20, "too few text settings were exercised");
+        assert!(
+            unhandled.is_empty(),
+            "these text settings come through an import unchecked; clean them in \
+             sanitize_imported_settings, keep them local in preserve_local_only_settings, \
+             or add them to IMPORT_EXEMPT_TEXT_SETTINGS with a reason: {unhandled:?}"
+        );
+    }
+
+    #[test]
+    fn closed_text_settings_fall_back_when_imported_with_other_words() {
+        let mut s = crate::models::settings::AppSettings {
+            default_video_remux_format: "exe".into(),
+            theme_override: Some("<script>".into()),
+            colour_blind_mode: "rainbow".into(),
+            ..Default::default()
+        };
+        sanitize_imported_settings(&mut s);
+        let d = crate::models::settings::AppSettings::default();
+        assert_eq!(s.default_video_remux_format, d.default_video_remux_format);
+        assert!(s.theme_override.is_none());
+        assert_eq!(s.colour_blind_mode, "");
+
+        // The legitimate words are left alone.
+        let mut ok = crate::models::settings::AppSettings {
+            default_video_remux_format: "mp4".into(),
+            theme_override: Some("dark".into()),
+            colour_blind_mode: "tritanopia".into(),
+            ..Default::default()
+        };
+        sanitize_imported_settings(&mut ok);
+        assert_eq!(ok.default_video_remux_format, "mp4");
+        assert_eq!(ok.theme_override.as_deref(), Some("dark"));
+        assert_eq!(ok.colour_blind_mode, "tritanopia");
+    }
+
+    #[test]
+    fn long_templates_and_service_text_are_cut_on_import() {
+        let mut s = crate::models::settings::AppSettings {
+            playlist_folder_template: format!("a\n{}", "b".repeat(2000)),
+            ..Default::default()
+        };
+        s.service_settings.apple_music.storefront = "us\nx".repeat(20);
+        s.service_settings.spotify.session_type = Some("web\n".repeat(50));
+        sanitize_imported_settings(&mut s);
+        assert!(s.playlist_folder_template.len() <= 512);
+        assert!(!s.playlist_folder_template.contains('\n'));
+        assert!(s.service_settings.apple_music.storefront.len() <= 10);
+        assert!(!s.service_settings.apple_music.storefront.contains('\n'));
+        let st = s.service_settings.spotify.session_type.unwrap();
+        assert!(st.len() <= 32 && !st.contains('\n'));
+    }
+
+    #[test]
+    fn an_imported_file_cannot_set_the_last_seen_version() {
+        let mut imported = crate::models::settings::AppSettings {
+            last_seen_version: "99.0.0".into(),
+            ..Default::default()
+        };
+        let current = crate::models::settings::AppSettings {
+            last_seen_version: "1.2.3".into(),
+            ..Default::default()
+        };
+        preserve_local_only_settings(&mut imported, &current);
+        assert_eq!(imported.last_seen_version, "1.2.3");
     }
 }
