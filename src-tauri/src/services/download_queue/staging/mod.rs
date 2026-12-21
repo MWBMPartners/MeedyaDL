@@ -12,6 +12,9 @@
 //     once from the library it says what happens to each file. It reads no
 //     disk and moves nothing.
 //
+// Also here: `publish` (carries a plan out) and `failed_keep` (S4d, S4f), tested
+// on temporary folders and not yet called by the live path (decision D-155).
+//
 // Nothing here is called by the live download path, and nothing here moves or
 // deletes a person's file. The part that carries a plan out waits for shared
 // code in MeedyaSuite-core (issue #125). Where the folders live and their
@@ -19,5 +22,7 @@
 
 #![allow(dead_code)]
 
+pub(crate) mod failed_keep;
 pub(crate) mod journal;
 pub(crate) mod plan;
+pub(crate) mod publish;

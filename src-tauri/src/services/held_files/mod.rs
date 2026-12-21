@@ -155,7 +155,7 @@ impl HoldWhere {
         write_markers(&self.folder)
     }
 
-    fn as_core(&self) -> pubs::HoldPlace {
+    pub(crate) fn as_core(&self) -> pubs::HoldPlace {
         let mut place = pubs::HoldPlace::new(&self.folder);
         place.inside_synced_library = self.inside_synced_library;
         place
