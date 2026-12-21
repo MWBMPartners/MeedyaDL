@@ -137,7 +137,7 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-129](D-129-remove-spotify-cover-art-branch-add-apple-music-fallback.md) | 2026-12-21 | Remove the unreachable Spotify cover-art branch; fall back to Apple Music, then MusicBrainz | In force |
 | [D-130](D-130-loudness-tags-for-mkv-and-mka.md) | 2026-12-21 | Loudness tags are saved into MKV and MKA files | In force |
 | [D-131](D-131-usage-statistics-design-document-first.md) | 2026-12-21 | Anonymous usage statistics: draft one design document before building | In force |
-| [D-132](D-132-keep-the-unused-commands-as-reserved.md) | 2026-12-21 | Keep the eight unused backend commands; mark them reserved for future use | In force |
+| [D-132](D-132-keep-the-unused-commands-as-reserved.md) | 2026-12-21 | Keep the seven unused backend commands; mark them reserved for future use | In force |
 | [D-133](D-133-weekly-workflow-drift-report-easy-to-disable.md) | 2026-12-21 | A weekly report of workflow-file differences between branches, easy to switch off | In force |
 | [D-134](D-134-one-pull-request-for-the-enhancement-work.md) | 2026-12-21 | All the enhancement work goes into a single pull request to alpha | In force |
 

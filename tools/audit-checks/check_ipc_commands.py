@@ -179,7 +179,7 @@ def collect_frontend_invokes() -> dict[str, tuple[str, int]]:
 # listed becomes a finding at review time, and a listed command that gets
 # wired up or deleted shows up as a stale entry.
 #
-# The eight originally unused commands are kept on purpose and marked
+# The seven originally unused commands are kept on purpose and marked
 # "reserved for future use" (decision D-132); do not delete them.
 #
 # The rule for adding one: say why it is staying, in a sentence someone else

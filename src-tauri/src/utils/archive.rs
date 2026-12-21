@@ -747,7 +747,7 @@ pub fn check_sha256(expected: &str, actual: &str, url: &str) -> Result<(), Strin
 /// characters, either case). A missing, malformed or wrong fingerprint refuses
 /// the download: the temporary file is deleted and nothing is extracted.
 ///
-/// 1. **Download** -- streams the archive to `{system_temp}/meedyadl-downloads/`.
+/// 1. **Download** -- streams the archive to a private `{system_temp}/meedyadl-download-<pid>-<nanos>` folder.
 /// 2. **Verify** -- compares the streamed SHA-256 with `expected_sha256`.
 /// 3. **Extract** -- by `format` ([`extract_zip`], [`extract_tar_gz`],
 ///    [`extract_tar_xz`]).
