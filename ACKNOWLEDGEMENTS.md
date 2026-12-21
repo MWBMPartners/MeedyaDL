@@ -38,7 +38,8 @@ of the `mp4decrypt` program that MeedyaDL distributes), are in
 
 **FFmpeg**: the FFmpeg project's own default posture is LGPL-2.1+, but
 the specific pre-built copy MeedyaDL downloads on Linux (x86_64) and Windows is
-BtbN's "gpl" build; the macOS copy comes from MeedyaDL's own mirror. Treat those
+BtbN's "gpl" build; the macOS copy, the Linux ARM copy, and the fallback copy on the other systems
+come from MeedyaDL's own mirror. Treat all of those
 copies as GPL. See the FFmpeg entry in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md#ffmpeg) for why, and
 why that's fine for how MeedyaDL uses it.

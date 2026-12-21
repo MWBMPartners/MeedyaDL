@@ -211,8 +211,11 @@ assets — the filenames say so directly (`ffmpeg-master-latest-linux64-
 gpl.tar.xz`, `ffmpeg-master-latest-win64-gpl.zip`; see `get_ffmpeg_url()`
 in `src-tauri/src/services/dependency_manager.rs`). On macOS, it comes
 from MeedyaDL's own tools mirror (earlier versions used evermeet.cx,
-which has since closed that download). On other systems, such as Linux on ARM,
-no pre-built FFmpeg is offered, so MeedyaDL does not download one there.
+which has since closed that download). On Linux on ARM there is no BtbN
+download, so MeedyaDL uses the same mirror, which publishes an ARM build. The
+mirror is also what MeedyaDL falls back to on Linux (x86_64) and Windows when
+the BtbN download fails. Where the mirror's copy came from is not recorded
+here.
 
 Nothing in this project builds FFmpeg itself or
 verifies which flags a given build was compiled with, so there is no
