@@ -12,20 +12,24 @@ use super::*;
 // list and borrowed types are not reshaped here.
 #[allow(clippy::ptr_arg, clippy::too_many_arguments, clippy::needless_borrow)]
 pub(super) async fn companions_and_count(
-    enrich_app: &AppHandle,
-    enrich_dl_id: &String,
-    enrich_urls: &Vec<String>,
-    enrich_settings: &AppSettings,
-    enrich_shutdown: &ShutdownSignal,
+    shared: &Shared<'_>,
     enrich_run_folder: &RunFolder,
-    enrich_queue: &QueueHandle,
-    album_metadata: &Option<super::super::apple_music_api::AlbumMetadata>,
-    album_dir: &String,
     mv_companion_enabled: bool,
     musicbrainz_videos: Option<Vec<crate::services::musicbrainz_service::MusicVideoUrl>>,
     mv_root: &Option<String>,
     mv_pre_count: Option<usize>,
 ) {
+    let Shared {
+        app: enrich_app,
+        dl_id: enrich_dl_id,
+        urls: enrich_urls,
+        settings: enrich_settings,
+        shutdown: enrich_shutdown,
+        queue: enrich_queue,
+        album_dir,
+        album_metadata,
+        ..
+    } = *shared;
     // The body below compares the id by value, as it did inside the task.
     let enrich_dl_id = enrich_dl_id.clone();
     // [moved: begin]

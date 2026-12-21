@@ -56,6 +56,24 @@ pub(super) struct EnrichCtx {
     pub(super) output_dir: String,
 }
 
+/// The values nearly every step reads and none changes while it runs, handed
+/// to a moved step as one argument instead of nine. Made fresh where a step is
+/// called (so `album_dir`, which one step changes, is always its current
+/// value). A moved step unpacks it under the old names, outside its
+/// `[moved: begin]` / `[moved: end]` body (D-153).
+#[derive(Clone, Copy)]
+pub(super) struct Shared<'a> {
+    pub(super) app: &'a AppHandle,
+    pub(super) dl_id: &'a String,
+    pub(super) urls: &'a Vec<String>,
+    pub(super) settings: &'a AppSettings,
+    pub(super) shutdown: &'a ShutdownSignal,
+    pub(super) queue: &'a QueueHandle,
+    pub(super) in_flight: &'a super::lyrics_steps::InFlightWrites,
+    pub(super) album_dir: &'a String,
+    pub(super) album_metadata: &'a Option<super::apple_music_api::AlbumMetadata>,
+}
+
 /// Runs the tidying-up for one download.
 #[allow(clippy::too_many_lines)]
 pub(super) async fn run(ctx: EnrichCtx) {
@@ -1839,15 +1857,18 @@ pub(super) async fn run(ctx: EnrichCtx) {
 
     // [moved: call music_videos::companions_and_count]
     music_videos::companions_and_count(
-        &enrich_app,
-        &enrich_dl_id,
-        &enrich_urls,
-        &enrich_settings,
-        &enrich_shutdown,
+        &Shared {
+            app: &enrich_app,
+            dl_id: &enrich_dl_id,
+            urls: &enrich_urls,
+            settings: &enrich_settings,
+            shutdown: &enrich_shutdown,
+            queue: &enrich_queue,
+            in_flight: &enrich_in_flight,
+            album_dir: &album_dir,
+            album_metadata: &album_metadata,
+        },
         &enrich_run_folder,
-        &enrich_queue,
-        &album_metadata,
-        &album_dir,
         mv_companion_enabled,
         musicbrainz_videos,
         &mv_root,
@@ -1862,14 +1883,18 @@ pub(super) async fn run(ctx: EnrichCtx) {
         songlink_failed,
         songlink_links_found,
     } = song_links::look_up_and_write(
-        &enrich_app,
-        &enrich_dl_id,
-        &enrich_urls,
-        &enrich_settings,
-        &enrich_shutdown,
+        &Shared {
+            app: &enrich_app,
+            dl_id: &enrich_dl_id,
+            urls: &enrich_urls,
+            settings: &enrich_settings,
+            shutdown: &enrich_shutdown,
+            queue: &enrich_queue,
+            in_flight: &enrich_in_flight,
+            album_dir: &album_dir,
+            album_metadata: &album_metadata,
+        },
         &enrich_file_locks,
-        &enrich_in_flight,
-        &album_dir,
         &set_label,
     )
     .await;

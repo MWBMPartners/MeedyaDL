@@ -19,16 +19,20 @@ pub(super) struct SongLinkOutcome {
 // list and borrowed types are not reshaped here.
 #[allow(clippy::ptr_arg, clippy::too_many_arguments, clippy::needless_borrow)]
 pub(super) async fn look_up_and_write(
-    enrich_app: &AppHandle,
-    enrich_dl_id: &String,
-    enrich_urls: &Vec<String>,
-    enrich_settings: &AppSettings,
-    enrich_shutdown: &ShutdownSignal,
+    shared: &Shared<'_>,
     enrich_file_locks: &Arc<crate::utils::file_locks::FileWriteLocks>,
-    enrich_in_flight: &super::super::lyrics_steps::InFlightWrites,
-    album_dir: &String,
     set_label: &impl Fn(&str, f32),
 ) -> SongLinkOutcome {
+    let Shared {
+        app: enrich_app,
+        dl_id: enrich_dl_id,
+        urls: enrich_urls,
+        settings: enrich_settings,
+        shutdown: enrich_shutdown,
+        in_flight: enrich_in_flight,
+        album_dir,
+        ..
+    } = *shared;
     // [moved: begin]
     // Step 6c (#295): ask song.link where else this
     // album is available. Opt-in via
