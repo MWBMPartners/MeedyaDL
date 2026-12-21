@@ -99,6 +99,15 @@
           "/usr/share/mime/packages/com.meedyasuite.meedyadl.xml": "meedyadl-mime.xml"
         }
       },
+      "pacman": {
+        "pkgname": "meedyadl-bin",
+        "depends": ["webkit2gtk-4.1", "gtk3"],
+        "optdepends": ["libayatana-appindicator: tray icon"],
+        "desktopTemplate": "meedyadl.desktop",
+        "files": {
+          "/usr/share/mime/packages/com.meedyasuite.meedyadl.xml": "meedyadl-mime.xml"
+        }
+      },
       "appimage": {
         "bundleMediaFramework": true,
         "files": {

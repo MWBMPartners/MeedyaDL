@@ -91,6 +91,10 @@ pub mod dependency_manager;
 /// `dependency_manager`.
 pub mod package_manager;
 
+/// How this copy was installed, for in-app updating of the Arch Linux
+/// package (#1504, D-138).
+pub mod app_install_kind;
+
 /// Settings and configuration service: load/save the application's
 /// JSON settings (via tauri-plugin-store), and synchronise them to
 /// GAMDL's `config.ini` format for CLI compatibility.
