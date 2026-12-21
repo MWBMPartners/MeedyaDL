@@ -18,6 +18,7 @@
 use super::*;
 
 mod cover_art;
+mod finish;
 mod itunes;
 mod lyrics;
 mod media;
@@ -1469,57 +1470,29 @@ pub(super) async fn run(ctx: EnrichCtx) {
     .await;
     // [moved: call end]
 
-    // Write/update manifest.meedyadl in the album folder.
-    // Records the source URL and per-track metadata so users
-    // can re-download by importing the manifest file.
-    set_label(
-        "Writing download manifest…",
-        ProgressStage::Finalising.weight(),
-    );
-    // The primary codec's registry ID and the planned
-    // companion tiers (#766) were worked out when
-    // enrichment began (see `manifest_primary_id`).
-    write_manifest(
-        &album_dir,
-        &enrich_urls,
-        album_metadata.as_ref(),
-        &enrich_settings,
+    // [moved: call finish::write_manifest_and_record]
+    finish::write_manifest_and_record(
+        &Shared {
+            app: &enrich_app,
+            dl_id: &enrich_dl_id,
+            urls: &enrich_urls,
+            settings: &enrich_settings,
+            shutdown: &enrich_shutdown,
+            queue: &enrich_queue,
+            in_flight: &enrich_in_flight,
+            album_dir: &album_dir,
+            album_metadata: &album_metadata,
+        },
+        &set_label,
         &enrich_started_at,
         cross_platform_urls,
-        manifest_primary_id.as_deref(),
+        &manifest_primary_id,
         manifest_companion_tiers,
+        songlink_failed,
+        songlink_links_found,
+        &stage_log,
     );
-    // The last records: song.link, and every earlier
-    // stage again, so the manifest just written (which
-    // keeps the records saved before) is complete.
-    {
-        use crate::services::enrichment_gaps::EnrichmentStage as Stage;
-        use crate::services::enrichment_record::Outcome;
-        let mut log = stage_log.lock().unwrap_or_else(|e| e.into_inner());
-        if enrich_settings.odesli_lookup_enabled {
-            log.record_whole(
-                Stage::SongLinks,
-                if songlink_failed {
-                    Outcome::Failed
-                } else if songlink_links_found {
-                    Outcome::Done
-                } else {
-                    Outcome::NothingAvailable
-                },
-            );
-        }
-        record_stages(
-            &album_dir,
-            &enrich_urls,
-            manifest_primary_id.as_deref(),
-            &log,
-        );
-    }
-    emit_download_log(
-        &enrich_app,
-        &enrich_dl_id,
-        "Download manifest saved to album folder",
-    );
+    // [moved: call end]
 
     // Enrichment is finished — clear the per-item label
     // so the bar caption reverts to the track context
@@ -1593,6 +1566,7 @@ fn processing_source() -> String {
     // and `[moved: end]` of the function it names.
     let files = [
         ("cover_art", include_str!("cover_art.rs")),
+        ("finish", include_str!("finish.rs")),
         ("itunes", include_str!("itunes.rs")),
         ("lyrics", include_str!("lyrics.rs")),
         ("music_videos", include_str!("music_videos.rs")),
@@ -1613,7 +1587,7 @@ fn processing_source() -> String {
             .expect("a known file")
             .1;
         let start = text
-            .find(&format!("pub(super) async fn {name}("))
+            .find(&format!("fn {name}("))
             .expect("the named function");
         let text = &text[start..];
         let from = text.find("    // [moved: begin]\n").expect("begin marker")
