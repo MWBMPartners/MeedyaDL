@@ -1628,6 +1628,12 @@ pub(crate) fn preserve_local_only_settings(imported: &mut AppSettings, current: 
 /// and puts an unknown notification style back to the default. It does NOT
 /// decide which fields stay local to this machine; callers do that with
 /// `preserve_local_only_settings` or similar.
+/// Video containers the Quality tab offers; keep in step with `remuxOptions`
+/// in `QualityTab.tsx`.
+const VALID_REMUX_FORMATS: &[&str] = &["m4v", "mp4", "mkv"];
+/// Words the Colour Vision selector can store (`""` means no adjustment).
+const VALID_COLOUR_BLIND_MODES: &[&str] = &["", "deuteranopia", "protanopia", "tritanopia"];
+
 pub(crate) fn sanitize_imported_settings(settings: &mut AppSettings) {
     // Longest allowed path, in bytes.
     const MAX_PATH: usize = 1024;
@@ -1739,7 +1745,8 @@ pub(crate) fn sanitize_imported_settings(settings: &mut AppSettings) {
     // Settings that are stored as text but only ever hold one of a few
     // words (#229). Anything else goes back to the plain default rather than
     // reaching the page's styling or the command line.
-    if !["mp4", "m4v"].contains(&settings.default_video_remux_format.as_str()) {
+    // Every container the Quality tab offers (QualityTab.tsx `remuxOptions`).
+    if !VALID_REMUX_FORMATS.contains(&settings.default_video_remux_format.as_str()) {
         settings.default_video_remux_format =
             crate::models::settings::AppSettings::default().default_video_remux_format;
     }
@@ -1749,9 +1756,12 @@ pub(crate) fn sanitize_imported_settings(settings: &mut AppSettings) {
     ) {
         settings.theme_override = None;
     }
-    if !["", "normal", "deuteranopia", "protanopia", "tritanopia"]
-        .contains(&settings.colour_blind_mode.as_str())
-    {
+    // The page stores "no adjustment" as an empty string (it shows it as
+    // "Normal"); "none" and "normal" are accepted as the same thing.
+    if matches!(settings.colour_blind_mode.as_str(), "none" | "normal") {
+        settings.colour_blind_mode = String::new();
+    }
+    if !VALID_COLOUR_BLIND_MODES.contains(&settings.colour_blind_mode.as_str()) {
         settings.colour_blind_mode = String::new();
     }
 
@@ -2731,6 +2741,30 @@ mod tests {
         assert_eq!(s.default_video_remux_format, d.default_video_remux_format);
         assert!(s.theme_override.is_none());
         assert_eq!(s.colour_blind_mode, "");
+
+        // Every word the page can write round-trips.
+        for f in VALID_REMUX_FORMATS {
+            let mut x = crate::models::settings::AppSettings {
+                default_video_remux_format: (*f).into(),
+                ..Default::default()
+            };
+            sanitize_imported_settings(&mut x);
+            assert_eq!(x.default_video_remux_format, *f);
+        }
+        for m in VALID_COLOUR_BLIND_MODES {
+            let mut x = crate::models::settings::AppSettings {
+                colour_blind_mode: (*m).into(),
+                ..Default::default()
+            };
+            sanitize_imported_settings(&mut x);
+            assert_eq!(x.colour_blind_mode, *m);
+        }
+        let mut n = crate::models::settings::AppSettings {
+            colour_blind_mode: "none".into(),
+            ..Default::default()
+        };
+        sanitize_imported_settings(&mut n);
+        assert_eq!(n.colour_blind_mode, "");
 
         // The legitimate words are left alone.
         let mut ok = crate::models::settings::AppSettings {
