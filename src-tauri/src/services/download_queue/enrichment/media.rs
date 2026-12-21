@@ -8,6 +8,9 @@ use super::*;
 
 /// Step 3: animated artwork.
 /// Returns `true` when the task must stop (the app is shutting down).
+// Kept as moved from the old task body (move-only change, D-143), so the argument
+// list and borrowed types are not reshaped here.
+#[allow(clippy::ptr_arg, clippy::too_many_arguments)]
 pub(super) async fn animated_artwork(
     enrich_app: &AppHandle,
     enrich_dl_id: &String,
@@ -22,19 +25,17 @@ pub(super) async fn animated_artwork(
     // duplicate API call. Falls back to a fresh API call
     // if enrichment didn't produce metadata.
     if enrich_settings.animated_artwork_enabled {
-        emit_download_log(&enrich_app, &enrich_dl_id, "Downloading animated artwork…");
+        emit_download_log(enrich_app, enrich_dl_id, "Downloading animated artwork…");
         let artwork_result = if let Some(ref metadata) = album_metadata {
             super::animated_artwork_service::process_album_artwork_from_metadata(
-                &enrich_app,
-                metadata,
-                &album_dir,
+                enrich_app, metadata, album_dir,
             )
             .await
         } else {
             super::animated_artwork_service::process_album_artwork(
-                &enrich_app,
-                &enrich_urls,
-                &album_dir,
+                enrich_app,
+                enrich_urls,
+                album_dir,
             )
             .await
         };
@@ -50,12 +51,12 @@ pub(super) async fn animated_artwork(
                 // from "API offered it but download
                 // failed" — the pre-#529 code lied
                 // ("not available") on real failures.
-                emit_artwork_variant_log(&enrich_app, &enrich_dl_id, "square", &result.square);
-                emit_artwork_variant_log(&enrich_app, &enrich_dl_id, "portrait", &result.portrait);
+                emit_artwork_variant_log(enrich_app, enrich_dl_id, "square", &result.square);
+                emit_artwork_variant_log(enrich_app, enrich_dl_id, "portrait", &result.portrait);
                 // #538: album-level 16:9 spotlight video.
                 emit_artwork_variant_log(
-                    &enrich_app,
-                    &enrich_dl_id,
+                    enrich_app,
+                    enrich_dl_id,
                     "album spotlight",
                     &result.spotlight,
                 );
@@ -75,8 +76,8 @@ pub(super) async fn animated_artwork(
                         if let Err(e) = super::animated_artwork_service::hide_file(&target).await {
                             log::warn!("Failed to hide FrontCover.mp4: {e}");
                             emit_download_warn(
-                                &enrich_app,
-                                &enrich_dl_id,
+                                enrich_app,
+                                enrich_dl_id,
                                 &format!(
                                     "Animated artwork: failed to hide square cover ({target_disp}) — {e}",
                                     target_disp = target.display(),
@@ -89,8 +90,8 @@ pub(super) async fn animated_artwork(
                         if let Err(e) = super::animated_artwork_service::hide_file(&target).await {
                             log::warn!("Failed to hide FrontCoverPortrait.mp4: {e}");
                             emit_download_warn(
-                                &enrich_app,
-                                &enrich_dl_id,
+                                enrich_app,
+                                enrich_dl_id,
                                 &format!(
                                     "Animated artwork: failed to hide portrait cover ({target_disp}) — {e}",
                                     target_disp = target.display(),
@@ -104,8 +105,8 @@ pub(super) async fn animated_artwork(
                         if let Err(e) = super::animated_artwork_service::hide_file(&target).await {
                             log::warn!("Failed to hide AlbumSpotlightCover.mp4: {e}");
                             emit_download_warn(
-                                &enrich_app,
-                                &enrich_dl_id,
+                                enrich_app,
+                                enrich_dl_id,
                                 &format!(
                                     "Animated artwork: failed to hide album spotlight ({target_disp}) — {e}",
                                     target_disp = target.display(),
@@ -130,16 +131,16 @@ pub(super) async fn animated_artwork(
             Err(e) => {
                 log::debug!("Animated artwork skipped for {enrich_dl_id}: {e}");
                 emit_download_log(
-                    &enrich_app,
-                    &enrich_dl_id,
+                    enrich_app,
+                    enrich_dl_id,
                     &format!("Animated artwork skipped: {e}"),
                 );
             }
         }
     } else {
         emit_download_log(
-            &enrich_app,
-            &enrich_dl_id,
+            enrich_app,
+            enrich_dl_id,
             "Animated artwork disabled in settings",
         );
     }
@@ -153,6 +154,9 @@ pub(super) async fn animated_artwork(
 
 /// Step 3b: the artist promo video.
 /// Returns `true` when the task must stop (the app is shutting down).
+// Kept as moved from the old task body (move-only change, D-143), so the argument
+// list and borrowed types are not reshaped here.
+#[allow(clippy::ptr_arg, clippy::too_many_arguments)]
 pub(super) async fn artist_promo_video(
     enrich_app: &AppHandle,
     enrich_dl_id: &String,
@@ -178,8 +182,8 @@ pub(super) async fn artist_promo_video(
 
         if is_compilation {
             emit_download_log(
-                &enrich_app,
-                &enrich_dl_id,
+                enrich_app,
+                enrich_dl_id,
                 "Artist promo video skipped (compilation album)",
             );
         } else {
@@ -196,46 +200,42 @@ pub(super) async fn artist_promo_video(
                     "Downloading artist promo video…",
                     ProgressStage::AnimatedArtwork.weight(),
                 );
-                emit_download_log(
-                    &enrich_app,
-                    &enrich_dl_id,
-                    "Downloading artist promo video…",
-                );
+                emit_download_log(enrich_app, enrich_dl_id, "Downloading artist promo video…");
                 match super::animated_artwork_service::download_artist_promo_video(
-                    &enrich_app,
+                    enrich_app,
                     &aid,
                     &storefront,
-                    &album_dir,
+                    album_dir,
                 )
                 .await
                 {
                     Ok(true) => {
                         emit_download_log(
-                            &enrich_app,
-                            &enrich_dl_id,
+                            enrich_app,
+                            enrich_dl_id,
                             "Artist promo video downloaded",
                         );
                     }
                     Ok(false) => {
                         emit_download_log(
-                            &enrich_app,
-                            &enrich_dl_id,
+                            enrich_app,
+                            enrich_dl_id,
                             "No artist promo video available (or already downloaded)",
                         );
                     }
                     Err(e) => {
                         log::debug!("Artist promo video failed for {enrich_dl_id}: {e}");
                         emit_download_log(
-                            &enrich_app,
-                            &enrich_dl_id,
+                            enrich_app,
+                            enrich_dl_id,
                             &format!("Artist promo video skipped: {e}"),
                         );
                     }
                 }
             } else {
                 emit_download_log(
-                    &enrich_app,
-                    &enrich_dl_id,
+                    enrich_app,
+                    enrich_dl_id,
                     "Artist promo video skipped (no artist ID in metadata)",
                 );
             }
