@@ -9,6 +9,8 @@
 use super::*;
 
 mod media;
+mod music_videos;
+mod song_links;
 
 /// Everything the task needs from the download that started it. Read-only
 /// inputs only; the task unpacks them under their old names.
@@ -2406,247 +2408,43 @@ pub(super) async fn run(ctx: EnrichCtx) {
         .as_deref()
         .map(|root| snapshot_video_files(root).len());
 
-    // --- Step 6: Music video companion downloads via MusicKit (opt-in) ---
-    // When `music_video_companion` is enabled, queries the Apple Music
-    // API for music videos related to the downloaded tracks (requires
-    // MusicKit credentials). Each found video is downloaded as a
-    // separate GAMDL subprocess. Reuses album_metadata from Step 1
-    // (avoids duplicate API calls). Fire-and-forget: API failures or
-    // video download failures do NOT affect the primary download status
-    // or queue progression. Gracefully skips if MusicKit credentials
-    // are not configured — Step 6b (MusicBrainz) provides a
-    // credential-free fallback path.
-    //
-    // `mv_companion_enabled` was resolved earlier (above the
-    // AcoustID || MusicBrainz join) so it could be shared between
-    // the parallel lookup gate and this sequential download stage.
-    if mv_companion_enabled && !enrich_shutdown.is_triggered() {
-        // Tier 3 (#559): pass the resolved on-disk
-        // album directory so MVs land alongside
-        // the album's audio tracks instead of in
-        // a generic Music Videos/ bucket.
-        spawn_music_video_companion_inner(
-            &enrich_app,
-            &enrich_dl_id,
-            &enrich_urls,
-            album_metadata.as_ref(),
-            &enrich_settings,
-            &enrich_shutdown,
-            &enrich_run_folder,
-            Some(album_dir.as_str()),
-        )
-        .await;
-    }
+    // [moved: call music_videos::companions_and_count]
+    music_videos::companions_and_count(
+        &enrich_app,
+        &enrich_dl_id,
+        &enrich_urls,
+        &enrich_settings,
+        &enrich_shutdown,
+        &enrich_run_folder,
+        &enrich_queue,
+        &album_metadata,
+        &album_dir,
+        mv_companion_enabled,
+        musicbrainz_videos,
+        &mv_root,
+        mv_pre_count,
+    )
+    .await;
+    // [moved: call end]
 
-    // --- Step 6b: Download MusicBrainz-discovered videos (opt-in) ---
-    // The MusicBrainz lookup itself ran in parallel with AcoustID
-    // (Steps 4 + 6b lookup, above). This block consumes the videos
-    // it discovered and downloads any Apple Music URLs via GAMDL.
-    // Cross-platform URLs (YouTube, Spotify, etc.) were already
-    // logged at lookup time for future reference.
-    //
-    // Phase 5e (#717): per-item override applies here too — when
-    // the user opted out of MVs for THIS gap-fill, MusicBrainz-
-    // discovered URLs must not be downloaded either.
-    if let Some(videos) = musicbrainz_videos {
-        let am_videos: Vec<_> = videos
-            .iter()
-            .filter(|v| v.platform == "apple_music")
-            .collect();
-        if mv_companion_enabled && !am_videos.is_empty() && !enrich_shutdown.is_triggered() {
-            emit_download_log(
-                &enrich_app,
-                &enrich_dl_id,
-                &format!(
-                    "MusicBrainz: downloading {} Apple Music video(s)…",
-                    am_videos.len(),
-                ),
-            );
-            for video in &am_videos {
-                if enrich_shutdown.is_triggered() {
-                    break;
-                }
-                let label = video.title.as_deref().unwrap_or("unknown");
-                // Tier 3 (#559): MusicBrainz
-                // fallback inherits the same parent-
-                // album context as the MusicKit path.
-                download_music_video_by_url(
-                    &enrich_app,
-                    &enrich_dl_id,
-                    &video.url,
-                    label,
-                    &enrich_settings,
-                    &enrich_run_folder,
-                    Some(album_dir.as_str()),
-                )
-                .await;
-            }
-        }
-    }
-
-    // Snapshot the MV file count AFTER Step 6 + 6b
-    // and write the diff to the queue item so the
-    // completion task's companion-wait deadline can
-    // size against the real number of MV downloads
-    // instead of the conservative estimate (#776).
-    // Skipped when the folder is not known — the
-    // heuristic estimate at the completion-task site
-    // applies in that case.
-    if let (Some(pre), Some(root)) = (mv_pre_count, mv_root.as_deref()) {
-        let post = snapshot_video_files(root).len();
-        let mv_count = post.saturating_sub(pre);
-        let mut q = enrich_queue.lock().await;
-        if let Some(item) = q.items.iter_mut().find(|i| i.status.id == enrich_dl_id) {
-            item.status.mv_companion_count = Some(mv_count);
-        }
-        drop(q);
-    }
-
-    // Step 6c (#295): ask song.link where else this
-    // album is available. Opt-in via
-    // `odesli_lookup_enabled`. `lookup()` answers from
-    // the saved answers on disk when it can; otherwise
-    // it paces itself (6.5 seconds between requests
-    // without a key, 1.1 seconds with one) so a long
-    // queue never trips song.link's limit. Nothing here
-    // can fail the download: every problem becomes a log
-    // line and no links.
-    //
-    // Two problems go to the activity log because only
-    // the user can fix them — song.link turning away
-    // requests that carry no key (Odesli closed free
-    // public access in 2026), and song.link rejecting
-    // the key. Everything else (no matches, network
-    // trouble) stays in the debug log.
-    // Set when the lookup itself went wrong (not when song.link
-    // simply had nothing), for the stage record.
-    let mut songlink_failed = false;
-    let cross_platform_urls = if enrich_settings.odesli_lookup_enabled
-        && !enrich_shutdown.is_triggered()
-    {
-        let source_url = enrich_urls.first().cloned().unwrap_or_default();
-        if source_url.is_empty() {
-            None
-        } else {
-            let odesli_cache_path = crate::utils::platform::get_app_data_dir(&enrich_app)
-                .join(crate::services::odesli_service::CACHE_FILENAME);
-            set_label(
-                "song.link: looking up links on other services…",
-                ProgressStage::Finalising.weight(),
-            );
-            let key = if enrich_settings.odesli_api_key.is_empty() {
-                None
-            } else {
-                Some(enrich_settings.odesli_api_key.as_str())
-            };
-            match crate::services::odesli_service::lookup(
-                &source_url,
-                key,
-                Some(&odesli_cache_path),
-            )
-            .await
-            {
-                Ok(Some(urls)) if !urls.is_empty() => {
-                    emit_download_log(
-                        &enrich_app,
-                        &enrich_dl_id,
-                        &format!("song.link: found links on {} other service(s)", urls.len()),
-                    );
-                    Some(urls)
-                }
-                Ok(_) => {
-                    log::debug!("song.link: no links found for {source_url}");
-                    None
-                }
-                Err(e) => {
-                    // Only the user can add a key or
-                    // correct a wrong one, so those two
-                    // get said out loud in the activity
-                    // log. Anything else would just be
-                    // noise on a screen they cannot act
-                    // on.
-                    songlink_failed = true;
-                    if e.is_user_actionable() {
-                        emit_download_log(&enrich_app, &enrich_dl_id, &format!("song.link: {e}"));
-                    } else {
-                        log::debug!("song.link lookup failed for {source_url}: {e}");
-                    }
-                    None
-                }
-            }
-        }
-    } else {
-        None
-    };
-
-    let songlink_links_found = cross_platform_urls.is_some();
-
-    // Step 6d (#295): write the links into the audio
-    // files, one `MeedyaMeta:SongLink<Service>Url` tag per
-    // service, so tag editors like MusicBrainz Picard
-    // and beets can show them. Uses the same per-file
-    // locks as the fingerprinting and loudness stages.
-    // Both have finished by the time we get here, so
-    // there is nothing to collide with today — but
-    // taking the lock keeps this correct if a future
-    // stage ever runs alongside it, and it costs
-    // almost nothing. A file that cannot be written is
-    // skipped; the download never fails here.
-    //
-    // Only for an ALBUM lookup, never a single track.
-    // Found in review: `write_url_atoms` writes into
-    // every audio file in the folder, which is right
-    // when the links describe the whole album. When
-    // somebody downloads one song into a folder that
-    // already holds others, the links describe that one
-    // song — and writing them into all of them would
-    // tell every other song it is available on Spotify
-    // at an address that is actually a different song,
-    // overwriting whatever correct links they already
-    // had. Wrong metadata written over right metadata
-    // is worse than none, so a track lookup keeps its
-    // links in the manifest and writes no tags.
-    //
-    // A track link is the one carrying a specific song,
-    // either as `?i=<id>` on an album address or as a
-    // `/song/` address.
-    let lookup_was_for_one_track = enrich_urls
-        .first()
-        .map(|u| u.contains("?i=") || u.contains("&i=") || u.contains("/song/"))
-        .unwrap_or(false);
-    if lookup_was_for_one_track && cross_platform_urls.is_some() {
-        log::debug!(
-            "song.link: the lookup was for a single song, so its links are \
-             kept in the manifest only — writing them into every file in the \
-             folder would label the other songs wrongly"
-        );
-    }
-    if let Some(urls) = cross_platform_urls
-        .as_ref()
-        .filter(|_| !lookup_was_for_one_track)
-    {
-        if !enrich_shutdown.is_triggered() {
-            set_label(
-                "song.link: writing links into files…",
-                ProgressStage::Finalising.weight(),
-            );
-            let written = crate::services::odesli_service::write_url_atoms(
-                &album_dir,
-                urls,
-                Some(&enrich_file_locks),
-                Some(&enrich_in_flight),
-                || enrich_shutdown.is_triggered(),
-            )
-            .await;
-            if written > 0 {
-                emit_download_log(
-                    &enrich_app,
-                    &enrich_dl_id,
-                    &format!("song.link: wrote links to other services into {written} file(s)"),
-                );
-            }
-        }
-    }
+    // [moved: call song_links::look_up_and_write]
+    let song_links::SongLinkOutcome {
+        cross_platform_urls,
+        songlink_failed,
+        songlink_links_found,
+    } = song_links::look_up_and_write(
+        &enrich_app,
+        &enrich_dl_id,
+        &enrich_urls,
+        &enrich_settings,
+        &enrich_shutdown,
+        &enrich_file_locks,
+        &enrich_in_flight,
+        &album_dir,
+        &set_label,
+    )
+    .await;
+    // [moved: call end]
 
     // Write/update manifest.meedyadl in the album folder.
     // Records the source URL and per-track metadata so users
@@ -2766,6 +2564,23 @@ fn processing_source() -> String {
             let end = end + "\n    {\n        return;\n    }\n".len();
             body.replace_range(at..end, &format!("{step}\n"));
         }
+    }
+    // Steps moved with markers: the call between `[moved: call NAME]` and
+    // `[moved: call end]` goes back to the text between `[moved: begin]` and
+    // `[moved: end]` of the function it names.
+    for (module, text) in [
+        ("music_videos", include_str!("music_videos.rs")),
+        ("song_links", include_str!("song_links.rs")),
+    ] {
+        let from = text.find("    // [moved: begin]\n").expect("begin marker")
+            + "    // [moved: begin]\n".len();
+        let to = text.find("\n    // [moved: end]").expect("end marker");
+        let step = &text[from..to];
+        let open = format!("    // [moved: call {module}::");
+        let at = body.find(&open).expect("the marked call is in the task");
+        let end_marker = "    // [moved: call end]\n";
+        let end = at + body[at..].find(end_marker).expect("call end") + end_marker.len();
+        body.replace_range(at..end, &format!("{step}\n"));
     }
     let body = body.as_str();
     let indented: String = body
