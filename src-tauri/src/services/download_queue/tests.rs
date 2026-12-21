@@ -2973,7 +2973,7 @@ fn captions_from_a_replaced_attempt_are_ignored() {
 /// whether the stalled run saved files.
 #[test]
 fn late_finish_callers_pass_the_real_outcome() {
-    let src = include_str!("processing.rs");
+    let src = crate::services::download_queue::enrichment::processing_text();
     assert!(src.contains("cut_short: tidy_up_cut_short,"));
     assert!(src.contains("work_left: tidy_up_cut_short,"));
     assert!(src.contains("clean_exit: check_failure.is_none(),"));
@@ -3071,7 +3071,10 @@ async fn retrying_a_failed_item_stops_its_extra_copies() {
 #[test]
 fn running_code_uses_attempt_checked_forms_only() {
     let sources = [
-        ("processing.rs", include_str!("processing.rs")),
+        (
+            "processing.rs",
+            crate::services::download_queue::enrichment::processing_text(),
+        ),
         ("companions.rs", include_str!("companions.rs")),
         ("lyrics_pass.rs", include_str!("lyrics_pass.rs")),
         ("helpers.rs", include_str!("helpers.rs")),
@@ -3088,7 +3091,7 @@ fn running_code_uses_attempt_checked_forms_only() {
             assert!(!code.contains(banned), "{name} still uses {banned}");
         }
     }
-    let processing = include_str!("processing.rs");
+    let processing = crate::services::download_queue::enrichment::processing_text();
     assert_eq!(
         processing.matches("finish_failed_attempt(").count(),
         2,
@@ -3673,7 +3676,10 @@ fn the_folder_wide_lyrics_functions_stay_removed() {
         "generate_lyricsfile_for_directory",
     ];
     for (name, src) in [
-        ("processing.rs", include_str!("processing.rs")),
+        (
+            "processing.rs",
+            crate::services::download_queue::enrichment::processing_text(),
+        ),
         ("companions.rs", include_str!("companions.rs")),
         ("lyrics_steps.rs", include_str!("lyrics_steps.rs")),
         (
@@ -7006,7 +7012,7 @@ fn the_last_updated_date_is_stamped_on_this_downloads_files_only() {
         &std::collections::HashSet::new()
     ));
 
-    let processing = include_str!("processing.rs");
+    let processing = crate::services::download_queue::enrichment::processing_text();
     let call = processing
         .split("apply_enriched_metadata_tags(")
         .nth(1)
@@ -7034,7 +7040,7 @@ fn the_last_updated_date_is_stamped_on_this_downloads_files_only() {
     // The extra copies get each copy's own album's date.
     assert!(
         flat.contains(
-            "stamps:super::metadata_tag_service::DownloadStamps::from_albums(&download_albums,),"
+            "stamps:super::metadata_tag_service::DownloadStamps::from_albums(&download_albums),"
         ),
         "the gate must carry the stamps of every album"
     );
@@ -7103,7 +7109,7 @@ fn every_tag_write_site_takes_the_app_wide_lock() {
     let companions = include_str!("companions.rs");
     let companion_lyrics = include_str!("companion_lyrics.rs");
     let lyrics_steps = include_str!("lyrics_steps.rs");
-    let processing = include_str!("processing.rs");
+    let processing = crate::services::download_queue::enrichment::processing_text();
 
     // T2: Step 1 (with the iTunes details), around the save.
     let t2 = function_text(tag_service, "async fn enrich_single_file(");
@@ -7471,7 +7477,7 @@ fn begin_run_clears_reported_paths_and_gap_fill_does_not() {
     queue.begin_run(&queue.attempt_of(&id));
     assert!(queue.items[0].reported_paths.is_empty());
 
-    let processing = include_str!("processing.rs");
+    let processing = crate::services::download_queue::enrichment::processing_text();
     assert_eq!(processing.matches("begin_run(").count(), 1);
     let begin = processing.find("begin_run(").unwrap();
     let primary = processing
@@ -7767,7 +7773,7 @@ async fn copies_in_other_album_folders_get_their_albums_stamps() {
 /// and stops on cancel.
 #[test]
 fn other_folder_files_never_reach_the_main_lists() {
-    let processing = include_str!("processing.rs");
+    let processing = crate::services::download_queue::enrichment::processing_text();
     let start = processing
         .find("--- Other album folders (#1446): Step 1 only ---")
         .expect("the other-folder pass");
@@ -7983,7 +7989,7 @@ fn dropping_the_look_through_stops_the_walk() {
 /// rule, and only an overwrite-on run lets a listed file count.
 #[test]
 fn the_pass_passes_the_runs_overwrite_setting() {
-    let processing = include_str!("processing.rs");
+    let processing = crate::services::download_queue::enrichment::processing_text();
     assert!(processing.contains("enrich_primary_options.overwrite == Some(true)"));
     assert!(processing.contains("run_overwrote,"));
 }
@@ -8109,7 +8115,7 @@ fn cancel_stops_a_stuck_run_that_is_still_going() {
 /// record up before the queue really drains.
 #[test]
 fn abort_record_is_taken_only_when_the_queue_is_idle() {
-    let src = include_str!("processing.rs");
+    let src = crate::services::download_queue::enrichment::processing_text();
     let at = src
         .find("let was_aborted = if idle {")
         .expect("abort record taken behind the idle check");
@@ -8354,7 +8360,7 @@ fn an_earlier_attempts_saved_file_does_not_count_for_a_retry() {
 /// The clean-exit check asks about this attempt, not the kept folder.
 #[test]
 fn clean_exit_check_uses_the_per_attempt_flag() {
-    let src = include_str!("processing.rs");
+    let src = crate::services::download_queue::enrichment::processing_text();
     assert!(src.contains("let has_output = q.attempt_saved_files(&attempt);"));
 }
 
@@ -8444,7 +8450,7 @@ fn extra_copies_are_skipped_after_wrapper_failures_that_would_stop_them() {
 /// Both failure paths ask before starting the copies.
 #[test]
 fn both_failure_paths_ask_before_starting_extra_copies() {
-    let src = include_str!("processing.rs");
+    let src = crate::services::download_queue::enrichment::processing_text();
     assert!(src.contains("wrapper_copies_skip_line(error_category)"));
     assert!(src.contains("= extra_copies_skip_line(error_category)"));
 }
@@ -8564,7 +8570,7 @@ async fn cancel_ends_a_program_the_tidying_up_is_waiting_for() {
 /// stops it.
 #[test]
 fn completion_task_stops_the_tidying_up_through_the_helper() {
-    let src = include_str!("processing.rs");
+    let src = crate::services::download_queue::enrichment::processing_text();
     assert!(src.contains("let waited = wait_for_task_or_stop("));
 }
 
@@ -8609,7 +8615,7 @@ fn a_spotify_failure_keeps_the_real_cause() {
 /// The Spotify path shows the line the engine run handed back.
 #[test]
 fn the_spotify_path_uses_the_engines_error_line() {
-    let src = include_str!("processing.rs");
+    let src = crate::services::download_queue::enrichment::processing_text();
     assert!(src.contains("spotify_no_files_message(cause.as_deref())"));
 }
 
@@ -8767,7 +8773,7 @@ fn files_already_there_are_kept_for_the_current_run_only() {
 /// can rename a file.
 #[test]
 fn the_library_check_runs_before_the_download_and_is_compared_right_after() {
-    let processing = include_str!("processing.rs");
+    let processing = crate::services::download_queue::enrichment::processing_text();
     let at = |what: &str| processing.find(what).expect(what);
     let look = at("let library_check_started");
     let run = at("let result: Result<(Vec<String>, RunFolder), String>");
@@ -8825,7 +8831,7 @@ fn the_formats_asked_for_are_the_first_choice_then_each_extra_copys_first() {
 /// songs is given the same links; an existing folder is never renamed.
 #[test]
 fn the_library_plan_is_wired_into_every_run_that_saves_songs() {
-    let processing: String = include_str!("processing.rs")
+    let processing: String = crate::services::download_queue::enrichment::processing_text()
         .chars()
         .filter(|c| !c.is_whitespace())
         .collect();
@@ -8981,7 +8987,7 @@ async fn a_running_extra_lyrics_download_survives_removing_the_finished_item() {
 /// fetched is used again by the tidying-up.
 #[test]
 fn compare_only_does_not_delay_the_download_or_ask_twice() {
-    let processing: String = include_str!("processing.rs")
+    let processing: String = crate::services::download_queue::enrichment::processing_text()
         .chars()
         .filter(|c| !c.is_whitespace())
         .collect();
@@ -8999,7 +9005,7 @@ fn compare_only_does_not_delay_the_download_or_ask_twice() {
 /// quitting.
 #[test]
 fn the_library_check_is_given_up_with_its_download() {
-    let processing: String = include_str!("processing.rs")
+    let processing: String = crate::services::download_queue::enrichment::processing_text()
         .chars()
         .filter(|c| !c.is_whitespace())
         .collect();
@@ -9042,7 +9048,7 @@ fn lyrics_runs_follow_a_narrowed_download() {
         assert_eq!(template.as_deref(), Some("Artist/Album [Explicit]"));
     }
 
-    let processing: String = include_str!("processing.rs")
+    let processing: String = crate::services::download_queue::enrichment::processing_text()
         .chars()
         .filter(|c| !c.is_whitespace())
         .collect();
@@ -9229,7 +9235,10 @@ fn same_facts_from_any_service_give_the_same_late_action() {
 #[test]
 fn stuck_runs_has_the_only_decision_and_plain_lines() {
     let files = [
-        ("processing.rs", include_str!("processing.rs")),
+        (
+            "processing.rs",
+            crate::services::download_queue::enrichment::processing_text(),
+        ),
         ("helpers.rs", include_str!("helpers.rs")),
         ("mod.rs", include_str!("mod.rs")),
         ("stuck_runs.rs", include_str!("stuck_runs.rs")),
@@ -9441,7 +9450,7 @@ fn song_links_ask_about_the_requested_song_only() {
 /// The three places that used to take every album track now filter.
 #[test]
 fn the_track_lists_for_song_links_are_filtered_in_the_source() {
-    let processing = include_str!("processing.rs");
+    let processing = crate::services::download_queue::enrichment::processing_text();
     let companions = include_str!("companions.rs");
     let lyrics_pass = include_str!("lyrics_pass.rs");
     let code = |s: &'static str| s;
@@ -9458,7 +9467,7 @@ fn the_track_lists_for_song_links_are_filtered_in_the_source() {
 /// song number, and the album-based steps read the rewritten link.
 #[test]
 fn a_song_link_gets_its_album_before_the_details_fetch() {
-    let src = include_str!("processing.rs");
+    let src = crate::services::download_queue::enrichment::processing_text();
     let code = src;
     let asked = code
         .find("apple_music_api::fetch_song_album(")
@@ -9479,7 +9488,7 @@ fn a_song_link_gets_its_album_before_the_details_fetch() {
 /// only and writes track gain only; an album link keeps the folder-wide pass.
 #[test]
 fn song_links_scope_fingerprint_and_loudness_to_their_own_files() {
-    let src = include_str!("processing.rs");
+    let src = crate::services::download_queue::enrichment::processing_text();
     let code = src;
     assert!(code.contains("is_song_link.then(|| this_download_paths.clone())"));
     assert!(code.contains("process_acoustid_for_scope("));
@@ -9622,7 +9631,7 @@ fn recording_without_a_manifest_writes_nothing() {
 /// records at the three later points (source check; the order is the point).
 #[test]
 fn enrichment_writes_the_manifest_first_and_flushes_records() {
-    let src = include_str!("processing.rs");
+    let src = crate::services::download_queue::enrichment::processing_text();
     let early = src
         .find("let stage_log = crate::services::enrichment_record::StageLog::shared()")
         .expect("the stage log is made");
@@ -9647,7 +9656,7 @@ fn enrichment_writes_the_manifest_first_and_flushes_records() {
 
 /// The text of the tidying-up task, wherever it lives.
 fn enrichment_text() -> String {
-    let src = include_str!("processing.rs");
+    let src = crate::services::download_queue::enrichment::processing_text();
     let from = src
         .find("let companion_gate = enrich_gate;")
         .expect("the tidying-up task starts here");
@@ -9669,14 +9678,26 @@ fn enrichment_step_outline(text: &str) -> String {
         }
         out.push_str(line);
         out.push('\n');
-        if let Some(code) = lines[i + 1..]
+        // The statement that follows, up to its first `{` or `;`, with all
+        // spaces taken out so that how a line is wrapped never matters.
+        let mut head = String::new();
+        for l in lines[i + 1..]
             .iter()
-            .find(|l| !l.is_empty() && !l.starts_with("//"))
+            .filter(|l| !l.is_empty() && !l.starts_with("//"))
         {
-            out.push_str("    ");
-            out.push_str(code);
-            out.push('\n');
+            head.extend(l.chars().filter(|c| !c.is_whitespace()));
+            // A comma before a closing bracket is only how a line was wrapped.
+            for closer in [">", ")", "]"] {
+                head = head.replace(&format!(",{closer}"), closer);
+            }
+            if let Some(end) = head.find(['{', ';']) {
+                head.truncate(end + 1);
+                break;
+            }
         }
+        out.push_str("    ");
+        out.push_str(&head);
+        out.push('\n');
     }
     out
 }

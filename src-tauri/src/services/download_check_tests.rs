@@ -312,7 +312,7 @@ fn only_this_file_builds_a_checker() {
 fn the_old_sample_check_is_gone() {
     for source in [
         include_str!("metadata_tag_service.rs"),
-        include_str!("download_queue/processing.rs"),
+        crate::services::download_queue::enrichment::processing_text(),
         include_str!("download_queue/helpers.rs"),
     ] {
         assert!(!source.contains("verify_output_integrity"));

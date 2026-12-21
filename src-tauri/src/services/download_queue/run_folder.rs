@@ -382,7 +382,10 @@ mod tests {
             ("lyrics_steps.rs", include_str!("lyrics_steps.rs")),
             ("mod.rs", include_str!("mod.rs")),
             ("persistence.rs", include_str!("persistence.rs")),
-            ("processing.rs", include_str!("processing.rs")),
+            (
+                "processing.rs",
+                crate::services::download_queue::enrichment::processing_text(),
+            ),
             ("stuck_runs.rs", include_str!("stuck_runs.rs")),
         ];
         for (name, source) in sources {
