@@ -439,6 +439,34 @@ export function scanEnrichmentGaps(albumDir: string): Promise<EnrichmentGapRepor
   return invoke<EnrichmentGapReport>('scan_enrichment_gaps', { albumDir });
 }
 
+/** What one "Fill gaps" step did. */
+export interface FillStepResult {
+  key: string;
+  label: string;
+  /** `done`, `nothing_available` or `failed`. */
+  outcome: string;
+  files: number;
+}
+/** What `fillEnrichmentGaps` returns. */
+export interface FillSummary {
+  album_dir: string;
+  steps: FillStepResult[];
+  /** Missing steps that need a download; Re-download is the way. */
+  left_for_redownload: string[];
+  /** The queue was busy for too long: nothing was changed. */
+  busy: boolean;
+}
+/**
+ * Wrapper for the `fill_enrichment_gaps` command: finishes the steps an
+ * album is missing without downloading anything (#759 part B). Waits for
+ * the queue to be idle, so it can take a while.
+ *
+ * @param albumDir Absolute path of the album folder.
+ */
+export function fillEnrichmentGaps(albumDir: string): Promise<FillSummary> {
+  return invoke<FillSummary>('fill_enrichment_gaps', { albumDir });
+}
+
 /**
  * Diagnostic bundle composer (#572 Phase 1).
  *

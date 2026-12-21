@@ -231,5 +231,20 @@
       "hibernate": "Hibernate",
       "shutdown": "Shut down"
     }
+  },
+  "library": {
+    "fillGaps": {
+      "button": "Fill gaps",
+      "buttonAll": "Fill all gaps",
+      "buttonLabel": "Fill the missing steps for {{album}}",
+      "working": "Filling…",
+      "done_one": "Finished 1 missing step.",
+      "done_other": "Finished {{count}} missing steps.",
+      "nothing": "Nothing could be filled in without downloading.",
+      "needsRedownload": "These need Re-download: {{list}}.",
+      "busy": "Downloads are still running, so nothing was changed. Try again when they finish.",
+      "failed": "MeedyaDL could not fill the gaps for this album.",
+      "someFailed": "{{count}} step(s) could not be finished and will be tried again next time."
+    }
   }
 }

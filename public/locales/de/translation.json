@@ -231,5 +231,20 @@
       "hibernate": "Ruhezustand",
       "shutdown": "Herunterfahren"
     }
+  },
+  "library": {
+    "fillGaps": {
+      "button": "Lücken füllen",
+      "buttonAll": "Alle Lücken füllen",
+      "buttonLabel": "Fehlende Schritte für {{album}} nachholen",
+      "working": "Wird ausgeführt…",
+      "done_one": "1 fehlender Schritt abgeschlossen.",
+      "done_other": "{{count}} fehlende Schritte abgeschlossen.",
+      "nothing": "Ohne Download konnte nichts nachgeholt werden.",
+      "needsRedownload": "Dafür ist ein erneuter Download nötig: {{list}}.",
+      "busy": "Es laufen noch Downloads, deshalb wurde nichts geändert. Versuche es erneut, wenn sie fertig sind.",
+      "failed": "MeedyaDL konnte die Lücken dieses Albums nicht füllen.",
+      "someFailed": "{{count}} Schritt(e) konnten nicht abgeschlossen werden und werden beim nächsten Mal erneut versucht."
+    }
   }
 }

@@ -231,5 +231,20 @@
       "hibernate": "Mettre en veille prolongée",
       "shutdown": "Éteindre"
     }
+  },
+  "library": {
+    "fillGaps": {
+      "button": "Combler les manques",
+      "buttonAll": "Tout combler",
+      "buttonLabel": "Terminer les étapes manquantes pour {{album}}",
+      "working": "En cours…",
+      "done_one": "1 étape manquante terminée.",
+      "done_other": "{{count}} étapes manquantes terminées.",
+      "nothing": "Rien n’a pu être complété sans télécharger.",
+      "needsRedownload": "Ces éléments demandent un nouveau téléchargement : {{list}}.",
+      "busy": "Des téléchargements sont encore en cours, rien n’a donc été modifié. Réessayez quand ils seront terminés.",
+      "failed": "MeedyaDL n’a pas pu combler les manques de cet album.",
+      "someFailed": "{{count}} étape(s) n’ont pas pu être terminées et seront retentées la prochaine fois."
+    }
   }
 }
