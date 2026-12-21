@@ -34,6 +34,8 @@ use crate::services::smart_download;
 /// # Returns
 /// * `Ok(SmartDownloadResult)` - Cross-platform search results.
 /// * `Err(String)` - Error message if the search fails.
+///
+/// **Reserved for future use (D-132, #1160):** no screen calls this yet. It is groundwork for finding the same album on another service and waits for the other services to work first.
 #[tauri::command]
 pub async fn check_cross_platform(
     app: AppHandle,

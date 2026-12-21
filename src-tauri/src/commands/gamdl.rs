@@ -3499,6 +3499,8 @@ pub async fn check_library_scan_freshness(
 /// * `Ok(Some(String))` - TTML XML lyrics content.
 /// * `Ok(None)` - No syllable-level lyrics available for this song.
 /// * `Err(String)` - Credentials missing, expired cookies, or API error.
+///
+/// **Reserved for future use (D-132, #1160):** no screen calls this directly; enrichment calls the service function itself. Kept for a future lyrics screen.
 #[tauri::command]
 pub async fn fetch_syllable_lyrics(
     app: AppHandle,
