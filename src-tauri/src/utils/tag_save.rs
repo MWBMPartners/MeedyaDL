@@ -2117,6 +2117,28 @@ fn in_library<T>(call: impl FnOnce() -> T) -> T {
     call()
 }
 
+/// Reads one file's MP4 tags for a look-only purpose. A damaged file that
+/// makes the tag library panic is answered with `None` (and is not filed as a
+/// crash of MeedyaDL), so the caller can carry on instead of hanging.
+#[must_use]
+pub fn read_tag_guarded(path: &Path) -> Option<mp4ameta::Tag> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        in_library(|| mp4ameta::Tag::read_from_path(path).ok())
+    }))
+    .unwrap_or(None)
+}
+
+#[cfg(test)]
+mod read_guard_tests {
+    #[test]
+    fn a_file_that_is_not_audio_reads_as_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("x.m4a");
+        std::fs::write(&f, b"not really audio").unwrap();
+        assert!(super::read_tag_guarded(&f).is_none());
+    }
+}
+
 /// Whether a fault there is one the shared library catches and handles. A
 /// fault from MeedyaDL's own reading of a file is not, so it is still filed.
 fn is_handled_panic(file: &str) -> bool {

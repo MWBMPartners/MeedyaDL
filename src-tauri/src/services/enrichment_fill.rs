@@ -178,12 +178,24 @@ pub fn files_lacking_tag(audio: &[PathBuf], mean: &str, name: &str) -> Vec<PathB
         .iter()
         .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("m4a")))
         .filter(|p| {
-            !mp4ameta::Tag::read_from_path(p)
+            // A damaged file the tag library chokes on counts as lacking.
+            !crate::utils::tag_save::read_tag_guarded(p)
                 .map(|t| t.strings_of(&ident).next().is_some())
                 .unwrap_or(false)
         })
         .cloned()
         .collect()
+}
+
+/// The same as [`files_lacking_tag`], run on a blocking thread so reading many
+/// files never holds up the async runtime. A failed job counts every file as
+/// lacking the tag.
+pub async fn files_lacking_tag_blocking(audio: &[PathBuf], mean: &str, name: &str) -> Vec<PathBuf> {
+    let (all, mean, name) = (audio.to_vec(), mean.to_string(), name.to_string());
+    let fallback = audio.to_vec();
+    tokio::task::spawn_blocking(move || files_lacking_tag(&all, &mean, &name))
+        .await
+        .unwrap_or(fallback)
 }
 
 /// What one step did.
@@ -256,9 +268,19 @@ pub async fn fill_gaps(app: &AppHandle, album_dir: &Path) -> Result<FillSummary,
             FillStep::EnhancedLrc
             | FillStep::RichSrt
             | FillStep::WebVtt
-            | FillStep::Ass
-            | FillStep::Lyricsfile => {
-                run_lyrics_step(step, &audio, &settings, &in_flight, &mut log).await
+            | FillStep::Ass => {
+                run_lyrics_step(step, &audio, &settings, &in_flight, None, &mut log).await
+            }
+            FillStep::Lyricsfile => {
+                // The file keeps its names for good, so they must be the real
+                // ones: from the album's details, or the step is left out.
+                let names = lyricsfile_names(app, &url).await;
+                if names.is_none() {
+                    log.record_whole(EnrichmentStage::Lyricsfile, Outcome::NothingAvailable);
+                    0
+                } else {
+                    run_lyrics_step(step, &audio, &settings, &in_flight, names, &mut log).await
+                }
             }
             FillStep::AcoustId => {
                 let key = acoustid_key.clone().unwrap_or_default();
@@ -293,6 +315,7 @@ async fn run_lyrics_step(
     audio: &[PathBuf],
     settings: &AppSettings,
     in_flight: &crate::services::download_queue::lyrics_steps::InFlightWrites,
+    names: Option<(String, String)>,
     log: &mut StageLog,
 ) -> usize {
     use crate::services::download_queue::lyrics_steps as ls;
@@ -305,7 +328,8 @@ async fn run_lyrics_step(
     };
     let targets = files_lacking_sidecar(audio, extension);
     let keep = settings.keep_lyrics_sidecar;
-    let (title, artist) = ("Untitled".to_string(), "Unknown Artist".to_string());
+    // Only the Lyricsfile step uses the names; it is never run without them.
+    let (title, artist) = names.unwrap_or_default();
     let job_files = targets.clone();
     let result = ls::run_blocking_held(in_flight, move || match step {
         FillStep::EnhancedLrc => ls::enhanced_lrc_for_files(&job_files, keep),
@@ -321,6 +345,22 @@ async fn run_lyrics_step(
     result.unwrap_or(0)
 }
 
+/// The album's real title and artist for the Lyricsfile step, from the
+/// album's Apple Music details. `None` when either is unknown: a `.lyrics`
+/// file is kept once written, so a made-up name would stay for good.
+async fn lyricsfile_names(app: &AppHandle, url: &str) -> Option<(String, String)> {
+    let metadata =
+        crate::services::metadata_tag_service::try_fetch_metadata(app, &[url.to_string()], None)
+            .await?;
+    names_from(metadata.album_name.as_deref(), metadata.artist_name.as_deref())
+}
+
+/// Both names, trimmed, or `None` if either is missing or empty.
+fn names_from(title: Option<&str>, artist: Option<&str>) -> Option<(String, String)> {
+    let clean = |s: Option<&str>| s.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    Some((clean(title)?, clean(artist)?))
+}
+
 /// Fingerprints the songs with no fingerprint tag yet.
 async fn run_acoustid(
     dir: &str,
@@ -329,7 +369,7 @@ async fn run_acoustid(
     in_flight: &crate::services::download_queue::lyrics_steps::InFlightWrites,
     log: &mut StageLog,
 ) -> usize {
-    let scope = files_lacking_tag(audio, "com.apple.iTunes", "Acoustid Id");
+    let scope = files_lacking_tag_blocking(audio, "com.apple.iTunes", "Acoustid Id").await;
     let result = crate::services::acoustid_service::process_acoustid_for_scope(
         dir,
         Some(&scope),
@@ -376,7 +416,7 @@ async fn run_replaygain(
     let scope = if settings.replaygain_album_gain {
         all.clone()
     } else {
-        files_lacking_tag(audio, "com.apple.iTunes", "replaygain_track_gain")
+        files_lacking_tag_blocking(audio, "com.apple.iTunes", "replaygain_track_gain").await
     };
     let result = crate::services::replaygain_service::process_replaygain_for_scope(
         app,
@@ -451,6 +491,46 @@ async fn run_cover(
     }
 }
 
+/// Holds the queue's maintenance slot and gives it back when dropped, if it
+/// was not already given back with [`SlotGuard::release`].
+struct SlotGuard {
+    queue: crate::services::download_queue::QueueHandle,
+    slot: u64,
+    released: bool,
+}
+
+impl SlotGuard {
+    fn new(queue: crate::services::download_queue::QueueHandle, slot: u64) -> Self {
+        Self {
+            queue,
+            slot,
+            released: false,
+        }
+    }
+
+    /// Gives the slot back now.
+    async fn release(mut self) {
+        self.released = true;
+        self.queue.lock().await.release_maintenance(self.slot);
+    }
+}
+
+impl Drop for SlotGuard {
+    fn drop(&mut self) {
+        if self.released {
+            return;
+        }
+        let (queue, slot) = (self.queue.clone(), self.slot);
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                queue.lock().await.release_maintenance(slot);
+            });
+        } else if let Ok(mut q) = queue.try_lock() {
+            q.release_maintenance(slot);
+        }
+    }
+}
+
 /// Runs a fill while holding the queue's maintenance slot. If the slot is
 /// not free (a download is running, or the queue is paused) it says so in
 /// the activity log and waits; after [`SLOT_WAIT`] it gives up with `busy`
@@ -483,8 +563,18 @@ pub async fn fill_with_slot(
         }
         tokio::time::sleep(SLOT_POLL).await;
     };
-    let result = fill_gaps(&app, &album_dir).await;
-    queue.lock().await.release_maintenance(slot);
+    // The guard gives the slot back however this ends (an early return, the
+    // task being dropped, a panic), so the queue can never be left blocked.
+    let guard = SlotGuard::new(queue.clone(), slot);
+    let job = {
+        let (app, album_dir) = (app.clone(), album_dir.clone());
+        tokio::spawn(async move { fill_gaps(&app, &album_dir).await })
+    };
+    let result = match job.await {
+        Ok(r) => r,
+        Err(_) => Err("Fill gaps stopped unexpectedly. Nothing else was changed.".to_string()),
+    };
+    guard.release().await;
     let _ = crate::services::download_queue::process_queue(app.clone(), queue).await;
     if let Ok(summary) = &result {
         crate::utils::activity_log::emit_app_log(
@@ -621,6 +711,42 @@ mod tests {
         assert_eq!(got, vec![a]);
     }
 
+    #[tokio::test]
+    async fn the_slot_is_given_back_when_the_work_panics() {
+        let queue = crate::services::download_queue::new_queue_handle();
+        let slot = queue.lock().await.reserve_maintenance().expect("a slot");
+        assert!(queue.lock().await.reserve_maintenance().is_none());
+        let q2 = queue.clone();
+        let joined = tokio::spawn(async move {
+            let _guard = SlotGuard::new(q2, slot);
+            panic!("test panic while filling");
+        })
+        .await;
+        assert!(joined.is_err());
+        // The guard's drop gives the slot back on its own task; wait for it.
+        for _ in 0..100 {
+            if queue.lock().await.reserve_maintenance().is_some() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("the slot was never given back");
+    }
+
+    #[test]
+    fn lyricsfile_names_are_real_or_the_step_is_left_out() {
+        assert_eq!(
+            names_from(Some(" Album "), Some("Artist")),
+            Some(("Album".to_string(), "Artist".to_string()))
+        );
+        assert_eq!(names_from(None, Some("Artist")), None);
+        assert_eq!(names_from(Some("Album"), Some("  ")), None);
+        let src = include_str!("enrichment_fill.rs");
+        let code = src.split("#[cfg(test)]").next().unwrap();
+        assert!(!code.contains(concat!("\"Untit", "led\"")));
+        assert!(!code.contains(concat!("\"Unknown ", "Artist\"")));
+    }
+
     #[test]
     fn switches_follow_the_settings_and_need_a_key_for_acoustid() {
         let s = AppSettings {
@@ -665,6 +791,7 @@ mod tests {
             &audio,
             &settings,
             &in_flight,
+            None,
             &mut log,
         )
         .await;
