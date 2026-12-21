@@ -939,34 +939,51 @@ fn has_platform_assets(assets: Option<&Vec<serde_json::Value>>) -> bool {
     has_platform
 }
 
-/// Returns the Tauri updater platform key for the current OS and architecture.
+/// Returns the operating system and processor names, in the spelling the
+/// updater manifest uses, for the machine this build runs on.
 ///
-/// These keys must match the entries that `tauri-apps/tauri-action` writes into
-/// `latest.json` during CI builds. The format is `{os}-{arch}`.
-fn get_updater_platform_key() -> &'static str {
-    if cfg!(target_os = "macos") {
-        if cfg!(target_arch = "aarch64") {
-            "darwin-aarch64"
-        } else {
-            "darwin-x86_64"
-        }
+/// The manifest names its entries `{os}-{arch}` (a bare entry) or
+/// `{os}-{arch}-{installer}` (for example `linux-aarch64-deb`). The 32-bit ARM
+/// Linux build is named `armv7`.
+fn get_updater_os_arch() -> (&'static str, &'static str) {
+    let os = if cfg!(target_os = "macos") {
+        "darwin"
     } else if cfg!(target_os = "windows") {
-        if cfg!(target_arch = "aarch64") {
-            // Tauri writes both `windows-aarch64` and `windows-aarch64-nsis`;
-            // checking either suffices since they're always written together.
-            "windows-aarch64"
-        } else {
-            "windows-x86_64"
-        }
+        "windows"
     } else if cfg!(target_os = "linux") {
-        if cfg!(target_arch = "aarch64") {
-            "linux-aarch64"
-        } else {
-            "linux-x86_64"
-        }
+        "linux"
     } else {
         "unknown"
-    }
+    };
+    let arch = if cfg!(target_arch = "aarch64") {
+        "aarch64"
+    } else if cfg!(target_arch = "arm") {
+        "armv7"
+    } else if cfg!(target_arch = "x86_64") {
+        "x86_64"
+    } else {
+        "unknown"
+    };
+    (os, arch)
+}
+
+/// Says whether the update manifest offers anything for this operating system
+/// and processor: the bare `{os}-{arch}` entry, or any installer-specific
+/// entry such as `linux-aarch64-deb` or `windows-x86_64-nsis`.
+///
+/// The manifest does not write a bare entry for every platform (the Linux ARM
+/// builds only have `-deb` and `-rpm` entries), so asking for the bare name
+/// alone wrongly hid updates from those users (#1576). This only decides
+/// whether to show the banner; which file the updater downloads is unchanged.
+fn manifest_has_update_for<'a>(
+    keys: impl IntoIterator<Item = &'a str>,
+    os: &str,
+    arch: &str,
+) -> bool {
+    let bare = format!("{os}-{arch}");
+    let with_installer = format!("{bare}-");
+    keys.into_iter()
+        .any(|k| k == bare || k.starts_with(&with_installer))
 }
 
 /// Downloads and parses `latest.json` from a release to verify it contains
@@ -985,7 +1002,8 @@ fn get_updater_platform_key() -> &'static str {
 /// `true` if `latest.json` contains a `platforms.{key}` entry for this platform,
 /// `false` if the manifest is missing the entry, unparseable, or unreachable.
 async fn verify_manifest_has_platform(client: &reqwest::Client, tag: &str) -> bool {
-    let platform_key = get_updater_platform_key();
+    let (os, arch) = get_updater_os_arch();
+    let platform_key = format!("{os}-{arch}");
 
     let response = match get_first_ok_for_app_repo(client, |slug| {
         format!("https://github.com/{slug}/releases/download/{tag}/latest.json")
@@ -1017,10 +1035,14 @@ async fn verify_manifest_has_platform(client: &reqwest::Client, tag: &str) -> bo
     };
 
     // Check if the platforms object contains the current platform key
-    let has_platform = json
-        .get("platforms")
-        .and_then(|p| p.get(platform_key))
-        .is_some();
+    let has_platform = manifest_has_update_for(
+        json.get("platforms")
+            .and_then(|p| p.as_object())
+            .into_iter()
+            .flat_map(|obj| obj.keys().map(|k| k.as_str())),
+        os,
+        arch,
+    );
 
     if has_platform {
         log::debug!("latest.json for {tag} contains platform entry for {platform_key}");
@@ -4108,23 +4130,72 @@ mod tests {
         );
     }
 
-    /// Tests that get_updater_platform_key() returns a known Tauri updater
-    /// platform key for the current compile target.
+    /// The machine this test runs on must map to names the manifest uses.
     #[test]
-    fn test_get_updater_platform_key_returns_known_key() {
-        let key = get_updater_platform_key();
-        let known_keys = [
-            "darwin-aarch64",
-            "darwin-x86_64",
-            "windows-x86_64",
-            "windows-aarch64",
-            "linux-x86_64",
-            "linux-aarch64",
-        ];
+    fn test_get_updater_os_arch_returns_known_names() {
+        let (os, arch) = get_updater_os_arch();
+        assert!(["darwin", "windows", "linux"].contains(&os), "os {os}");
         assert!(
-            known_keys.contains(&key),
-            "Platform key '{key}' should be a known Tauri updater key"
+            ["aarch64", "x86_64", "armv7"].contains(&arch),
+            "arch {arch}"
         );
+    }
+
+    /// The twelve entries `manifest_rows()` in updater-manifest.sh writes.
+    const MANIFEST_KEYS: [&str; 12] = [
+        "darwin-aarch64",
+        "windows-x86_64",
+        "windows-x86_64-nsis",
+        "windows-aarch64",
+        "windows-aarch64-nsis",
+        "linux-x86_64",
+        "linux-x86_64-deb",
+        "linux-x86_64-rpm",
+        "linux-aarch64-deb",
+        "linux-aarch64-rpm",
+        "linux-armv7-deb",
+        "linux-armv7-rpm",
+    ];
+
+    #[test]
+    fn manifest_check_accepts_every_platform_the_manifest_writes() {
+        for (os, arch) in [
+            ("darwin", "aarch64"),
+            ("windows", "x86_64"),
+            ("windows", "aarch64"),
+            ("linux", "x86_64"),
+            ("linux", "aarch64"),
+            ("linux", "armv7"),
+        ] {
+            assert!(
+                manifest_has_update_for(MANIFEST_KEYS, os, arch),
+                "{os}-{arch} should be found"
+            );
+        }
+    }
+
+    #[test]
+    fn manifest_check_does_not_mix_up_platforms() {
+        // Intel Mac is not offered; ARM Linux entries do not satisfy x86.
+        assert!(!manifest_has_update_for(MANIFEST_KEYS, "darwin", "x86_64"));
+        assert!(!manifest_has_update_for(
+            ["linux-aarch64-deb"],
+            "linux",
+            "x86_64"
+        ));
+        assert!(!manifest_has_update_for(
+            ["linux-armv7-deb"],
+            "linux",
+            "aarch64"
+        ));
+        assert!(!manifest_has_update_for(["linux-x86_64"], "linux", "armv7"));
+        // A longer processor name must not match a shorter one by prefix.
+        assert!(!manifest_has_update_for(
+            ["linux-x86_64v3"],
+            "linux",
+            "x86_64"
+        ));
+        assert!(!manifest_has_update_for([], "linux", "x86_64"));
     }
 
     // ----------------------------------------------------------------
