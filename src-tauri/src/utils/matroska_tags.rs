@@ -202,12 +202,28 @@ pub fn made_by_ffmpeg(bytes: &[u8]) -> bool {
 /// given file-level tags. Both paths get a `file:` prefix so a name that
 /// looks like an option or a web address is only ever read as a file.
 pub fn rewrite_args(input: &Path, output: &Path, tags: &[(String, String)]) -> Vec<OsString> {
-    let mut args: Vec<OsString> = ["-v", "error", "-nostdin", "-protocol_whitelist", "file", "-i"]
-        .iter()
-        .map(OsString::from)
-        .collect();
+    let mut args: Vec<OsString> = [
+        "-v",
+        "error",
+        "-nostdin",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+    ]
+    .iter()
+    .map(OsString::from)
+    .collect();
     args.push(prefixed(input));
-    for flag in ["-map", "0", "-map_metadata", "0", "-map_chapters", "0", "-c", "copy"] {
+    for flag in [
+        "-map",
+        "0",
+        "-map_metadata",
+        "0",
+        "-map_chapters",
+        "0",
+        "-c",
+        "copy",
+    ] {
         args.push(flag.into());
     }
     for (name, value) in tags {
@@ -229,12 +245,29 @@ fn prefixed(path: &Path) -> OsString {
 
 /// The arguments that list every packet of `file` with its SHA-256.
 pub fn framehash_args(file: &Path) -> Vec<OsString> {
-    let mut args: Vec<OsString> = ["-v", "error", "-nostdin", "-protocol_whitelist", "file", "-i"]
-        .iter()
-        .map(OsString::from)
-        .collect();
+    let mut args: Vec<OsString> = [
+        "-v",
+        "error",
+        "-nostdin",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+    ]
+    .iter()
+    .map(OsString::from)
+    .collect();
     args.push(prefixed(file));
-    for flag in ["-map", "0", "-c", "copy", "-f", "framehash", "-hash", "sha256", "-"] {
+    for flag in [
+        "-map",
+        "0",
+        "-c",
+        "copy",
+        "-f",
+        "framehash",
+        "-hash",
+        "sha256",
+        "-",
+    ] {
         args.push(flag.into());
     }
     args
@@ -355,16 +388,35 @@ pub fn says_no_space(stderr: &str) -> bool {
 // The two comparisons
 // ------------------------------------------------------------
 
-/// A packet listing with only the line naming the program that made it
-/// dropped. Everything else (each packet's stream, times, size and SHA-256,
-/// and each stream's time base and codec data) must be the same.
+/// A packet listing with two things set aside: the line naming the program
+/// that made it, and the duration of each stream's LAST packet. A Matroska
+/// file does not store that duration; a reader works it out from the length of
+/// the whole file, and the new tags change that length by a tick (checked with
+/// FFmpeg 9.1). Everything else must be the same: each packet's stream,
+/// times, size and SHA-256, and each stream's time base and codec data.
 pub fn normalise_listing(listing: &str) -> String {
-    listing
+    let mut lines: Vec<String> = listing
         .lines()
-        .map(str::trim_end)
+        .map(|l| l.trim_end().to_string())
         .filter(|l| !l.is_empty() && !l.starts_with("#software"))
-        .collect::<Vec<_>>()
-        .join("\n")
+        .collect();
+    let mut last: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for (i, line) in lines.iter().enumerate() {
+        if !line.starts_with('#') {
+            if let Some((stream, _)) = line.split_once(',') {
+                last.insert(stream.trim().to_string(), i);
+            }
+        }
+    }
+    for i in last.into_values() {
+        let fields: Vec<&str> = lines[i].split(',').collect();
+        if fields.len() >= 6 {
+            let mut changed: Vec<String> = fields.iter().map(|f| f.trim().to_string()).collect();
+            changed[3] = "~".into();
+            lines[i] = changed.join(", ");
+        }
+    }
+    lines.join("\n")
 }
 
 /// Whether two packet listings are the same apart from the program name.
@@ -552,7 +604,11 @@ mod tests {
 
     #[test]
     fn a_file_from_another_program_is_not_ffmpeg() {
-        let bytes = file(b"matroska", Some(b"libebml v1.4.5 + libmatroska v1.7.1"), false);
+        let bytes = file(
+            b"matroska",
+            Some(b"libebml v1.4.5 + libmatroska v1.7.1"),
+            false,
+        );
         assert!(!made_by_ffmpeg(&bytes));
         assert_eq!(
             muxing_app(&bytes).as_deref(),
@@ -562,7 +618,11 @@ mod tests {
 
     #[test]
     fn webm_truncated_and_nameless_files_are_refused() {
-        assert!(!made_by_ffmpeg(&file(b"webm", Some(b"Lavf63.16.100"), false)));
+        assert!(!made_by_ffmpeg(&file(
+            b"webm",
+            Some(b"Lavf63.16.100"),
+            false
+        )));
         assert!(!made_by_ffmpeg(&file(b"matroska", None, false)));
         let whole = file(b"matroska", Some(b"Lavf63.16.100"), false);
         assert!(!made_by_ffmpeg(&whole[..20]));
@@ -587,7 +647,10 @@ mod tests {
             Path::new("/t/out.mkv"),
             &[("REPLAYGAIN_TRACK_GAIN".into(), "-4.20 dB".into())],
         );
-        let text: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        let text: Vec<String> = args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
         assert!(text.contains(&"file:/m/in.mkv".to_string()));
         assert!(text.contains(&"file:/t/out.mkv".to_string()));
         assert!(text.windows(2).any(|w| w == ["-map_metadata", "0"]));
@@ -605,6 +668,24 @@ mod tests {
         assert!(!listings_match(a, c));
         let d = "#format: frame checksums\n#software: Lavf63\n#tb 0: 1/1000\n0, 0, 0, 1, 4, abc\n";
         assert!(!listings_match(a, d));
+    }
+
+    #[test]
+    fn only_the_last_packets_duration_may_differ() {
+        let head = "#tb 0: 1/1000\n0, 0, 0, 20, 4, aa\n";
+        let a = format!("{head}0, 20, 20, 2, 4, bb\n");
+        let b = format!("{head}0, 20, 20, 1, 4, bb\n");
+        assert!(listings_match(&a, &b));
+        // a middle packet's duration, a size or a hash still counts
+        let c = "0, 0, 0, 20, 4, aa\n0, 20, 20, 2, 4, bb\n";
+        let d = "0, 0, 0, 19, 4, aa\n0, 20, 20, 2, 4, bb\n";
+        let e = "0, 0, 0, 20, 4, aa\n0, 20, 20, 2, 5, bb\n";
+        assert!(!listings_match(c, d));
+        assert!(!listings_match(c, e));
+        // a stream's last packet is judged per stream
+        let f = "0, 0, 0, 20, 4, aa\n1, 0, 0, 5, 4, cc\n";
+        let g = "0, 0, 0, 20, 4, aa\n1, 0, 0, 6, 4, cc\n";
+        assert!(listings_match(f, g));
     }
 
     fn probe(extra_file_tag: Option<(&str, &str)>, lang: &str, chapters: usize) -> Value {
