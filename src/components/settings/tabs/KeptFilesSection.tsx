@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useSettingsField } from '@/hooks/useSettingsField';
 import { Button, Input, InlineError, SettingsSection, Toggle } from '@/components/common';
+import { useUiStore } from '@/stores/uiStore';
 import { useConfirmation } from '@/lib/useConfirmation';
 import { withErrorToast } from '@/lib/withErrorToast';
 import {
@@ -30,6 +31,8 @@ function day(seconds: number): string {
 export function KeptFilesSection() {
   const keep = useSettingsField('hold_replaced_files');
   const days = useSettingsField('hold_days');
+  // What the person is typing; an empty or half-typed box never changes the saved number.
+  const [daysText, setDaysText] = useState<string | null>(null);
   const [files, setFiles] = useState<KeptFile[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [toDelete, setToDelete] = useState<KeptFile | null>(null);
@@ -66,11 +69,19 @@ export function KeptFilesSection() {
   });
 
   const putBack = async (file: KeptFile) => {
-    await withErrorToast(() => putBackKeptFile(file.id), {
-      successMsg: `The old copy of "${file.name}" is back in its folder.`,
+    const back = await withErrorToast(() => putBackKeptFile(file.id), {
       errorMsg:
         'MeedyaDL could not put that file back. Try again; the details say what stopped it.',
     });
+    if (back) {
+      // The old name may have been taken since; then it comes back under a numbered name.
+      const newName = back.split(/[\\/]/).pop() ?? file.name;
+      const msg =
+        newName === file.name
+          ? `The old copy of "${file.name}" is back in its folder.`
+          : `The old copy of "${file.name}" is back in its folder as "${newName}", because the original name was taken.`;
+      useUiStore.getState().addToast(msg, 'success');
+    }
     await refresh();
   };
 
@@ -81,7 +92,7 @@ export function KeptFilesSection() {
     >
       <Toggle
         label="Keep the Old Copy of a File MeedyaDL Replaces"
-        description="Off: a replaced file is overwritten, as before. On: the old copy is set aside in a hidden folder next to your music, and goes to the Trash after the number of days below."
+        description="Off: a replaced file is overwritten, as before. On: the old copy is set aside in a hidden folder (next to your music, or MeedyaDL's own folder when your music is in a synced folder), and goes to the Trash after the number of days below."
         checked={keep.value}
         onChange={keep.set}
       />
@@ -91,11 +102,15 @@ export function KeptFilesSection() {
         type="number"
         min={0}
         max={3650}
-        value={days.value}
+        value={daysText ?? days.value}
         onChange={(e) => {
-          const n = Math.floor(Number(e.target.value));
+          const text = e.target.value;
+          setDaysText(text);
+          if (text.trim() === '') return;
+          const n = Math.floor(Number(text));
           if (Number.isFinite(n) && n >= 0) days.set(Math.min(n, 3650));
         }}
+        onBlur={() => setDaysText(null)}
       />
       {problem && (
         <InlineError

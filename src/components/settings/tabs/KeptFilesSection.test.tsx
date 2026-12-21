@@ -10,6 +10,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { useUiStore } from '@/stores/uiStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { KeptFilesSection } from './KeptFilesSection';
 
@@ -54,6 +55,28 @@ describe('KeptFilesSection', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Put back' }));
     await waitFor(() => expect(api.putBackKeptFile).toHaveBeenCalledWith('a1'));
     expect(api.deleteKeptFileNow).not.toHaveBeenCalled();
+  });
+
+  it('does not change the days to 0 when the box is emptied', async () => {
+    render(<KeptFilesSection />);
+    const box = (await screen.findByLabelText('Days to Keep Them')) as HTMLInputElement;
+    fireEvent.change(box, { target: { value: '' } });
+    expect(useSettingsStore.getState().settings.hold_days).toBe(30);
+    fireEvent.change(box, { target: { value: '12' } });
+    expect(useSettingsStore.getState().settings.hold_days).toBe(12);
+  });
+
+  it('says so when a file comes back under a numbered name', async () => {
+    render(<KeptFilesSection />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Put back' }));
+    await waitFor(() => expect(api.putBackKeptFile).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(
+        useUiStore
+          .getState()
+          .toasts.some((t) => t.message.includes('as "Cover (2).jpg"'))
+      ).toBe(true)
+    );
   });
 
   it('asks before deleting, and does nothing if the person cancels', async () => {
