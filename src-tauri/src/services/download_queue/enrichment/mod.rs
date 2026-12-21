@@ -23,6 +23,7 @@ mod lyrics;
 mod media;
 mod music_videos;
 mod song_links;
+mod word_lyrics;
 
 /// Everything the task needs from the download that started it. Read-only
 /// inputs only; the task unpacks them under their old names.
@@ -597,32 +598,26 @@ pub(super) async fn run(ctx: EnrichCtx) {
     .await;
     // [moved: call end]
 
-    // --- Step 1b: MeedyaDL's own word-level lyrics lookup ---
-    // Runs before Step 1 tagging and before any file is
-    // renamed. Writes word-by-word `.ttml` files beside
-    // the primary download's tracks, matched by disc AND
-    // track number (the old lookup matched the "01 "
-    // name prefix, which missed `1-01 Title` names and
-    // could pick the wrong disc).
-    let lyrics_label = |label: &str| {
-        set_label(label, ProgressStage::WordLyrics.weight());
-    };
-    let step_1b = super::lyrics_pass::run_step_1b(
-        &enrich_app,
-        &enrich_dl_id,
-        &enrich_settings,
-        album_metadata.as_ref(),
-        &enrich_urls,
+    // [moved: call word_lyrics::step_1b]
+    let (step_1b, step_1b_wrote) = word_lyrics::step_1b(
+        &Shared {
+            app: &enrich_app,
+            dl_id: &enrich_dl_id,
+            urls: &enrich_urls,
+            settings: &enrich_settings,
+            shutdown: &enrich_shutdown,
+            queue: &enrich_queue,
+            in_flight: &enrich_in_flight,
+            album_dir: &album_dir,
+            album_metadata: &album_metadata,
+        },
         &primary_files,
         &fresh_files,
         primary_suffix,
-        &enrich_shutdown,
-        &lyrics_label,
+        &set_label,
     )
     .await;
-    // Music files Step 1b wrote a word-by-word `.ttml`
-    // beside: the lyrics steps below work on them too.
-    let step_1b_wrote = super::lyrics_pass::files_step_1b_wrote_beside(&step_1b, &primary_files);
+    // [moved: call end]
 
     tokio::task::yield_now().await;
     if enrich_shutdown.is_triggered() {
@@ -2028,6 +2023,7 @@ fn processing_source() -> String {
         ("lyrics", include_str!("lyrics.rs")),
         ("music_videos", include_str!("music_videos.rs")),
         ("song_links", include_str!("song_links.rs")),
+        ("word_lyrics", include_str!("word_lyrics.rs")),
     ];
     let open = "    // [moved: call ";
     let end_marker = "    // [moved: call end]\n";
