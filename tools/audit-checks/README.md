@@ -35,6 +35,7 @@ targeted regex, so no `tomllib`/`tomli`/venv is needed).
 | `check_capabilities_open_path.py` | `src-tauri/capabilities/*.json` grants the page no permission to open arbitrary files (`opener:allow-open-path`, `opener:default`, any `opener:` open-path permission) and no notification permission other than `notification:allow-is-permission-granted`. Only the `permissions` lists are read, string or object form. An unreadable capabilities file is itself a finding. | The page used to hold `opener:allow-open-path` scoped to `**`, which on Windows meant anything running in the page could run any file. Opening now goes through the `open_downloaded_file` command; nothing else stopped the grant being quietly added back. |
 | `check_decision_register.py` | The decision register in `docs/decisions/`: file names `D-NNN-slug.md`, no number used twice, each record's title number and required fields, one well-formed index row per record linking to the right file, and supersessions that point both ways. Records are never edited, so a forward link may live in the earlier record, in the index row's status, or in the index's "Forward links" section. Shape only; whether a decision is still true needs a person. | A record said to replace another that nothing points back to, an index missing a record, or a number reused. The shared starter check expects other file names and a different title and so cannot run here (#1484, #1523). |
 | `check_gamdl_locks.py` | The GAMDL file lists in `src-tauri/gamdl-locks/`: every version the app installs by itself has one; none exists for a refused release; the index and the files match; lists hold only exact pins and fingerprints; each covers its computers for the Python MeedyaDL downloads; the wheel MeedyaDL ships matches its fingerprint. | A new recommended version released without a list (every install of it would then stop and ask), or a list edited by hand so it no longer pins what is installed. |
+| `check_gh_json_fields.py` | Workflows that read `gh ... --json` and would treat a MISSING field as an ordinary answer: the error thrown away (`2>/dev/null`, `|| true`), a stand-in value (`// false`), a value compared with no non-empty test, fields read through `jq` with no presence test, or a Python call whose result is never checked. A line is accepted on purpose with `# gh-json-ok: <reason>`. Reads text only; does not ask `gh` which fields exist, and does not read `scripts/`. | The next removal of a `gh` field turning a security step into a quiet green "nothing to do" (#1135, #1137). |
 
 ## Running locally
 
@@ -56,6 +57,7 @@ python3 tools/audit-checks/check_polish.py
 python3 tools/audit-checks/check_capabilities_open_path.py
 python3 tools/audit-checks/check_decision_register.py
 python3 tools/audit-checks/check_gamdl_locks.py
+python3 tools/audit-checks/check_gh_json_fields.py
 
 # Strict (exits 1 on a high-severity finding) — handy in a pre-push hook
 python3 tools/audit-checks/check_ipc_commands.py --strict
@@ -74,6 +76,7 @@ python3 tools/audit-checks/check_polish.py --strict
 python3 tools/audit-checks/check_capabilities_open_path.py --strict
 python3 tools/audit-checks/check_decision_register.py --strict
 python3 tools/audit-checks/check_gamdl_locks.py --strict
+python3 tools/audit-checks/check_gh_json_fields.py --strict
 ```
 
 ## The pre-push hook

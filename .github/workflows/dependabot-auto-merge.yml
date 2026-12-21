@@ -107,6 +107,17 @@ jobs:
             exit 0
           fi
 
+          # A field that is MISSING must not be read as an ordinary value:
+          # `jq -r` would print the text "null" for it and the gates below
+          # would then skip the PR as "not Dependabot" without a word
+          # (#1137). Stop with an error that names the field instead.
+          for field in number author baseRefName headRefName url headRefOid; do
+            if ! jq -e --arg f "$field" 'has($f)' <<<"$PR_JSON" >/dev/null; then
+              echo "::error::The PR record has no '$field' field. GitHub's command-line tool may have changed what it returns. Stopping instead of guessing."
+              exit 1
+            fi
+          done
+
           NUMBER=$(jq -r '.number'      <<<"$PR_JSON")
           AUTHOR=$(jq -r '.author.login'<<<"$PR_JSON")
           BASE=$(jq -r '.baseRefName'   <<<"$PR_JSON")
