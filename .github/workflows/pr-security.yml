@@ -670,6 +670,12 @@ jobs:
         if: success() || failure()
         run: |
           failed=0
+          echo "::group::scripts/release/test_updater_manifest.sh"
+          if ! bash scripts/release/test_updater_manifest.sh; then
+            echo "::error file=scripts/release/test_updater_manifest.sh::Self-test failed"
+            failed=1
+          fi
+          echo "::endgroup::"
           for t in tools/audit-checks/test_*.py .github/scripts/test_branch_drift_report.py; do
             echo "::group::$t"
             if ! python3 "$t"; then

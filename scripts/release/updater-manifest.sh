@@ -82,6 +82,7 @@ MeedyaDL_${v}_arm64.deb.sig|MeedyaDL_${v}_arm64.deb|linux-aarch64-deb
 MeedyaDL-${v}-1.aarch64.rpm.sig|MeedyaDL-${v}-1.aarch64.rpm|linux-aarch64-rpm
 MeedyaDL_${v}_armv7.deb.sig|MeedyaDL_${v}_armv7.deb|linux-armv7-deb
 MeedyaDL-${v}-1.armv7.rpm.sig|MeedyaDL-${v}-1.armv7.rpm|linux-armv7-rpm
+MeedyaDL_${v}_x86_64.pkg.tar.zst.sig|MeedyaDL_${v}_x86_64.pkg.tar.zst|linux-x86_64-pacman
 EOF
 }
 

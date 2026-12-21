@@ -1289,6 +1289,91 @@ jobs:
           # release asset; finalize-release rebuilds the complete manifest once.
           includeUpdaterJson: false
 
+      # ── Arch Linux package (#1504, slice 1: test builds only) ───────────
+      # Four steps, Linux (x64) and alpha tags only, every one allowed to
+      # fail: a problem here must never lose the .deb, .rpm or AppImage that
+      # the step above already uploaded. Nothing is uploaded unless the
+      # package was built, checked and signed. See
+      # docs/plans/2026-12-09-b6d-arch-package-design.md and D-138.
+      #
+      # a. The bundler's "pacman" output is a kit (the program's file tree plus
+      #    a recipe), not an installable package.
+      - name: Build Arch kit
+        id: arch_kit
+        if: matrix.settings.name == 'Linux (x64)' && contains(steps.tag.outputs.name, '-alpha.')
+        continue-on-error: true
+        shell: bash
+        run: |
+          # No signing key here: only the pacman bundle is made.
+          npx tauri bundle --bundles pacman
+          kit="$RUNNER_TEMP/arch"
+          rm -rf "$kit"
+          mkdir -p "$kit"
+          cp src-tauri/target/release/bundle/pacman/*.tar.gz src-tauri/target/release/bundle/pacman/PKGBUILD "$kit/"
+          ls -l "$kit"
+
+      # b. Turn the kit into a real package inside a container pinned by its
+      #    digest, with no network, no secrets and only the kit folder mounted.
+      #    The digest is refreshed by hand (the image only runs makepkg on
+      #    local files and installs nothing, so an old one is harmless).
+      - name: Build Arch package
+        id: arch_pkg
+        if: steps.arch_kit.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        run: |
+          v="${{ steps.version.outputs.number }}"
+          docker run --rm --network none \
+            -v "$RUNNER_TEMP/arch:/build" \
+            archlinux:base-devel@sha256:77c25013573c376b92eb96021aa0e2920d7430c0cb81c44dcfe98838d4b05b4a \
+            bash -c 'useradd -m b && chown -R b /build && su b -c "cd /build && makepkg -f --nodeps"'
+          pkgs=("$RUNNER_TEMP"/arch/*.pkg.tar.zst)
+          if [ "${#pkgs[@]}" -ne 1 ] || [ ! -f "${pkgs[0]}" ]; then
+            echo "::error::Expected exactly one package, found ${#pkgs[@]}"
+            exit 1
+          fi
+          mv "${pkgs[0]}" "$RUNNER_TEMP/arch/MeedyaDL_${v}_x86_64.pkg.tar.zst"
+
+      # c. The container cannot be trusted to hand back the same program:
+      #    the one inside the package must be byte-identical to the one in the
+      #    kit, and the file must really be zstd data.
+      - name: Check Arch package
+        id: arch_check
+        if: steps.arch_pkg.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        run: |
+          v="${{ steps.version.outputs.number }}"
+          cd "$RUNNER_TEMP/arch"
+          pkg="MeedyaDL_${v}_x86_64.pkg.tar.zst"
+          test "$(head -c 4 "$pkg" | od -An -tx1 | tr -d ' \n')" = "28b52ffd"
+          mkdir kit-out
+          tar -xzf ./*.tar.gz -C kit-out
+          tar --zstd -xOf "$pkg" usr/bin/meedyadl > pkg-program
+          cmp pkg-program kit-out/data/usr/bin/meedyadl
+          echo "Package program is identical to the kit's program"
+
+      # d. Sign and upload. The signing key exists ONLY in this step. The
+      #    package and its signature go up together or not at all.
+      - name: Sign and upload Arch package
+        if: steps.arch_check.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          v="${{ steps.version.outputs.number }}"
+          tag="${{ steps.tag.outputs.name }}"
+          pkg="$RUNNER_TEMP/arch/MeedyaDL_${v}_x86_64.pkg.tar.zst"
+          npx tauri signer sign "$pkg"
+          if [ ! -f "$pkg" ] || [ ! -f "$pkg.sig" ]; then
+            echo "::error::Package or signature missing; nothing uploaded"
+            exit 1
+          fi
+          gh release upload "$tag" "$pkg.sig" "$pkg" --clobber
+
       # Step 10a: Build macOS with notarization retry.
       # Apple's notarization service occasionally returns HTTP 503 "Slow Down"
       # rate-limiting errors. Since tauri-action wraps the entire build + notarize
