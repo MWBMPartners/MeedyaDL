@@ -364,6 +364,85 @@ fn itunes_lookup_url(album_id: &str, storefront: Option<&str>) -> String {
     url
 }
 
+/// The address that asks the public lookup about ONE song by its number.
+fn itunes_song_lookup_url(song_id: &str, storefront: &str) -> String {
+    let mut url = format!("https://itunes.apple.com/lookup?id={song_id}");
+    if storefront.len() == 2 && storefront.chars().all(|c| c.is_ascii_alphabetic()) {
+        url.push_str("&country=");
+        url.push_str(&storefront.to_ascii_lowercase());
+    }
+    url
+}
+
+/// The album number out of a public lookup answer about one song: the first
+/// track entry's `collectionId`. `None` when there is no track entry or it
+/// carries no album number (checked live 21 Dec 2026: a song number returns one
+/// track entry with `collectionId`; an empty number returns no results).
+fn album_id_from_song_lookup(body: &serde_json::Value) -> Option<String> {
+    body.get("results")?
+        .as_array()?
+        .iter()
+        .find(|r| r.get("wrapperType").and_then(|w| w.as_str()) == Some("track"))
+        .and_then(|r| r.get("collectionId"))
+        .and_then(|c| c.as_u64())
+        .map(|c| c.to_string())
+}
+
+/// Which album a song is on, asked of the public iTunes lookup (no developer
+/// key). Used for stand-alone `/song/` links, which carry no album number
+/// (#1210). `None` when the lookup fails or has no answer.
+pub async fn fetch_song_album(song_id: &str, storefront: &str) -> Option<String> {
+    let url = itunes_song_lookup_url(song_id, storefront);
+    let client = crate::utils::http_client::build_simple(15).ok()?;
+    let response = client
+        .get(&url)
+        .header(
+            "User-Agent",
+            crate::utils::http_client::SAFARI_MACOS_USER_AGENT.as_str(),
+        )
+        .send()
+        .await
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let body: serde_json::Value = response.json().await.ok()?;
+    album_id_from_song_lookup(&body)
+}
+
+/// The link the enrichment steps read, for a stand-alone `/song/` link whose
+/// album is now known: `album/_/{album}?i={song}`, the same shape as a song
+/// inside an album, so every album-based step treats both alike. GAMDL is
+/// always given the original link, never this one. Any other link is returned
+/// unchanged.
+pub fn enrichment_link(url: &str, album_id: Option<&str>) -> String {
+    match (parse_apple_music_url(url), album_id) {
+        (Some(p), Some(album))
+            if p.content_type == "song" && p.album_id.is_empty() && !album.is_empty() =>
+        {
+            let song = p.song_id.unwrap_or_default();
+            format!(
+                "https://music.apple.com/{}/album/_/{album}?i={song}",
+                p.storefront
+            )
+        }
+        _ => url.to_string(),
+    }
+}
+
+/// The songs a download's links ask for by number (`?i=` or `/song/`). `None`
+/// when no link names a song, i.e. the whole album is wanted. Steps that would
+/// otherwise work on every track of the album (music-video and MusicBrainz
+/// lookups, word lyrics) use this to stay on the requested song (#1210).
+pub fn requested_song_ids(urls: &[String]) -> Option<Vec<String>> {
+    let ids: Vec<String> = urls
+        .iter()
+        .filter_map(|u| parse_apple_music_url(u))
+        .filter_map(|p| p.song_id)
+        .collect();
+    (!ids.is_empty()).then_some(ids)
+}
+
 /// Fetch album + track metadata from the public iTunes Lookup API.
 ///
 /// This API requires NO authentication — it's Apple's public search/lookup
@@ -3344,6 +3423,85 @@ pub async fn fetch_artist_promo_video(
 
 #[cfg(test)]
 mod tests {
+    // ── #1210: which album a song link belongs to ──
+
+    #[test]
+    fn song_lookup_answer_gives_the_album_number() {
+        let body = serde_json::json!({"resultCount":1,"results":[
+            {"wrapperType":"track","kind":"song","trackId":2,"collectionId":1567637891u64}]});
+        assert_eq!(
+            super::album_id_from_song_lookup(&body).as_deref(),
+            Some("1567637891")
+        );
+    }
+
+    #[test]
+    fn song_lookup_with_no_answer_or_no_album_number_gives_none() {
+        let empty = serde_json::json!({"resultCount":0,"results":[]});
+        assert!(super::album_id_from_song_lookup(&empty).is_none());
+        let no_album = serde_json::json!({"results":[{"wrapperType":"track","trackId":2}]});
+        assert!(super::album_id_from_song_lookup(&no_album).is_none());
+        let only_collection =
+            serde_json::json!({"results":[{"wrapperType":"collection","collectionId":5}]});
+        assert!(super::album_id_from_song_lookup(&only_collection).is_none());
+    }
+
+    #[test]
+    fn song_lookup_address_uses_a_two_letter_storefront_only() {
+        assert!(super::itunes_song_lookup_url("9", "GB").ends_with("id=9&country=gb"));
+        assert!(!super::itunes_song_lookup_url("9", "x&y").contains("country"));
+    }
+
+    #[test]
+    fn a_song_link_becomes_an_album_song_link_once_the_album_is_known() {
+        let song = "https://music.apple.com/gb/song/some-title/1567637892";
+        assert_eq!(
+            super::enrichment_link(song, Some("1567637891")),
+            "https://music.apple.com/gb/album/_/1567637891?i=1567637892"
+        );
+        // Unknown album, album links and song-in-album links stay as they are.
+        assert_eq!(super::enrichment_link(song, None), song);
+        let album = "https://music.apple.com/gb/album/x/55";
+        assert_eq!(super::enrichment_link(album, Some("9")), album);
+        let inside = "https://music.apple.com/gb/album/x/55?i=7";
+        assert_eq!(super::enrichment_link(inside, Some("9")), inside);
+        // The rewritten link parses as the song inside that album.
+        let p = super::parse_apple_music_url(&super::enrichment_link(song, Some("1567637891")))
+            .unwrap();
+        assert_eq!(
+            (
+                p.content_type.as_str(),
+                p.album_id.as_str(),
+                p.song_id.as_deref()
+            ),
+            ("album", "1567637891", Some("1567637892"))
+        );
+    }
+
+    #[test]
+    fn requested_songs_come_from_song_links_only() {
+        let u = |s: &str| s.to_string();
+        // Whole album: no song named.
+        assert_eq!(
+            super::requested_song_ids(&[u("https://music.apple.com/us/album/x/55")]),
+            None
+        );
+        // One song inside an album, and a stand-alone song.
+        assert_eq!(
+            super::requested_song_ids(&[u("https://music.apple.com/us/album/x/55?i=7")]),
+            Some(vec![u("7")])
+        );
+        assert_eq!(
+            super::requested_song_ids(&[u("https://music.apple.com/us/song/t/8")]),
+            Some(vec![u("8")])
+        );
+        // Playlist / artist: none.
+        assert_eq!(
+            super::requested_song_ids(&[u("https://music.apple.com/us/artist/a/3")]),
+            None
+        );
+    }
+
     #[test]
     fn the_itunes_lookup_asks_the_links_storefront() {
         use super::itunes_lookup_url as url;

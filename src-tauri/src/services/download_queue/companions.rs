@@ -1159,7 +1159,18 @@ pub(crate) async fn spawn_music_video_companion_inner(
     // and passed here to avoid duplicate API calls). These IDs are used to query
     // which songs have available music videos on Apple Music.
     let song_ids: Vec<String> = match album_metadata {
-        Some(meta) => meta.tracks.iter().map(|t| t.song_id.clone()).collect(),
+        Some(meta) => {
+            // A song link asks about that song's video only, never every
+            // track of its album (#1210).
+            let requested = crate::services::apple_music_api::requested_song_ids(urls);
+            meta.tracks
+                .iter()
+                .filter(|t| {
+                    super::lyrics_pass::track_is_requested(requested.as_deref(), &t.song_id)
+                })
+                .map(|t| t.song_id.clone())
+                .collect()
+        }
         None => {
             log::debug!("Music video companion skipped for {dl_id}: no album metadata available");
             return;

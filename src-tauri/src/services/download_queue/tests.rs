@@ -9407,3 +9407,88 @@ fn a_path_shaped_hint_cannot_reach_outside_the_download_folder() {
     let result = find_album_directory(&base, Some(".."), Some("Other"));
     assert_eq!(result, None);
 }
+
+// ── #1210: what a single-song link does, step by step ─────────────────
+// One test per row of the "step x link type" table.
+
+fn ids(v: &[&str]) -> Vec<String> {
+    v.iter().map(|s| s.to_string()).collect()
+}
+
+/// Rows: music-video lookup, MusicBrainz lookup, word lyrics (Step 1b).
+/// An album link asks about every track; a song link only about its song.
+#[test]
+fn song_links_ask_about_the_requested_song_only() {
+    let album = ["https://music.apple.com/us/album/x/55".to_string()];
+    let inside = ["https://music.apple.com/us/album/x/55?i=7".to_string()];
+    let alone = ["https://music.apple.com/us/song/t/7".to_string()];
+    let playlist = ["https://music.apple.com/us/playlist/p/pl.u-1".to_string()];
+    let tracks = ids(&["6", "7", "8"]);
+    let kept = |urls: &[String]| -> Vec<String> {
+        let req = crate::services::apple_music_api::requested_song_ids(urls);
+        tracks
+            .iter()
+            .filter(|t| super::lyrics_pass::track_is_requested(req.as_deref(), t))
+            .cloned()
+            .collect()
+    };
+    assert_eq!(kept(&album), tracks, "an album link keeps every track");
+    assert_eq!(kept(&playlist), tracks, "a playlist link keeps every track");
+    assert_eq!(kept(&inside), ids(&["7"]));
+    assert_eq!(kept(&alone), ids(&["7"]));
+}
+
+/// The three places that used to take every album track now filter.
+#[test]
+fn the_track_lists_for_song_links_are_filtered_in_the_source() {
+    let processing = include_str!("processing.rs");
+    let companions = include_str!("companions.rs");
+    let lyrics_pass = include_str!("lyrics_pass.rs");
+    let code = |s: &'static str| s;
+    // MusicBrainz track list (6b).
+    assert!(code(processing).contains("requested_song_ids(&enrich_urls)"));
+    // Music-video companions (6).
+    assert!(code(companions).contains("requested_song_ids(urls)"));
+    // Step 1b.
+    assert!(code(lyrics_pass).contains("track_is_requested(requested_songs.as_deref()"));
+}
+
+/// Rows: album details, Step 0, Step 1 and the album-based steps for a
+/// stand-alone `/song/` link: the album is found first, from the link's own
+/// song number, and the album-based steps read the rewritten link.
+#[test]
+fn a_song_link_gets_its_album_before_the_details_fetch() {
+    let src = include_str!("processing.rs");
+    let code = src;
+    let asked = code
+        .find("apple_music_api::fetch_song_album(")
+        .expect("the song's album is looked up");
+    let fetched = code
+        .find("try_fetch_metadata_with_token(")
+        .expect("the album details are fetched");
+    assert!(
+        asked < fetched,
+        "the album is found before its details are asked for"
+    );
+    assert!(code.contains("apple_music_api::enrichment_link("));
+    // GAMDL keeps the original link: the rewrite is inside the enrichment task.
+    assert!(!code.contains("fetch_song_album(&urls"));
+}
+
+/// Rows: AcoustID and ReplayGain. A song link handles this download's files
+/// only and writes track gain only; an album link keeps the folder-wide pass.
+#[test]
+fn song_links_scope_fingerprint_and_loudness_to_their_own_files() {
+    let src = include_str!("processing.rs");
+    let code = src;
+    assert!(code.contains("is_song_link.then(|| this_download_paths.clone())"));
+    assert!(code.contains("process_acoustid_for_scope("));
+    assert!(code.contains("process_replaygain_for_scope("));
+    assert!(code.contains("enrich_settings.replaygain_album_gain && !is_song_link"));
+    // The folder-wide forms are still there for album links (None scope).
+    assert!(include_str!("../acoustid_service.rs")
+        .contains("process_acoustid_for_scope(\n        output_path,\n        None,"));
+    assert!(include_str!("../replaygain_service.rs").contains(
+        "process_replaygain_for_scope(\n        app,\n        output_path,\n        None,"
+    ));
+}
