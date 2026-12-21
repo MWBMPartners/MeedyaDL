@@ -265,10 +265,7 @@ pub async fn fill_gaps(app: &AppHandle, album_dir: &Path) -> Result<FillSummary,
             break;
         }
         let done = match step {
-            FillStep::EnhancedLrc
-            | FillStep::RichSrt
-            | FillStep::WebVtt
-            | FillStep::Ass => {
+            FillStep::EnhancedLrc | FillStep::RichSrt | FillStep::WebVtt | FillStep::Ass => {
                 run_lyrics_step(step, &audio, &settings, &in_flight, None, &mut log).await
             }
             FillStep::Lyricsfile => {
@@ -352,12 +349,19 @@ async fn lyricsfile_names(app: &AppHandle, url: &str) -> Option<(String, String)
     let metadata =
         crate::services::metadata_tag_service::try_fetch_metadata(app, &[url.to_string()], None)
             .await?;
-    names_from(metadata.album_name.as_deref(), metadata.artist_name.as_deref())
+    names_from(
+        metadata.album_name.as_deref(),
+        metadata.artist_name.as_deref(),
+    )
 }
 
 /// Both names, trimmed, or `None` if either is missing or empty.
 fn names_from(title: Option<&str>, artist: Option<&str>) -> Option<(String, String)> {
-    let clean = |s: Option<&str>| s.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    let clean = |s: Option<&str>| {
+        s.map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
     Some((clean(title)?, clean(artist)?))
 }
 

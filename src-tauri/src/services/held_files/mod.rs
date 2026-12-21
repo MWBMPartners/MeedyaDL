@@ -30,7 +30,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use meedya_core::metadata::publish as pubs;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 use crate::utils::atomic_write::atomic_write_private_io;
 use crate::utils::working_folders::{write_markers, PlaceKind, StagingPlace};
@@ -199,15 +199,8 @@ pub(crate) fn replace_keeping_old(
 ) -> Result<Option<pubs::HeldFile>, NotReplaced> {
     keeping.place.make().map_err(NotReplaced)?;
     let folder = target.parent().unwrap_or(Path::new("."));
-    let temp = folder.join(format!(
-        ".{}.meedya-new-{}",
-        target
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("file"),
-        std::process::id()
-    ));
-    std::fs::write(&temp, bytes).map_err(|e| NotReplaced(format!("could not write: {e}")))?;
+    let temp = write_new_copy(folder, target, bytes)
+        .map_err(|e| NotReplaced(format!("could not write: {e}")))?;
     let hold_place = {
         let place = keeping.place.as_core();
         move |_: &Path| Some(place.clone())
@@ -226,11 +219,81 @@ pub(crate) fn replace_keeping_old(
     match result {
         Ok(replaced) => Ok(replaced.held),
         Err(e) => {
-            // Nothing was replaced: take the temporary copy away again.
-            let _ = std::fs::remove_file(&temp);
+            // Where the shared library says everything is kept (the name was
+            // taken meanwhile, or the original could not be put back), the
+            // new file under its temporary name is part of that: it stays.
+            // Otherwise nothing was replaced, so take the temporary away.
+            if !keeps_the_new_copy(&e) {
+                let _ = std::fs::remove_file(&temp);
+            }
             Err(NotReplaced(e.to_string()))
         }
     }
+}
+
+/// Whether the shared library keeps the new file in this failure (its rule K5:
+/// everything is kept).
+fn keeps_the_new_copy(e: &pubs::HoldError) -> bool {
+    matches!(
+        e,
+        pubs::HoldError::NameTakenMeanwhile { .. } | pubs::HoldError::LeftHeld { .. }
+    )
+}
+
+/// A stable hash (FNV-1a) of a file name, as the shared library makes it for
+/// its temporary names.
+fn name_hash(name: &std::ffi::OsStr) -> u64 {
+    name.as_encoded_bytes()
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+            (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+        })
+}
+
+/// Writes `bytes` beside `target` under one of the shared library's own
+/// temporary names (`.meedya-new-<16 hex>-<6>.tmp`), so a crash leaves a
+/// file its clean-up and its start-up recovery recognise, never a stray name
+/// that a sync program might upload.
+fn write_new_copy(folder: &Path, target: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+    use std::io::Write as _;
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    const CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
+    let original = target.file_name().unwrap_or(std::ffi::OsStr::new("file"));
+    let prefix = format!(".meedya-new-{:016x}-", name_hash(original));
+    let mut seed = u64::from(std::process::id())
+        ^ std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos() as u64);
+    for _ in 0..32 {
+        seed = seed
+            .wrapping_add(COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        let random: String = (0..6)
+            .map(|n| CHARS[((seed >> (n * 8 + 16)) % CHARS.len() as u64) as usize] as char)
+            .collect();
+        let path = folder.join(format!("{prefix}{random}.tmp"));
+        let mut file = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(f) => f,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        };
+        let written = file.write_all(bytes).and_then(|()| file.sync_all());
+        if let Err(e) = written {
+            drop(file);
+            let _ = std::fs::remove_file(&path);
+            return Err(e);
+        }
+        return Ok(path);
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "no free temporary name",
+    ))
 }
 
 // ============================================================
@@ -241,8 +304,31 @@ static APP: OnceLock<AppHandle> = OnceLock::new();
 
 /// Remembers the app, for the two replacement sites that have no handle.
 pub(crate) fn start(app: &AppHandle) {
-    let _ = APP.set(app.clone());
+    let first = APP.set(app.clone()).is_ok();
+    if first {
+        // Files whose days are up also go to the Trash while the app stays
+        // open (the start-up pass alone would wait for the next launch).
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let mut tick = tokio::time::interval(EXPIRY_EVERY);
+            tick.tick().await; // the start-up pass has just run
+            loop {
+                tick.tick().await;
+                let stopping = app
+                    .try_state::<crate::services::download_queue::ShutdownSignal>()
+                    .is_some_and(|s| s.is_triggered());
+                if stopping {
+                    break;
+                }
+                let app = app.clone();
+                let _ = tokio::task::spawn_blocking(move || expire_at_start(&app)).await;
+            }
+        });
+    }
 }
+
+/// How often the app looks for kept files whose days are up while it runs.
+const EXPIRY_EVERY: std::time::Duration = std::time::Duration::from_secs(3600);
 
 /// The store the running app uses.
 pub(crate) fn store(app: &AppHandle) -> &'static WriteStore {
@@ -477,8 +563,6 @@ pub(crate) fn put_back(app: &AppHandle, id: &str) -> Result<String, String> {
 
 /// Deletes a kept file now (the person's own choice).
 pub(crate) fn delete_now(app: &AppHandle, id: &str) -> Result<(), String> {
-    use pubs::WriteJournal as _;
-    let _ = store(app).records(); // a record store that cannot be read is reported below
     match pubs::delete_held_now(id, store(app)) {
         Ok(true) => Ok(()),
         Ok(false) => Err("that file is no longer in the list".into()),

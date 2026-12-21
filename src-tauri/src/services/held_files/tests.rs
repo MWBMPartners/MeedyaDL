@@ -242,3 +242,38 @@ fn start_up_recovery_keeps_both_and_says_so_when_the_name_was_taken() {
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].contains("Both are kept"));
 }
+
+#[test]
+fn the_temporary_copy_has_a_name_the_shared_library_recognises() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("Cover.jpg");
+    std::fs::write(&target, b"old").unwrap();
+    let temp = write_new_copy(dir.path(), &target, b"new").unwrap();
+    assert_eq!(std::fs::read(&temp).unwrap(), b"new");
+    let name = temp.file_name().unwrap().to_str().unwrap().to_string();
+    let rest = name
+        .strip_prefix(".meedya-new-")
+        .expect("a recognised prefix");
+    let stem = rest.strip_suffix(".tmp").expect("a recognised ending");
+    let (hash, random) = stem.split_once('-').unwrap();
+    assert_eq!(hash.len(), 16);
+    assert!(hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+    assert_eq!(random.len(), 6);
+    assert!(random.bytes().all(|b| b.is_ascii_alphanumeric()));
+}
+
+#[test]
+fn the_new_copy_is_kept_where_the_shared_library_keeps_everything() {
+    let kept = pubs::HoldError::NameTakenMeanwhile {
+        final_name: "/a/b".into(),
+        held_at: "/h/b".into(),
+    };
+    let left = pubs::HoldError::LeftHeld {
+        final_name: "/a/b".into(),
+        held_at: "/h/b".into(),
+        why: "x".into(),
+    };
+    assert!(keeps_the_new_copy(&kept));
+    assert!(keeps_the_new_copy(&left));
+    assert!(!keeps_the_new_copy(&pubs::HoldError::NotChecked));
+}

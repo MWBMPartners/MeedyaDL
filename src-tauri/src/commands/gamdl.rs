@@ -740,10 +740,12 @@ pub async fn start_download(
                     ),
                 });
             }
-            request.urls_rewritten |= batch_plan
-                .per_url
-                .iter()
-                .any(|a| matches!(a, crate::services::duplicate_detector::BatchUrlAction::Replace(_)));
+            request.urls_rewritten |= batch_plan.per_url.iter().any(|a| {
+                matches!(
+                    a,
+                    crate::services::duplicate_detector::BatchUrlAction::Replace(_)
+                )
+            });
             request.urls = new_urls;
         }
     }

@@ -496,7 +496,13 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("Disc 2")).unwrap();
         std::fs::create_dir_all(dir.path().join(".MeedyaDL_temp.nosync")).unwrap();
         std::fs::create_dir_all(dir.path().join("a/b")).unwrap();
-        for f in ["01 A.m4a", "Disc 2/01 B.m4a", ".MeedyaDL_temp.nosync/x.m4a", "a/b/deep.m4a", "cover.jpg"] {
+        for f in [
+            "01 A.m4a",
+            "Disc 2/01 B.m4a",
+            ".MeedyaDL_temp.nosync/x.m4a",
+            "a/b/deep.m4a",
+            "cover.jpg",
+        ] {
             std::fs::write(dir.path().join(f), b"x").unwrap();
         }
         let got = collect_audio_files(dir.path());
