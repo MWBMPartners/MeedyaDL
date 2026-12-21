@@ -410,3 +410,77 @@ fn the_start_check_loads_the_compiled_part_only_on_gamdl_five() {
     assert_eq!(words("4.1.3"), ["-c", "import gamdl.cli"]);
     assert_eq!(words("3.9.1"), ["-m", "gamdl", "--version"]);
 }
+
+/// The exact words handed to pip for GAMDL. Written down before votify got its
+/// own environment (#1584), to prove that work changes none of them: if one of
+/// these has to change, it is a decision about GAMDL's installs, not a side
+/// effect.
+fn words(list: Vec<OsString>) -> Vec<String> {
+    list.iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect()
+}
+
+#[test]
+fn the_download_arguments_for_gamdl_are_fixed() {
+    let (stage, req) = (Path::new("/s"), Path::new("/s/requirements.txt"));
+    assert_eq!(
+        words(download_args(stage, req, "macos")),
+        [
+            "download",
+            "--require-hashes",
+            "--no-deps",
+            "--only-binary=:all:",
+            "--no-input",
+            "--disable-pip-version-check",
+            "--find-links",
+            "/s/vendored",
+            "-d",
+            "/s/wheels",
+            "-r",
+            "/s/requirements.txt",
+        ]
+    );
+    // Only the 32-bit Raspberry Pi adds piwheels.
+    let armv7 = words(download_args(stage, req, "linux-armv7"));
+    assert!(armv7
+        .windows(2)
+        .any(|w| w == ["--extra-index-url", "https://www.piwheels.org/simple"]));
+    assert_eq!(armv7.len(), 14);
+}
+
+#[test]
+fn the_offline_install_arguments_for_gamdl_are_fixed() {
+    assert_eq!(
+        words(offline_install_args(
+            Path::new("/s"),
+            Path::new("/s/requirements.txt")
+        )),
+        [
+            "install",
+            "--require-hashes",
+            "--no-deps",
+            "--only-binary=:all:",
+            "--no-index",
+            "--force-reinstall",
+            "--no-input",
+            "--disable-pip-version-check",
+            "--find-links",
+            "/s/wheels",
+            "-r",
+            "/s/requirements.txt",
+        ]
+    );
+}
+
+#[test]
+fn the_unchecked_install_arguments_for_gamdl_are_fixed() {
+    let up = words(unlisted_install_args("3.9.1", Route::Upgrade));
+    assert_eq!(
+        &up[..3],
+        ["install", "--upgrade", "--only-binary=gamdl,cryptography"]
+    );
+    assert_eq!(up.len(), 4);
+    let re = words(unlisted_install_args("3.9.1", Route::Reinstall));
+    assert_eq!(&re[..2], ["install", "--force-reinstall"]);
+}
