@@ -521,8 +521,8 @@ fn undrivable_gamdl_refusal(version: Option<&str>) -> Option<String> {
     let version = version?;
     (cli_generation_of(version) == GamdlCliGeneration::V5 || is_beyond_drivable_major(version))
         .then(|| {
-            "This GAMDL is newer than this MeedyaDL can use; reinstall the recommended version \
-             in Settings > Tools"
+            "This GAMDL is newer than this MeedyaDL can use. In Settings > Tools, press \"Put back \
+             GAMDL\" to return to the recommended version"
                 .to_string()
         })
 }

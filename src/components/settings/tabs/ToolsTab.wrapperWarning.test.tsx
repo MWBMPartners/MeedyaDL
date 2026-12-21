@@ -123,3 +123,30 @@ describe('ToolsTab -- wrapper warning before a GAMDL install', () => {
     expect(installGamdlVersion).not.toHaveBeenCalled();
   });
 });
+
+describe('ToolsTab -- a GAMDL too new for this MeedyaDL', () => {
+  it('offers to put the recommended version back, and asks first', async () => {
+    vi.mocked(getGamdlWrapperNote).mockResolvedValue(null);
+    act(() => {
+      useDependencyStore.setState({
+        gamdl: {
+          name: 'GAMDL',
+          required: true,
+          installed: true,
+          version: '5.0.0',
+          path: null,
+          source: null,
+          classification: null,
+          known_bad_message: null,
+        },
+      });
+    });
+    render(<ToolsTab />);
+    const button = await screen.findByRole('button', { name: /put back gamdl v3\.9\.1/i });
+    fireEvent.click(button);
+    const dialog = await screen.findByRole('dialog');
+    expect(installGamdlVersion).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Put back' }));
+    await waitFor(() => expect(installGamdlVersion).toHaveBeenCalledWith('3.9.1', false));
+  });
+});

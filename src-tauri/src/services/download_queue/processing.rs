@@ -495,6 +495,7 @@ pub fn process_queue(
         // Capture download start time for the manifest file. This is when
         // the first file begins downloading, not when enrichment finishes.
         let download_started_at = crate::utils::time_compat::now_rfc3339();
+        let download_started_instant = std::time::Instant::now();
 
         // M9-7: Look up this item's engine for the new top-of-loop
         // dispatch fork. Branching on engine (not service) is
@@ -5680,16 +5681,19 @@ pub fn process_queue(
                             // folders are taken; a stuck run finishing late
                             // cannot take another item's, and a problem nobody
                             // claims is shown on its own after two hours.
-                            let save_roots = {
+                            let (save_roots, only_running) = {
                                 let q = completion_queue.lock().await;
+                                let only_running = q.active_len() <= 1;
                                 let mut roots = q.output_roots_of(&completion_dl_id);
                                 if roots.is_empty() {
                                     roots.extend(completion_folder_root.clone().map(PathBuf::from));
                                 }
-                                roots
+                                (roots, only_running)
                             };
-                            let save_problems =
-                                crate::utils::tag_save::take_problems_under(&save_roots);
+                            let save_problems = crate::utils::tag_save::take_problems_under(
+                                &save_roots,
+                                only_running.then_some(download_started_instant),
+                            );
                             for problem in &save_problems {
                                 emit_download_warn(
                                     &completion_app,

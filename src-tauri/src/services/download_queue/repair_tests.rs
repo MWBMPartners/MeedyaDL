@@ -1973,3 +1973,27 @@ fn a_subtitle_to_try_again_is_used_up_and_dropped() {
     assert_eq!(subtitle_tried(dir.path(), &video, false), None);
     assert!(load(dir.path()).unwrap().subtitles.is_empty());
 }
+
+#[test]
+fn replacing_another_downloads_note_says_so_but_your_own_does_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.m4a");
+    std::fs::write(&file, b"x").unwrap();
+    let check = |download: &str| PendingCheck {
+        download: download.to_string(),
+        path: file.clone(),
+        root: dir.path().to_path_buf(),
+        urls: Vec::new(),
+        overrides: None,
+        facts: file_facts(&file).unwrap(),
+        runs_left: 2,
+    };
+    let mut pending = Pending::default();
+    pending.checks.push(check("old"));
+    let told = pending.take_over(&file, "new");
+    assert!(told.is_some_and(|l| l.contains("a.m4a")));
+    assert!(pending.checks.is_empty());
+
+    pending.checks.push(check("same"));
+    assert_eq!(pending.take_over(&file, "same"), None);
+}
