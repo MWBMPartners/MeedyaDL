@@ -1619,6 +1619,12 @@ pub(crate) fn preserve_local_only_settings(imported: &mut AppSettings, current: 
     imported.last_seen_version = current.last_seen_version.clone();
 }
 
+/// Video containers the Quality tab offers; keep in step with `remuxOptions`
+/// in `QualityTab.tsx`.
+const VALID_REMUX_FORMATS: &[&str] = &["m4v", "mp4", "mkv"];
+/// Words the Colour Vision selector can store (`""` means no adjustment).
+const VALID_COLOUR_BLIND_MODES: &[&str] = &["", "deuteranopia", "protanopia", "tritanopia"];
+
 /// Cleans a settings object that came from OUTSIDE this machine (an imported
 /// settings file or a profile bundle) before it is used.
 ///
@@ -1628,12 +1634,6 @@ pub(crate) fn preserve_local_only_settings(imported: &mut AppSettings, current: 
 /// and puts an unknown notification style back to the default. It does NOT
 /// decide which fields stay local to this machine; callers do that with
 /// `preserve_local_only_settings` or similar.
-/// Video containers the Quality tab offers; keep in step with `remuxOptions`
-/// in `QualityTab.tsx`.
-const VALID_REMUX_FORMATS: &[&str] = &["m4v", "mp4", "mkv"];
-/// Words the Colour Vision selector can store (`""` means no adjustment).
-const VALID_COLOUR_BLIND_MODES: &[&str] = &["", "deuteranopia", "protanopia", "tritanopia"];
-
 pub(crate) fn sanitize_imported_settings(settings: &mut AppSettings) {
     // Longest allowed path, in bytes.
     const MAX_PATH: usize = 1024;
