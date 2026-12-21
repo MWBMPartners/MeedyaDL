@@ -749,6 +749,10 @@ export interface AppSettings {
    * barcode to a third party (Deezer) for every download.
    */
   best_cover_art_enabled: boolean;
+  /** Fill in a missing cover from Apple Music (#1621). Off by default. */
+  missing_cover_from_apple_music: boolean;
+  /** Then from MusicBrainz when Apple Music had no sure match (#1621). Off by default. */
+  missing_cover_from_musicbrainz: boolean;
   /** Apple MusicKit Team ID for API authentication (10-char, e.g. "ABCDE12345") */
   musickit_team_id: string | null;
   /** Apple MusicKit Key ID for API authentication (10-char, e.g. "ABC123DEFG") */

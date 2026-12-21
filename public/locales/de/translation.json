@@ -77,6 +77,15 @@
     },
     "language": {
       "machineAssistedNote": "Diese Übersetzung wurde maschinell erstellt und noch nicht von einer Person geprüft, die die Sprache spricht. Manche Formulierungen können falsch oder ungeschickt sein. Sie können jederzeit zu Englisch zurückwechseln."
+    },
+    "coverArt": {
+      "missingCover": {
+        "groupTitle": "Wenn ein Album ohne Cover ankommt",
+        "fromAppleLabel": "Fehlendes Cover von Apple Music ergänzen",
+        "fromAppleDesc": "Wenn ein Album eines anderen Dienstes ohne Coverbild ankommt, wird es im öffentlichen Katalog von Apple Music gesucht und als neue Cover-Datei gespeichert. Zuerst wird über den Barcode zugeordnet, dann über genaue Angaben zu Künstler, Albumname, Titelanzahl und Titelliste; bei jedem Zweifel wird kein Bild hinzugefügt. Ein vorhandenes Cover wird nie ersetzt. Apple erfährt, welches Album Sie geladen haben. Standardmäßig aus.",
+        "fromMusicBrainzLabel": "Danach von MusicBrainz",
+        "fromMusicBrainzDesc": "Hat Apple Music keine sichere Übereinstimmung, werden MusicBrainz und das Cover Art Archive des Internet Archive anhand des Spotify-Links des Albums gefragt. Verwendet wird nur das Frontcover des Albums selbst, und nur wenn genau eine Veröffentlichung passt. Diese beiden Organisationen erfahren, welches Album Sie geladen haben. Standardmäßig aus."
+      }
     }
   },
   "updates": {

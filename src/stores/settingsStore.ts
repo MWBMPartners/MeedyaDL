@@ -176,6 +176,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   artist_promo_video_enabled: true, // Download artist promo video to artist folder (#453)
   animated_artwork_resolution: 'fhd' as const, // Cap animated artwork HLS renditions at ~1080p by default (#972)
   best_cover_art_enabled: false, // Cross-platform highest-resolution cover-art picker (M9-3) — opt-in
+  missing_cover_from_apple_music: false, // #1621 fill a missing cover from Apple Music — opt-in
+  missing_cover_from_musicbrainz: false, // #1621 then from MusicBrainz — opt-in
   musickit_team_id: null, // Apple Developer Team ID (10-char)
   musickit_key_id: null, // MusicKit private key identifier (10-char)
   // Metadata enrichment (opt-in post-download processing)

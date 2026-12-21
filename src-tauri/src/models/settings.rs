@@ -1601,6 +1601,23 @@ pub struct AppSettings {
     #[serde(default)]
     pub best_cover_art_enabled: bool,
 
+    /// Fill in a missing cover from Apple Music (#1621, D-144). When an
+    /// album from a service other than Apple Music arrives with no cover
+    /// picture at all, ask Apple's public catalogue for the album and save
+    /// its picture as a new cover file. Matching goes barcode, then
+    /// song.link's exact link (only with a key), then a strict name search
+    /// where any doubt adds no picture. Off by default because it tells
+    /// Apple which album was downloaded. Stored files without this entry
+    /// read it as off, so no settings migration is needed.
+    #[serde(default)]
+    pub missing_cover_from_apple_music: bool,
+
+    /// Then try MusicBrainz and the Cover Art Archive (#1621, D-144) when
+    /// Apple Music gave no sure match. Needs a Spotify link for the album.
+    /// Off by default for the same reason; no migration is needed.
+    #[serde(default)]
+    pub missing_cover_from_musicbrainz: bool,
+
     /// Apple `MusicKit` Team ID for API authentication. This is the
     /// 10-character team identifier from the Apple Developer portal
     /// (e.g., `"ABCDE12345"`). Required when `animated_artwork_enabled`
@@ -2592,6 +2609,10 @@ impl Default for AppSettings {
             // highest-fidelity artwork can flip it on in Settings >
             // Cover Art.
             best_cover_art_enabled: false,
+            // Off by default (#1621, D-144): both send album details to
+            // other companies, so the person chooses.
+            missing_cover_from_apple_music: false,
+            missing_cover_from_musicbrainz: false,
             musickit_team_id: None,
             musickit_key_id: None,
 
@@ -3329,6 +3350,19 @@ mod tests {
     fn default_overwrite_is_false() {
         let settings = AppSettings::default();
         assert!(!settings.overwrite);
+    }
+
+    /// #1621 (D-144): the two missing-cover switches are off for a new install
+    /// and for an older settings file that has no such entries. Because of
+    /// `#[serde(default)] ` no settings version step is needed.
+    #[test]
+    fn missing_cover_switches_are_off_by_default_and_for_old_files() {
+        let fresh = AppSettings::default();
+        assert!(!fresh.missing_cover_from_apple_music);
+        assert!(!fresh.missing_cover_from_musicbrainz);
+        let old: AppSettings = serde_json::from_str("{}").expect("old file loads");
+        assert!(!old.missing_cover_from_apple_music);
+        assert!(!old.missing_cover_from_musicbrainz);
     }
 
     /// Verifies that auto-update checking is enabled by default so

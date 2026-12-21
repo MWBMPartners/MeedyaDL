@@ -77,6 +77,15 @@
     },
     "language": {
       "machineAssistedNote": "Cette traduction a été réalisée par une machine et n'a pas encore été relue par une personne parlant cette langue. Certaines formulations peuvent être inexactes ou maladroites. Vous pouvez revenir à l'anglais à tout moment."
+    },
+    "coverArt": {
+      "missingCover": {
+        "groupTitle": "Quand un album arrive sans pochette",
+        "fromAppleLabel": "Ajouter la pochette manquante depuis Apple Music",
+        "fromAppleDesc": "Quand un album d'un autre service arrive sans pochette, la demander au catalogue public d'Apple Music et l'enregistrer comme nouveau fichier de pochette. L'album est reconnu d'abord par son code-barres, puis par l'artiste, le nom de l'album, le nombre de titres et la liste des titres, à l'identique ; au moindre doute, aucune image n'est ajoutée. Une pochette existante n'est jamais remplacée. Apple apprend quel album vous avez téléchargé. Désactivé par défaut.",
+        "fromMusicBrainzLabel": "Puis depuis MusicBrainz",
+        "fromMusicBrainzDesc": "Si Apple Music n'a pas de correspondance sûre, interroger MusicBrainz et le Cover Art Archive de l'Internet Archive à partir du lien Spotify de l'album. Seule la pochette avant de l'album est utilisée, et seulement si une seule sortie correspond. Ces deux organisations apprennent quel album vous avez téléchargé. Désactivé par défaut."
+      }
     }
   },
   "updates": {
