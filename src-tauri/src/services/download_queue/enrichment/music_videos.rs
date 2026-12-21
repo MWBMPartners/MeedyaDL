@@ -66,7 +66,7 @@ pub(super) async fn companions_and_count(
     }
 
     // --- Step 6b: Download MusicBrainz-discovered videos (opt-in) ---
-    // The MusicBrainz lookup itself ran in parallel with AcoustID
+    // The MusicBrainz lookup itself was started with the AcoustID one
     // (Steps 4 + 6b lookup, above). This block consumes the videos
     // it discovered and downloads any Apple Music URLs via GAMDL.
     // Cross-platform URLs (YouTube, Spotify, etc.) were already

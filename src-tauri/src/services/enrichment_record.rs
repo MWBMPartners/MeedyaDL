@@ -60,7 +60,7 @@ pub struct StageLog {
     entries: BTreeMap<&'static str, StageEntry>,
 }
 
-/// The log as the enrichment task shares it between its parallel blocks.
+/// The log as the enrichment task shares it between the blocks it starts at the same moment.
 pub type SharedStageLog = Arc<Mutex<StageLog>>;
 
 impl StageLog {

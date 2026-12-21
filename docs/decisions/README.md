@@ -174,3 +174,4 @@ Records are never edited, so where a later record replaces part of an earlier on
 - D-100 is also replaced in part by D-110 (point 3: a failed save is redone from a stored change).
 - D-130 is built as described, with the extra rule in D-136 (only files FFmpeg made are rewritten).
 - D-139 is added to by D-156 (links rewritten by duplicate detection are not single-song links).
+- D-146 note (21 Dec 2026): the plan-executor and the kept-failed-songs list are built (`staging/publish`, `staging/failed_keep`) but not wired into any download yet; the "Implemented in: Not built" line above is out of date for those two parts, and the rest of D-146 is unchanged.

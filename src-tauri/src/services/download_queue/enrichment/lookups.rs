@@ -371,7 +371,7 @@ pub(super) async fn parallel_lookups(
     };
 
     // --- ReplayGain async block (Step 5, opt-in) ---
-    // Moved into the parallel join (#779 Option 2) so
+    // Started with the other lookups by the `tokio::join!` below (#779 Option 2) so
     // its per-file FFmpeg ebur128 decode overlaps
     // with AcoustID's chromaprint + API work. The
     // tag-write race against AcoustID is prevented

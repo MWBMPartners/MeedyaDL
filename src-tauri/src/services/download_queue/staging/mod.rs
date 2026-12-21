@@ -16,9 +16,10 @@
 // on temporary folders and not yet called by the live path (decision D-155).
 //
 // Nothing here is called by the live download path, and nothing here moves or
-// deletes a person's file. The part that carries a plan out waits for shared
-// code in MeedyaSuite-core (issue #125). Where the folders live and their
-// marker files are in `utils::working_folders`.
+// deletes a person's file. The part that carries a plan out (`publish`) is
+// built on the shared library's publishing code (MeedyaSuite-core #125) but is
+// not called yet. Where the folders live and their marker files are in
+// `utils::working_folders`.
 
 #![allow(dead_code)]
 
