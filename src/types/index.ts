@@ -621,6 +621,10 @@ export interface AppSettings {
   download_check_depths: CheckDepths;
   /** Repair a download that fails its check by itself. */
   repair_damaged_downloads: boolean;
+  /** Keep the old copy of a file MeedyaDL replaces (#1448). */
+  hold_replaced_files: boolean;
+  /** Days a kept file stays before it goes to the Trash. */
+  hold_days: number;
   /** What to show beside the menu-bar icon on a Mac (#1603). */
   menu_bar_progress: MenuBarProgress;
   /** Show the small progress panel while downloading, Mac only (#1603). */

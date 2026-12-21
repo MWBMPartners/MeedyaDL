@@ -402,6 +402,12 @@ fn migrate_settings(settings: &mut AppSettings) {
         settings.settings_version = 19;
     }
 
+    // v19 -> v20: adds `hold_replaced_files` and `hold_days` (#1448). An
+    // older file has neither and serde fills in the defaults (off, 30).
+    if settings.settings_version == 19 {
+        settings.settings_version = 20;
+    }
+
     if old_version != settings.settings_version {
         log::info!(
             "Migrated settings from v{old_version} to v{}",
@@ -3292,6 +3298,25 @@ mod tests {
         let back: AppSettings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(back.menu_bar_progress, MenuBarProgress::PercentAndCount);
         assert!(back.progress_panel);
+    }
+
+    #[test]
+    fn migrate_v19_to_v20_leaves_holding_off_and_thirty_days() {
+        let mut old = serde_json::to_value(default_settings()).unwrap();
+        let obj = old.as_object_mut().unwrap();
+        assert!(obj.remove("hold_replaced_files").is_some());
+        assert!(obj.remove("hold_days").is_some());
+        old["settings_version"] = 19.into();
+        let mut s: AppSettings = serde_json::from_value(old).unwrap();
+        migrate_settings(&mut s);
+        assert_eq!(s.settings_version, CURRENT_SETTINGS_VERSION);
+        assert!(!s.hold_replaced_files);
+        assert_eq!(s.hold_days, 30);
+        s.hold_replaced_files = true;
+        s.hold_days = 0;
+        let back: AppSettings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert!(back.hold_replaced_files);
+        assert_eq!(back.hold_days, 0);
     }
 
     #[test]

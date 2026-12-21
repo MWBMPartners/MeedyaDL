@@ -3299,3 +3299,49 @@ export type StoredPreference =
 export function setStoredPreference(preference: StoredPreference): Promise<void> {
   return invoke<void>('set_stored_preference', { preference });
 }
+
+// ============================================================
+// Files MeedyaDL kept after replacing them (#1448)
+// ============================================================
+
+/** One old copy MeedyaDL set aside when it replaced a file. */
+export interface KeptFile {
+  /** Names the file to Put back and Delete now. */
+  id: string;
+  /** The file's own name. */
+  name: string;
+  /** The folder it was in. */
+  folder: string;
+  /** Seconds since 1 January 1970: when it was set aside. */
+  kept_at: number;
+  /** Seconds since 1 January 1970: when it goes to the Trash. */
+  goes_to_trash_at: number;
+}
+
+/**
+ * The files MeedyaDL kept after replacing them, newest first.
+ *
+ * Rust handler: `list_kept_files()` in `src-tauri/src/commands/kept_files.rs`
+ */
+export function listKeptFiles(): Promise<KeptFile[]> {
+  return invoke<KeptFile[]>('list_kept_files');
+}
+
+/**
+ * Puts a kept file back where it was; resolves to where it went (a numbered
+ * name beside the new file when the old name is taken).
+ *
+ * Rust handler: `put_back_kept_file()` in `src-tauri/src/commands/kept_files.rs`
+ */
+export function putBackKeptFile(id: string): Promise<string> {
+  return invoke<string>('put_back_kept_file', { id });
+}
+
+/**
+ * Deletes a kept file now.
+ *
+ * Rust handler: `delete_kept_file_now()` in `src-tauri/src/commands/kept_files.rs`
+ */
+export function deleteKeptFileNow(id: string): Promise<void> {
+  return invoke<void>('delete_kept_file_now', { id });
+}

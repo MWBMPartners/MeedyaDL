@@ -1148,6 +1148,20 @@ pub struct AppSettings {
     #[serde(default = "default_true")]
     pub repair_damaged_downloads: bool,
 
+    // --- Keeping replaced files (settings v20, #1448) ---
+    /// Keep the old copy of a file MeedyaDL replaces (a smaller cover picture
+    /// a bigger one takes the place of, a lyrics file rewritten with word
+    /// timing) in a hidden folder for `hold_days` days, instead of
+    /// overwriting it. Default: off, so nothing changes until it is switched
+    /// on.
+    #[serde(default)]
+    pub hold_replaced_files: bool,
+
+    /// How many days a kept file stays before it goes to the Trash. Any
+    /// value, 0 included. Default: 30.
+    #[serde(default = "default_hold_days")]
+    pub hold_days: u32,
+
     // --- Progress outside the window (settings v19, #1603) ---
     /// What to show beside MeedyaDL's menu-bar icon on a Mac: nothing, the
     /// queue's percentage, or the percentage and the items left. Other
@@ -2404,6 +2418,11 @@ const fn default_save_retries_immediate() -> u32 {
     2
 }
 
+/// Default number of days a replaced file is kept (#1448, D-146).
+const fn default_hold_days() -> u32 {
+    30
+}
+
 /// Default number of later-run tries for such a save.
 const fn default_save_retries_later_runs() -> u32 {
     3
@@ -2411,7 +2430,7 @@ const fn default_save_retries_later_runs() -> u32 {
 
 /// Current settings schema version.
 /// Increment this when making backwards-incompatible changes to AppSettings.
-pub const CURRENT_SETTINGS_VERSION: u32 = 19;
+pub const CURRENT_SETTINGS_VERSION: u32 = 20;
 
 impl Default for AppSettings {
     /// Creates default settings that match the project brief requirements.
@@ -2501,6 +2520,8 @@ impl Default for AppSettings {
             // let a changed file show today's date.
             download_check_depths: meedya_core::metadata::check::CheckDepths::STANDARD,
             repair_damaged_downloads: true,
+            hold_replaced_files: false,
+            hold_days: default_hold_days(),
             menu_bar_progress: MenuBarProgress::Off,
             progress_panel: false,
             save_link_folders: Vec::new(),

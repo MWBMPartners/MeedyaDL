@@ -1815,6 +1815,7 @@ pub fn start(app: &AppHandle) {
     if APP.set((app.clone(), closing)).is_err() {
         return;
     }
+    crate::services::held_files::start(app);
     set_gate(Gate::Finishing);
     let spawned = std::thread::Builder::new()
         .name("finish-saves".into())
@@ -1828,9 +1829,16 @@ pub fn start(app: &AppHandle) {
             let mut trouble = Vec::new();
             let warned = |warning: &mm::SaveWarning| log::warn!("{warning}");
             let settings = config.library_settings(Some(closing), &STORE.journal, Some(&warned));
-            match in_library(|| mm::finish_interrupted_saves(&settings)) {
-                Ok(results) => {
-                    for (record, result) in results {
+            // One recovery for everything a crash can leave half done: saves
+            // of existing files first, then the shared library's records of
+            // new files being given their names and of old files being
+            // set aside (#1448), before anything new is saved or published.
+            let write_store = crate::services::held_files::store(app);
+            let publish = crate::services::held_files::recovery_settings(write_store);
+            match in_library(|| mm::publish::recover_all(&settings, write_store, &publish)) {
+                Ok(report) => {
+                    trouble.extend(crate::services::held_files::recovery_lines(&report));
+                    for (record, result) in report.saves {
                         match result {
                             Ok(done) => log::info!(
                                 "Finished an earlier save of {}: {done:?}",
@@ -1851,6 +1859,9 @@ pub fn start(app: &AppHandle) {
             // Old new-copies of Matroska files are only derived copies.
             STORE.empty_rewrites();
             drop(opened);
+            // Old copies whose days are up go to the Trash, now that
+            // recovery has settled every record.
+            crate::services::held_files::expire_at_start(app);
 
             // Walking the whole download folder is slow on a cloud or network
             // drive, so it is done at most once in the time a leftover file

@@ -1481,6 +1481,9 @@ pub fn run() {
             commands::gamdl::abort_all_downloads,
             // Non-destructive pause/resume scheduler controls (#889).
             commands::gamdl::pause_queue,
+            commands::kept_files::list_kept_files,
+            commands::kept_files::put_back_kept_file,
+            commands::kept_files::delete_kept_file_now,
             commands::live_progress::set_live_progress_words,
             commands::live_progress::hide_progress_panel,
             commands::live_progress::show_main_window,

@@ -133,7 +133,15 @@ pub enum Step {
         hold: PathBuf,
     },
     /// Leave the staged file out.
-    Discard { from: PathBuf, why: DiscardWhy },
+    /// `existing` is the library file that makes the staged one unneeded,
+    /// when there is one; the executor looks at it again before throwing the
+    /// staged file away.
+    Discard {
+        from: PathBuf,
+        why: DiscardWhy,
+        #[serde(default)]
+        existing: Option<PathBuf>,
+    },
 }
 
 /// Asked once of the person when a run would replace a lot.
@@ -256,6 +264,7 @@ pub fn plan_publish(input: &PlanInput) -> PublishPlan {
                         plan.steps.push(Step::Discard {
                             from: file.rel.clone(),
                             why: DiscardWhy::TrueDuplicate,
+                            existing: Some(lib.rel.clone()),
                         });
                         song_final.insert(file.rel.clone(), lib.rel.clone());
                         song_duplicate.insert(file.rel.clone());
@@ -319,6 +328,7 @@ pub fn plan_publish(input: &PlanInput) -> PublishPlan {
                         plan.steps.push(Step::Discard {
                             from: file.rel.clone(),
                             why: DiscardWhy::AlreadyThere,
+                            existing: existing.map(|l| l.rel.clone()),
                         });
                     } else {
                         taken.insert(key(&to));
@@ -341,12 +351,14 @@ pub fn plan_publish(input: &PlanInput) -> PublishPlan {
                         plan.steps.push(Step::Discard {
                             from: file.rel.clone(),
                             why: DiscardWhy::AlreadyThere,
+                            existing: Some(lib.rel.clone()),
                         });
                     }
                 } else if taken.contains(&key(&to)) {
                     plan.steps.push(Step::Discard {
                         from: file.rel.clone(),
                         why: DiscardWhy::AlreadyThere,
+                        existing: None,
                     });
                 } else {
                     taken.insert(key(&to));
@@ -422,6 +434,7 @@ fn place_plain(
         plan.steps.push(Step::Discard {
             from: file.rel.clone(),
             why: DiscardWhy::AlreadyThere,
+            existing: by_name.get(&k).map(|l| l.rel.clone()),
         });
     } else if taken.contains(&k) {
         let numbered = numbered_set(&to, &file.rel, &[], taken);

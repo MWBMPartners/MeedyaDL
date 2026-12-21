@@ -733,13 +733,21 @@ where
         let has_words =
             matches!(&answer, Ok(Some(t)) if enhanced_lyrics_service::ttml_has_word_timing(t));
         let wrote_ttml: Option<PathBuf> = match (&answer, &sidecar) {
-            (Ok(Some(ttml)), Some(path)) if has_words => match std::fs::write(path, ttml) {
-                Ok(()) => Some(path.clone()),
-                Err(e) => {
-                    log::debug!("Failed to write TTML for track {}: {e}", track.song_id);
-                    None
+            // With "keep replaced files" on, the line-by-line `.ttml` this
+            // takes the place of is kept in the hidden folder (#1448).
+            (Ok(Some(ttml)), Some(path)) if has_words => {
+                match crate::services::held_files::write_or_replace(
+                    path,
+                    ttml.as_bytes(),
+                    |p, b| std::fs::write(p, b).map_err(|e| e.to_string()),
+                ) {
+                    Ok(()) => Some(path.clone()),
+                    Err(e) => {
+                        log::debug!("Failed to write TTML for track {}: {e}", track.song_id);
+                        None
+                    }
                 }
-            },
+            }
             _ => None,
         };
         let placed = wrote_ttml.is_some();

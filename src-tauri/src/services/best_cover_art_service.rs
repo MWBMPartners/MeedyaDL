@@ -465,9 +465,15 @@ pub async fn upgrade_cover_if_better(
     }
 
     let target = album_dir.join(format!("{cover_stem}.{}", downloaded.extension));
-    crate::services::cover_art_fallback::write_cover_atomically(&target, &bytes)
-        .map_err(|e| log::debug!("cover art: could not save the better cover: {e}"))
-        .ok()?;
+    // With "keep replaced files" on, a cover this one takes the place of is
+    // kept in the hidden folder first (#1448); with it off, as before.
+    crate::services::held_files::write_or_replace(
+        &target,
+        &bytes,
+        crate::services::cover_art_fallback::write_cover_atomically,
+    )
+    .map_err(|e| log::debug!("cover art: could not save the better cover: {e}"))
+    .ok()?;
 
     // Remove nothing. If the old cover had a different extension it stays
     // where it is — deleting a file to tidy up is not worth the risk of

@@ -209,6 +209,7 @@ import {
 } from '@/lib/errorMessages';
 import { fileOfferReason, keyPlace, useKeyStoreStatus, type FileOfferReason } from '@/lib/keyStore';
 import { KeyStoreSettings, NoKeyringDialog } from './KeyStorage';
+import { KeptFilesSection } from './KeptFilesSection';
 
 /**
  * Download mode dropdown options.
@@ -872,6 +873,7 @@ export function AdvancedTab() {
 
       {/* ── Checking downloaded files ── */}
       <CheckingFilesSection />
+      <KeptFilesSection />
 
       {/* ── Error Reporting ── */}
       <SettingsSection
