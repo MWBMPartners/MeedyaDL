@@ -2716,6 +2716,35 @@ pub fn process_queue(
                                 single_album_download,
                             );
 
+                            // What each stage does is kept in `stage_log` and
+                            // saved into the manifest at a few points (#759,
+                            // D-140). The manifest is written NOW, before any
+                            // stage runs, so an album whose enrichment stops at
+                            // its deadline still shows up in Library Scan; the
+                            // records are added to it as the stages finish.
+                            let stage_log = crate::services::enrichment_record::StageLog::shared();
+                            let (manifest_primary_id, manifest_companion_tiers) = enrich_codec_str
+                                .as_deref()
+                                .and_then(SongCodec::from_cli_string)
+                                .map_or((None, None), |c| {
+                                    let id = song_codec_to_registry_id(&c).to_string();
+                                    let tiers = build_manifest_companion_tiers(
+                                        &enrich_settings,
+                                        c.to_cli_string(),
+                                    );
+                                    (Some(id), tiers)
+                                });
+                            write_manifest(
+                                &album_dir,
+                                &enrich_urls,
+                                album_metadata.as_ref(),
+                                &enrich_settings,
+                                &enrich_started_at,
+                                None,
+                                manifest_primary_id.as_deref(),
+                                manifest_companion_tiers.clone(),
+                            );
+
                             // --- Step 0: iTunes Lookup API enrichment (#454) ---
                             // Run FIRST (no auth required). Looks up the details
                             // (country, disc count, track address) that Step 1
@@ -2726,6 +2755,9 @@ pub fn process_queue(
                             let mut itunes_tracks: Option<
                                 Vec<super::apple_music_api::ItunesTrackResult>,
                             > = None;
+                            // How Step 0 ended, for the stage record.
+                            let mut itunes_outcome =
+                                crate::services::enrichment_record::Outcome::NothingAvailable;
                             if !is_library {
                                 let link = enrich_urls
                                     .iter()
@@ -2768,7 +2800,11 @@ pub fn process_queue(
                                         );
                                     }
                                     match looked_up {
-                                        Ok(Some(tracks)) => itunes_tracks = Some(tracks),
+                                        Ok(Some(tracks)) => {
+                                            itunes_tracks = Some(tracks);
+                                            itunes_outcome =
+                                                crate::services::enrichment_record::Outcome::Done;
+                                        }
                                         Ok(None) => {
                                             emit_download_log(
                                                 &enrich_app,
@@ -2777,6 +2813,8 @@ pub fn process_queue(
                                             );
                                         }
                                         Err(e) => {
+                                            itunes_outcome =
+                                                crate::services::enrichment_record::Outcome::Failed;
                                             log::debug!(
                                                 "iTunes Lookup failed for {enrich_dl_id}: {e}"
                                             );
@@ -3347,6 +3385,14 @@ pub fn process_queue(
                             // platform being unreachable or a write going wrong leaves the
                             // original cover exactly where it was.
                             if enrich_settings.best_cover_art_enabled {
+                                // Asked and answered: a bigger cover or "nothing
+                                // bigger" are both finished (stage record).
+                                if album_metadata.is_some() {
+                                    stage_log.lock().unwrap_or_else(|e| e.into_inner()).record_whole(
+                                        crate::services::enrichment_gaps::EnrichmentStage::BestCoverUpgrade,
+                                        crate::services::enrichment_record::Outcome::Done,
+                                    );
+                                }
                                 if let Some(ref metadata) = album_metadata {
                                     let cover_stem =
                                         enrich_settings.cover_art_name.to_filename_stem();
@@ -4056,6 +4102,90 @@ pub fn process_queue(
                                     ),
                                 });
                             }
+                            // Save what the stages so far did (#759), now that
+                            // every file has its final name. Each lyrics file
+                            // is looked for beside the file's FINAL name, which
+                            // the renames above carried it to.
+                            {
+                                use crate::services::enrichment_gaps::EnrichmentStage as Stage;
+                                use crate::services::enrichment_record::Outcome;
+                                let final_targets: Vec<std::path::PathBuf> = lyrics_targets
+                                    .iter()
+                                    .map(|t| {
+                                        renamed_primary
+                                            .iter()
+                                            .find(|r| &r.original_path == t)
+                                            .map_or_else(|| t.clone(), |r| r.final_path.clone())
+                                    })
+                                    .collect();
+                                let mut log = stage_log.lock().unwrap_or_else(|e| e.into_inner());
+                                log.record_whole(
+                                    Stage::AppleMusicApiMetadata,
+                                    if is_library {
+                                        Outcome::NothingAvailable
+                                    } else if album_metadata.is_some() {
+                                        Outcome::Done
+                                    } else {
+                                        Outcome::Failed
+                                    },
+                                );
+                                if !is_library {
+                                    log.record_whole(Stage::ItunesLookup, itunes_outcome);
+                                }
+                                if let Some(o) =
+                                    super::lyrics_pass::step_1b_record_outcome(&step_1b)
+                                {
+                                    log.record_whole(Stage::SyllableLyrics, o);
+                                }
+                                log.record_sidecar(
+                                    Stage::EnhancedLrc,
+                                    enrich_settings.enhanced_lrc,
+                                    &final_targets,
+                                    "lrc",
+                                );
+                                log.record_sidecar(
+                                    Stage::RichSrt,
+                                    enrich_settings.generate_rich_srt,
+                                    &final_targets,
+                                    "srt",
+                                );
+                                log.record_sidecar(
+                                    Stage::WebVtt,
+                                    enrich_settings.generate_webvtt,
+                                    &final_targets,
+                                    "vtt",
+                                );
+                                log.record_sidecar(
+                                    Stage::AssSubtitles,
+                                    enrich_settings.generate_ass,
+                                    &final_targets,
+                                    "ass",
+                                );
+                                log.record_sidecar(
+                                    Stage::Lyricsfile,
+                                    enrich_settings.generate_lyricsfile,
+                                    &final_targets,
+                                    "lyrics",
+                                );
+                                log.record_whole(
+                                    Stage::ContentAdvisorySuffix,
+                                    if !enrich_settings.content_advisory_in_filenames {
+                                        Outcome::Off
+                                    } else if super::metadata_tag_service::renames_complete(
+                                        &renamed_primary,
+                                    ) {
+                                        Outcome::Done
+                                    } else {
+                                        Outcome::Failed
+                                    },
+                                );
+                                record_stages(
+                                    &album_dir,
+                                    &enrich_urls,
+                                    manifest_primary_id.as_deref(),
+                                    &log,
+                                );
+                            }
                             // The same artist and fallback title the Lyricsfile
                             // step above used, for the extra copies' files.
                             companion_gate.set_lyricsfile_defaults(
@@ -4544,7 +4674,11 @@ pub fn process_queue(
                                     &enrich_dl_id,
                                     "Running AcoustID fingerprinting…",
                                 );
-                                match super::acoustid_service::process_acoustid_for_scope(
+                                let scope_files: Vec<std::path::PathBuf> =
+                                    song_link_files.clone().unwrap_or_else(|| {
+                                        super::metadata_tag_service::collect_m4a_files(&album_dir)
+                                    });
+                                let acoustid_result = super::acoustid_service::process_acoustid_for_scope(
                                     &album_dir,
                                     song_link_files.as_deref(),
                                     &api_key,
@@ -4567,8 +4701,16 @@ pub fn process_queue(
                                     Some(&acoustid_file_locks),
                                     Some(&enrich_in_flight),
                                 )
-                                .await
-                                {
+                                .await;
+                                stage_log
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .record_counted(
+                                        crate::services::enrichment_gaps::EnrichmentStage::AcoustId,
+                                        &scope_files,
+                                        acoustid_result.as_ref().ok().copied(),
+                                    );
+                                match acoustid_result {
                                     Ok(count) if count > 0 => {
                                         log::info!(
                                             "AcoustID tagged {count} file(s) for {enrich_dl_id}"
@@ -4628,6 +4770,10 @@ pub fn process_queue(
                                 .await
                                 {
                                     Ok(videos) if !videos.is_empty() => {
+                                        stage_log.lock().unwrap_or_else(|e| e.into_inner()).record_whole(
+                                            crate::services::enrichment_gaps::EnrichmentStage::MusicBrainz,
+                                            crate::services::enrichment_record::Outcome::Done,
+                                        );
                                         // Log all discovered platform URLs for future reference
                                         for video in &videos {
                                             log::info!(
@@ -4653,6 +4799,10 @@ pub fn process_queue(
                                         Some(videos)
                                     }
                                     Ok(_) => {
+                                        stage_log.lock().unwrap_or_else(|e| e.into_inner()).record_whole(
+                                            crate::services::enrichment_gaps::EnrichmentStage::MusicBrainz,
+                                            crate::services::enrichment_record::Outcome::NothingAvailable,
+                                        );
                                         emit_download_log(
                                             &enrich_app,
                                             &enrich_dl_id,
@@ -4670,6 +4820,10 @@ pub fn process_queue(
                                         // belt-and-braces in case a future
                                         // change to the fn's error contract
                                         // reintroduces an `Err` path.
+                                        stage_log.lock().unwrap_or_else(|e| e.into_inner()).record_whole(
+                                            crate::services::enrichment_gaps::EnrichmentStage::MusicBrainz,
+                                            crate::services::enrichment_record::Outcome::Failed,
+                                        );
                                         log::debug!(
                                             "MusicBrainz lookup failed for {enrich_dl_id}: {e}"
                                         );
@@ -4707,28 +4861,41 @@ pub fn process_queue(
                                         if enrich_settings.replaygain_album_gain { "on" } else { "off" }
                                     ),
                                 );
-                                match super::replaygain_service::process_replaygain_for_scope(
-                                    &enrich_app,
-                                    &album_dir,
-                                    song_link_files.as_deref(),
-                                    enrich_settings.replaygain_reference_level,
-                                    enrich_settings.replaygain_prevent_clipping,
-                                    // One song says nothing about the album's
-                                    // loudness: track gain only (#1210).
-                                    enrich_settings.replaygain_album_gain && !is_song_link,
-                                    |current, total| {
-                                        set_label(
-                                            &format!(
+                                let scope_files: Vec<std::path::PathBuf> =
+                                    song_link_files.clone().unwrap_or_else(|| {
+                                        super::metadata_tag_service::collect_m4a_files(&album_dir)
+                                    });
+                                let replaygain_result =
+                                    super::replaygain_service::process_replaygain_for_scope(
+                                        &enrich_app,
+                                        &album_dir,
+                                        song_link_files.as_deref(),
+                                        enrich_settings.replaygain_reference_level,
+                                        enrich_settings.replaygain_prevent_clipping,
+                                        // One song says nothing about the album's
+                                        // loudness: track gain only (#1210).
+                                        enrich_settings.replaygain_album_gain && !is_song_link,
+                                        |current, total| {
+                                            set_label(
+                                                &format!(
                                                 "ReplayGain analysis: track {current} of {total}"
                                             ),
-                                            ProgressStage::ReplayGain.weight(),
-                                        );
-                                    },
-                                    Some(&replaygain_file_locks),
-                                    Some(&enrich_in_flight),
-                                )
-                                .await
-                                {
+                                                ProgressStage::ReplayGain.weight(),
+                                            );
+                                        },
+                                        Some(&replaygain_file_locks),
+                                        Some(&enrich_in_flight),
+                                    )
+                                    .await;
+                                stage_log
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .record_counted(
+                                    crate::services::enrichment_gaps::EnrichmentStage::ReplayGain,
+                                    &scope_files,
+                                    replaygain_result.as_ref().ok().copied(),
+                                );
+                                match replaygain_result {
                                     Ok(count) if count > 0 => {
                                         log::info!(
                                             "ReplayGain analysed {count} file(s) for {enrich_dl_id}"
@@ -4767,6 +4934,14 @@ pub fn process_queue(
                                 log::info!("Enrichment stopping early for {enrich_dl_id} (app shutting down)");
                                 return;
                             }
+
+                            // Save what Steps 4, 5 and 6b did (#759).
+                            record_stages(
+                                &album_dir,
+                                &enrich_urls,
+                                manifest_primary_id.as_deref(),
+                                &stage_log.lock().unwrap_or_else(|e| e.into_inner()),
+                            );
 
                             emit_download_log(
                                 &enrich_app,
@@ -4920,6 +5095,9 @@ pub fn process_queue(
                             // public access in 2026), and song.link rejecting
                             // the key. Everything else (no matches, network
                             // trouble) stays in the debug log.
+                            // Set when the lookup itself went wrong (not when song.link
+                            // simply had nothing), for the stage record.
+                            let mut songlink_failed = false;
                             let cross_platform_urls = if enrich_settings.odesli_lookup_enabled
                                 && !enrich_shutdown.is_triggered()
                             {
@@ -4970,6 +5148,7 @@ pub fn process_queue(
                                             // log. Anything else would just be
                                             // noise on a screen they cannot act
                                             // on.
+                                            songlink_failed = true;
                                             if e.is_user_actionable() {
                                                 emit_download_log(
                                                     &enrich_app,
@@ -4988,6 +5167,8 @@ pub fn process_queue(
                             } else {
                                 None
                             };
+
+                            let songlink_links_found = cross_platform_urls.is_some();
 
                             // Step 6d (#295): write the links into the audio
                             // files, one `MeedyaMeta:SongLink<Service>Url` tag per
@@ -5067,28 +5248,9 @@ pub fn process_queue(
                                 "Writing download manifest…",
                                 ProgressStage::Finalising.weight(),
                             );
-                            // Resolve the primary codec to its canonical
-                            // registry ID and snapshot the planned companion
-                            // tiers (#766). The smart-retry planner uses these
-                            // to detect missing-codec-variant gaps after
-                            // companion-tier timeouts. `enrich_codec_str` is the
-                            // CLI flag string (e.g. "atmos") captured on the
-                            // success path; map it back to a `SongCodec` to
-                            // derive the registry ID, falling through to `None`
-                            // for the (extremely rare) unparseable case so the
-                            // manifest write still succeeds with codec-blind
-                            // diff semantics.
-                            let (manifest_primary_id, manifest_companion_tiers) = enrich_codec_str
-                                .as_deref()
-                                .and_then(SongCodec::from_cli_string)
-                                .map_or((None, None), |c| {
-                                    let id = song_codec_to_registry_id(&c).to_string();
-                                    let tiers = build_manifest_companion_tiers(
-                                        &enrich_settings,
-                                        c.to_cli_string(),
-                                    );
-                                    (Some(id), tiers)
-                                });
+                            // The primary codec's registry ID and the planned
+                            // companion tiers (#766) were worked out when
+                            // enrichment began (see `manifest_primary_id`).
                             write_manifest(
                                 &album_dir,
                                 &enrich_urls,
@@ -5099,6 +5261,32 @@ pub fn process_queue(
                                 manifest_primary_id.as_deref(),
                                 manifest_companion_tiers,
                             );
+                            // The last records: song.link, and every earlier
+                            // stage again, so the manifest just written (which
+                            // keeps the records saved before) is complete.
+                            {
+                                use crate::services::enrichment_gaps::EnrichmentStage as Stage;
+                                use crate::services::enrichment_record::Outcome;
+                                let mut log = stage_log.lock().unwrap_or_else(|e| e.into_inner());
+                                if enrich_settings.odesli_lookup_enabled {
+                                    log.record_whole(
+                                        Stage::SongLinks,
+                                        if songlink_failed {
+                                            Outcome::Failed
+                                        } else if songlink_links_found {
+                                            Outcome::Done
+                                        } else {
+                                            Outcome::NothingAvailable
+                                        },
+                                    );
+                                }
+                                record_stages(
+                                    &album_dir,
+                                    &enrich_urls,
+                                    manifest_primary_id.as_deref(),
+                                    &log,
+                                );
+                            }
                             emit_download_log(
                                 &enrich_app,
                                 &enrich_dl_id,

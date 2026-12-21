@@ -74,6 +74,9 @@ pub enum EnrichmentStage {
     MusicVideoCompanion,
     BpmAnalysis,
     ContentAdvisorySuffix,
+    Lyricsfile,
+    BestCoverUpgrade,
+    SongLinks,
 }
 
 impl EnrichmentStage {
@@ -102,6 +105,9 @@ impl EnrichmentStage {
             Self::MusicVideoCompanion => "music_video_companion",
             Self::BpmAnalysis => "bpm_analysis",
             Self::ContentAdvisorySuffix => "content_advisory_suffix",
+            Self::Lyricsfile => "lyricsfile",
+            Self::BestCoverUpgrade => "best_cover_upgrade",
+            Self::SongLinks => "song_links",
         }
     }
 
@@ -126,8 +132,11 @@ impl EnrichmentStage {
             Self::ReplayGain => "ReplayGain loudness",
             Self::MusicBrainz => "MusicBrainz cross-platform URLs",
             Self::MusicVideoCompanion => "Music video companions",
-            Self::BpmAnalysis => "BPM analysis",
+            Self::BpmAnalysis => "BPM analysis (not active yet)",
             Self::ContentAdvisorySuffix => "Content advisory suffixes",
+            Self::Lyricsfile => "Lyricsfile (.lyrics) files",
+            Self::BestCoverUpgrade => "Cover art upgrade from other services",
+            Self::SongLinks => "Links on other music services",
         }
     }
 
@@ -154,6 +163,9 @@ impl EnrichmentStage {
         Self::MusicVideoCompanion,
         Self::BpmAnalysis,
         Self::ContentAdvisorySuffix,
+        Self::Lyricsfile,
+        Self::BestCoverUpgrade,
+        Self::SongLinks,
     ];
 }
 
@@ -230,20 +242,24 @@ pub fn scan_album_dir(
     let audio_files = collect_audio_files(dir);
     let audio_count = audio_files.len();
 
-    // Gather the latest enrichment block across all sources — most
-    // manifests have a single source, but a multi-source manifest
-    // (e.g. re-downloaded from a different platform) uses the union
-    // of completion records as the authoritative state.
-    let mut combined: BTreeMap<String, bool> = BTreeMap::new();
+    // Gather the enrichment records across all sources. Most manifests
+    // have a single source, but a multi-source manifest (e.g. re-downloaded
+    // from a different platform) uses the union of its records.
+    let mut combined: BTreeMap<String, Verdict> = BTreeMap::new();
     if let Some(mf) = manifest {
         for source in &mf.sources {
             if let Some(records) = &source.enrichment {
                 for (key, rec) in records {
-                    let complete = rec.completed_at.is_some();
+                    // A stage that was switched off when it was written says
+                    // nothing about the files: judge it as if no record.
+                    if rec.outcome.as_deref() == Some("off") {
+                        continue;
+                    }
+                    let verdict = verdict_of(rec, dir, &audio_files);
                     combined
                         .entry(key.clone())
-                        .and_modify(|c| *c = *c || complete)
-                        .or_insert(complete);
+                        .and_modify(|c| *c = c.best(verdict))
+                        .or_insert(verdict);
                 }
             }
         }
@@ -256,11 +272,10 @@ pub fn scan_album_dir(
 
     for &stage in EnrichmentStage::ALL {
         let key = stage.manifest_key();
-        let status = if let Some(&complete) = combined.get(key) {
-            if complete {
-                "complete"
-            } else {
-                "missing"
+        let status = if let Some(&verdict) = combined.get(key) {
+            match verdict {
+                Verdict::Complete => "complete",
+                Verdict::Missing => "missing",
             }
         } else if has_reliable_file_detector(stage) {
             if file_detector(stage, dir, &audio_files) {
@@ -269,7 +284,7 @@ pub fn scan_album_dir(
                 "missing"
             }
         } else {
-            "unknown"
+            tag_detector(stage, &audio_files).unwrap_or("unknown")
         };
 
         match status {
@@ -293,6 +308,91 @@ pub fn scan_album_dir(
         missing_count,
         complete_count,
         unknown_count,
+    }
+}
+
+/// What a saved record says about one stage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    Complete,
+    Missing,
+}
+
+impl Verdict {
+    /// Of two sources' verdicts for one stage, complete wins.
+    fn best(self, other: Self) -> Self {
+        if self == Self::Complete || other == Self::Complete {
+            Self::Complete
+        } else {
+            Self::Missing
+        }
+    }
+}
+
+/// Judges one stage's saved record. A record that lists files is complete
+/// only if every audio file in the folder is in that list (#759); one that
+/// lists none is judged as a whole by `completed_at`, as records written
+/// before the lists existed always were.
+fn verdict_of(
+    rec: &crate::models::manifest::EnrichmentRecord,
+    dir: &Path,
+    audio_files: &[std::path::PathBuf],
+) -> Verdict {
+    if rec.completed_at.is_none() {
+        return Verdict::Missing;
+    }
+    if rec.files.is_empty() {
+        return Verdict::Complete;
+    }
+    let listed: std::collections::HashSet<String> =
+        rec.files.iter().map(|f| f.to_lowercase()).collect();
+    let all_listed = audio_files.iter().all(|p| {
+        let rel = p
+            .strip_prefix(dir)
+            .unwrap_or(p.as_path())
+            .to_string_lossy()
+            .replace('\\', "/")
+            .to_lowercase();
+        listed.contains(&rel)
+    });
+    if all_listed {
+        Verdict::Complete
+    } else {
+        Verdict::Missing
+    }
+}
+
+/// Tag-based verdicts for older downloads that have no record. ReplayGain
+/// is reliable (every song should carry a track gain); AcoustID can only
+/// say "complete" (some songs legitimately have no match, so absence is not
+/// proof of a gap). `None` means "cannot tell".
+fn tag_detector(
+    stage: EnrichmentStage,
+    audio_files: &[std::path::PathBuf],
+) -> Option<&'static str> {
+    let (mean, name) = match stage {
+        EnrichmentStage::ReplayGain => ("com.apple.iTunes", "replaygain_track_gain"),
+        EnrichmentStage::AcoustId => ("com.apple.iTunes", "Acoustid Id"),
+        _ => return None,
+    };
+    // Only `.m4a` files can be read this way.
+    if audio_files.is_empty()
+        || !audio_files
+            .iter()
+            .all(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("m4a")))
+    {
+        return None;
+    }
+    let ident = mp4ameta::FreeformIdent::new_borrowed(mean, name);
+    let all_have = audio_files.iter().all(|p| {
+        mp4ameta::Tag::read_from_path(p)
+            .map(|t| t.strings_of(&ident).next().is_some())
+            .unwrap_or(false)
+    });
+    match (stage, all_have) {
+        (_, true) => Some("complete"),
+        (EnrichmentStage::ReplayGain, false) => Some("missing"),
+        _ => None,
     }
 }
 
@@ -403,6 +503,7 @@ mod tests {
                 EnrichmentRecord {
                     completed_at: completed_at.map(String::from),
                     stage_version: 1,
+                    ..EnrichmentRecord::default()
                 },
             );
         }
@@ -654,5 +755,116 @@ mod tests {
         assert!(report.missing_count >= 1);
         assert!(report.unknown_count > 0);
         assert_eq!(report.audio_file_count, 1);
+    }
+
+    fn manifest_with(records: Vec<(&str, EnrichmentRecord)>) -> ManifestFile {
+        let mut m = make_manifest(vec![]);
+        m.sources[0].enrichment = Some(
+            records
+                .into_iter()
+                .map(|(k, r)| (k.to_string(), r))
+                .collect(),
+        );
+        m
+    }
+
+    fn status_of(report: &EnrichmentGapReport, stage: EnrichmentStage) -> &'static str {
+        report
+            .stages
+            .iter()
+            .find(|s| s.stage == stage)
+            .unwrap()
+            .status
+    }
+
+    /// A record that lists files is complete only while every audio file in
+    /// the folder is on the list; a new file turns it back into "missing".
+    #[test]
+    fn record_with_files_is_complete_only_for_the_files_it_lists() {
+        let tmp = tempfile::tempdir().unwrap();
+        File::create(tmp.path().join("01 A.m4a")).unwrap();
+        File::create(tmp.path().join("02 B.m4a")).unwrap();
+        let rec = |files: &[&str]| EnrichmentRecord {
+            completed_at: Some("t".into()),
+            outcome: Some("done".into()),
+            files: files.iter().map(|f| f.to_string()).collect(),
+            ..EnrichmentRecord::default()
+        };
+        let both = manifest_with(vec![("acoustid", rec(&["01 A.m4a", "02 B.m4a"]))]);
+        assert_eq!(
+            status_of(
+                &scan_album_dir(tmp.path(), Some(&both)),
+                EnrichmentStage::AcoustId
+            ),
+            "complete"
+        );
+        let one = manifest_with(vec![("acoustid", rec(&["01 A.m4a"]))]);
+        assert_eq!(
+            status_of(
+                &scan_album_dir(tmp.path(), Some(&one)),
+                EnrichmentStage::AcoustId
+            ),
+            "missing"
+        );
+    }
+
+    /// A stage that was off when it was saved says nothing: it falls back to
+    /// the file check, so a stage switched on later reads as missing.
+    #[test]
+    fn off_record_is_ignored() {
+        let tmp = tempfile::tempdir().unwrap();
+        File::create(tmp.path().join("01 A.m4a")).unwrap();
+        let off = EnrichmentRecord {
+            completed_at: None,
+            outcome: Some("off".into()),
+            ..EnrichmentRecord::default()
+        };
+        let m = manifest_with(vec![("webvtt", off)]);
+        assert_eq!(
+            status_of(
+                &scan_album_dir(tmp.path(), Some(&m)),
+                EnrichmentStage::WebVtt
+            ),
+            "missing"
+        );
+    }
+
+    /// A failed record reads as missing, a nothing-available one as complete.
+    #[test]
+    fn failed_reads_missing_and_nothing_available_reads_complete() {
+        let tmp = tempfile::tempdir().unwrap();
+        let failed = EnrichmentRecord {
+            completed_at: None,
+            outcome: Some("failed".into()),
+            ..EnrichmentRecord::default()
+        };
+        let none = EnrichmentRecord {
+            completed_at: Some("t".into()),
+            outcome: Some("nothing_available".into()),
+            ..EnrichmentRecord::default()
+        };
+        let m = manifest_with(vec![("itunes_lookup", failed), ("musicbrainz", none)]);
+        let r = scan_album_dir(tmp.path(), Some(&m));
+        assert_eq!(status_of(&r, EnrichmentStage::ItunesLookup), "missing");
+        assert_eq!(status_of(&r, EnrichmentStage::MusicBrainz), "complete");
+    }
+
+    /// The three stages added for #759 are in the list, with their own keys,
+    /// and have no file check (no record means "not assessed").
+    #[test]
+    fn new_stages_are_listed_and_unassessed_without_a_record() {
+        let tmp = tempfile::tempdir().unwrap();
+        let r = scan_album_dir(tmp.path(), None);
+        for (stage, key) in [
+            (EnrichmentStage::Lyricsfile, "lyricsfile"),
+            (EnrichmentStage::BestCoverUpgrade, "best_cover_upgrade"),
+            (EnrichmentStage::SongLinks, "song_links"),
+        ] {
+            assert_eq!(stage.manifest_key(), key);
+            assert_eq!(status_of(&r, stage), "unknown");
+        }
+        assert!(EnrichmentStage::BpmAnalysis
+            .display_name()
+            .contains("not active"));
     }
 }

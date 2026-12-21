@@ -523,6 +523,7 @@ pub mod odesli_service;
 /// return "unknown" — Phase 2 adds ffprobe-based tag detection.
 /// Runner that re-executes missing stages is deferred to Phase 2.
 pub mod enrichment_gaps;
+pub mod enrichment_record;
 
 /// Opt-in diagnostic bundle composer (#572 Phase 1).
 ///

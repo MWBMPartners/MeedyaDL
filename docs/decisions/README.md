@@ -145,6 +145,7 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-137](D-137-usage-statistics-event-list-and-retention.md) | 2026-12-21 | Usage statistics: the event list and how long reports are kept | In force (not built; waits for the server address) |
 | [D-138](D-138-arch-package-published-with-alpha-builds-only.md) | 2026-12-21 | The Arch Linux package is published with alpha builds only until tested on a real Arch machine | In force (built; not run on Arch or in a real release) |
 | [D-139](D-139-single-song-links-change-only-their-own-song.md) | 2026-12-21 | A single-song link changes only its own song | In force |
+| [D-140](D-140-the-manifest-records-what-each-enrichment-stage-did.md) | 2026-12-21 | The manifest records what each enrichment step did, per file | In force |
 
 ## Forward links
 

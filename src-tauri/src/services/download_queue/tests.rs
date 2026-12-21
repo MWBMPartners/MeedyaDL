@@ -9492,3 +9492,149 @@ fn song_links_scope_fingerprint_and_loudness_to_their_own_files() {
         "process_replaygain_for_scope(\n        app,\n        output_path,\n        None,"
     ));
 }
+
+// ============================================================
+// Stage records in the manifest (#759 part A, D-140)
+// ============================================================
+
+const RECORD_URL: &str = "https://music.apple.com/gb/album/some-album/1234567890";
+
+fn write_early_manifest(dir: &std::path::Path) {
+    write_manifest(
+        dir.to_str().unwrap(),
+        &[RECORD_URL.to_string()],
+        None,
+        &test_settings(),
+        "2026-12-21T00:00:00Z",
+        None,
+        Some("alac"),
+        None,
+    );
+}
+
+fn stage_records_in(
+    dir: &std::path::Path,
+) -> std::collections::BTreeMap<String, crate::models::manifest::EnrichmentRecord> {
+    read_back_manifest_source(dir)
+        .enrichment
+        .unwrap_or_default()
+}
+
+/// The manifest exists from the start, with no records, so an album whose
+/// enrichment stops at its deadline still shows up in Library Scan.
+#[test]
+fn an_early_manifest_has_no_records_yet() {
+    let dir = tempfile::tempdir().unwrap();
+    write_early_manifest(dir.path());
+    assert!(stage_records_in(dir.path()).is_empty());
+}
+
+/// Records saved at the first flush survive a stop before the later stages
+/// (a deadline) and the final manifest write that follows.
+#[test]
+fn records_survive_a_later_manifest_write() {
+    use crate::services::enrichment_gaps::EnrichmentStage as Stage;
+    use crate::services::enrichment_record::{Outcome, StageLog};
+    let dir = tempfile::tempdir().unwrap();
+    write_early_manifest(dir.path());
+    let mut log = StageLog::default();
+    log.record_whole(Stage::ItunesLookup, Outcome::Done);
+    record_stages(
+        dir.path().to_str().unwrap(),
+        &[RECORD_URL.to_string()],
+        Some("alac"),
+        &log,
+    );
+    assert_eq!(
+        stage_records_in(dir.path())["itunes_lookup"]
+            .outcome
+            .as_deref(),
+        Some("done")
+    );
+    // The stop: nothing more is recorded, but the final write still happens.
+    write_early_manifest(dir.path());
+    let kept = stage_records_in(dir.path());
+    assert_eq!(kept["itunes_lookup"].outcome.as_deref(), Some("done"));
+    assert!(
+        !kept.contains_key("replaygain"),
+        "a stage never run has no record"
+    );
+}
+
+/// Files are listed at the names they have NOW (after the renames), relative
+/// to the folder, and a second flush adds to the first rather than replacing it.
+#[test]
+fn records_list_final_names_and_later_flushes_add_to_earlier_ones() {
+    use crate::services::enrichment_gaps::EnrichmentStage as Stage;
+    use crate::services::enrichment_record::StageLog;
+    let dir = tempfile::tempdir().unwrap();
+    write_early_manifest(dir.path());
+    let renamed = dir.path().join("01 A [Explicit].m4a");
+    std::fs::write(&renamed, b"x").unwrap();
+    std::fs::write(dir.path().join("01 A [Explicit].lrc"), b"x").unwrap();
+    let mut log = StageLog::default();
+    log.record_sidecar(
+        Stage::EnhancedLrc,
+        true,
+        std::slice::from_ref(&renamed),
+        "lrc",
+    );
+    record_stages(
+        dir.path().to_str().unwrap(),
+        &[RECORD_URL.to_string()],
+        Some("alac"),
+        &log,
+    );
+    let mut later = StageLog::default();
+    later.record_counted(Stage::ReplayGain, &[renamed], Some(1));
+    record_stages(
+        dir.path().to_str().unwrap(),
+        &[RECORD_URL.to_string()],
+        Some("alac"),
+        &later,
+    );
+    let recs = stage_records_in(dir.path());
+    assert_eq!(
+        recs["enhanced_lrc"].files,
+        vec!["01 A [Explicit].m4a".to_string()]
+    );
+    assert_eq!(recs["replaygain"].outcome.as_deref(), Some("done"));
+}
+
+/// Recording never invents a manifest or a source: with none, nothing is written.
+#[test]
+fn recording_without_a_manifest_writes_nothing() {
+    use crate::services::enrichment_gaps::EnrichmentStage as Stage;
+    use crate::services::enrichment_record::{Outcome, StageLog};
+    let dir = tempfile::tempdir().unwrap();
+    let mut log = StageLog::default();
+    log.record_whole(Stage::ItunesLookup, Outcome::Done);
+    record_stages(
+        dir.path().to_str().unwrap(),
+        &[RECORD_URL.to_string()],
+        Some("alac"),
+        &log,
+    );
+    assert!(!dir.path().join("manifest.meedyadl").exists());
+}
+
+/// The enrichment task writes the manifest before its first stage and saves
+/// records at the three later points (source check; the order is the point).
+#[test]
+fn enrichment_writes_the_manifest_first_and_flushes_records() {
+    let src = include_str!("processing.rs");
+    let early = src
+        .find("let stage_log = crate::services::enrichment_record::StageLog::shared()")
+        .expect("the stage log is made");
+    let step0 = src[early..]
+        .find("--- Step 0: iTunes Lookup")
+        .expect("step 0");
+    assert!(
+        src[early..early + step0].contains("write_manifest("),
+        "the early manifest write comes before Step 0"
+    );
+    assert!(
+        src.matches("record_stages(").count() >= 3,
+        "records are saved after the renames, after Steps 4/5/6b and at the end"
+    );
+}

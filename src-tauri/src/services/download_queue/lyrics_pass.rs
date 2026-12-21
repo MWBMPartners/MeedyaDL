@@ -96,6 +96,30 @@ pub(crate) fn classify<E>(fetch: &Result<Option<String>, E>, placed: bool) -> Wo
     }
 }
 
+/// How Step 1b ended, for the record kept in the manifest (#759): `None` when
+/// it did not run (nothing to record), done when every track is word-timed or
+/// Apple Music has none for some, failed when any track could not be checked
+/// or saved, and nothing-available when Apple Music had none for any.
+pub(crate) fn step_1b_record_outcome(
+    result: &Step1b,
+) -> Option<crate::services::enrichment_record::Outcome> {
+    use crate::services::enrichment_record::Outcome;
+    let Step1b::Ran(tracks) = result else {
+        return None;
+    };
+    if needs_gamdl_fallback(result) {
+        return Some(Outcome::Failed);
+    }
+    if tracks
+        .iter()
+        .any(|t| t.outcome == WordLyricsOutcome::WordTimed)
+    {
+        Some(Outcome::Done)
+    } else {
+        Some(Outcome::NothingAvailable)
+    }
+}
+
 /// Whether the GAMDL pass has anything to do after Step 1b.
 ///
 /// Yes when Step 1b did not run, or left any track it could not check or
@@ -2017,6 +2041,31 @@ mod tests {
             looked_up,
             wrote_ttml: None,
         }
+    }
+
+    // ---------------- the record kept in the manifest (#759) ----------------
+
+    #[test]
+    fn step_1b_outcome_for_the_manifest_record() {
+        use crate::services::enrichment_record::Outcome;
+        assert_eq!(step_1b_record_outcome(&Step1b::NotRun), None);
+        let ran = |o| Step1b::Ran(vec![result(o, true)]);
+        assert_eq!(
+            step_1b_record_outcome(&ran(WordLyricsOutcome::WordTimed)),
+            Some(Outcome::Done)
+        );
+        assert_eq!(
+            step_1b_record_outcome(&ran(WordLyricsOutcome::AppleHasNone)),
+            Some(Outcome::NothingAvailable)
+        );
+        assert_eq!(
+            step_1b_record_outcome(&ran(WordLyricsOutcome::CouldNotAsk)),
+            Some(Outcome::Failed)
+        );
+        assert_eq!(
+            step_1b_record_outcome(&ran(WordLyricsOutcome::NotPlaced)),
+            Some(Outcome::Failed)
+        );
     }
 
     // ---------------- classification ----------------
