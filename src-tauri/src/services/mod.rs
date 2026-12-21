@@ -257,8 +257,8 @@ pub mod replaygain_service;
 
 /// BPM (tempo) analysis service.
 ///
-/// Detects BPM from audio files using bpm-analyzer crate (wavelet decomposition)
-/// and writes the `tmpo` tag into M4A/MP4 files only.
+/// Estimates tempo by counting FFmpeg silence gaps (not a real beat tracker;
+/// accuracy is measured by an ignored test, D-132) and writes the `tmpo` tag into M4A/MP4 files only.
 ///
 /// Not active yet: nothing calls this module today, so the `bpm_analysis_enabled`
 /// setting has no effect (#1160).
