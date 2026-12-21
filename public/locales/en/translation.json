@@ -269,6 +269,7 @@
     "panelLabel": "Show a small progress panel while downloading",
     "panelDescription": "A small panel at the top of the screen shows what is downloading and how far it has got. It stays above other windows and hides itself when the downloads finish. Drag it to move it.",
     "panelRegion": "Download progress",
+    "panelBar": "Overall progress",
     "panelOf": "{{done}} of {{total}}",
     "panelFinished": "Finished",
     "panelPause": "Pause",

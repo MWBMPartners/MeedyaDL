@@ -155,7 +155,7 @@ export function ProgressPanel() {
 
       <div
         role="progressbar"
-        aria-label={t('liveProgress.panelRegion')}
+        aria-label={t('liveProgress.panelBar')}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={payload.percent}

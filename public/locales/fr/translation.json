@@ -269,6 +269,7 @@
     "panelLabel": "Afficher un petit panneau de progression pendant les téléchargements",
     "panelDescription": "Un petit panneau en haut de l'écran montre ce qui se télécharge et où il en est. Il reste au-dessus des autres fenêtres et se masque à la fin des téléchargements. Faites-le glisser pour le déplacer.",
     "panelRegion": "Progression des téléchargements",
+    "panelBar": "Progression globale",
     "panelOf": "{{done}} sur {{total}}",
     "panelFinished": "Terminé",
     "panelPause": "Mettre en pause",

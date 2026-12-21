@@ -269,6 +269,7 @@
     "panelLabel": "Kleines Fortschrittsfenster während des Downloads zeigen",
     "panelDescription": "Ein kleines Fenster oben auf dem Bildschirm zeigt, was heruntergeladen wird und wie weit es ist. Es bleibt über anderen Fenstern und verschwindet, wenn die Downloads fertig sind. Zum Verschieben ziehen.",
     "panelRegion": "Download-Fortschritt",
+    "panelBar": "Gesamtfortschritt",
     "panelOf": "{{done}} von {{total}}",
     "panelFinished": "Fertig",
     "panelPause": "Pausieren",

@@ -77,7 +77,7 @@ describe('ProgressPanel', () => {
     expect(screen.getByText(/Artist — Album — "Song"/)).toBeInTheDocument();
     expect(screen.getByText('61%')).toBeInTheDocument();
     expect(screen.getByText('4 of 7')).toBeInTheDocument();
-    const bar = screen.getByRole('progressbar');
+    const bar = screen.getByRole('progressbar', { name: 'Overall progress' });
     expect(bar).toHaveAttribute('aria-valuenow', '42');
     expect(bar).toHaveAttribute('aria-valuetext', '42 percent, 3 left');
     expect(screen.getByRole('region', { name: 'Download progress' })).toBeInTheDocument();
