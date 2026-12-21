@@ -128,6 +128,18 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-120](D-120-gamdl-5-owner-tries-it-by-hand-first.md) | 2026-12-18 | GAMDL 5: the owner tries it by hand first, then decides on building the sign-in | In force |
 | [D-121](D-121-gamdl-5-stuck-run-ended-after-the-existing-hour.md) | 2026-12-18 | On GAMDL 5 only, a stuck run is ended after the existing one-hour limit | In force |
 | [D-122](D-122-delete-dormant-channel-workflows-from-beta-and-release-candidate.md) | 2026-12-18 | Delete the dormant nightly, weekly and monthly workflow files from beta and release-candidate | Carried out in pull requests #1596 and #1597 (not merged) |
+| [D-123](D-123-history-mirrors-the-queue-for-failed-file-checks.md) | 2026-12-21 | History shows a download that fails its file check as failed | In force |
+| [D-124](D-124-macos-progress-pill-menu-bar-first.md) | 2026-12-21 | The Mac live progress display starts as a menu-bar figure, then a small window | In force |
+| [D-125](D-125-captions-creation-lives-in-core-muxer-used-if-installed.md) | 2026-12-21 | CEA-608/708 caption creation belongs in MeedyaSuite-core; MeedyaMuxer is used if installed | In force |
+| [D-126](D-126-tools-mirror-signing-key-with-attestation-fallback.md) | 2026-12-21 | The tools mirror is signed with our own key, with GitHub attestations as a fallback | In force |
+| [D-127](D-127-spotify-uses-the-existing-silence-limit.md) | 2026-12-21 | Spotify downloads reuse the existing silence limit setting | In force |
+| [D-128](D-128-spotify-addon-own-environment-and-checked-lists.md) | 2026-12-21 | Spotify's add-on gets its own Python environment and a checked file list | In force |
+| [D-129](D-129-remove-spotify-cover-art-branch-add-apple-music-fallback.md) | 2026-12-21 | Remove the unreachable Spotify cover-art branch; fall back to Apple Music, then MusicBrainz | In force |
+| [D-130](D-130-loudness-tags-for-mkv-and-mka.md) | 2026-12-21 | Loudness tags are saved into MKV and MKA files | In force |
+| [D-131](D-131-usage-statistics-design-document-first.md) | 2026-12-21 | Anonymous usage statistics: draft one design document before building | In force |
+| [D-132](D-132-keep-the-unused-commands-as-reserved.md) | 2026-12-21 | Keep the eight unused backend commands; mark them reserved for future use | In force |
+| [D-133](D-133-weekly-workflow-drift-report-easy-to-disable.md) | 2026-12-21 | A weekly report of workflow-file differences between branches, easy to switch off | In force |
+| [D-134](D-134-one-pull-request-for-the-enhancement-work.md) | 2026-12-21 | All the enhancement work goes into a single pull request to alpha | In force |
 
 ## Forward links
 
