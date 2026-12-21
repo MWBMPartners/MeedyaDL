@@ -1991,7 +1991,12 @@ fn replacing_another_downloads_note_says_so_but_your_own_does_not() {
     let mut pending = Pending::default();
     pending.checks.push(check("old"));
     let told = pending.take_over(&file, "new");
-    assert!(told.is_some_and(|l| l.contains("a.m4a")));
+    assert_eq!(told.as_deref(), Some(file.as_path()));
+    assert!(replaced_line(std::slice::from_ref(&file)).is_some_and(|l| l.contains("a.m4a")));
+    // Several files make one line, not one each.
+    let many = replaced_line(&[file.clone(), file.clone(), file.clone()]).unwrap();
+    assert!(many.starts_with("3 files"));
+    assert!(replaced_line(&[]).is_none());
     assert!(pending.checks.is_empty());
 
     pending.checks.push(check("same"));

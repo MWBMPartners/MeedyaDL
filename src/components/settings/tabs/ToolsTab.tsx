@@ -874,6 +874,11 @@ function GamdlVersionManagement({
     onConfirm: () => {
       if (supportWindowRef.current) {
         void requestInstall({ version: supportWindowRef.current.recommended, isRecommended: true });
+      } else {
+        addToast(
+          'MeedyaDL could not find out which GAMDL version it recommends. Check your internet connection and try again.',
+          'error'
+        );
       }
     },
   });
@@ -1054,7 +1059,12 @@ function GamdlVersionManagement({
   );
 }
 
-/** The newest GAMDL major version this build can run (the backend's `HIGHEST_DRIVABLE_MAJOR`). */
+/**
+ * The newest GAMDL major version this build can run (the backend's
+ * `HIGHEST_DRIVABLE_MAJOR` in `gamdl_capabilities.rs`). A Rust test
+ * (`the_page_and_the_backend_agree_on_the_highest_drivable_major`) reads this
+ * line and fails if the two numbers differ.
+ */
 const HIGHEST_DRIVABLE_MAJOR = 4;
 
 /**
