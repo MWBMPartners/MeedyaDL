@@ -470,28 +470,40 @@ fn all_have_sibling(audio_files: &[std::path::PathBuf], ext: &str) -> bool {
     })
 }
 
-/// Collect every audio file directly under `album_dir` (non-recursive).
+/// Collect every audio file in `album_dir` and in its disc sub-folders (one
+/// level down, as `Disc 1/…` layouts put them). MeedyaDL's own working folders
+/// are never entered.
 pub(crate) fn collect_audio_files(album_dir: &Path) -> Vec<std::path::PathBuf> {
     const AUDIO_EXTS: &[&str] = &["m4a", "flac", "mp3", "ogg", "opus", "wav"];
-    let Ok(entries) = std::fs::read_dir(album_dir) else {
-        return Vec::new();
-    };
-    entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.is_file()
-                && p.extension()
-                    .and_then(|e| e.to_str())
-                    .map(|e| AUDIO_EXTS.iter().any(|a| a.eq_ignore_ascii_case(e)))
-                    .unwrap_or(false)
-        })
-        .collect()
+    let mut files = crate::utils::fs_walk::walk_dir_depth(album_dir, 1, |p| {
+        let is_audio = p.is_file()
+            && p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| AUDIO_EXTS.iter().any(|a| a.eq_ignore_ascii_case(e)));
+        is_audio.then(|| p.to_path_buf())
+    });
+    files.sort();
+    files
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audio_files_in_disc_folders_are_found_but_not_in_working_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("Disc 2")).unwrap();
+        std::fs::create_dir_all(dir.path().join(".MeedyaDL_temp.nosync")).unwrap();
+        std::fs::create_dir_all(dir.path().join("a/b")).unwrap();
+        for f in ["01 A.m4a", "Disc 2/01 B.m4a", ".MeedyaDL_temp.nosync/x.m4a", "a/b/deep.m4a", "cover.jpg"] {
+            std::fs::write(dir.path().join(f), b"x").unwrap();
+        }
+        let got = collect_audio_files(dir.path());
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(got.iter().any(|p| p.ends_with("Disc 2/01 B.m4a")));
+    }
+
     use crate::models::manifest::{EnrichmentRecord, ManifestFile, ManifestSource, ManifestTrack};
     use std::fs::File;
 
