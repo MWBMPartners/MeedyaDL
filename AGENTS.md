@@ -95,6 +95,7 @@ through `.claude/`; both tools are meant to work by the same rules.
   itself and asks no manual step of the person: `D-103`. When work stops, and what a clean review
   round means: `D-106`. Read the records.
 - **Reorder and bundle tasks** where that is more efficient, as long as nothing is dropped.
+- **Decisions on the issues too (owner, 21 Dec 2026):** every decision is also written on each GitHub issue it relates to, in the same sitting as its `docs/decisions/` record (number, answer in plain words, what it rules out, commit once built); no related issue means open one.
 - **Progress tables:** give frequent updates as a table — `# | Task | Issue | Status | Notes`
   — with each task Queued, In progress, In review, Blocked (on what), Done (commit ID) or
   Dropped (why).
