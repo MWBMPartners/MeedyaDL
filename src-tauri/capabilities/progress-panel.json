@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "progress-panel",
+  "description": "What the small progress panel window may do (#1603 step B): listen for the progress messages the app sends it, and be dragged by its background. Nothing else, and the main window's `default` capability is not widened. Limit, stated plainly: Tauri lets any window call the app's own commands unless an app manifest is used, so the panel can call them too. It loads only MeedyaDL's own page (`progress-panel.html`), never a web address, so this is accepted.",
+  "windows": ["progress-panel"],
+  "permissions": ["core:event:default", "core:window:allow-start-dragging"]
+}

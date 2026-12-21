@@ -359,6 +359,9 @@ pub struct TrayState {
     pub id: tauri::tray::TrayIconId,
     /// The disabled "Downloads: …" status line in the tray menu.
     pub downloads_item: tauri::menu::MenuItem<tauri::Wry>,
+    /// "Show Progress Panel" (Mac only; enabled only while the panel is
+    /// hidden by the person and work is running, #1603).
+    pub panel_item: Option<tauri::menu::MenuItem<tauri::Wry>>,
 }
 
 /// The tray icon's tooltip for the given queue counts.
@@ -446,6 +449,18 @@ fn setup_system_tray(
             .enabled(false)
             .build(app)?;
 
+    // "Show Progress Panel" -- Mac only (#1603). Disabled until the person has
+    // hidden the panel while work is running.
+    let panel_item = if services::live_progress::supported_here() {
+        Some(
+            MenuItemBuilder::with_id("show_panel", "Show Progress Panel")
+                .enabled(false)
+                .build(app)?,
+        )
+    } else {
+        None
+    };
+
     // Second separator -- visually groups status info from application actions
     let separator2 = PredefinedMenuItem::separator(app)?;
 
@@ -456,10 +471,14 @@ fn setup_system_tray(
     let quit_item = MenuItemBuilder::with_id("quit", "Quit MeedyaDL").build(app)?;
 
     // Assemble the tray context menu from the items defined above
-    let tray_menu = MenuBuilder::new(app)
+    let mut menu_builder = MenuBuilder::new(app)
         .item(&show_item)
         .item(&separator1)
-        .item(&downloads_item)
+        .item(&downloads_item);
+    if let Some(item) = &panel_item {
+        menu_builder = menu_builder.item(item);
+    }
+    let tray_menu = menu_builder
         .item(&separator2)
         .item(&updates_item)
         .item(&quit_item)
@@ -506,6 +525,7 @@ fn setup_system_tray(
     app.manage(TrayState {
         id: tray.id().clone(),
         downloads_item,
+        panel_item,
     });
     Ok(tray)
 }
@@ -523,6 +543,8 @@ fn handle_tray_menu_event(app: &tauri::AppHandle, event: tauri::menu::MenuEvent)
                 let _ = window.set_focus();
             }
         }
+        // Bring the progress panel back after Hide (#1603)
+        "show_panel" => services::live_progress_panel::show_again(),
         // Trigger an update check by emitting an event to the frontend
         "check_updates" => {
             if let Some(window) = app.get_webview_window("main") {
@@ -1460,6 +1482,9 @@ pub fn run() {
             // Non-destructive pause/resume scheduler controls (#889).
             commands::gamdl::pause_queue,
             commands::live_progress::set_live_progress_words,
+            commands::live_progress::hide_progress_panel,
+            commands::live_progress::show_main_window,
+            commands::live_progress::get_live_progress,
             commands::gamdl::resume_queue,
             commands::gamdl::is_queue_paused,
             commands::gamdl::get_queue_status,

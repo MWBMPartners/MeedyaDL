@@ -19,6 +19,8 @@ use std::sync::{LazyLock, RwLock};
 use tauri::Manager;
 use tokio::sync::Notify;
 
+use crate::services::live_progress_panel as panel;
+
 use crate::models::download::{DownloadState, QueueItemStatus};
 use crate::models::settings::MenuBarProgress;
 
@@ -30,6 +32,8 @@ pub struct LiveSummary {
     pub percent: u32,
     /// Items downloading, being tidied up, or waiting.
     pub left: usize,
+    /// Items finished, failed, cancelled or being tidied up (the "3 of 7").
+    pub completed: usize,
     /// Items still listed in the queue.
     pub total: usize,
     /// Whether any item is downloading or being tidied up.
@@ -56,7 +60,7 @@ impl Default for Words {
 }
 
 static WORDS: LazyLock<RwLock<Words>> = LazyLock::new(|| RwLock::new(Words::default()));
-static WAKE: LazyLock<Notify> = LazyLock::new(Notify::new);
+pub(crate) static WAKE: LazyLock<Notify> = LazyLock::new(Notify::new);
 
 /// Replaces the two words used in the figure. Empty or very long values are
 /// ignored so the menu bar can never be filled with something odd.
@@ -88,6 +92,7 @@ pub fn summarise(items: &[QueueItemStatus], paused: bool) -> LiveSummary {
     let total = items.len();
     let mut done = 0.0_f64;
     let mut left = 0;
+    let mut completed = 0;
     let mut running = false;
     for item in items {
         match item.state {
@@ -98,6 +103,7 @@ pub fn summarise(items: &[QueueItemStatus], paused: bool) -> LiveSummary {
                 let p = f64::from(item.processing_progress.unwrap_or(0.5));
                 done += p.clamp(0.0, 1.0);
                 left += 1;
+                completed += 1;
                 running = true;
             }
             DownloadState::Downloading => {
@@ -115,6 +121,7 @@ pub fn summarise(items: &[QueueItemStatus], paused: bool) -> LiveSummary {
     LiveSummary {
         percent,
         left,
+        completed,
         total,
         running,
         paused,
@@ -157,14 +164,35 @@ pub fn start(app: &tauri::AppHandle) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let mut last: Option<String> = None;
+        let mut last_text: Option<String> = None;
+        let mut panel = panel::PanelRuntime::default();
         loop {
-            WAKE.notified().await;
-            let text = current_text(&app).await;
-            if text != last {
-                apply_title(&app, text.as_deref());
-                last = text;
+            // Normally wait for a kick; while the panel's "Finished" is on
+            // show, also wake when its five seconds are up.
+            match panel.wake_after(std::time::Instant::now()) {
+                Some(wait) => {
+                    let _ = tokio::time::timeout(wait, WAKE.notified()).await;
+                }
+                None => WAKE.notified().await,
             }
+            let snapshot = take_snapshot(&app).await;
+            let text = snapshot.as_ref().and_then(|s| {
+                menu_bar_text(&s.summary, s.settings.menu_bar_progress, &current_words())
+            });
+            if text != last_text {
+                apply_title(&app, text.as_deref());
+                last_text = text;
+            }
+            let enabled = snapshot.as_ref().is_some_and(|s| s.settings.progress_panel);
+            let summary = snapshot.as_ref().map(|s| s.summary.clone());
+            panel::drive(
+                &app,
+                &mut panel,
+                enabled,
+                summary.as_ref(),
+                snapshot.as_ref().and_then(|s| s.active.as_ref()),
+            )
+            .await;
             // At most one rebuild a second; kicks during the sleep merge
             // into the single waiting permit.
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
@@ -172,25 +200,43 @@ pub fn start(app: &tauri::AppHandle) {
     });
 }
 
-/// Works out what the text should be right now.
-async fn current_text(app: &tauri::AppHandle) -> Option<String> {
+/// What the worker reads each time it wakes.
+struct Snapshot {
+    settings: crate::models::settings::AppSettings,
+    summary: LiveSummary,
+    active: Option<QueueItemStatus>,
+}
+
+fn current_words() -> Words {
+    WORDS.read().map(|w| w.clone()).unwrap_or_default()
+}
+
+/// Reads the saved settings and, only if one of the two features is on, the
+/// queue. `None` when the settings are not loaded yet.
+async fn take_snapshot(app: &tauri::AppHandle) -> Option<Snapshot> {
     let settings = app
         .try_state::<crate::services::settings_cache::SettingsCache>()
         .and_then(|c| c.peek())?;
-    if settings.menu_bar_progress == MenuBarProgress::Off {
-        return None;
-    }
+    let wanted = settings.menu_bar_progress != MenuBarProgress::Off || settings.progress_panel;
     let queue = app.try_state::<crate::services::download_queue::QueueHandle>()?;
-    let (items, paused) = {
+    let (items, paused) = if wanted {
         let q = queue.lock().await;
         (q.get_status(), q.is_paused())
+    } else {
+        (Vec::new(), false)
     };
-    let words = WORDS.read().map(|w| w.clone()).unwrap_or_default();
-    menu_bar_text(
-        &summarise(&items, paused),
-        settings.menu_bar_progress,
-        &words,
-    )
+    let summary = summarise(&items, paused);
+    let active = items.into_iter().find(|i| {
+        matches!(
+            i.state,
+            DownloadState::Downloading | DownloadState::Processing
+        )
+    });
+    Some(Snapshot {
+        settings,
+        summary,
+        active,
+    })
 }
 
 /// Puts the text on the tray icon (`None` clears it).

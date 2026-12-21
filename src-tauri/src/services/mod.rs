@@ -389,6 +389,7 @@ pub mod music_video_cover_embed;
 /// shut-down warnings) and the `notify_system` / `test_desktop_notification`
 /// commands (the page's own messages and the Settings test button).
 pub mod live_progress;
+pub mod live_progress_panel;
 pub mod notification_service;
 
 /// In-process `AppSettings` cache (#690).

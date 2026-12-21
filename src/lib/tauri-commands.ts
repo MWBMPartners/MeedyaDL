@@ -2973,6 +2973,33 @@ export function setLiveProgressWords(left: string, paused: string): Promise<void
 }
 
 /**
+ * Hides the small progress panel until the queue next starts (#1603).
+ *
+ * IPC target: `hide_progress_panel` → `commands::live_progress::hide_progress_panel`
+ */
+export function hideProgressPanel(): Promise<void> {
+  return invoke<void>('hide_progress_panel');
+}
+
+/**
+ * Brings the main window to the front (the panel's "Show MeedyaDL").
+ *
+ * IPC target: `show_main_window` → `commands::live_progress::show_main_window`
+ */
+export function showMainWindow(): Promise<void> {
+  return invoke<void>('show_main_window');
+}
+
+/**
+ * The last thing the progress panel was sent, for its first paint (#1603).
+ *
+ * IPC target: `get_live_progress` → `commands::live_progress::get_live_progress`
+ */
+export function getLiveProgress(): Promise<unknown | null> {
+  return invoke<unknown | null>('get_live_progress');
+}
+
+/**
  * Saves trimmed activity log entries to a session log file for debugging.
  *
  * Called when the activity store trims entries beyond MAX_ENTRIES.

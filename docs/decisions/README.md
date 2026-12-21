@@ -154,6 +154,7 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-146](D-146-holding-folder-failed-songs-kept-and-album-loudness-measured.md) | 2026-12-21 | Holding folder (#1448): what happens to a song that fails its check and cannot be repaired, and to album loudness? | In force (not built) |
 | [D-150](D-150-menu-bar-figure-is-built-by-the-backend-in-the-chosen-language.md) | 2026-12-21 | Menu-bar figure (#1603 step A): who builds the text, and in which language? | In force |
 | [D-151](D-151-one-tray-icon-and-only-the-main-window-closing-quits.md) | 2026-12-21 | Tray icon and window close (#1603): one icon, and only the main window quits the app | In force |
+| [D-152](D-152-the-progress-panel-is-a-plain-rectangle-fed-by-the-backend.md) | 2026-12-21 | Progress panel (#1603 step B): how the window is built and fed | In force |
 
 ## Forward links
 

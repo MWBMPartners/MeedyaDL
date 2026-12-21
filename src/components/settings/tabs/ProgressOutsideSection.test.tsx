@@ -59,4 +59,14 @@ describe('ProgressOutsideSection', () => {
     });
     expect(useSettingsStore.getState().settings.menu_bar_progress).toBe('percent_and_count');
   });
+
+  it('offers the progress panel switch, off by default, and it changes the setting', () => {
+    render(<ProgressOutsideSection />);
+    const toggle = screen.getByRole('switch', {
+      name: /Show a small progress panel while downloading/,
+    });
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    expect(useSettingsStore.getState().settings.progress_panel).toBe(true);
+  });
 });

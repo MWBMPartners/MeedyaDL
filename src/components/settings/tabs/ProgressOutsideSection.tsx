@@ -6,14 +6,14 @@
  *
  * Mac only. On other systems the two settings still load and save (so a
  * settings file can move between computers) but nothing is drawn and the
- * backend ignores them. Step A is the menu-bar figure; the small progress
- * panel (step B) adds its switch here later.
+ * backend ignores them. Two switches: the menu-bar figure (step A) and the
+ * small progress panel (step B).
  */
 
 import { useTranslation } from 'react-i18next';
 import { usePlatform } from '@/hooks/usePlatform';
 import { useSettingsField } from '@/hooks/useSettingsField';
-import { Select, SettingsSection } from '@/components/common';
+import { Select, SettingsSection, Toggle } from '@/components/common';
 import type { MenuBarProgress } from '@/types';
 
 /** The Progress Outside the Window section of Settings > General. */
@@ -21,6 +21,7 @@ export function ProgressOutsideSection() {
   const { t } = useTranslation();
   const { platform } = usePlatform();
   const menuBar = useSettingsField('menu_bar_progress');
+  const panel = useSettingsField('progress_panel');
 
   if (platform !== 'macos') return null;
 
@@ -41,6 +42,12 @@ export function ProgressOutsideSection() {
         options={options}
         value={menuBar.value ?? 'off'}
         onChange={(e) => menuBar.set(e.target.value as MenuBarProgress)}
+      />
+      <Toggle
+        label={t('liveProgress.panelLabel')}
+        description={t('liveProgress.panelDescription')}
+        checked={panel.value}
+        onChange={panel.set}
       />
     </SettingsSection>
   );
