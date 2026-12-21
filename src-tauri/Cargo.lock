@@ -3431,7 +3431,7 @@ dependencies = [
 [[package]]
 name = "meedya-codecs"
 version = "0.4.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=72b1cf36d389c09a28321539dd94e0ba9cf34575#72b1cf36d389c09a28321539dd94e0ba9cf34575"
+source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=a75d12e3f7a8865b1d8fa1300f4163a1b157c63d#a75d12e3f7a8865b1d8fa1300f4163a1b157c63d"
 dependencies = [
  "serde",
  "serde_json",
@@ -3446,7 +3446,7 @@ dependencies = [
 [[package]]
 name = "meedya-core"
 version = "0.4.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=72b1cf36d389c09a28321539dd94e0ba9cf34575#72b1cf36d389c09a28321539dd94e0ba9cf34575"
+source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=a75d12e3f7a8865b1d8fa1300f4163a1b157c63d#a75d12e3f7a8865b1d8fa1300f4163a1b157c63d"
 dependencies = [
  "meedya-metadata",
 ]
@@ -3454,7 +3454,7 @@ dependencies = [
 [[package]]
 name = "meedya-fingerprint"
 version = "0.4.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=72b1cf36d389c09a28321539dd94e0ba9cf34575#72b1cf36d389c09a28321539dd94e0ba9cf34575"
+source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=a75d12e3f7a8865b1d8fa1300f4163a1b157c63d#a75d12e3f7a8865b1d8fa1300f4163a1b157c63d"
 dependencies = [
  "base64 0.22.1",
  "log",
@@ -3470,7 +3470,7 @@ dependencies = [
 [[package]]
 name = "meedya-lang"
 version = "0.4.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=72b1cf36d389c09a28321539dd94e0ba9cf34575#72b1cf36d389c09a28321539dd94e0ba9cf34575"
+source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=a75d12e3f7a8865b1d8fa1300f4163a1b157c63d#a75d12e3f7a8865b1d8fa1300f4163a1b157c63d"
 dependencies = [
  "serde",
  "serde_json",
@@ -3479,13 +3479,13 @@ dependencies = [
 [[package]]
 name = "meedya-lyrics"
 version = "0.4.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=72b1cf36d389c09a28321539dd94e0ba9cf34575#72b1cf36d389c09a28321539dd94e0ba9cf34575"
+source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=a75d12e3f7a8865b1d8fa1300f4163a1b157c63d#a75d12e3f7a8865b1d8fa1300f4163a1b157c63d"
 dependencies = [
  "async-trait",
  "lofty",
  "meedya-lang",
  "meedya-metadata",
- "quick-xml 0.36.2",
+ "quick-xml",
  "reqwest 0.12.28",
  "serde",
  "serde_yaml",
@@ -3495,7 +3495,7 @@ dependencies = [
 [[package]]
 name = "meedya-metadata"
 version = "0.4.0"
-source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=72b1cf36d389c09a28321539dd94e0ba9cf34575#72b1cf36d389c09a28321539dd94e0ba9cf34575"
+source = "git+https://github.com/MWBMPartners/MeedyaSuite-core?rev=a75d12e3f7a8865b1d8fa1300f4163a1b157c63d#a75d12e3f7a8865b1d8fa1300f4163a1b157c63d"
 dependencies = [
  "exacl",
  "libc",
@@ -3505,6 +3505,7 @@ dependencies = [
  "meedya-fingerprint",
  "meedya-lang",
  "mp4ameta",
+ "objc2",
  "objc2-foundation",
  "regex",
  "rustix 1.1.6",
@@ -4530,7 +4531,7 @@ checksum = "327a4cb2ad49dc48adfdc9da89e22c64d488b508c67a044d71ba729e4521a285"
 dependencies = [
  "base64 0.23.1",
  "indexmap 2.14.2",
- "quick-xml 0.42.0",
+ "quick-xml",
  "serde",
  "time",
 ]
@@ -4715,21 +4716,12 @@ checksum = "a993555f31e5a609f617c12db6250dedcac1b0a85076912c436e6fc9b2c8e6a3"
 
 [[package]]
 name = "quick-xml"
-version = "0.36.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7649a7b4df05aed9ea7ec6f628c67c9953a43869b8bc50929569b2999d443fe"
-dependencies = [
- "memchr",
- "serde",
-]
-
-[[package]]
-name = "quick-xml"
 version = "0.42.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
 dependencies = [
  "memchr",
+ "serde",
 ]
 
 [[package]]

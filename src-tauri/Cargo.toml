@@ -102,8 +102,8 @@ tauri-build = { version = "2", features = [] }
 # `full` set also pulls in modules that depend on `chrono`, which is no longer
 # maintained (RUSTSEC-2026-0543; MeedyaDL stopped using it in #1449).
 #
-# **Pinned to commit `72b1cf3` of core's `work/safe-new-file-writing` branch**
-# (core 0.4.0: main's `eb0c45d` plus the new-file publishing, #1448), which holds the shared tag list and safe saving (core #123) and
+# **Pinned to commit `a75d12e` on core `main`** (the merge commit of core pull
+# request #156: core 0.4.0, main's `eb0c45d` plus the new-file publishing, #1448), which holds the shared tag list and safe saving (core #123) and
 # the file checks (core #125, switched on by `check-ffmpeg`: it runs the
 # FFmpeg the app already installs, as a separate program, and links nothing).
 # It includes the fixes for FFmpeg 7 and 8 calling healthy files damaged.
@@ -117,7 +117,7 @@ tauri-build = { version = "2", features = [] }
 #   3. `cargo update -p meedya-core -p meedya-fingerprint -p meedya-lyrics`
 #      to refresh Cargo.lock.
 #   4. Run the full test suite — upstream may have changed APIs.
-meedya-core = { git = "https://github.com/MWBMPartners/MeedyaSuite-core", rev = "72b1cf36d389c09a28321539dd94e0ba9cf34575", default-features = false, features = ["metadata", "check-ffmpeg"] }
+meedya-core = { git = "https://github.com/MWBMPartners/MeedyaSuite-core", rev = "a75d12e3f7a8865b1d8fa1300f4163a1b157c63d", default-features = false, features = ["metadata", "check-ffmpeg"] }
 
 # meedya-lang -- The shared implementation of the Media Language & BCP 47
 # Policy (MWBM-MEDIA-LANG 1.0.0): reading, putting into standard form,
@@ -139,7 +139,7 @@ meedya-core = { git = "https://github.com/MWBMPartners/MeedyaSuite-core", rev = 
 # resolve git reference". Re-pin to the merge commit on core `main` once it
 # lands — tracked in #1255.
 #
-# Pin history: `72b1cf36` (re-pinned with the other core crates, 21 Dec 2026; the
+# Pin history: `a75d12e3` (core `main`, merge of core #156, 21 Dec 2026); `72b1cf36` (the same code on core's work branch, before it was merged; the
 # language crate and policy files are unchanged since `aaaa585a`); `995becb7` (first use, 28 Sept 2026); `aaaa585a` (the reviewed
 # revision 6 of the crate and policy, same day — its item traits share a
 # `RoleItem` parent, `LanguageTag` equality compares tag and kind only, the
@@ -154,7 +154,7 @@ meedya-core = { git = "https://github.com/MWBMPartners/MeedyaSuite-core", rev = 
 # `python3 scripts/media-lang/check_copies.py --update <commit>` — the crate
 # and the copies of the test cases must move together, or the conformance
 # test is checking the crate against the wrong answers.
-meedya-lang = { git = "https://github.com/MWBMPartners/MeedyaSuite-core", rev = "72b1cf36d389c09a28321539dd94e0ba9cf34575" }
+meedya-lang = { git = "https://github.com/MWBMPartners/MeedyaSuite-core", rev = "a75d12e3f7a8865b1d8fa1300f4163a1b157c63d" }
 
 # ---- Tauri Framework & Plugins ----
 # These provide the core application framework and platform-specific capabilities.
@@ -510,8 +510,8 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 # Both are pinned to the same `rev` as `meedya-core` above (a merge commit
 # on core `main`), so `cargo update` cannot move them on its own. Re-pin them
 # together with `meedya-core`. Release builds still honour `Cargo.lock`.
-meedya-fingerprint = { git = "https://github.com/MWBMPartners/MeedyaSuite-core", rev = "72b1cf36d389c09a28321539dd94e0ba9cf34575", features = ["chromaprint"] }
-meedya-lyrics      = { git = "https://github.com/MWBMPartners/MeedyaSuite-core", rev = "72b1cf36d389c09a28321539dd94e0ba9cf34575" }
+meedya-fingerprint = { git = "https://github.com/MWBMPartners/MeedyaSuite-core", rev = "a75d12e3f7a8865b1d8fa1300f4163a1b157c63d", features = ["chromaprint"] }
+meedya-lyrics      = { git = "https://github.com/MWBMPartners/MeedyaSuite-core", rev = "a75d12e3f7a8865b1d8fa1300f4163a1b157c63d" }
 
 # ---- Credential encryption for .meedyabundle (#876 P4) ----
 

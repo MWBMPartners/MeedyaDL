@@ -1,7 +1,7 @@
 # MWBM-MEDIA-LANG copy lock. Written by scripts/media-lang/check_copies.py
 # --init / --update; do not edit by hand. Master: MWBMPartners/MeedyaSuite-core.
 policy MWBM-MEDIA-LANG 1.0.0
-source MWBMPartners/MeedyaSuite-core 72b1cf36d389c09a28321539dd94e0ba9cf34575
+source MWBMPartners/MeedyaSuite-core a75d12e3f7a8865b1d8fa1300f4163a1b157c63d
 file 19c81cbc4300c96efb2d7b3c4c4778497208708ae72c42b3f8c5f306611e34e1 docs/standards/media-language-bcp47-policy.md docs/standards/media-language-bcp47-policy.md
 file 548cb0c94621e6814b69fbb561a5815113df63c8e10949681733aab35d852ec0 tests/fixtures/bcp47-language-policy-v1.json tests/fixtures/bcp47-language-policy-v1.json
 file 773bd7fb6607dacd7d4283908f9b229b3f22969230d0266df49d5bcc52be0577 tests/fixtures/bcp47-language-policy-v1.schema.json tests/fixtures/bcp47-language-policy-v1.schema.json
