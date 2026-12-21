@@ -204,7 +204,8 @@ pub fn start(app: &tauri::AppHandle) {
             let snapshot = take_snapshot(&app).await;
             ACTIVE.store(
                 snapshot.as_ref().is_none_or(|s| {
-                    s.settings.menu_bar_progress != MenuBarProgress::Off || s.settings.progress_panel
+                    s.settings.menu_bar_progress != MenuBarProgress::Off
+                        || s.settings.progress_panel
                 }),
                 Ordering::Relaxed,
             );
