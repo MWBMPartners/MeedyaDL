@@ -45,6 +45,10 @@ MeedyaDL will not switch you to a less finished build by itself.
 
 **Going back to Stable from a pre-release build.** If you use the wrapper with GAMDL 3.6 or newer and leave the **Wrapper URL** box blank (automatic), an older build does not understand a blank box. After you go back, type your wrapper address once in **Settings > Advanced > Wrapper** (for example `http://127.0.0.1`). See [Wrapper](wrapper.md).
 
+## Arch Linux
+
+An installable package for Arch Linux (and its relatives) is being tried with Alpha builds only for now. If you installed MeedyaDL from it, updates are installed through your system's package tool and ask for your password. If that cannot happen, MeedyaDL keeps the downloaded file and shows the one command to run yourself. On Beta, RC and Stable there is no Arch package yet, so a copy installed from it is not offered an update there.
+
 <details>
 <summary>More detail: how builds are named</summary>
 
