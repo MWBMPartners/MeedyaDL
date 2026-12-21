@@ -9638,3 +9638,92 @@ fn enrichment_writes_the_manifest_first_and_flushes_records() {
         "records are saved after the renames, after Steps 4/5/6b and at the end"
     );
 }
+
+// ---------------------------------------------------------------------------
+// The tidying-up task's step order (#1209). The task is being split into
+// `enrichment/` modules; these two tests prove the split changes nothing
+// about which steps run or in what order.
+// ---------------------------------------------------------------------------
+
+/// The text of the tidying-up task, wherever it lives.
+fn enrichment_text() -> String {
+    let src = include_str!("processing.rs");
+    let from = src
+        .find("let companion_gate = enrich_gate;")
+        .expect("the tidying-up task starts here");
+    let to = from
+        + src[from..]
+            .find("let completion_is_apple_music")
+            .expect("the completion task follows");
+    src[from..to].to_string()
+}
+
+/// Each `// --- ` heading of the task, in order, with the first line of code
+/// after it (that line is the step's switch, so it shows which steps run).
+fn enrichment_step_outline(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let mut out = String::new();
+    for (i, line) in lines.iter().enumerate() {
+        if !line.starts_with("// --- ") {
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+        if let Some(code) = lines[i + 1..]
+            .iter()
+            .find(|l| !l.is_empty() && !l.starts_with("//"))
+        {
+            out.push_str("    ");
+            out.push_str(code);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// Which steps run, under which switch, in which order: pinned by a fixed
+/// file made before the task was split.
+#[test]
+fn enrichment_steps_and_their_switches_are_unchanged() {
+    crate::utils::golden::assert_golden(
+        "services/download_queue/enrichment_golden/step_outline.txt",
+        &enrichment_step_outline(&enrichment_text()),
+    );
+}
+
+/// The headings appear in the order the 16 Nov 2026 design set.
+#[test]
+fn enrichment_steps_run_in_the_set_order() {
+    const ENRICHMENT_ORDER: &[&str] = &[
+        "--- Step 0: iTunes Lookup",
+        "--- Step 1b: MeedyaDL's own word-level",
+        "--- Step 1b (GAMDL 4.0.2+)",
+        "--- Step 1: Enriched metadata tagging",
+        "--- Other album folders",
+        "--- Post-step 1: Rename cover art",
+        "--- Post-step 1b: Cover-art fallback",
+        "--- Post-step 1c:",
+        "--- Step 1a: Dump raw API",
+        "--- Step 2: Enhanced LRC",
+        "--- Step 2b: Lyrics format fallback",
+        "--- Step 2c: WebVTT",
+        "--- Step 2d: Rich SRT",
+        "--- Step 2e: Subtitle embedding",
+        "--- Step 2f: ASS",
+        "--- Step 2g: Lyricsfile",
+        "--- Per-file renames",
+        "--- Step 3: Animated artwork",
+        "--- Step 3b: Artist promo video",
+        "--- Steps 4 + 5 + 6b lookup",
+        "--- Step 6: Music video companion",
+        "--- Step 6b: Download MusicBrainz",
+    ];
+    let text = enrichment_text();
+    let mut at = 0;
+    for name in ENRICHMENT_ORDER {
+        let found = text[at..]
+            .find(name)
+            .unwrap_or_else(|| panic!("`{name}` is missing or out of order"));
+        at += found;
+    }
+}
