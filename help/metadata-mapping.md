@@ -118,7 +118,7 @@ These are the ordinary tags every player knows. Most are written during the down
 | `trkn` | Track number | number pair | (this track, total tracks) |
 | `disk` | Disc number | number pair | (this disc, total discs). The total is filled if empty. |
 | `covr` | Cover artwork | image | Embedded JPEG or PNG |
-| `tmpo` | BPM | number | Beats per minute. MeedyaDL does not write this yet. |
+| `tmpo` | BPM | number | Beats per minute. Not active yet: MeedyaDL does not write this tag at the moment. |
 | `cpil` | Compilation flag | yes/no | Marks a compilation. Filled if empty. |
 | `©lyr` | Lyrics | text | Embedded lyrics (Enhanced LRC when available) |
 | `pgap` | Gapless | yes/no | Gapless-playback hint |
