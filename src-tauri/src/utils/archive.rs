@@ -1073,6 +1073,55 @@ mod tests {
         assert!(r.unwrap_err().contains("fingerprint"));
     }
 
+    /// A real mismatch (#1547): a local server hands out a small file whose
+    /// fingerprint is not the one asked for. The download is refused in plain
+    /// English, nothing is extracted, and no downloaded file is left in the
+    /// temporary folder.
+    #[tokio::test]
+    async fn a_fingerprint_mismatch_refuses_and_leaves_no_temp_file() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let body = b"not the file the fingerprint was published for";
+        tokio::spawn(async move {
+            if let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = [0u8; 2048];
+                let _ = sock.read(&mut buf).await;
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = sock.write_all(head.as_bytes()).await;
+                let _ = sock.write_all(body).await;
+                let _ = sock.shutdown().await;
+            }
+        });
+
+        let file_name = format!("mismatch-test-{}-{port}.zip", std::process::id());
+        let url = format!("http://127.0.0.1:{port}/{file_name}");
+        let dest = tempfile::tempdir().unwrap();
+        let wrong = "a".repeat(64);
+
+        let err = download_and_extract_verified(&url, dest.path(), ArchiveFormat::Zip, &wrong)
+            .await
+            .unwrap_err();
+        assert!(is_checksum_mismatch(&err), "{err}");
+
+        // Nothing was extracted.
+        assert_eq!(std::fs::read_dir(dest.path()).unwrap().count(), 0);
+
+        // No folder of ours still holds the downloaded file.
+        let prefix = format!("meedyadl-download-{}-", std::process::id());
+        for entry in std::fs::read_dir(std::env::temp_dir()).unwrap().flatten() {
+            if entry.file_name().to_string_lossy().starts_with(&prefix) {
+                assert!(
+                    !entry.path().join(&file_name).exists(),
+                    "the temporary file was left behind"
+                );
+            }
+        }
+    }
+
     #[test]
     fn unchecked_download_and_extract_no_longer_exists() {
         let src = include_str!("../services/dependency_manager.rs").to_string()
