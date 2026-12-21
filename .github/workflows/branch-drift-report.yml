@@ -1,0 +1,141 @@
+# Copyright (c) 2024-2026 MeedyaSuite
+# Licensed under the MIT License. See LICENSE file in the project root.
+#
+# Branch Drift Report
+# ===================
+#
+# WHY THIS EXISTS (#1137 part B, decision D-133)
+# ----------------------------------------------
+# Some workflow and script files are meant to be the same on all four channel
+# branches (alpha, beta, release-candidate, main). When one of them quietly
+# differs, a safety net can be missing from a branch and nothing says so (two
+# of the four incidents behind #1137 were exactly this).
+#
+# WHAT THIS DOES
+# --------------
+# Once a week it compares the files named `same` in
+# `.github/scripts/branch-drift-files.txt` across the four branches. It only
+# READS: nothing is copied between branches and nothing is pushed.
+#   * everything matches: it says nothing, opens nothing (and closes its
+#     tracking issue if one was open);
+#   * something differs: it opens ONE tracking issue, or updates the open one
+#     in place, naming the file and which branch differs;
+#   * it could not check (a branch could not be read, or the list is broken):
+#     the run FAILS. "I could not look" is never reported as "no drift".
+#
+# SWITCHING IT OFF
+# ----------------
+# Set the repository variable DRIFT_REPORT_ENABLED to `false` (Settings >
+# Secrets and variables > Actions > Variables). The weekly run is then
+# skipped entirely. A manual run (workflow_dispatch) still works, because
+# someone asked for it by hand. Delete the variable to switch it back on.
+#
+# WHERE IT RUNS FROM
+# ------------------
+# A schedule only fires from the default branch, so this file has to reach
+# `main` before the weekly run ever happens (see CLAUDE.md, "Conserving
+# GitHub Actions Minutes"). Until then, only a manual run can use it.
+
+name: Branch Drift Report
+
+on:
+  schedule:
+    # Monday 07:00 UTC, after the other Monday health checks.
+    - cron: '0 7 * * 1'
+  workflow_dispatch:
+    inputs:
+      show_inventory:
+        description: 'Also list every workflow/script file with the branches that have it (a measuring aid)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: branch-drift-report
+  cancel-in-progress: false
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The one switch. `vars.X` is empty when the variable is not set, so the
+    # report is ON unless someone sets it to exactly `false`. Manual runs are
+    # not affected.
+    if: github.event_name == 'workflow_dispatch' || vars.DRIFT_REPORT_ENABLED != 'false'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          fetch-depth: 1
+
+      - name: Fetch the four channel branches
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin \
+            '+refs/heads/alpha:refs/remotes/origin/alpha' \
+            '+refs/heads/beta:refs/remotes/origin/beta' \
+            '+refs/heads/release-candidate:refs/remotes/origin/release-candidate' \
+            '+refs/heads/main:refs/remotes/origin/main'
+
+      - name: Show the inventory (manual run only)
+        if: github.event_name == 'workflow_dispatch' && inputs.show_inventory
+        run: |
+          set -euo pipefail
+          {
+            echo "### Workflow and script files by branch"
+            python3 -I .github/scripts/branch_drift_report.py \
+              --list .github/scripts/branch-drift-files.txt --inventory .github/workflows .github/scripts .github/actions
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Compare, then open, update or close the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          REPORT="$(mktemp)"
+          RC=0
+          python3 -I .github/scripts/branch_drift_report.py \
+            --list .github/scripts/branch-drift-files.txt --out "$REPORT" || RC=$?
+
+          if [ "$RC" -eq 2 ]; then
+            echo "::error::The drift check could not run (see above). This is a failure, not a clean result."
+            exit 1
+          fi
+
+          MARKER_TITLE="[branch-drift] workflow files that should match differ between channel branches"
+          # Exact-title match on the list, so a similar-looking issue is never
+          # edited by mistake. If the listing fails the pipeline fails (pipefail
+          # is on): "could not ask" must not be read as "no open issue".
+          if ! EXISTING=$(gh issue list --repo "$REPO" --state open --search "in:title \"[branch-drift]\"" --json number,title --limit 20 \
+              | jq -r --arg t "$MARKER_TITLE" '[.[] | select(.title == $t)][0].number // empty'); then
+            echo "::error::Could not read the existing tracking issue; stopping instead of guessing."
+            exit 1
+          fi
+
+          if [ "$RC" -eq 1 ]; then
+            gh label create workflow-drift --repo "$REPO" --color "D93F0B" \
+              --description "Workflow files that should match differ between channel branches" --force >/dev/null 2>&1 || true
+            if [ -n "$EXISTING" ]; then
+              gh issue edit "$EXISTING" --repo "$REPO" --body-file "$REPORT"
+              echo "::warning::Updated drift tracking issue #$EXISTING."
+            else
+              gh issue create --repo "$REPO" --title "$MARKER_TITLE" --label workflow-drift --body-file "$REPORT"
+              echo "::warning::Opened a drift tracking issue."
+            fi
+            exit 0
+          fi
+
+          # RC is 0: everything matches.
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --repo "$REPO" \
+              --body "Every listed file is identical on all four channel branches again — closing."
+            gh issue close "$EXISTING" --repo "$REPO" --reason completed
+            echo "::notice::Closed drift tracking issue #$EXISTING."
+          else
+            echo "::notice::No drift."
+          fi

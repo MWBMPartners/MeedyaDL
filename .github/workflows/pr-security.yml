@@ -670,7 +670,7 @@ jobs:
         if: success() || failure()
         run: |
           failed=0
-          for t in tools/audit-checks/test_*.py; do
+          for t in tools/audit-checks/test_*.py .github/scripts/test_branch_drift_report.py; do
             echo "::group::$t"
             if ! python3 "$t"; then
               echo "::error file=$t::Self-test failed"
