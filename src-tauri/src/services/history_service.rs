@@ -209,6 +209,39 @@ fn mark_repaired_in(entries: &mut [HistoryEntry], url: &str) -> bool {
     changed
 }
 
+/// Finds the entry that says `url` was downloaded: only a success counts, so
+/// a download that failed its file check is not "already downloaded" (#1583).
+pub fn previous_success<'a>(entries: &'a [HistoryEntry], url: &str) -> Option<&'a HistoryEntry> {
+    entries
+        .iter()
+        .find(|e| e.url == url && e.status == "success")
+}
+
+/// Turns the success entry for `url` into a failed one, because every file
+/// of that download failed its check. The message must start with
+/// `ALL_FAILED_PREFIX`, which is how a later repair finds the entry again.
+/// Returns whether anything changed.
+fn mark_check_failed_in(entries: &mut [HistoryEntry], url: &str, message: &str) -> bool {
+    let url = normalize_url_for_history_dedup(url);
+    let mut changed = false;
+    for entry in entries {
+        if entry.status == "success" && normalize_url_for_history_dedup(&entry.url) == url {
+            entry.status = "failed".to_string();
+            entry.error_message = Some(message.to_string());
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Records in History that a download failed its file check (D-123, #1583).
+pub fn mark_check_failed(app: &AppHandle, url: &str, message: &str) {
+    let mut entries = load_history_from_disk(app);
+    if mark_check_failed_in(&mut entries, url, message) {
+        save_history_to_disk(app, &entries);
+    }
+}
+
 /// Records in History that a failed download's damaged files were repaired.
 pub fn mark_repaired(app: &AppHandle, url: &str) {
     let mut entries = load_history_from_disk(app);
@@ -326,6 +359,34 @@ pub fn search_history(app: &AppHandle, query: &str) -> Vec<HistoryEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_check_turns_success_to_failed_and_a_repair_turns_it_back() {
+        let prefix = crate::services::download_check::ALL_FAILED_PREFIX;
+        let ok = make_entry("one", "success");
+        let link = ok.url.clone();
+        let mut entries = vec![ok, make_entry("two", "success")];
+        let message = format!("{prefix}1 file(s)");
+        assert!(mark_check_failed_in(&mut entries, &link, &message));
+        assert_eq!(entries[0].status, "failed");
+        assert_eq!(entries[0].error_message.as_deref(), Some(message.as_str()));
+        // Other links are untouched, and it is not done twice.
+        assert_eq!(entries[1].status, "success");
+        assert!(!mark_check_failed_in(&mut entries, &link, &message));
+        // The repair step finds it again and turns it back.
+        assert!(mark_repaired_in(&mut entries, &link));
+        assert_eq!(entries[0].status, "success");
+    }
+
+    #[test]
+    fn a_check_failed_entry_is_not_already_downloaded() {
+        let ok = make_entry("one", "success");
+        let link = ok.url.clone();
+        let mut entries = vec![ok];
+        assert!(previous_success(&entries, &link).is_some());
+        mark_check_failed_in(&mut entries, &link, "All files failed their check: x");
+        assert!(previous_success(&entries, &link).is_none());
+    }
 
     #[test]
     fn only_a_failed_by_check_entry_of_that_link_becomes_a_success() {

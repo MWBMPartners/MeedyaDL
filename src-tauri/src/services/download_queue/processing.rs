@@ -5150,6 +5150,9 @@ pub fn process_queue(
                         // copy (`enrich_is_apple_music`, see #452 / Step 1
                         // above) by move.
                         let completion_is_apple_music = is_apple_music;
+                        // The link History was written under, so a failed
+                        // file check can turn that entry to failed (#1583).
+                        let completion_first_url = urls.first().cloned().unwrap_or_default();
                         // What tells this run's files from the ones that
                         // were there before, for the check (#1508).
                         let completion_run_files = super::checking::RunFiles {
@@ -5773,6 +5776,17 @@ pub fn process_queue(
                             save_queue_to_disk(&completion_app, &completion_queue).await;
 
                             if let Some(msg) = check_failure {
+                                // History mirrors the queue (D-123): the entry
+                                // was written as a success before the check, so
+                                // turn it to failed when the item really failed.
+                                // A repair turns it back (`mark_repaired`).
+                                if result_to_announce.is_some() {
+                                    history_service::mark_check_failed(
+                                        &completion_app,
+                                        &completion_first_url,
+                                        &msg,
+                                    );
+                                }
                                 emit_download_warn(&completion_app, &completion_dl_id, &msg);
                                 let guidance = process::error_guidance("damaged");
                                 let _ = completion_app.emit(

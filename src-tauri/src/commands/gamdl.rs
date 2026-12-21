@@ -3237,9 +3237,7 @@ pub async fn check_redownload_status(
     }
 
     let history = crate::services::history_service::list_history(&app);
-    let previous = history
-        .iter()
-        .find(|e| e.url == url && e.status == "success");
+    let previous = crate::services::history_service::previous_success(&history, &url);
 
     Ok(previous.map(|entry| RedownloadInfo {
         downloaded_at: entry.completed_at.clone(),
