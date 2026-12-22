@@ -416,7 +416,7 @@ export function getGamdlWrapperNote(version: string): Promise<string | null> {
  */
 export interface StageStatus {
   stage: string;
-  status: 'complete' | 'missing' | 'unknown';
+  status: 'complete' | 'missing' | 'unknown' | 'off';
   label: string;
   key: string;
 }
@@ -428,6 +428,8 @@ export interface EnrichmentGapReport {
   missing_count: number;
   complete_count: number;
   unknown_count: number;
+  /** Stages switched off now: neither gaps nor unknown. */
+  off_count?: number;
 }
 /**
  * Wrapper for the `scan_enrichment_gaps` command.

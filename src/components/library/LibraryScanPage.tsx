@@ -210,13 +210,22 @@ function EnrichmentBadge({ report }: { report: EnrichmentGapReport | undefined }
     return <span className="text-content-tertiary text-xs">…</span>;
   }
   const { missing_count, complete_count, unknown_count, stages } = report;
+  const offList = stages
+    .filter((s) => s.status === 'off')
+    .map((s) => s.label)
+    .join('\n  • ');
+  const off_count = report.off_count ?? 0;
   const total = stages.length;
   const isComplete = missing_count === 0 && unknown_count === 0;
   if (isComplete) {
     return (
       <span
         className="inline-flex items-center gap-1 px-2 py-0.5 rounded-platform-sm text-xs font-medium bg-status-success/15 text-status-success-text"
-        title={`All ${total} enrichment stages complete.`}
+        title={
+          off_count > 0
+            ? `Every stage that is switched on is complete. Switched off (${off_count}):\n  • ${offList}`
+            : `All ${total} enrichment stages complete.`
+        }
       >
         <CheckCircle2 size={12} />
         All complete
@@ -234,8 +243,9 @@ function EnrichmentBadge({ report }: { report: EnrichmentGapReport | undefined }
   const tooltip = [
     missing_count > 0 ? `Missing (${missing_count}):\n  • ${missingList}` : null,
     unknown_count > 0
-      ? `Status unknown — Phase 2 will add ffprobe-based detection (${unknown_count}):\n  • ${unknownList}`
+      ? `Cannot be told from the files or the download record (${unknown_count}):\n  • ${unknownList}`
       : null,
+    off_count > 0 ? `Switched off, so left alone (${off_count}):\n  • ${offList}` : null,
     `Complete: ${complete_count}/${total}`,
   ]
     .filter(Boolean)

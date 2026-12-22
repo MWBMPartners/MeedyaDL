@@ -224,6 +224,10 @@ pub struct EnrichmentGapReport {
     /// Count of stages whose status couldn't be determined (Phase 1
     /// limitation for tag-embedded stages without a manifest record).
     pub unknown_count: usize,
+    /// Count of stages that are switched off now (status `"off"`). They are
+    /// neither gaps nor unknown, so they never stop an album reading "All
+    /// complete". Only the Library Scan page sets this (D-142).
+    pub off_count: usize,
 }
 
 /// Inspect an album directory + optional manifest and report
@@ -308,6 +312,7 @@ pub fn scan_album_dir(
         missing_count,
         complete_count,
         unknown_count,
+        off_count: 0,
     }
 }
 

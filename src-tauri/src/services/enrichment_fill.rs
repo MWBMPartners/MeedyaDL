@@ -99,6 +99,11 @@ pub struct Switches {
     pub acoustid: bool,
     pub replaygain: bool,
     pub cover: bool,
+    /// Steps Fill gaps cannot do itself, but whose being switched off
+    /// still means they are not gaps (they need a download).
+    pub lyrics_fallback: bool,
+    pub animated_artwork: bool,
+    pub music_videos: bool,
 }
 
 impl Switches {
@@ -115,12 +120,23 @@ impl Switches {
             acoustid: s.acoustid_enabled && has_acoustid_key,
             replaygain: s.replaygain_enabled,
             cover: s.save_cover,
+            lyrics_fallback: s.lyrics_fallback_enabled,
+            animated_artwork: s.animated_artwork_enabled,
+            music_videos: s.music_video_companion,
         }
     }
 
     /// True when `stage` is one Fill gaps could do but is switched off now.
     /// A step switched off is left alone everywhere (D-142).
     pub fn is_switched_off_stage(self, stage: EnrichmentStage) -> bool {
+        match stage {
+            EnrichmentStage::LyricsFallback => return !self.lyrics_fallback,
+            EnrichmentStage::AnimatedArtworkSquare | EnrichmentStage::AnimatedArtworkPortrait => {
+                return !self.animated_artwork
+            }
+            EnrichmentStage::MusicVideoCompanion => return !self.music_videos,
+            _ => {}
+        }
         FillStep::ALL
             .iter()
             .any(|&step| step.stage() == stage && !self.is_on(step))
@@ -158,12 +174,13 @@ pub fn plan_steps(report: &EnrichmentGapReport, switches: Switches) -> Vec<FillS
         .collect()
 }
 
-/// Turns every missing stage that is switched off now into "unknown" and
-/// recounts, so a step nobody asked for never counts as a gap.
+/// Turns every missing stage that is switched off now into "off" and
+/// recounts, so a step nobody asked for never counts as a gap and never
+/// stops an otherwise complete album reading "All complete".
 pub fn leave_out_switched_off(report: &mut EnrichmentGapReport, switches: Switches) {
     for s in report.stages.iter_mut() {
         if s.status == "missing" && switches.is_switched_off_stage(s.stage) {
-            s.status = "unknown";
+            s.status = "off";
         }
     }
     report.missing_count = report
@@ -176,7 +193,9 @@ pub fn leave_out_switched_off(report: &mut EnrichmentGapReport, switches: Switch
         .iter()
         .filter(|s| s.status == "complete")
         .count();
-    report.unknown_count = report.stages.len() - report.missing_count - report.complete_count;
+    report.off_count = report.stages.iter().filter(|s| s.status == "off").count();
+    report.unknown_count =
+        report.stages.len() - report.missing_count - report.complete_count - report.off_count;
 }
 
 /// The labels of stages the report calls missing that Fill gaps does not do,
@@ -680,6 +699,7 @@ mod tests {
             missing_count: 0,
             complete_count: 0,
             unknown_count: 0,
+            off_count: 0,
         }
     }
 
@@ -694,6 +714,9 @@ mod tests {
             acoustid: true,
             replaygain: true,
             cover: true,
+            lyrics_fallback: true,
+            animated_artwork: true,
+            music_videos: true,
         }
     }
 
@@ -763,7 +786,26 @@ mod tests {
         sw.webvtt = false;
         leave_out_switched_off(&mut r, sw);
         assert_eq!(r.missing_count, 1);
-        assert_eq!(r.stages[0].status, "unknown");
+        assert_eq!(r.stages[0].status, "off");
+        assert_eq!(r.off_count, 1);
+        assert_eq!(r.unknown_count, 0);
+    }
+
+    #[test]
+    fn steps_fill_gaps_cannot_do_are_not_gaps_when_switched_off() {
+        let mut r = report(&[
+            (EnrichmentStage::LyricsFallback, "missing"),
+            (EnrichmentStage::AnimatedArtworkSquare, "missing"),
+            (EnrichmentStage::MusicVideoCompanion, "missing"),
+        ]);
+        let mut sw = all_on();
+        sw.music_videos = false;
+        sw.animated_artwork = false;
+        leave_out_switched_off(&mut r, sw);
+        assert_eq!(r.missing_count, 1, "only the lyrics fallback is still on");
+        assert_eq!(r.off_count, 2);
+        let left = left_for_redownload(&r, &[], sw);
+        assert_eq!(left, vec![EnrichmentStage::LyricsFallback.display_name()]);
     }
 
     #[test]
