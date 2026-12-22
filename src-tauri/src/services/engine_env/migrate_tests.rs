@@ -235,4 +235,13 @@ async fn waiting_returns_at_once_when_nothing_is_moving_and_after_a_finish_other
         .await
         .expect("wakes after the move")
         .unwrap();
+
+    // #1626 item 7: a panic in the move must not leave the flag set.
+    MOVING.store(true, Ordering::SeqCst);
+    let crashed = tokio::spawn(async {
+        let _settled = MovingGuard;
+        panic!("the move crashed");
+    });
+    assert!(crashed.await.is_err());
+    assert!(!MOVING.load(Ordering::SeqCst), "the flag is cleared");
 }

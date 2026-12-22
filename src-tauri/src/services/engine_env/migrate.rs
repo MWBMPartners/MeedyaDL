@@ -169,14 +169,25 @@ pub(crate) fn start(app: &AppHandle) {
     // can slip in ahead of the move.
     MOVING.store(true, Ordering::SeqCst);
     tauri::async_runtime::spawn(async move {
+        // Clears the flag however this task ends, a panic included, so a
+        // Spotify download never waits the full ten minutes (#1626 item 7).
+        let _settled = MovingGuard;
         for (engine, package) in KNOWN {
             if let Err(e) = one(&app, engine, package).await {
                 log::warn!("Engine environment for {package}: {e}");
             }
         }
+    });
+}
+
+/// Clears [`MOVING`] and tells the waiters when dropped.
+struct MovingGuard;
+
+impl Drop for MovingGuard {
+    fn drop(&mut self) {
         MOVING.store(false, Ordering::SeqCst);
         SETTLED.notify_waiters();
-    });
+    }
 }
 
 /// True from [`start`] until the repairs and moves have all finished.
