@@ -162,7 +162,9 @@ pub struct PublishPlan {
 
 /// Lower-case key a name is compared by.
 fn key(p: &Path) -> String {
-    p.to_string_lossy().to_lowercase()
+    // `/` and `\` name the same place, so a path built by joining (which
+    // uses the system's separator) matches one written with the other.
+    p.to_string_lossy().replace('\\', "/").to_lowercase()
 }
 
 fn parent_of(p: &Path) -> PathBuf {

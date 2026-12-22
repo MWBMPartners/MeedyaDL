@@ -36,7 +36,7 @@ impl Fake {
             .filter_map(|c| match c {
                 Call::Pip { args, .. } => Some(
                     args.iter()
-                        .map(|a| a.to_string_lossy().into_owned())
+                        .map(|a| a.to_string_lossy().replace('\\', "/"))
                         .collect(),
                 ),
                 _ => None,
@@ -400,7 +400,7 @@ fn the_start_check_loads_the_compiled_part_only_on_gamdl_five() {
     let words = |v: &str| -> Vec<String> {
         start_check(v)
             .iter()
-            .map(|a| a.to_string_lossy().into_owned())
+            .map(|a| a.to_string_lossy().replace('\\', "/"))
             .collect()
     };
     assert_eq!(words("5.0"), ["-c", "import gamdl.cli, gamdl._native"]);
@@ -414,7 +414,7 @@ fn the_start_check_loads_the_compiled_part_only_on_gamdl_five() {
 /// effect.
 fn words(list: Vec<OsString>) -> Vec<String> {
     list.iter()
-        .map(|a| a.to_string_lossy().into_owned())
+        .map(|a| a.to_string_lossy().replace('\\', "/"))
         .collect()
 }
 
