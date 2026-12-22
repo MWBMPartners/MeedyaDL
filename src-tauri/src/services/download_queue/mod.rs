@@ -633,6 +633,11 @@ pub struct ExportedItem {
     pub urls: Vec<String>,
     /// Per-download quality/format overrides (None = use importing device's defaults).
     pub options: Option<GamdlOptions>,
+    /// True when the links are per-song links made by duplicate detection
+    /// (D-156), so the importing device still treats the item as an album
+    /// download. Older export files have no such entry and read as false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub urls_rewritten: bool,
 }
 
 // ============================================================
@@ -3543,6 +3548,7 @@ impl DownloadQueue {
             .map(|item| ExportedItem {
                 urls: item.request.urls.clone(),
                 options: item.request.options.clone(),
+                urls_rewritten: item.request.urls_rewritten,
             })
             .collect()
     }
@@ -3566,6 +3572,7 @@ impl DownloadQueue {
                 let request = DownloadRequest {
                     urls: exported.urls,
                     options: exported.options,
+                    urls_rewritten: exported.urls_rewritten,
                     ..Default::default()
                 };
                 self.enqueue(request, settings)

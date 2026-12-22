@@ -4109,6 +4109,7 @@ mod tests {
         download_queue::ExportedItem {
             urls: urls.iter().map(|u| (*u).to_string()).collect(),
             options: None,
+            urls_rewritten: false,
         }
     }
 

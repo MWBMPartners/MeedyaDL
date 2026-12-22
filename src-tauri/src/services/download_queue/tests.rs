@@ -9748,3 +9748,21 @@ fn enrichment_steps_run_in_the_set_order() {
         at += found;
     }
 }
+
+/// Item 4 of #1626: an export keeps "the links are per-song links made by
+/// duplicate detection", and an old file without the entry reads as false.
+#[test]
+fn queue_export_keeps_urls_rewritten() {
+    let item = ExportedItem {
+        urls: vec!["https://music.apple.com/us/album/x/1?i=2".to_string()],
+        options: None,
+        urls_rewritten: true,
+    };
+    let json = serde_json::to_string(&item).unwrap();
+    let back: ExportedItem = serde_json::from_str(&json).unwrap();
+    assert!(back.urls_rewritten);
+
+    let old: ExportedItem =
+        serde_json::from_str(r#"{"urls":["https://x"],"options":null}"#).unwrap();
+    assert!(!old.urls_rewritten);
+}
