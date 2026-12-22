@@ -11,6 +11,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useSettingsField } from '@/hooks/useSettingsField';
+import { usePlatform } from '@/hooks/usePlatform';
 import { Button, Input, InlineError, SettingsSection, Toggle } from '@/components/common';
 import { useUiStore } from '@/stores/uiStore';
 import { useConfirmation } from '@/lib/useConfirmation';
@@ -29,6 +30,9 @@ function day(seconds: number): string {
 
 /** The Keeping Replaced Files section of Settings > Advanced. */
 export function KeptFilesSection() {
+  // Windows calls it the Recycle Bin; the other systems call it the Trash.
+  const { platform } = usePlatform();
+  const bin = platform === 'windows' ? 'Recycle Bin' : 'Trash';
   const keep = useSettingsField('hold_replaced_files');
   const days = useSettingsField('hold_days');
   // What the person is typing; an empty or half-typed box never changes the saved number.
@@ -92,13 +96,13 @@ export function KeptFilesSection() {
     >
       <Toggle
         label="Keep the Old Copy of a File MeedyaDL Replaces"
-        description="Off: a replaced file is overwritten, as before. On: the old copy is set aside in a hidden folder (next to your music, or MeedyaDL's own folder when your music is in a synced folder), and goes to the Trash after the number of days below."
+        description={`Off: a replaced file is overwritten, as before. On: the old copy is set aside in a hidden folder (next to your music; or in MeedyaDL's own folder when your music is in a synced folder and MeedyaDL's folder is on the same drive), and goes to the ${bin} after the number of days below.`}
         checked={keep.value}
         onChange={keep.set}
       />
       <Input
         label="Days to Keep Them"
-        description="Any number, including 0 (the old copy goes to the Trash at the next start)."
+        description={`Any number, including 0 (the old copy goes to the ${bin} at the next start).`}
         type="number"
         min={0}
         max={3650}
@@ -132,7 +136,7 @@ export function KeptFilesSection() {
               <p className="text-xs font-semibold text-content-primary break-all">{f.name}</p>
               <p className="text-xs text-content-tertiary break-all">{f.folder}</p>
               <p className="text-xs text-content-tertiary">
-                Set aside {day(f.kept_at)}; goes to the Trash {day(f.goes_to_trash_at)}.
+                Set aside {day(f.kept_at)}; goes to the {bin} {day(f.goes_to_trash_at)}.
               </p>
               <div className="flex gap-2 mt-2">
                 <Button variant="secondary" size="sm" onClick={() => void putBack(f)}>

@@ -20,6 +20,8 @@ const api = vi.hoisted(() => ({
   deleteKeptFileNow: vi.fn(),
 }));
 vi.mock('@/lib/tauri-commands', () => api);
+const os = vi.hoisted(() => ({ platform: 'macos' as 'macos' | 'windows' | 'linux' }));
+vi.mock('@/hooks/usePlatform', () => ({ usePlatform: () => ({ platform: os.platform }) }));
 
 const file = {
   id: 'a1',
@@ -42,6 +44,16 @@ describe('KeptFilesSection', () => {
     expect(useSettingsStore.getState().settings.hold_replaced_files).toBe(false);
     expect(useSettingsStore.getState().settings.hold_days).toBe(30);
     expect(await screen.findByText('Cover.jpg')).toBeTruthy();
+  });
+
+  it('calls the bin the Recycle Bin on Windows and the Trash elsewhere', async () => {
+    os.platform = 'windows';
+    const { unmount } = render(<KeptFilesSection />);
+    expect(await screen.findByText(/goes to the Recycle Bin/)).toBeTruthy();
+    unmount();
+    os.platform = 'macos';
+    render(<KeptFilesSection />);
+    expect(await screen.findByText(/goes to the Trash/)).toBeTruthy();
   });
 
   it('says so when nothing is kept', async () => {
