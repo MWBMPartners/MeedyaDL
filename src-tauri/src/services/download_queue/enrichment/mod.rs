@@ -1157,10 +1157,15 @@ pub(super) async fn run(ctx: EnrichCtx) {
 /// text of this file after the unpacking line, indented as it was.
 #[cfg(test)]
 fn processing_source() -> String {
+    // A Windows checkout may hold CRLF line endings; the searches below look
+    // for "\n", so every text is put in LF form first (kept for the test run).
+    fn lf(text: &str) -> &'static str {
+        Box::leak(text.replace("\r\n", "\n").into_boxed_str())
+    }
     const START: &str = "Some(tokio::spawn(super::enrichment::run(";
     const END: &str = "\n                            )))\n";
-    let processing = include_str!("../processing.rs");
-    let this = include_str!("mod.rs");
+    let processing = lf(include_str!("../processing.rs"));
+    let this = lf(include_str!("mod.rs"));
     let cut = this.find("} = ctx;\n").expect("the unpacking line") + "} = ctx;\n".len();
     let body_end = this.find("\n/// Test helper").expect("the helper follows");
     let mut body = this[cut..body_end]
@@ -1168,7 +1173,7 @@ fn processing_source() -> String {
         .trim_end_matches('}')
         .to_string();
     // Steps that live in their own files go back where they were called.
-    for (module, text) in [("media", include_str!("media.rs"))] {
+    for (module, text) in [("media", lf(include_str!("media.rs")))] {
         for piece in text.split("pub(super) async fn ").skip(1) {
             let name = &piece[..piece.find('(').expect("a name")];
             let from =
@@ -1189,16 +1194,16 @@ fn processing_source() -> String {
     // and `[moved: call end]` goes back to the text between `[moved: begin]`
     // and `[moved: end]` of the function it names.
     let files = [
-        ("cover_art", include_str!("cover_art.rs")),
-        ("finish", include_str!("finish.rs")),
-        ("itunes", include_str!("itunes.rs")),
-        ("lookups", include_str!("lookups.rs")),
-        ("lyrics", include_str!("lyrics.rs")),
-        ("music_videos", include_str!("music_videos.rs")),
-        ("renames", include_str!("renames.rs")),
-        ("song_links", include_str!("song_links.rs")),
-        ("tagging", include_str!("tagging.rs")),
-        ("word_lyrics", include_str!("word_lyrics.rs")),
+        ("cover_art", lf(include_str!("cover_art.rs"))),
+        ("finish", lf(include_str!("finish.rs"))),
+        ("itunes", lf(include_str!("itunes.rs"))),
+        ("lookups", lf(include_str!("lookups.rs"))),
+        ("lyrics", lf(include_str!("lyrics.rs"))),
+        ("music_videos", lf(include_str!("music_videos.rs"))),
+        ("renames", lf(include_str!("renames.rs"))),
+        ("song_links", lf(include_str!("song_links.rs"))),
+        ("tagging", lf(include_str!("tagging.rs"))),
+        ("word_lyrics", lf(include_str!("word_lyrics.rs"))),
     ];
     let open = "    // [moved: call ";
     let end_marker = "    // [moved: call end]\n";
@@ -1281,7 +1286,8 @@ mod single_song_tests {
     /// link a stand-alone song link is read as for the steps.
     #[test]
     fn the_record_is_written_from_the_original_links() {
-        let code = include_str!("mod.rs").split("#[cfg(test)]").next().unwrap();
+        let whole = include_str!("mod.rs").replace("\r\n", "\n");
+        let code = whole.split("#[cfg(test)]").next().unwrap();
         assert!(code.contains("write_manifest(\n        &album_dir,\n        &manifest_urls,"));
         assert!(include_str!("finish.rs").contains("manifest_urls: enrich_urls"));
         assert!(include_str!("renames.rs").contains("manifest_urls: enrich_urls"));

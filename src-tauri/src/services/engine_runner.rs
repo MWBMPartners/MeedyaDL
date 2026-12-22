@@ -877,7 +877,7 @@ For more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/St
 
     #[test]
     fn the_queue_runner_applies_the_silence_limit() {
-        let src = include_str!("engine_runner.rs");
+        let src = include_str!("engine_runner.rs").replace("\r\n", "\n");
         // The needles are built with concat!() so this test's own text does
         // not contain them; only the real code can satisfy it.
         assert!(src.contains(concat!(
