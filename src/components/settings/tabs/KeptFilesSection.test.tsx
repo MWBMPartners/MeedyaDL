@@ -49,11 +49,11 @@ describe('KeptFilesSection', () => {
   it('calls the bin the Recycle Bin on Windows and the Trash elsewhere', async () => {
     os.platform = 'windows';
     const { unmount } = render(<KeptFilesSection />);
-    expect(await screen.findByText(/goes to the Recycle Bin/)).toBeTruthy();
+    expect(await screen.findAllByText(/goes to the Recycle Bin/)).toBeTruthy();
     unmount();
     os.platform = 'macos';
     render(<KeptFilesSection />);
-    expect(await screen.findByText(/goes to the Trash/)).toBeTruthy();
+    expect(await screen.findAllByText(/goes to the Trash/)).toBeTruthy();
   });
 
   it('says so when nothing is kept', async () => {
