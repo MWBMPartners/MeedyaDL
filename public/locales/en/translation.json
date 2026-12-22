@@ -252,6 +252,8 @@
       "nothing": "Nothing could be filled in without downloading.",
       "needsRedownload": "These need Re-download: {{list}}.",
       "busy": "Downloads are still running, so nothing was changed. Try again when they finish.",
+      "busyPartway_one": "Downloads started again, so 1 album was not filled in. Try again when they finish.",
+      "busyPartway_other": "Downloads started again, so {{count}} albums were not filled in. Try again when they finish.",
       "failed": "MeedyaDL could not fill the gaps for this album.",
       "someFailed": "{{count}} step(s) could not be finished. Press the button again to try them again."
     }

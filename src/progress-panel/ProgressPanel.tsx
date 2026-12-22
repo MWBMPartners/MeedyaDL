@@ -42,7 +42,6 @@ import {
   showMainWindow,
 } from '@/lib/tauri-commands';
 import { changeUiLanguage, systemLanguageOrEnglish } from '@/lib/i18n';
-import { keepLiveProgressWordsCurrent } from '@/lib/liveProgressWords';
 import { useSettingsStore } from '@/stores/settingsStore';
 import type { QueueItemStatus } from '@/types';
 
@@ -77,7 +76,9 @@ export function ProgressPanel() {
   const [, setConfigTick] = useState(0);
 
   // Settings (theme, language, accessibility) once, then again whenever the
-  // panel is freshly shown. The backend's two words follow the language.
+  // panel is freshly shown. The panel does NOT send the menu-bar words: it
+  // starts in English before its language loads, so only the main window
+  // sends them (#1626).
   useEffect(() => {
     void loadSettings();
   }, [loadSettings]);
@@ -94,7 +95,6 @@ export function ProgressPanel() {
 
   useEffect(() => {
     let live = true;
-    const stopWords = keepLiveProgressWordsCurrent();
     void Promise.resolve(getLiveProgress())
       .then((first) => {
         if (live && first) setPayload(first as PanelPayload);
@@ -106,7 +106,6 @@ export function ProgressPanel() {
     });
     return () => {
       live = false;
-      stopWords();
       void unlisten.then((fn) => fn());
     };
   }, [loadSettings]);

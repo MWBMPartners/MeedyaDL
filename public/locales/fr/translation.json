@@ -252,6 +252,8 @@
       "nothing": "Rien n’a pu être complété sans télécharger.",
       "needsRedownload": "Ces éléments demandent un nouveau téléchargement : {{list}}.",
       "busy": "Des téléchargements sont encore en cours, rien n’a donc été modifié. Réessayez quand ils seront terminés.",
+      "busyPartway_one": "Des téléchargements ont repris, 1 album n’a donc pas été traité. Réessayez quand ils seront terminés.",
+      "busyPartway_other": "Des téléchargements ont repris, {{count}} albums n’ont donc pas été traités. Réessayez quand ils seront terminés.",
       "failed": "MeedyaDL n’a pas pu combler les manques de cet album.",
       "someFailed": "{{count}} étape(s) n’ont pas pu être terminées. Appuyez de nouveau sur le bouton pour les retenter."
     }

@@ -252,6 +252,8 @@
       "nothing": "Ohne Download konnte nichts nachgeholt werden.",
       "needsRedownload": "Dafür ist ein erneuter Download nötig: {{list}}.",
       "busy": "Es laufen noch Downloads, deshalb wurde nichts geändert. Versuche es erneut, wenn sie fertig sind.",
+      "busyPartway_one": "Es laufen wieder Downloads, deshalb wurde 1 Album nicht bearbeitet. Versuche es erneut, wenn sie fertig sind.",
+      "busyPartway_other": "Es laufen wieder Downloads, deshalb wurden {{count}} Alben nicht bearbeitet. Versuche es erneut, wenn sie fertig sind.",
       "failed": "MeedyaDL konnte die Lücken dieses Albums nicht füllen.",
       "someFailed": "{{count}} Schritt(e) konnten nicht abgeschlossen werden. Drücke die Schaltfläche erneut, um sie noch einmal zu versuchen."
     }

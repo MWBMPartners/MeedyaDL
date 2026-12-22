@@ -84,6 +84,9 @@ export function FillAllGapsButton({
       left_for_redownload: [],
       busy: false,
     };
+    // Albums handled before the queue got busy; the rest are named in the
+    // final message, so nobody thinks they were filled in too.
+    let handled = 0;
     try {
       for (const dir of albumDirs) {
         const summary = await fillEnrichmentGaps(dir);
@@ -91,14 +94,22 @@ export function FillAllGapsButton({
           combined.busy = true;
           break;
         }
+        handled += 1;
         combined.steps.push(...summary.steps);
         for (const item of summary.left_for_redownload) {
           if (!combined.left_for_redownload.includes(item)) combined.left_for_redownload.push(item);
         }
         onDone(dir);
       }
-      const { message, type } = describeFill(combined, t);
-      addToast(message, type);
+      if (combined.busy && handled > 0) {
+        // Some albums were finished before downloads started again.
+        const rest = albumDirs.length - handled;
+        const { message } = describeFill({ ...combined, busy: false }, t);
+        addToast(`${message} ${t('library.fillGaps.busyPartway', { count: rest })}`, 'warning');
+      } else {
+        const { message, type } = describeFill(combined, t);
+        addToast(message, type);
+      }
     } catch (err) {
       showBackendError(t('library.fillGaps.failed'), err);
     } finally {

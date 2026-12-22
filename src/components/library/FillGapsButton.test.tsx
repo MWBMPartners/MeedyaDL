@@ -140,4 +140,18 @@ describe('FillAllGapsButton', () => {
     expect(fill).toHaveBeenCalledTimes(1);
     expect(onDone).not.toHaveBeenCalled();
   });
+
+  it('says how many albums were left when the queue gets busy part way', async () => {
+    fill.mockResolvedValueOnce(done()).mockResolvedValueOnce(done({ busy: true, steps: [] }));
+    render(<FillAllGapsButton albumDirs={['/m/A', '/m/B', '/m/C']} onDone={vi.fn()} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button'));
+    });
+    const text = useUiStore
+      .getState()
+      .toasts.map((x) => x.message)
+      .join(' ');
+    expect(text).toContain('1 missing step');
+    expect(text).toContain('2 albums were not filled in');
+  });
 });
