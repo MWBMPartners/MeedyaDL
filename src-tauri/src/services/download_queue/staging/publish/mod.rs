@@ -73,7 +73,12 @@ impl Publisher<'_> {
         };
         let place = self.hold.as_core();
         let hold_place = move |_: &Path| Some(place.clone());
-        let mut out = Outcome::default();
+        // A resumed run also reports the names given before it stopped, which
+        // the record kept in `finals` (#1626 item 9).
+        let mut out = Outcome {
+            renamed: journal.finals.clone(),
+            ..Outcome::default()
+        };
         for (i, step) in plan.steps.iter().enumerate().skip(start) {
             let before = out.renamed.len();
             self.one_step(journal, step, &hold_place, &mut out)?;

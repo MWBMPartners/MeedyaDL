@@ -121,7 +121,14 @@ fn move_file(file: &Path, target: &Path) -> Result<(), String> {
         let _ = std::fs::remove_file(&temp);
         return Err(format!("Could not keep the song: {e}"));
     }
-    std::fs::remove_file(file).map_err(|e| format!("Could not remove the working copy: {e}"))
+    if let Err(e) = std::fs::remove_file(file) {
+        // The original is still there, so take the finished copy away again:
+        // `keep` removes the list entry on an error, and a copy nothing lists
+        // would stay in the holding folder for good (#1626 item 8).
+        let _ = std::fs::remove_file(target);
+        return Err(format!("Could not remove the working copy: {e}"));
+    }
+    Ok(())
 }
 
 /// What one start did.
