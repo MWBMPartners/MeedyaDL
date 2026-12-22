@@ -1362,7 +1362,7 @@ jobs:
           echo "Package program is identical to the kit's program"
 
       # d. Sign and upload. The signing key exists ONLY in this step. The
-      #    package and its signature go up together or not at all.
+      #    signature goes up first, then the package; see below.
       - name: Sign and upload Arch package
         if: steps.arch_check.outcome == 'success'
         continue-on-error: true
@@ -1380,7 +1380,12 @@ jobs:
             echo "::error::Package or signature missing; nothing uploaded"
             exit 1
           fi
-          gh release upload "$tag" "$pkg.sig" "$pkg" --clobber
+          # Signature first, then the package, in two calls: if the second
+          # fails, a signature with no package is harmless (the manifest
+          # check skips a row whose package is absent), whereas a package
+          # with no signature could never be offered as an update (#1626).
+          gh release upload "$tag" "$pkg.sig" --clobber
+          gh release upload "$tag" "$pkg" --clobber
 
       # Step 10a: Build macOS with notarization retry.
       # Apple's notarization service occasionally returns HTTP 503 "Slow Down"
