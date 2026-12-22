@@ -162,9 +162,16 @@ pub struct PublishPlan {
 
 /// Lower-case key a name is compared by.
 fn key(p: &Path) -> String {
-    // `/` and `\` name the same place, so a path built by joining (which
-    // uses the system's separator) matches one written with the other.
-    p.to_string_lossy().replace('\\', "/").to_lowercase()
+    // On Windows `/` and `\` name the same place, so a path built by joining
+    // (which uses `\`) matches one written with `/`. On Mac and Linux a
+    // backslash is an ordinary letter in a name, so two names that differ
+    // only there are different files and must stay different.
+    let text = p.to_string_lossy();
+    if cfg!(windows) {
+        text.replace('\\', "/").to_lowercase()
+    } else {
+        text.to_lowercase()
+    }
 }
 
 fn parent_of(p: &Path) -> PathBuf {
@@ -816,6 +823,25 @@ mod tests {
         assert_eq!(
             final_of(&plan, "A/B/01 S.m4a"),
             Some(p("A/B (Deluxe)/01 S.m4a"))
+        );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_backslash_in_a_name_is_a_letter_on_mac_and_linux() {
+        // On Mac and Linux `A\\B` is one folder name, not folder A then B.
+        assert_ne!(
+            key(Path::new("A\\B/Cover.jpg")),
+            key(Path::new("A/B/Cover.jpg"))
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn slash_and_backslash_are_the_same_place_on_windows() {
+        assert_eq!(
+            key(Path::new("A\\B\\Cover.jpg")),
+            key(Path::new("A/B/Cover.jpg"))
         );
     }
 
