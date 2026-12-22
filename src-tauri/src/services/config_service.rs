@@ -396,6 +396,18 @@ fn migrate_settings(settings: &mut AppSettings) {
         settings.settings_version = 18;
     }
 
+    // v18 -> v19: adds `menu_bar_progress` and `progress_panel` (#1603). An
+    // older file has neither and serde fills in the defaults (off, off).
+    if settings.settings_version == 18 {
+        settings.settings_version = 19;
+    }
+
+    // v19 -> v20: adds `hold_replaced_files` and `hold_days` (#1448). An
+    // older file has neither and serde fills in the defaults (off, 30).
+    if settings.settings_version == 19 {
+        settings.settings_version = 20;
+    }
+
     if old_version != settings.settings_version {
         log::info!(
             "Migrated settings from v{old_version} to v{}",
@@ -3266,6 +3278,54 @@ mod tests {
         s.repair_damaged_downloads = false;
         let back: AppSettings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert!(!back.repair_damaged_downloads);
+    }
+
+    #[test]
+    fn migrate_v18_to_v19_leaves_menu_bar_progress_off() {
+        use crate::models::settings::MenuBarProgress;
+        let mut old = serde_json::to_value(default_settings()).unwrap();
+        let obj = old.as_object_mut().unwrap();
+        assert!(obj.remove("menu_bar_progress").is_some());
+        assert!(obj.remove("progress_panel").is_some());
+        old["settings_version"] = 18.into();
+        let mut s: AppSettings = serde_json::from_value(old).unwrap();
+        migrate_settings(&mut s);
+        assert_eq!(s.settings_version, CURRENT_SETTINGS_VERSION);
+        assert_eq!(s.menu_bar_progress, MenuBarProgress::Off);
+        assert!(!s.progress_panel);
+        s.menu_bar_progress = MenuBarProgress::PercentAndCount;
+        s.progress_panel = true;
+        let back: AppSettings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.menu_bar_progress, MenuBarProgress::PercentAndCount);
+        assert!(back.progress_panel);
+    }
+
+    #[test]
+    fn migrate_v19_to_v20_leaves_holding_off_and_thirty_days() {
+        let mut old = serde_json::to_value(default_settings()).unwrap();
+        let obj = old.as_object_mut().unwrap();
+        assert!(obj.remove("hold_replaced_files").is_some());
+        assert!(obj.remove("hold_days").is_some());
+        old["settings_version"] = 19.into();
+        let mut s: AppSettings = serde_json::from_value(old).unwrap();
+        migrate_settings(&mut s);
+        assert_eq!(s.settings_version, CURRENT_SETTINGS_VERSION);
+        assert!(!s.hold_replaced_files);
+        assert_eq!(s.hold_days, 30);
+        s.hold_replaced_files = true;
+        s.hold_days = 0;
+        let back: AppSettings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert!(back.hold_replaced_files);
+        assert_eq!(back.hold_days, 0);
+    }
+
+    #[test]
+    fn an_unknown_menu_bar_progress_value_falls_back_to_off() {
+        use crate::models::settings::MenuBarProgress;
+        let mut v = serde_json::to_value(default_settings()).unwrap();
+        v["menu_bar_progress"] = "sideways".into();
+        let s: AppSettings = serde_json::from_value(v).unwrap();
+        assert_eq!(s.menu_bar_progress, MenuBarProgress::Off);
     }
 
     #[test]

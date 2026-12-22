@@ -62,6 +62,7 @@ import {
 import { useUiStore } from '@/stores/uiStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { MvGapFillModal } from './MvGapFillModal';
+import { FillAllGapsButton, FillGapsButton } from './FillGapsButton';
 import { LegacyFolderMergeSection } from './LegacyFolderMergeSection';
 import { PageHeader } from '@/components/layout';
 import { Button } from '@/components/common';
@@ -306,6 +307,20 @@ export function LibraryScanPage() {
    * `manifest_path`.
    */
   const [gaps, setGaps] = useState<Record<string, EnrichmentGapReport>>({});
+  /**
+   * Scans one album's gaps again, e.g. after "Fill gaps" finished. Looks the
+   * row up by its folder, since the fill works on folders.
+   */
+  const rescanGaps = async (albumDir: string) => {
+    const row = results?.find((m) => m.album_dir === albumDir);
+    if (!row) return;
+    try {
+      const report = await scanEnrichmentGaps(albumDir);
+      setGaps((prev) => ({ ...prev, [row.manifest_path]: report }));
+    } catch (err) {
+      console.warn(`Gap scan failed for ${albumDir}: ${err instanceof Error ? err.message : err}`);
+    }
+  };
 
   /**
    * Concurrency cap for the per-row Apple Music freshness check
@@ -545,6 +560,14 @@ export function LibraryScanPage() {
               {results.length} manifest(s) found
             </span>
           )}
+          {results && (
+            <FillAllGapsButton
+              albumDirs={results
+                .filter((m) => (gaps[m.manifest_path]?.missing_count ?? 0) > 0)
+                .map((m) => m.album_dir)}
+              onDone={(dir) => void rescanGaps(dir)}
+            />
+          )}
         </div>
 
         {results === null ? (
@@ -597,6 +620,15 @@ export function LibraryScanPage() {
                       {m.downloaded_at ? new Date(m.downloaded_at).toLocaleDateString() : '—'}
                     </td>
                     <td className="px-4 py-2 text-right">
+                      {(gaps[m.manifest_path]?.missing_count ?? 0) > 0 && (
+                        <span className="mr-2 inline-block">
+                          <FillGapsButton
+                            albumDir={m.album_dir}
+                            albumName={m.album ?? m.album_dir}
+                            onDone={(dir) => void rescanGaps(dir)}
+                          />
+                        </span>
+                      )}
                       {/*
                       Re-download action (#717 sub-feature 5f). Three
                       cases enable it:

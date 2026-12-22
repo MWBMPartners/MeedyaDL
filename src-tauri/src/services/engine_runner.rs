@@ -270,6 +270,15 @@ pub(crate) async fn run_engine_with_queue(
         .take()
         .ok_or_else(|| format!("Failed to capture {engine_id} stderr"))?;
 
+    // The silence limit (#1581, D-127): the saved setting, read once at the
+    // start of the run.
+    let silence_limit = engine_silence_limit(
+        super::config_service::load_settings(app)
+            .map(|s| s.gamdl_idle_timeout_minutes)
+            .unwrap_or(5),
+    );
+    let clock = SilenceClock::new();
+
     // Spawn reader tasks. Unlike the queue-less variant, these own a
     // clone of the QueueHandle so they can call update_item_progress
     // alongside the frontend event emit. We use tokio::spawn directly
@@ -282,6 +291,7 @@ pub(crate) async fn run_engine_with_queue(
         "stdout",
         stdout,
         queue.clone(),
+        clock.clone(),
     );
     let stderr_task = spawn_queue_aware_reader(
         app.clone(),
@@ -290,6 +300,7 @@ pub(crate) async fn run_engine_with_queue(
         "stderr",
         stderr,
         queue.clone(),
+        clock.clone(),
     );
 
     // 250 ms cancellation poll. Mirrors the loop in
@@ -321,6 +332,19 @@ pub(crate) async fn run_engine_with_queue(
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) => {
+                if silence_limit_reached(clock.quiet_for(), silence_limit) {
+                    log::warn!(
+                        "{engine_id} download {download_id} printed nothing for {} s — stopping it",
+                        silence_limit.as_secs()
+                    );
+                    let _ = child.kill().await;
+                    let _ = child.wait().await;
+                    // A grandchild holding the pipes open must not hold the
+                    // queue slot: wait for the readers only a short while.
+                    let _ = wait_for_reader(stdout_task).await;
+                    let _ = wait_for_reader(stderr_task).await;
+                    return Err(silence_stop_message(silence_limit));
+                }
                 tokio::time::sleep(tokio::time::Duration::from_millis(250)).await;
             }
             Err(e) => {
@@ -343,6 +367,91 @@ pub(crate) async fn run_engine_with_queue(
         status.success(),
         status.code().unwrap_or(-1),
         cause,
+    )
+}
+
+/// Remembers when an engine run last printed anything, on either stream
+/// (#1581, D-127). Shared by the two reader tasks and the waiting loop.
+#[derive(Clone)]
+pub(crate) struct SilenceClock {
+    last_output: std::sync::Arc<std::sync::Mutex<std::time::Instant>>,
+}
+
+impl SilenceClock {
+    fn new() -> Self {
+        Self {
+            last_output: std::sync::Arc::new(std::sync::Mutex::new(std::time::Instant::now())),
+        }
+    }
+
+    /// Notes that a line has just arrived.
+    fn touch(&self) {
+        if let Ok(mut at) = self.last_output.lock() {
+            *at = std::time::Instant::now();
+        }
+    }
+
+    /// How long the run has printed nothing.
+    fn quiet_for(&self) -> std::time::Duration {
+        self.last_output
+            .lock()
+            .map_or(std::time::Duration::ZERO, |at| at.elapsed())
+    }
+}
+
+/// How long to wait for an output reader after its program was killed.
+pub(crate) const READER_WAIT_AFTER_KILL: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Waits for a reader task, but never longer than [`READER_WAIT_AFTER_KILL`];
+/// a reader still stuck after that is stopped and its lines are dropped.
+async fn wait_for_reader(handle: tokio::task::JoinHandle<Vec<String>>) -> Vec<String> {
+    wait_for_reader_for(handle, READER_WAIT_AFTER_KILL).await
+}
+
+/// [`wait_for_reader`] with the wait given, so a test need not wait ten seconds.
+async fn wait_for_reader_for(
+    handle: tokio::task::JoinHandle<Vec<String>>,
+    wait: std::time::Duration,
+) -> Vec<String> {
+    let abort = handle.abort_handle();
+    match tokio::time::timeout(wait, handle).await {
+        Ok(joined) => joined.unwrap_or_default(),
+        Err(_) => {
+            abort.abort();
+            Vec::new()
+        }
+    }
+}
+
+/// Has a run been silent for too long? The one decision, kept apart so it
+/// can be tested without a running program.
+pub(crate) fn silence_limit_reached(
+    quiet_for: std::time::Duration,
+    limit: std::time::Duration,
+) -> bool {
+    quiet_for >= limit
+}
+
+/// The silence limit for an engine run other than GAMDL: the same saved
+/// setting (`gamdl_idle_timeout_minutes`) and the same helper GAMDL's own
+/// runs use, with no new setting (D-127). The GAMDL 4/5 floor is about
+/// GAMDL's own output and is not applied here, so the generation is the
+/// plain one.
+pub(crate) fn engine_silence_limit(configured_minutes: u32) -> std::time::Duration {
+    let minutes = super::gamdl_capabilities::idle_minutes_for(
+        configured_minutes,
+        super::gamdl_capabilities::GamdlCliGeneration::V3,
+    );
+    std::time::Duration::from_secs(u64::from(minutes) * 60)
+}
+
+/// The plain-English reason shown when a run is stopped for silence. It
+/// does not name the service or the program.
+pub(crate) fn silence_stop_message(limit: std::time::Duration) -> String {
+    let minutes = limit.as_secs() / 60;
+    format!(
+        "The download was stopped because it printed nothing for {minutes} minute{}, so it looked stuck. You can try it again.",
+        if minutes == 1 { "" } else { "s" }
     )
 }
 
@@ -431,6 +540,8 @@ pub(crate) fn engine_failure_cause(lines: &[String]) -> Option<String> {
 ///    alias) frontend events for backwards compatibility with the
 ///    existing React listeners.
 ///
+/// Every line also resets `clock`, the run's silence timer (#1581).
+///
 /// Tokio task — returns a JoinHandle the caller awaits to drain
 /// buffered output after the child exits; it yields the last
 /// [`ENGINE_KEPT_LINES`] lines read.
@@ -443,6 +554,7 @@ fn spawn_queue_aware_reader(
     stream_label: &'static str,
     stream: impl tokio::io::AsyncRead + Unpin + Send + 'static,
     queue: super::download_queue::QueueHandle,
+    clock: SilenceClock,
 ) -> tokio::task::JoinHandle<Vec<String>> {
     tokio::spawn(async move {
         use tokio::io::AsyncBufReadExt;
@@ -455,6 +567,7 @@ fn spawn_queue_aware_reader(
             // removed before the line is read for meaning, or an error
             // that arrives coloured is not recognised as one.
             let raw_line = process::strip_ansi_codes(&raw_line);
+            clock.touch();
             let event = process::parse_gamdl_output(&raw_line);
             log::debug!("[{engine_id} {stream_label}] {raw_line}");
             if kept.len() == ENGINE_KEPT_LINES {
@@ -712,6 +825,66 @@ For more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/St
             engine_exit_result("votify", false, 2, None),
             Err("votify process exited with code 2".to_string())
         );
+    }
+
+    #[test]
+    fn silence_limit_is_reached_only_at_or_past_the_limit() {
+        use std::time::Duration;
+        let limit = Duration::from_secs(300);
+        assert!(!silence_limit_reached(Duration::from_secs(0), limit));
+        assert!(!silence_limit_reached(Duration::from_secs(299), limit));
+        assert!(silence_limit_reached(Duration::from_secs(300), limit));
+        assert!(silence_limit_reached(Duration::from_secs(900), limit));
+    }
+
+    #[test]
+    fn engine_silence_limit_uses_the_saved_minutes_and_never_zero() {
+        use std::time::Duration;
+        assert_eq!(engine_silence_limit(5), Duration::from_secs(300));
+        assert_eq!(engine_silence_limit(45), Duration::from_secs(45 * 60));
+        assert_eq!(engine_silence_limit(0), Duration::from_secs(60));
+    }
+
+    #[test]
+    fn a_line_resets_the_silence_clock() {
+        let clock = SilenceClock::new();
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        assert!(clock.quiet_for() >= std::time::Duration::from_millis(50));
+        clock.touch();
+        assert!(clock.quiet_for() < std::time::Duration::from_millis(50));
+    }
+
+    #[tokio::test]
+    async fn a_stuck_reader_is_given_up_on_after_the_wait() {
+        let stuck = tokio::spawn(async {
+            std::future::pending::<()>().await;
+            Vec::new()
+        });
+        let w = std::time::Duration::from_millis(50);
+        assert!(wait_for_reader_for(stuck, w).await.is_empty());
+        let done = tokio::spawn(async { vec!["x".to_string()] });
+        assert_eq!(wait_for_reader_for(done, w).await, vec!["x".to_string()]);
+    }
+
+    #[test]
+    fn the_silence_message_is_plain_and_names_no_service() {
+        let m = silence_stop_message(std::time::Duration::from_secs(300));
+        assert!(m.contains("5 minutes"));
+        assert!(silence_stop_message(std::time::Duration::from_secs(60)).contains("1 minute,"));
+        let lower = m.to_lowercase();
+        assert!(!lower.contains("spotify") && !lower.contains("votify"));
+    }
+
+    #[test]
+    fn the_queue_runner_applies_the_silence_limit() {
+        let src = include_str!("engine_runner.rs").replace("\r\n", "\n");
+        // The needles are built with concat!() so this test's own text does
+        // not contain them; only the real code can satisfy it.
+        assert!(src.contains(concat!(
+            "if silence_limit_reached(",
+            "clock.quiet_for(), silence_limit)"
+        )));
+        assert!(src.contains(concat!("clock.", "touch();\n            let event")));
     }
 
     #[test]

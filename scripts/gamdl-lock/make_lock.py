@@ -45,19 +45,37 @@ UV_VERSION = "0.13.13"
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+# GAMDL's lists are the default. `--package votify` (#1584) makes the lists
+# for another engine: they live in src-tauri/engine-locks/<package>/, and the
+# one wheel MeedyaDL ships itself is still found in the GAMDL folder.
+PACKAGE = "gamdl"
+WHEEL_DIR = ROOT / "src-tauri" / "gamdl-locks" / "wheels"
 LOCK_DIR = ROOT / "src-tauri" / "gamdl-locks"
 INDEX = LOCK_DIR / "index.toml"
-WHEEL_DIR = LOCK_DIR / "wheels"
+
+
+def configure(package: str) -> None:
+    """Points every path and lookup below at `package`."""
+    global PACKAGE, LOCK_DIR, INDEX, HEADER
+    PACKAGE = package
+    if package == "gamdl":
+        LOCK_DIR = ROOT / "src-tauri" / "gamdl-locks"
+    else:
+        LOCK_DIR = ROOT / "src-tauri" / "engine-locks" / package
+    INDEX = LOCK_DIR / "index.toml"
+    HEADER = HEADER_TEXT if package == "gamdl" else HEADER_TEXT.replace("GAMDL", package)
+
 TOOL_VERSIONS = ROOT / "src-tauri" / "tool-versions.toml"
 
 # Packages MeedyaDL ships itself, because their authors publish only source
 # code (see build_vendored.py).
 VENDORED = {"construct"}
 
-HEADER = """\
+HEADER_TEXT = """\
 # Which GAMDL versions MeedyaDL has a checked file list for.
 # Written by scripts/gamdl-lock/make_lock.py -- do not edit by hand.
 """
+HEADER = HEADER_TEXT
 
 
 def fetch_json(url: str) -> dict:
@@ -76,7 +94,7 @@ def load_targets() -> dict:
 
 def platform_ceilings() -> dict:
     data = tomllib.loads(TOOL_VERSIONS.read_text(encoding="utf-8"))
-    return data["gamdl"].get("platform_ceilings", {})
+    return data[PACKAGE].get("platform_ceilings", {})
 
 
 def allowed_platforms(version: str, targets: dict) -> list:
@@ -145,7 +163,9 @@ def find_uv() -> str:
 
 def resolve(version: str, extras: list, date: str, work: Path) -> list:
     """`uv pip compile`: returns (name, version, marker, {hashes}) per line."""
-    requirement = f"gamdl[{','.join(extras)}]=={version}" if extras else f"gamdl=={version}"
+    requirement = (
+        f"{PACKAGE}[{','.join(extras)}]=={version}" if extras else f"{PACKAGE}=={version}"
+    )
     (work / "in.txt").write_text(requirement + "\n", encoding="utf-8")
     command = [
         find_uv(), "pip", "compile", "--universal", "--python-version", "3.10",
@@ -310,8 +330,12 @@ def make(version: str, date: str, previous: set | None) -> tuple:
 
 def routine_platforms(version: str) -> list:
     """The computers MeedyaDL installs this version on by itself."""
-    data = tomllib.loads(TOOL_VERSIONS.read_text(encoding="utf-8"))["gamdl"]
+    data = tomllib.loads(TOOL_VERSIONS.read_text(encoding="utf-8"))[PACKAGE]
     ceilings = data.get("platform_ceilings", {})
+    if "routine_platforms" in data:
+        # An engine offered only on some computers names them (votify: no
+        # list can exist where its `unicorn` package has no file).
+        return list(data["routine_platforms"]) if version == data["recommended_version"] else []
     found = [p for p, v in ceilings.items() if v == version]
     if version == data["recommended_version"]:
         found += [
@@ -333,10 +357,10 @@ def require_routine(version: str, covers: dict, targets: dict) -> None:
 def attestation(version: str) -> str:
     """Who PyPI says published gamdl's own files. Recorded, never enforced."""
     try:
-        data = fetch_json(f"https://pypi.org/pypi/gamdl/{version}/json")
+        data = fetch_json(f"https://pypi.org/pypi/{PACKAGE}/{version}/json")
         filename = next(u["filename"] for u in data["urls"] if u["packagetype"] == "bdist_wheel")
         found = fetch_json(
-            f"https://pypi.org/integrity/gamdl/{version}/{filename}/provenance"
+            f"https://pypi.org/integrity/{PACKAGE}/{version}/{filename}/provenance"
         )
         publisher = found["attestation_bundles"][0]["publisher"]
         return f"{publisher['repository']} {publisher['workflow']}"
@@ -375,7 +399,7 @@ def write_index(entries: dict) -> None:
 
 
 def lock_path(version: str) -> Path:
-    return LOCK_DIR / f"gamdl-{version}.txt"
+    return LOCK_DIR / f"{PACKAGE}-{version}.txt"
 
 
 def check(version: str, entry: dict) -> bool:
@@ -406,11 +430,16 @@ def main() -> int:
     parser.add_argument("--check", action="store_true", help="remake and compare, write nothing")
     parser.add_argument("--all", action="store_true", help="every version in the index")
     parser.add_argument("--date", help="resolve as of this day (default: today)")
+    parser.add_argument(
+        "--package", default="gamdl", choices=["gamdl", "votify"],
+        help="which engine the lists are for (default: gamdl)",
+    )
     args = parser.parse_args()
+    configure(args.package)
 
     entries = read_index()
     versions = sorted(entries, key=version_tuple) if args.all else args.versions
-    if not versions:
+    if not versions and not args.all:
         parser.error("name a version, or use --all")
     today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
 

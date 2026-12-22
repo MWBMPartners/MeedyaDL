@@ -1145,6 +1145,7 @@ fn repairs_never_run_while_a_download_does() {
             urls: vec![ALBUM.to_string()],
             options: None,
             mv_companion_override: None,
+            urls_rewritten: false,
         },
         &AppSettings::default(),
     );
@@ -1162,6 +1163,7 @@ fn repairs_never_run_while_a_download_does() {
             urls: vec!["https://music.apple.com/gb/album/y/200".to_string()],
             options: None,
             mv_companion_override: None,
+            urls_rewritten: false,
         },
         &AppSettings::default(),
     );
@@ -1972,4 +1974,33 @@ fn a_subtitle_to_try_again_is_used_up_and_dropped() {
     note_subtitle(dir.path(), &video, 2);
     assert_eq!(subtitle_tried(dir.path(), &video, false), None);
     assert!(load(dir.path()).unwrap().subtitles.is_empty());
+}
+
+#[test]
+fn replacing_another_downloads_note_says_so_but_your_own_does_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.m4a");
+    std::fs::write(&file, b"x").unwrap();
+    let check = |download: &str| PendingCheck {
+        download: download.to_string(),
+        path: file.clone(),
+        root: dir.path().to_path_buf(),
+        urls: Vec::new(),
+        overrides: None,
+        facts: file_facts(&file).unwrap(),
+        runs_left: 2,
+    };
+    let mut pending = Pending::default();
+    pending.checks.push(check("old"));
+    let told = pending.take_over(&file, "new");
+    assert_eq!(told.as_deref(), Some(file.as_path()));
+    assert!(replaced_line(std::slice::from_ref(&file)).is_some_and(|l| l.contains("a.m4a")));
+    // Several files make one line, not one each.
+    let many = replaced_line(&[file.clone(), file.clone(), file.clone()]).unwrap();
+    assert!(many.starts_with("3 files"));
+    assert!(replaced_line(&[]).is_none());
+    assert!(pending.checks.is_empty());
+
+    pending.checks.push(check("same"));
+    assert_eq!(pending.take_over(&file, "same"), None);
 }

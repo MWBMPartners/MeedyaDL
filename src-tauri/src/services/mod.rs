@@ -63,6 +63,7 @@ pub mod gamdl_service;
 
 /// GAMDL is installed from checked file lists, with the previous copy put
 /// back if anything fails.
+pub mod engine_env;
 pub mod gamdl_install;
 
 /// Version-aware capability flags for the installed GAMDL release.
@@ -89,6 +90,10 @@ pub mod dependency_manager;
 /// previously Homebrew-only detect/attribute/update machinery in
 /// `dependency_manager`.
 pub mod package_manager;
+
+/// How this copy was installed, for in-app updating of the Arch Linux
+/// package (#1504, D-138).
+pub mod app_install_kind;
 
 /// Settings and configuration service: load/save the application's
 /// JSON settings (via tauri-plugin-store), and synchronise them to
@@ -179,6 +184,15 @@ pub mod apple_music_api;
 /// present and non-trivially sized.
 pub mod cover_art_fallback;
 
+/// Reads one MusicBrainz release's approved front cover from the Cover Art
+/// Archive (#1621). Used only to fill in a cover an album arrived without.
+pub mod cover_art_archive;
+
+/// Rules and lookups for filling in a cover an album arrived without
+/// (#1621, D-144). Steps S1 to S4 are built; the part that ties them
+/// together and its Spotify hook are not (see the module's own note).
+pub mod missing_cover;
+
 /// Best-cover-art picker (M9-3).
 ///
 /// Asks each supported music platform in turn (not in parallel),
@@ -256,10 +270,11 @@ pub mod replaygain_service;
 
 /// BPM (tempo) analysis service.
 ///
-/// Detects BPM from audio files using bpm-analyzer crate (wavelet decomposition)
-/// and writes the `tmpo` tag into M4A/MP4 files only.
+/// Estimates tempo by counting FFmpeg silence gaps (not a real beat tracker;
+/// accuracy is measured by an ignored test, D-132) and writes the `tmpo` tag into M4A/MP4 files only.
 ///
-/// Used by: `download_queue` (post-download enrichment, when `bpm_analysis_enabled`)
+/// Not active yet: nothing calls this module today, so the `bpm_analysis_enabled`
+/// setting has no effect (#1160).
 pub mod bpm_service;
 
 /// Enhanced LRC lyrics conversion service.
@@ -373,6 +388,8 @@ pub mod music_video_cover_embed;
 /// Used by: `download_queue` (download results, queue finished, computer
 /// shut-down warnings) and the `notify_system` / `test_desktop_notification`
 /// commands (the page's own messages and the Settings test button).
+pub mod live_progress;
+pub mod live_progress_panel;
 pub mod notification_service;
 
 /// In-process `AppSettings` cache (#690).
@@ -516,7 +533,9 @@ pub mod odesli_service;
 /// Stages whose output is tag-embedded with no manifest record
 /// return "unknown" — Phase 2 adds ffprobe-based tag detection.
 /// Runner that re-executes missing stages is deferred to Phase 2.
+pub mod enrichment_fill;
 pub mod enrichment_gaps;
+pub mod enrichment_record;
 
 /// Opt-in diagnostic bundle composer (#572 Phase 1).
 ///
@@ -635,6 +654,10 @@ pub mod smart_download;
 /// per-track URL list so a retry only re-fetches the tracks that
 /// actually failed (versus today's "re-run the whole album URL" path).
 pub mod smart_retry_planner;
+
+/// Keeping the old copy of a file MeedyaDL replaces, in a hidden folder
+/// (#1448). Off by default.
+pub mod held_files;
 
 /// The library check (#1448, #1437): what the library already holds of the
 /// songs a download asks for.

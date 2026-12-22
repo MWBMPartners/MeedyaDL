@@ -14,7 +14,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { makeQueueItem } from '@/testing/fixtures';
-import { computeItemProgress } from './progress-percent';
+import cases from '../../tests/fixtures/live-progress-cases.json';
+import { computeItemProgress, computeQueueProgress } from './progress-percent';
 
 describe('computeItemProgress', () => {
   describe('Path 1: active GAMDL byte stream', () => {
@@ -184,4 +185,23 @@ describe('computeItemProgress', () => {
       expect(computeItemProgress(item)).toBe(100);
     });
   });
+});
+
+describe('computeQueueProgress (shared case file with the menu-bar figure, #1603)', () => {
+  for (const c of cases.cases) {
+    it(c.name, () => {
+      const items = c.items.map((i, n) =>
+        makeQueueItem({
+          id: `q${n}`,
+          state: i.state as never,
+          processing_progress: i.processing_progress ?? null,
+        })
+      );
+      const q = computeQueueProgress(items);
+      expect(q.percent).toBe(c.percent);
+      expect(q.left).toBe(c.left);
+      expect(q.completed).toBe(c.completed);
+      expect(q.total).toBe(c.total);
+    });
+  }
 });

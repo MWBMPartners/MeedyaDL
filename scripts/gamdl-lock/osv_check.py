@@ -18,7 +18,10 @@ LOCK_DIR = Path(__file__).resolve().parents[2] / "src-tauri" / "gamdl-locks"
 
 def pins() -> dict:
     found: dict = {}
-    for path in sorted(LOCK_DIR.glob("gamdl-*.txt")):
+    # GAMDL's lists, and the other engines' (#1584).
+    paths = sorted(LOCK_DIR.glob("gamdl-*.txt"))
+    paths += sorted(LOCK_DIR.parent.glob("engine-locks/*/*.txt"))
+    for path in paths:
         for name, version in re.findall(
             r"^([A-Za-z0-9._-]+)==([^\s;\\]+)", path.read_text(encoding="utf-8"), re.M
         ):
@@ -28,6 +31,9 @@ def pins() -> dict:
 
 def main() -> int:
     everything = pins()
+    if not everything:
+        print("No pinned packages.")
+        return 0
     queries = [
         {"package": {"name": name, "ecosystem": "PyPI"}, "version": version}
         for name, version in everything

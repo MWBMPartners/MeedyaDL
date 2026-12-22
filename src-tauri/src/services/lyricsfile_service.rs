@@ -202,7 +202,7 @@ mod tests {
             lyricsfile_from_ttml(ttml, "01 Hello [Lossless]", "Untitled", "Some Artist").unwrap();
         assert_eq!(
             from_helper,
-            "version: '1.0'\nmetadata:\n  title: Hello\n  artist: Some Artist\n  language: en-US\n  instrumental: false\nlines:\n- text: Hello world today\n  start_ms: 12450\n  end_ms: 15800\n"
+            "version: '1.0'\nmetadata:\n  title: 'Hello'\n  artist: 'Some Artist'\n  language: 'en-US'\n  instrumental: false\nlines:\n- text: 'Hello world today'\n  start_ms: 12450\n  end_ms: 15800\n"
         );
         // A copy with a different label gives the same title.
         let other = lyricsfile_from_ttml(ttml, "01 Hello [Dolby Atmos]", "Untitled", "Some Artist")

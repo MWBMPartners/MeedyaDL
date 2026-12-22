@@ -1148,6 +1148,32 @@ pub struct AppSettings {
     #[serde(default = "default_true")]
     pub repair_damaged_downloads: bool,
 
+    // --- Keeping replaced files (settings v20, #1448) ---
+    /// Keep the old copy of a file MeedyaDL replaces (a smaller cover picture
+    /// a bigger one takes the place of, a lyrics file rewritten with word
+    /// timing) in a hidden folder for `hold_days` days, instead of
+    /// overwriting it. Default: off, so nothing changes until it is switched
+    /// on.
+    #[serde(default)]
+    pub hold_replaced_files: bool,
+
+    /// How many days a kept file stays before it goes to the Trash. Any
+    /// value, 0 included. Default: 30.
+    #[serde(default = "default_hold_days")]
+    pub hold_days: u32,
+
+    // --- Progress outside the window (settings v19, #1603) ---
+    /// What to show beside MeedyaDL's menu-bar icon on a Mac: nothing, the
+    /// queue's percentage, or the percentage and the items left. Other
+    /// systems ignore it. Default: off.
+    #[serde(default, deserialize_with = "lenient_enum")]
+    pub menu_bar_progress: MenuBarProgress,
+
+    /// Show the small progress panel while downloading (Mac only, #1603).
+    /// Default: off.
+    #[serde(default)]
+    pub progress_panel: bool,
+
     // --- Saving changes to files (settings v16) ---
     /// Folders, besides the download folder, to search for a file's other
     /// names (hard links) before changing it, so every name keeps showing
@@ -1600,6 +1626,23 @@ pub struct AppSettings {
     /// for where it joins an actual download (#1159).
     #[serde(default)]
     pub best_cover_art_enabled: bool,
+
+    /// Fill in a missing cover from Apple Music (#1621, D-144). When an
+    /// album from a service other than Apple Music arrives with no cover
+    /// picture at all, ask Apple's public catalogue for the album and save
+    /// its picture as a new cover file. Matching goes barcode, then
+    /// song.link's exact link (only with a key), then a strict name search
+    /// where any doubt adds no picture. Off by default because it tells
+    /// Apple which album was downloaded. Stored files without this entry
+    /// read it as off, so no settings migration is needed.
+    #[serde(default)]
+    pub missing_cover_from_apple_music: bool,
+
+    /// Then try MusicBrainz and the Cover Art Archive (#1621, D-144) when
+    /// Apple Music gave no sure match. Needs a Spotify link for the album.
+    /// Off by default for the same reason; no migration is needed.
+    #[serde(default)]
+    pub missing_cover_from_musicbrainz: bool,
 
     /// Apple `MusicKit` Team ID for API authentication. This is the
     /// 10-character team identifier from the Apple Developer portal
@@ -2261,6 +2304,19 @@ pub enum NativeNotificationWhen {
     Always,
 }
 
+/// What MeedyaDL shows beside its menu-bar icon on a Mac (#1603).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum MenuBarProgress {
+    /// Nothing.
+    #[default]
+    Off,
+    /// The whole queue's progress, such as `42%`.
+    Percent,
+    /// The percentage and the items left, such as `42% · 3 left`.
+    PercentAndCount,
+}
+
 /// Which messages may become system notifications (#1431).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -2362,6 +2418,11 @@ const fn default_save_retries_immediate() -> u32 {
     2
 }
 
+/// Default number of days a replaced file is kept (#1448, D-146).
+const fn default_hold_days() -> u32 {
+    30
+}
+
 /// Default number of later-run tries for such a save.
 const fn default_save_retries_later_runs() -> u32 {
     3
@@ -2369,7 +2430,7 @@ const fn default_save_retries_later_runs() -> u32 {
 
 /// Current settings schema version.
 /// Increment this when making backwards-incompatible changes to AppSettings.
-pub const CURRENT_SETTINGS_VERSION: u32 = 18;
+pub const CURRENT_SETTINGS_VERSION: u32 = 20;
 
 impl Default for AppSettings {
     /// Creates default settings that match the project brief requirements.
@@ -2459,6 +2520,10 @@ impl Default for AppSettings {
             // let a changed file show today's date.
             download_check_depths: meedya_core::metadata::check::CheckDepths::STANDARD,
             repair_damaged_downloads: true,
+            hold_replaced_files: false,
+            hold_days: default_hold_days(),
+            menu_bar_progress: MenuBarProgress::Off,
+            progress_panel: false,
             save_link_folders: Vec::new(),
             save_retries_immediate: default_save_retries_immediate(),
             save_retries_later_runs: default_save_retries_later_runs(),
@@ -2592,6 +2657,10 @@ impl Default for AppSettings {
             // highest-fidelity artwork can flip it on in Settings >
             // Cover Art.
             best_cover_art_enabled: false,
+            // Off by default (#1621, D-144): both send album details to
+            // other companies, so the person chooses.
+            missing_cover_from_apple_music: false,
+            missing_cover_from_musicbrainz: false,
             musickit_team_id: None,
             musickit_key_id: None,
 
@@ -3329,6 +3398,19 @@ mod tests {
     fn default_overwrite_is_false() {
         let settings = AppSettings::default();
         assert!(!settings.overwrite);
+    }
+
+    /// #1621 (D-144): the two missing-cover switches are off for a new install
+    /// and for an older settings file that has no such entries. Because of
+    /// `#[serde(default)] ` no settings version step is needed.
+    #[test]
+    fn missing_cover_switches_are_off_by_default_and_for_old_files() {
+        let fresh = AppSettings::default();
+        assert!(!fresh.missing_cover_from_apple_music);
+        assert!(!fresh.missing_cover_from_musicbrainz);
+        let old: AppSettings = serde_json::from_str("{}").expect("old file loads");
+        assert!(!old.missing_cover_from_apple_music);
+        assert!(!old.missing_cover_from_musicbrainz);
     }
 
     /// Verifies that auto-update checking is enabled by default so

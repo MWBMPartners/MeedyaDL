@@ -12,10 +12,9 @@
 //! ## Why cross-platform
 //!
 //! In practice Apple Music's artwork CDN serves cover images up to
-//! 3000 × 3000 for modern releases, while Spotify's oEmbed surface
-//! caps at 640 × 640. So today the resolution race is almost always
-//! won by Apple Music. **But that's an Apple Music vs. Spotify
-//! property, not an architectural one.** When MeedyaDL adds Tidal
+//! 3000 × 3000 for modern releases, while Deezer's are smaller. So today
+//! the resolution race is almost always won by Apple Music. **But that's
+//! a property of today's catalogues, not an architectural one.** When MeedyaDL adds Tidal
 //! (typically 1280 × 1280) or Bandcamp (often 1500 × 1500), and as
 //! upstream catalogues evolve, the right answer is "ask everyone,
 //! pick the biggest." Hard-coding "Apple Music always wins" would
@@ -33,16 +32,23 @@
 //! ## Anti-ban posture
 //!
 //! Best-cover-art does **not** issue downloads through any service's
-//! download engine — only public metadata / oEmbed endpoints. So the
-//! Spotify account-ban surface (M9-4's anti-ban stack) is unaffected
-//! whether this feature is on or off.
+//! download engine — only public metadata endpoints. So the Spotify
+//! account-ban surface is unaffected whether this feature is on or off.
+//!
+//! ## Spotify
+//!
+//! A Spotify cover-art source used to live here. It could never run (its
+//! link needs a paid song.link key and is only known after this step), so
+//! it was removed (D-129, #1173). A new fallback that asks Apple Music by
+//! artist and album (animated artwork included), then MusicBrainz, is
+//! planned as separate work.
 //!
 //! ## Privacy
 //!
 //! When the user disables `best_cover_art_enabled`, no cross-platform
 //! fetch fires at all. The originating engine's cover art is used
-//! exactly as-is. There is no implicit Spotify hit on Apple Music
-//! downloads (or vice versa) without the toggle being on.
+//! exactly as-is. There is no implicit third-party hit on Apple Music
+//! downloads without the toggle being on.
 //!
 //! ## Integration point
 //!
@@ -75,8 +81,6 @@ use crate::utils::http_client;
 pub enum CoverArtSource {
     /// Apple Music catalog (`amp-api.music.apple.com`).
     AppleMusic,
-    /// Spotify public oEmbed endpoint (`open.spotify.com/oembed`).
-    Spotify,
     /// Deezer's public album lookup, matched on the release barcode.
     ///
     /// No account or key needed. Matched on the barcode ONLY, never on a
@@ -87,15 +91,14 @@ pub enum CoverArtSource {
 impl CoverArtSource {
     /// Lower priority value = preferred on equal-pixel ties.
     ///
-    /// Apple Music wins all ties (priority 0). Spotify and future
+    /// Apple Music wins all ties (priority 0). Deezer and future
     /// platforms slot in behind. Keep this stable across releases —
     /// changing the priority shifts which file ends up embedded for
     /// historical re-downloads.
     fn tiebreak_priority(self) -> u8 {
         match self {
             Self::AppleMusic => 0,
-            Self::Spotify => 1,
-            Self::Deezer => 2,
+            Self::Deezer => 1,
         }
     }
 
@@ -104,7 +107,6 @@ impl CoverArtSource {
     pub fn kebab_id(self) -> &'static str {
         match self {
             Self::AppleMusic => "apple-music",
-            Self::Spotify => "spotify",
             Self::Deezer => "deezer",
         }
     }
@@ -145,16 +147,12 @@ impl CoverArtCandidate {
 /// Every per-platform identifier is `Option` so the caller can supply
 /// only what they have. The Apple Music branch needs an
 /// [`AlbumMetadata`] (the existing enrichment pipeline already fetches
-/// it). The Spotify branch needs the `open.spotify.com/album/...` URL.
-/// At least one of the two must yield a candidate, or `pick_best`
-/// returns `None`.
+/// it). The Deezer branch needs the release barcode. At least one of the
+/// two must yield a candidate, or `pick_best` returns `None`.
 #[derive(Debug, Clone, Default)]
 pub struct BestCoverArtRequest<'a> {
     /// Apple Music metadata for the album, if available.
     pub apple_metadata: Option<&'a AlbumMetadata>,
-    /// Spotify album URL (e.g. `https://open.spotify.com/album/ABC123`),
-    /// if available.
-    pub spotify_url: Option<&'a str>,
     /// The release barcode, if the album metadata carried one.
     ///
     /// Used to look the album up on other platforms **exactly**, rather than
@@ -227,111 +225,6 @@ pub fn apple_music_candidate(metadata: &AlbumMetadata) -> Option<CoverArtCandida
         width,
         height,
     })
-}
-
-// ============================================================
-// Spotify adapter (public oEmbed)
-// ============================================================
-
-/// Fetch the Spotify candidate via the public oEmbed endpoint.
-///
-/// `https://open.spotify.com/oembed?url=<album_url>` returns JSON of
-/// shape `{ "thumbnail_url": "...", "thumbnail_width": N,
-/// "thumbnail_height": N }`. The endpoint is public — no auth, no
-/// Spotify Web API client credentials needed — and rate-limited
-/// generously enough for one call per album download.
-///
-/// Returns `Ok(None)` on:
-/// * empty / non-`open.spotify.com` URL
-/// * 4xx response (typically a removed album)
-/// * missing `thumbnail_url` / `thumbnail_*` fields
-///
-/// Returns `Err` on network failure or unparseable response — but
-/// callers should treat that as "no Spotify candidate" rather than a
-/// hard error, since the user can still proceed with whatever Apple
-/// Music returned.
-pub async fn fetch_spotify_candidate(
-    spotify_album_url: &str,
-) -> Result<Option<CoverArtCandidate>, String> {
-    if spotify_album_url.is_empty() {
-        return Ok(None);
-    }
-    if !spotify_album_url.contains("open.spotify.com") {
-        return Ok(None);
-    }
-
-    // Use the shared HTTP-client builder so timeouts and TLS settings
-    // stay in lockstep with the rest of the codebase. 10-second
-    // timeout is generous for a 500-byte JSON response.
-    let client = http_client::build_simple(10)?;
-
-    let oembed_url = format!(
-        "https://open.spotify.com/oembed?url={}",
-        urlencode(spotify_album_url)
-    );
-
-    let resp = client
-        .get(&oembed_url)
-        .send()
-        .await
-        .map_err(|e| format!("Spotify oEmbed request failed: {e}"))?;
-
-    if !resp.status().is_success() {
-        // 4xx / 5xx → no candidate, but not a hard error for the
-        // caller — they can still proceed with Apple Music's pick.
-        return Ok(None);
-    }
-
-    let json: serde_json::Value = resp
-        .json()
-        .await
-        .map_err(|e| format!("Spotify oEmbed body wasn't JSON: {e}"))?;
-
-    parse_spotify_oembed_json(&json)
-}
-
-/// Pure parser separated from the HTTP fetch so it's unit-testable
-/// without network access.
-fn parse_spotify_oembed_json(
-    json: &serde_json::Value,
-) -> Result<Option<CoverArtCandidate>, String> {
-    let url = json.get("thumbnail_url").and_then(|v| v.as_str());
-    let width = json
-        .get("thumbnail_width")
-        .and_then(serde_json::Value::as_u64);
-    let height = json
-        .get("thumbnail_height")
-        .and_then(serde_json::Value::as_u64);
-
-    match (url, width, height) {
-        (Some(u), Some(w), Some(h)) => Ok(Some(CoverArtCandidate {
-            source: CoverArtSource::Spotify,
-            url: u.to_string(),
-            width: u32::try_from(w).unwrap_or(u32::MAX),
-            height: u32::try_from(h).unwrap_or(u32::MAX),
-        })),
-        _ => Ok(None),
-    }
-}
-
-/// Minimal URL-component encoder — just enough to safely embed a
-/// Spotify album URL into the `?url=` query parameter. Avoids pulling
-/// in an extra crate for one call site.
-fn urlencode(s: &str) -> String {
-    // Encode the same set `URLEncoder.encode` would: anything that's
-    // not unreserved per RFC 3986 §2.3.
-    let mut out = String::with_capacity(s.len() * 3);
-    for b in s.as_bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(*b as char);
-            }
-            _ => {
-                out.push_str(&format!("%{b:02X}"));
-            }
-        }
-    }
-    out
 }
 
 // ============================================================
@@ -438,13 +331,8 @@ pub async fn find_best_cover_art(
     req: &BestCoverArtRequest<'_>,
 ) -> Result<Option<CoverArtCandidate>, String> {
     // Apple Music branch — synchronous because metadata is already
-    // in hand. Spotify branch is the async network hit.
+    // in hand. Deezer branch is the async network hit.
     let apple = req.apple_metadata.and_then(apple_music_candidate);
-
-    let spotify = match req.spotify_url {
-        Some(url) => fetch_spotify_candidate(url).await.unwrap_or(None),
-        None => None,
-    };
 
     // Matched on the barcode, so it is either the same release or nothing.
     let deezer = match req.upc {
@@ -454,9 +342,6 @@ pub async fn find_best_cover_art(
 
     let mut candidates = Vec::new();
     if let Some(c) = apple {
-        candidates.push(c);
-    }
-    if let Some(c) = spotify {
         candidates.push(c);
     }
     if let Some(c) = deezer {
@@ -580,9 +465,15 @@ pub async fn upgrade_cover_if_better(
     }
 
     let target = album_dir.join(format!("{cover_stem}.{}", downloaded.extension));
-    crate::services::cover_art_fallback::write_cover_atomically(&target, &bytes)
-        .map_err(|e| log::debug!("cover art: could not save the better cover: {e}"))
-        .ok()?;
+    // With "keep replaced files" on, a cover this one takes the place of is
+    // kept in the hidden folder first (#1448); with it off, as before.
+    crate::services::held_files::write_or_replace(
+        &target,
+        &bytes,
+        crate::services::cover_art_fallback::write_cover_atomically,
+    )
+    .map_err(|e| log::debug!("cover art: could not save the better cover: {e}"))
+    .ok()?;
 
     // Remove nothing. If the old cover had a different extension it stays
     // where it is — deleting a file to tidy up is not worth the risk of
@@ -656,7 +547,7 @@ mod tests {
 
     #[test]
     fn pick_best_returns_only_candidate() {
-        let c = candidate(CoverArtSource::Spotify, 640, 640);
+        let c = candidate(CoverArtSource::Deezer, 640, 640);
         let picked = pick_best(vec![c.clone()]).unwrap();
         assert_eq!(picked, c);
     }
@@ -664,17 +555,17 @@ mod tests {
     #[test]
     fn pick_best_prefers_larger_pixel_area() {
         let apple = candidate(CoverArtSource::AppleMusic, 1000, 1000);
-        let spotify = candidate(CoverArtSource::Spotify, 3000, 3000);
-        let picked = pick_best(vec![apple, spotify.clone()]).unwrap();
+        let deezer = candidate(CoverArtSource::Deezer, 3000, 3000);
+        let picked = pick_best(vec![apple, deezer.clone()]).unwrap();
         // Larger image wins regardless of source identity.
-        assert_eq!(picked, spotify);
+        assert_eq!(picked, deezer);
     }
 
     #[test]
     fn pick_best_tiebreaks_to_apple_music_on_equal_area() {
         let apple = candidate(CoverArtSource::AppleMusic, 640, 640);
-        let spotify = candidate(CoverArtSource::Spotify, 640, 640);
-        let picked = pick_best(vec![spotify, apple.clone()]).unwrap();
+        let deezer = candidate(CoverArtSource::Deezer, 640, 640);
+        let picked = pick_best(vec![deezer, apple.clone()]).unwrap();
         assert_eq!(
             picked, apple,
             "Apple Music must win equal-pixel tie-breaks (per #911 EPIC design)"
@@ -684,7 +575,7 @@ mod tests {
     #[test]
     fn pick_best_handles_non_square_areas() {
         // 1500×1000 = 1.5M pixels; 1200×1200 = 1.44M pixels. Larger area wins.
-        let landscape = candidate(CoverArtSource::Spotify, 1500, 1000);
+        let landscape = candidate(CoverArtSource::Deezer, 1500, 1000);
         let square = candidate(CoverArtSource::AppleMusic, 1200, 1200);
         let picked = pick_best(vec![square, landscape.clone()]).unwrap();
         assert_eq!(picked, landscape);
@@ -760,47 +651,10 @@ mod tests {
     }
 
     #[test]
-    fn parse_spotify_oembed_picks_thumbnail_fields() {
-        let json: serde_json::Value = serde_json::from_str(
-            r#"{
-                "thumbnail_url": "https://i.scdn.co/image/abc",
-                "thumbnail_width": 640,
-                "thumbnail_height": 640,
-                "title": "Some Album"
-            }"#,
-        )
-        .unwrap();
-        let candidate = parse_spotify_oembed_json(&json).unwrap().unwrap();
-        assert_eq!(candidate.source, CoverArtSource::Spotify);
-        assert_eq!(candidate.width, 640);
-        assert_eq!(candidate.height, 640);
-        assert_eq!(candidate.url, "https://i.scdn.co/image/abc");
-    }
-
-    #[test]
-    fn parse_spotify_oembed_returns_none_on_missing_fields() {
-        let json: serde_json::Value = serde_json::from_str(r#"{"title": "x"}"#).unwrap();
-        assert!(parse_spotify_oembed_json(&json).unwrap().is_none());
-    }
-
-    #[test]
-    fn urlencode_preserves_unreserved() {
-        assert_eq!(urlencode("AbZ-09._~"), "AbZ-09._~");
-    }
-
-    #[test]
-    fn urlencode_percent_encodes_reserved() {
-        assert_eq!(
-            urlencode("https://open.spotify.com/album/1?x=1"),
-            "https%3A%2F%2Fopen.spotify.com%2Falbum%2F1%3Fx%3D1"
-        );
-    }
-
-    #[test]
     fn cover_art_source_tiebreak_priority_apple_lowest() {
         assert!(
             CoverArtSource::AppleMusic.tiebreak_priority()
-                < CoverArtSource::Spotify.tiebreak_priority(),
+                < CoverArtSource::Deezer.tiebreak_priority(),
             "Apple Music must hold the lowest tiebreak priority — see #911"
         );
     }
@@ -830,7 +684,7 @@ mod tests {
 
     #[test]
     fn a_bigger_picture_is_worth_using() {
-        let candidate = candidate(CoverArtSource::Spotify, 3000, 3000);
+        let candidate = candidate(CoverArtSource::Deezer, 3000, 3000);
         let candidate_pixels = u64::from(candidate.width) * u64::from(candidate.height);
         let already_on_disk = 1000u64 * 1000;
         assert!(candidate_pixels > already_on_disk);
@@ -840,7 +694,7 @@ mod tests {
     fn the_same_size_is_not_worth_replacing() {
         // Equal is not better. Rewriting the file for no gain risks losing a
         // good cover to a failed write, for nothing.
-        let candidate = candidate(CoverArtSource::Spotify, 1400, 1400);
+        let candidate = candidate(CoverArtSource::Deezer, 1400, 1400);
         let candidate_pixels = u64::from(candidate.width) * u64::from(candidate.height);
         assert!(candidate_pixels <= 1400u64 * 1400);
     }
@@ -849,7 +703,7 @@ mod tests {
     fn a_wide_picture_and_a_tall_one_are_compared_by_area() {
         // Neither dimension alone decides it — 4000x500 is fewer pixels than
         // 1500x1500 despite being far wider.
-        let wide = candidate(CoverArtSource::Spotify, 4000, 500);
+        let wide = candidate(CoverArtSource::Deezer, 4000, 500);
         let square = candidate(CoverArtSource::AppleMusic, 1500, 1500);
         let picked = pick_best(vec![wide, square.clone()]).unwrap();
         assert_eq!(picked, square);

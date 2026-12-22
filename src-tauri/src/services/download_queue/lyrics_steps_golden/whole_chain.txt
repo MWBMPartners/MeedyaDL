@@ -28,22 +28,22 @@ Dialogue: 0,0:00:12.45,0:00:15.80,Default,,0,0,0,,Hello world today
 === 01 Word.lyrics ===
 version: '1.0'
 metadata:
-  title: Word
-  artist: A
-  language: en-US
+  title: 'Word'
+  artist: 'A'
+  language: 'en-US'
   instrumental: false
 lines:
-- text: Hello world today
+- text: 'Hello world today'
   start_ms: 12450
   end_ms: 15800
   words:
-  - text: Hello
+  - text: 'Hello'
     start_ms: 12450
     end_ms: 13200
-  - text: world
+  - text: 'world'
     start_ms: 13200
     end_ms: 14100
-  - text: today
+  - text: 'today'
     start_ms: 14100
     end_ms: 15800
 
@@ -130,11 +130,11 @@ Dialogue: 0,0:00:12.45,0:00:15.80,Default,,0,0,0,,Hello world today
 === 02 Line.lyrics ===
 version: '1.0'
 metadata:
-  title: Line
-  artist: A
+  title: 'Line'
+  artist: 'A'
   instrumental: false
 lines:
-- text: Hello world today
+- text: 'Hello world today'
   start_ms: 12450
   end_ms: 15800
 
@@ -360,22 +360,22 @@ Dialogue: 0,0:00:12.45,0:00:15.80,Default,,0,0,0,,Hello world today
 === 06 日本語 🎵 [Lossless].lyrics ===
 version: '1.0'
 metadata:
-  title: 日本語 🎵
-  artist: A
-  language: en-US
+  title: '日本語 🎵'
+  artist: 'A'
+  language: 'en-US'
   instrumental: false
 lines:
-- text: Hello world today
+- text: 'Hello world today'
   start_ms: 12450
   end_ms: 15800
   words:
-  - text: Hello
+  - text: 'Hello'
     start_ms: 12450
     end_ms: 13200
-  - text: world
+  - text: 'world'
     start_ms: 13200
     end_ms: 14100
-  - text: today
+  - text: 'today'
     start_ms: 14100
     end_ms: 15800
 

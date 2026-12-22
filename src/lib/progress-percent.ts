@@ -104,3 +104,59 @@ export function computeItemProgress(item: QueueItemStatus | null | undefined): n
   // here.
   return null;
 }
+
+/** What the whole queue looks like, in numbers (#576, #1603). */
+export interface QueueProgress {
+  /** Whole-queue progress, 0 to 100, as the lower bar shows it. */
+  percent: number;
+  /** Items still listed in the queue. */
+  total: number;
+  /** Items finished, failed, cancelled or being tidied up (the "N of M" count). */
+  completed: number;
+  /** Items downloading, being tidied up, or waiting. */
+  left: number;
+  /** The item to show on the upper bar, if one is running. */
+  active: QueueItemStatus | null;
+  /** Whether there is anything to show a bar for. */
+  hasWork: boolean;
+}
+
+/**
+ * Sums up the queue exactly as the lower bar of the progress strip shows
+ * it, and as the menu-bar figure does (`services/live_progress.rs` reads the
+ * same case file, `tests/fixtures/live-progress-cases.json`, so the two
+ * cannot drift apart): finished, failed and cancelled items count as 1; an
+ * item being tidied up counts its stage weight (0.5 when it has none);
+ * everything else counts 0.
+ */
+export function computeQueueProgress(items: readonly QueueItemStatus[]): QueueProgress {
+  const active = items.find((i) => i.state === 'downloading' || i.state === 'processing') ?? null;
+  const total = items.length;
+  const completed = items.filter(
+    (i) =>
+      i.state === 'complete' ||
+      i.state === 'processing' ||
+      i.state === 'error' ||
+      i.state === 'cancelled'
+  ).length;
+  const left = items.filter(
+    (i) => i.state === 'downloading' || i.state === 'processing' || i.state === 'queued'
+  ).length;
+  const done = items.reduce((acc, i) => {
+    if (i.state === 'complete' || i.state === 'error' || i.state === 'cancelled') return acc + 1;
+    if (i.state === 'processing') {
+      // No stage weight yet: half credit for "the audio has landed".
+      const p = i.processing_progress ?? 0.5;
+      return acc + Math.min(Math.max(p, 0), 1);
+    }
+    return acc;
+  }, 0);
+  return {
+    percent: total > 0 ? Math.round((done / total) * 100) : 0,
+    total,
+    completed,
+    left,
+    active,
+    hasWork: total > 0 && (active !== null || completed < total),
+  };
+}

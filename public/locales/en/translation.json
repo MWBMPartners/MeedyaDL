@@ -77,6 +77,15 @@
     },
     "language": {
       "machineAssistedNote": "This translation was made by a machine and has not yet been checked by someone who speaks the language. Some wording may be wrong or awkward. You can switch back to English at any time."
+    },
+    "coverArt": {
+      "missingCover": {
+        "groupTitle": "When an album arrives without a cover",
+        "fromAppleLabel": "Fill in missing cover art from Apple Music",
+        "fromAppleDesc": "When an album from another service arrives with no cover picture, ask Apple Music's public catalogue for it and save it as a new cover file. Albums are matched by barcode first, then by exact artist, album name, track count and song list; if there is any doubt, no picture is added. An existing cover is never replaced. Tells Apple which album you downloaded. Off by default.",
+        "fromMusicBrainzLabel": "Then from MusicBrainz",
+        "fromMusicBrainzDesc": "If Apple Music has no sure match, ask MusicBrainz and the Internet Archive's Cover Art Archive, using the album's Spotify link. Only the album's own front cover is used, and only when exactly one release matches. Tells those two organisations which album you downloaded. Off by default."
+      }
     }
   },
   "updates": {
@@ -231,5 +240,43 @@
       "hibernate": "Hibernate",
       "shutdown": "Shut down"
     }
+  },
+  "library": {
+    "fillGaps": {
+      "button": "Fill gaps",
+      "buttonAll": "Fill all gaps",
+      "buttonLabel": "Fill gaps for {{album}}",
+      "working": "Filling…",
+      "done_one": "Finished 1 missing step.",
+      "done_other": "Finished {{count}} missing steps.",
+      "nothing": "Nothing could be filled in without downloading.",
+      "needsRedownload": "These need Re-download: {{list}}.",
+      "busy": "Downloads are still running, so nothing was changed. Try again when they finish.",
+      "failed": "MeedyaDL could not fill the gaps for this album.",
+      "someFailed": "{{count}} step(s) could not be finished. Press the button again to try them again."
+    }
+  },
+  "liveProgress": {
+    "sectionTitle": "Progress Outside the Window",
+    "sectionDescription": "Show how far your downloads have got without opening MeedyaDL. Both are off by default and only appear on a Mac.",
+    "menuBarLabel": "Download progress in the menu bar",
+    "menuBarDescription": "Shows a short figure beside the MeedyaDL icon at the top of the screen while downloads are running.",
+    "optionOff": "Off",
+    "optionPercent": "Percentage (42%)",
+    "optionPercentAndCount": "Percentage and items left (42% · 3 left)",
+    "left": "left",
+    "paused": "Paused",
+    "panelLabel": "Show a small progress panel while downloading",
+    "panelDescription": "A small panel at the top of the screen shows what is downloading and how far it has got. It stays above other windows and hides itself when the downloads finish. Drag it to move it.",
+    "panelRegion": "Download progress",
+    "panelBar": "Overall progress",
+    "panelOf": "{{done}} of {{total}}",
+    "panelFinished": "Finished",
+    "panelPause": "Pause",
+    "panelResume": "Resume",
+    "panelShowApp": "Show MeedyaDL",
+    "panelHide": "Hide",
+    "panelValueText": "{{percent}} percent, {{left}} left",
+    "panelWaiting": "Waiting…"
   }
 }

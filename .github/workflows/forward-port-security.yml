@@ -241,6 +241,23 @@ jobs:
 
           data=$(gh pr view "$PR" --repo "$REPO" \
             --json number,state,baseRefName,author,mergeCommit,title,headRefName,body,labels,files)
+          # A field that is MISSING is not the same as a field that says "no".
+          # Before this guard, a PR record with no `state` made the next line
+          # read "null", which is not "MERGED", so the run printed "not
+          # merged — nothing to do" and went green having done nothing: the
+          # same silent failure that left security fixes unported for three
+          # weeks (#1135, #1137). Now a missing or empty field stops the run
+          # with a red cross and says which field.
+          for field in number state baseRefName author mergeCommit title headRefName body labels files; do
+            if ! jq -e --arg f "$field" 'has($f)' <<<"$data" >/dev/null; then
+              echo "::error::The PR record for #$PR has no '$field' field. GitHub's command-line tool may have changed what it returns. Stopping instead of guessing, so this is not mistaken for 'nothing to do'."
+              exit 1
+            fi
+          done
+          if ! jq -e '(.state | type == "string") and (.state | length > 0)' <<<"$data" >/dev/null; then
+            echo "::error::The PR record for #$PR has an empty 'state'. Stopping instead of treating it as 'not merged'."
+            exit 1
+          fi
           [ "$(jq -r .state <<<"$data")" = "MERGED" ]     || skip "PR #$PR is not merged — nothing to do."
           [ "$(jq -r .baseRefName <<<"$data")" = "main" ] || skip "PR #$PR did not target main — skipping."
 
@@ -312,10 +329,26 @@ jobs:
           # merely mentions an unrelated issue number can't accidentally
           # qualify.
           find_qualifying_dependabot_reference() {
-            local body="$1" ref ref_data ref_head
+            local body="$1" ref ref_data ref_head ref_err
+            ref_err="${REF_ERR_FILE:?}"
             for ref in $(grep -oE '#[0-9]+' <<<"$body" | tr -d '#' | sort -u); do
               [ "$ref" != "$PR" ] || continue
-              ref_data=$(gh pr view "$ref" --repo "$REPO" --json author,headRefName 2>/dev/null) || continue
+              # A number in the body may be an issue, not a PR, and `gh`
+              # then fails for a normal reason: skip those. But a failure
+              # that says the FIELD is unknown is a changed tool, not a
+              # normal miss, and must stop the run (#1137).
+              if ! ref_data=$(gh pr view "$ref" --repo "$REPO" --json author,headRefName 2>"$ref_err"); then
+                if grep -q "Unknown JSON field" "$ref_err"; then
+                  # The caller reads this through `$(...)`, where `exit`
+                  # would only end the sub-shell and be mistaken for "no
+                  # match". A marker file carries the failure out instead.
+                  echo "::error::gh no longer knows a field this workflow reads: $(cat "$ref_err")" >&2
+                  : > "$ref_err.fatal"
+                  return 2
+                fi
+                continue
+              fi
+              jq -e 'has("author") and has("headRefName")' <<<"$ref_data" >/dev/null || continue
               is_dependabot_login "$(jq -r '.author.login // empty' <<<"$ref_data")" || continue
               ref_head=$(jq -r '.headRefName // empty' <<<"$ref_data")
               case "$ref_head" in
@@ -343,11 +376,16 @@ jobs:
           elif [ "$HAS_SECURITY_LABEL" = "true" ]; then
             SHOULD_FORWARD_PORT=true
             REASON="carries the 'security' label"
-          elif QUALIFYING_REF=$(find_qualifying_dependabot_reference "$(jq -r '.body // empty' <<<"$data")"); then
+          elif REF_ERR_BASE=$(mktemp) && QUALIFYING_REF=$(REF_ERR_FILE="$REF_ERR_BASE" find_qualifying_dependabot_reference "$(jq -r '.body // empty' <<<"$data")"); then
             SHOULD_FORWARD_PORT=true
             REASON="body references #$QUALIFYING_REF, a Dependabot security-fix PR it superseded"
           else
             REASON="author is not dependabot[bot], and it has neither a 'security' label nor a body reference to a Dependabot security-fix PR it superseded"
+          fi
+
+          if [ -n "${REF_ERR_BASE:-}" ] && [ -e "$REF_ERR_BASE.fatal" ]; then
+            echo "::error::Stopping: a field this workflow reads is no longer known to gh (see above)."
+            exit 1
           fi
 
           if [ "$SHOULD_FORWARD_PORT" = "true" ] && [ "$IS_DEPENDABOT" = "false" ] && [ "$IS_MANUAL" != "1" ]; then

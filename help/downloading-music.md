@@ -286,6 +286,8 @@ Press **Re-download** on a row to fix it:
 - **Only "Content updated":** the album is downloaded again only if **Overwrite Existing Files** is on in **Settings > General > Preferences**, and then only files with the same names are replaced. With that setting off, nothing is queued and a message tells you to turn it on.
 - **Renamed files:** if the album's files or folder carry a label such as `[Explicit]`, `[Clean]` or `[Lossless]`, a re-download may add a second copy beside them, so MeedyaDL asks first. The [Library check](#library-check), set to download only what is missing, is meant to prevent this.
 
+Press **Fill gaps** on a row (or **Fill all gaps** at the top) to finish what an album is missing without downloading anything. It does only the steps that are switched on in Settings and that the row shows as missing: lyrics files, loudness and fingerprint tags, and a missing cover picture. It adds files beside your songs, never renames, moves or deletes anything, and waits for running downloads to finish first. Anything that needs a download, such as music videos or animated covers, is named in the message so you can use **Re-download** for it.
+
 ---
 
 ## Library check

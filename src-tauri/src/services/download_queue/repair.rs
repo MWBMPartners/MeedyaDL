@@ -515,17 +515,40 @@ impl Pending {
     /// Takes off every record of `path`. When another download than `by`
     /// owned one, that download's file has been replaced under it, so it can
     /// no longer be shown to be repaired.
-    fn take_over(&mut self, path: &Path, by: &str) {
+    ///
+    /// Returns `path` when another download's record was removed (the caller
+    /// says so once per run with `replaced_line`), otherwise `None`.
+    fn take_over(&mut self, path: &Path, by: &str) -> Option<PathBuf> {
         let others: Vec<String> = (self.repairs.iter().map(|r| (&r.path, &r.download)))
             .chain(self.checks.iter().map(|c| (&c.path, &c.download)))
             .filter(|(p, download)| p.as_path() == path && download.as_str() != by)
             .map(|(_, download)| download.clone())
             .collect();
+        let told = (!others.is_empty()).then(|| path.to_path_buf());
         for download in others {
             self.stays_failed(&download);
         }
         self.repairs.retain(|r| r.path != path);
         self.checks.retain(|c| c.path != path);
+        told
+    }
+}
+
+/// The one plain activity-log line for the files whose earlier notes were
+/// removed because a newer download replaced them; `None` when there were none.
+fn replaced_line(paths: &[PathBuf]) -> Option<String> {
+    match paths {
+        [] => None,
+        [one] => Some(format!(
+            "\"{}\" was replaced by a newer download, so the note about checking or \
+             repairing the earlier copy was removed.",
+            download_check::file_label(one)
+        )),
+        many => Some(format!(
+            "{} files were replaced by a newer download, so the notes about checking or \
+             repairing the earlier copies were removed.",
+            many.len()
+        )),
     }
 }
 
@@ -624,10 +647,14 @@ pub(crate) fn update(data_dir: &Path, change: impl FnOnce(&mut Pending)) {
 
 /// Puts `target` in the record, in place of any entry for the same file.
 fn note_repair(data_dir: &Path, target: &RepairTarget) {
+    let mut told = None;
     update(data_dir, |pending| {
-        pending.take_over(&target.path, &target.download);
+        told = pending.take_over(&target.path, &target.download);
         pending.repairs.push(target.clone());
     });
+    if let Some(line) = replaced_line(&told.into_iter().collect::<Vec<_>>()) {
+        crate::utils::tag_save::tell_activity_log(&line);
+    }
 }
 
 // ============================================================
@@ -1539,10 +1566,11 @@ pub(crate) fn note_checks(
     if done.is_empty() && files.is_empty() {
         return;
     }
+    let mut told = Vec::new();
     update(data_dir, |pending| {
         pending.checks.retain(|c| !done.contains(&c.path));
         for (path, facts) in files {
-            pending.take_over(&path, source.download);
+            told.extend(pending.take_over(&path, source.download));
             pending.checks.push(PendingCheck {
                 download: source.download.to_string(),
                 path,
@@ -1554,6 +1582,9 @@ pub(crate) fn note_checks(
             });
         }
     });
+    if let Some(line) = replaced_line(&told) {
+        crate::utils::tag_save::tell_activity_log(&line);
+    }
 }
 
 /// The files a run's checks reached an answer for (or could not check): all
@@ -1848,8 +1879,9 @@ impl RepairEnv {
                 Looked::Changed => {
                     finish(true);
                     run.lines.push(format!(
-                        "\"{name}\" was changed after MeedyaDL saved it, so MeedyaDL did not \
-                         check it."
+                        "\"{name}\" was changed after MeedyaDL saved it (for example by a \
+                         newer download of the same song), so MeedyaDL did not check it \
+                         again."
                     ));
                 }
                 Looked::Gone => {

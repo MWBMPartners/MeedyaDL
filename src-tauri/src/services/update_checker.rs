@@ -85,6 +85,7 @@ static SEMVER_EXTRACT_RE: LazyLock<regex::Regex> =
 // gamdl_service: provides get_gamdl_version() and check_latest_gamdl_version() for GAMDL update checks.
 // python_manager: provides get_installed_python_version() and get_target_python_version() for Python update checks.
 use crate::models::settings::UpdateChannel;
+use crate::services::app_install_kind::{self, InstallKind};
 use crate::services::{gamdl_capabilities, gamdl_service, python_manager, votify_capabilities};
 // platform: provides get_python_dir() for resolving the Python installation directory.
 use crate::utils::platform;
@@ -843,6 +844,10 @@ fn is_newer(current: &str, latest: &str) -> bool {
 /// A list of substrings that should appear in at least one asset name.
 /// Any single match is sufficient (the patterns are OR'd, not AND'd).
 fn get_platform_asset_patterns() -> Vec<&'static str> {
+    let (os, arch) = get_updater_os_arch();
+    if let Some(only) = pacman_asset_patterns(os, arch, InstallKind::current()) {
+        return only;
+    }
     if cfg!(target_os = "macos") {
         // macOS currently only ships ARM64 (Apple Silicon).
         // The .dmg is the user-facing installer; the .app.tar.gz is the
@@ -869,6 +874,24 @@ fn get_platform_asset_patterns() -> Vec<&'static str> {
         // gracefully (update won't be shown).
         vec![]
     }
+}
+
+/// The file-name patterns for a copy installed from the Arch Linux package:
+/// ONLY the package itself, or `None` for every other kind of install.
+///
+/// The patterns are OR'd, so adding the package to the Intel/AMD Linux list
+/// would be no use: the `.deb` would satisfy it and the banner would show with
+/// no package to install (#1504).
+fn pacman_asset_patterns(os: &str, arch: &str, kind: InstallKind) -> Option<Vec<&'static str>> {
+    app_install_kind::updater_key(os, arch, kind).map(|_| vec!["_x86_64.pkg.tar.zst"])
+}
+
+/// What the Updates page says about the app when this is an Arch-package copy
+/// and the release has no package for it; `None` for every other install.
+fn no_package_reason(kind: InstallKind) -> Option<String> {
+    let (os, arch) = get_updater_os_arch();
+    app_install_kind::updater_key(os, arch, kind)
+        .map(|_| app_install_kind::NO_PACKAGE_REASON.to_string())
 }
 
 /// Checks whether a GitHub release has downloadable assets for the current platform.
@@ -939,34 +962,74 @@ fn has_platform_assets(assets: Option<&Vec<serde_json::Value>>) -> bool {
     has_platform
 }
 
-/// Returns the Tauri updater platform key for the current OS and architecture.
+/// Returns the operating system and processor names, in the spelling the
+/// updater manifest uses, for the machine this build runs on.
 ///
-/// These keys must match the entries that `tauri-apps/tauri-action` writes into
-/// `latest.json` during CI builds. The format is `{os}-{arch}`.
-fn get_updater_platform_key() -> &'static str {
-    if cfg!(target_os = "macos") {
-        if cfg!(target_arch = "aarch64") {
-            "darwin-aarch64"
-        } else {
-            "darwin-x86_64"
-        }
+/// The manifest names its entries `{os}-{arch}` (a bare entry) or
+/// `{os}-{arch}-{installer}` (for example `linux-aarch64-deb`). The 32-bit ARM
+/// Linux build is named `armv7`.
+pub(crate) fn updater_os_arch() -> (&'static str, &'static str) {
+    get_updater_os_arch()
+}
+
+fn get_updater_os_arch() -> (&'static str, &'static str) {
+    let os = if cfg!(target_os = "macos") {
+        "darwin"
     } else if cfg!(target_os = "windows") {
-        if cfg!(target_arch = "aarch64") {
-            // Tauri writes both `windows-aarch64` and `windows-aarch64-nsis`;
-            // checking either suffices since they're always written together.
-            "windows-aarch64"
-        } else {
-            "windows-x86_64"
-        }
+        "windows"
     } else if cfg!(target_os = "linux") {
-        if cfg!(target_arch = "aarch64") {
-            "linux-aarch64"
-        } else {
-            "linux-x86_64"
-        }
+        "linux"
     } else {
         "unknown"
+    };
+    let arch = if cfg!(target_arch = "aarch64") {
+        "aarch64"
+    } else if cfg!(target_arch = "arm") {
+        "armv7"
+    } else if cfg!(target_arch = "x86_64") {
+        "x86_64"
+    } else {
+        "unknown"
+    };
+    (os, arch)
+}
+
+/// Says whether the update manifest offers anything for this operating system
+/// and processor: the bare `{os}-{arch}` entry, or any installer-specific
+/// entry such as `linux-aarch64-deb` or `windows-x86_64-nsis`.
+///
+/// The manifest does not write a bare entry for every platform (the Linux ARM
+/// builds only have `-deb` and `-rpm` entries), so asking for the bare name
+/// alone wrongly hid updates from those users (#1576). This only decides
+/// whether to show the banner; which file the updater downloads is unchanged.
+#[cfg(test)]
+fn manifest_has_update_for<'a>(
+    keys: impl IntoIterator<Item = &'a str>,
+    os: &str,
+    arch: &str,
+) -> bool {
+    manifest_has_update_for_kind(keys, os, arch, InstallKind::Other)
+}
+
+/// Like [`manifest_has_update_for`], but aware of how this copy was installed.
+///
+/// A copy installed from the Arch package asks the add-on for exactly one
+/// entry, so the banner needs exactly that entry: any other Linux entry would
+/// show an update the app then could not take (#1504). Every other kind of
+/// install keeps the rule above.
+fn manifest_has_update_for_kind<'a>(
+    keys: impl IntoIterator<Item = &'a str>,
+    os: &str,
+    arch: &str,
+    kind: InstallKind,
+) -> bool {
+    if let Some(exact) = app_install_kind::updater_key(os, arch, kind) {
+        return keys.into_iter().any(|k| k == exact);
     }
+    let bare = format!("{os}-{arch}");
+    let with_installer = format!("{bare}-");
+    keys.into_iter()
+        .any(|k| k == bare || k.starts_with(&with_installer))
 }
 
 /// Downloads and parses `latest.json` from a release to verify it contains
@@ -985,7 +1048,8 @@ fn get_updater_platform_key() -> &'static str {
 /// `true` if `latest.json` contains a `platforms.{key}` entry for this platform,
 /// `false` if the manifest is missing the entry, unparseable, or unreachable.
 async fn verify_manifest_has_platform(client: &reqwest::Client, tag: &str) -> bool {
-    let platform_key = get_updater_platform_key();
+    let (os, arch) = get_updater_os_arch();
+    let platform_key = format!("{os}-{arch}");
 
     let response = match get_first_ok_for_app_repo(client, |slug| {
         format!("https://github.com/{slug}/releases/download/{tag}/latest.json")
@@ -1017,10 +1081,15 @@ async fn verify_manifest_has_platform(client: &reqwest::Client, tag: &str) -> bo
     };
 
     // Check if the platforms object contains the current platform key
-    let has_platform = json
-        .get("platforms")
-        .and_then(|p| p.get(platform_key))
-        .is_some();
+    let has_platform = manifest_has_update_for_kind(
+        json.get("platforms")
+            .and_then(|p| p.as_object())
+            .into_iter()
+            .flat_map(|obj| obj.keys().map(|k| k.as_str())),
+        os,
+        arch,
+        InstallKind::current(),
+    );
 
     if has_platform {
         log::debug!("latest.json for {tag} contains platform entry for {platform_key}");
@@ -2050,6 +2119,7 @@ fn parse_release_from_response(
     //   - The release was just created and builds haven't completed yet
     //   - This platform's build failed (e.g., macOS DMG bundling error)
     //   - The release is an empty tag with no binaries attached
+    let mut reason = None;
     if update_available {
         let assets = release["assets"].as_array();
         if !has_platform_assets(assets) {
@@ -2058,6 +2128,8 @@ fn parse_release_from_response(
                  suppressing update notification"
             );
             update_available = false;
+            // An Arch-package copy is told why, instead of silently seeing nothing.
+            reason = no_package_reason(InstallKind::current());
         }
     }
 
@@ -2068,7 +2140,7 @@ fn parse_release_from_response(
         update_available,
         // App updates are always "compatible" — the new version replaces the old one entirely.
         // Unlike GAMDL (which has a CLI interface contract), the app is self-contained.
-        not_checkable_reason: None,
+        not_checkable_reason: reason,
         is_compatible: true,
         // Untested-vs-tested only applies to GAMDL (whose CLI surface
         // we audit per-version). MeedyaDL releases are self-contained.
@@ -4108,23 +4180,172 @@ mod tests {
         );
     }
 
-    /// Tests that get_updater_platform_key() returns a known Tauri updater
-    /// platform key for the current compile target.
+    /// The machine this test runs on must map to names the manifest uses.
     #[test]
-    fn test_get_updater_platform_key_returns_known_key() {
-        let key = get_updater_platform_key();
-        let known_keys = [
-            "darwin-aarch64",
-            "darwin-x86_64",
-            "windows-x86_64",
-            "windows-aarch64",
-            "linux-x86_64",
-            "linux-aarch64",
-        ];
+    fn test_get_updater_os_arch_returns_known_names() {
+        let (os, arch) = get_updater_os_arch();
+        assert!(["darwin", "windows", "linux"].contains(&os), "os {os}");
         assert!(
-            known_keys.contains(&key),
-            "Platform key '{key}' should be a known Tauri updater key"
+            ["aarch64", "x86_64", "armv7"].contains(&arch),
+            "arch {arch}"
         );
+    }
+
+    /// The twelve entries `manifest_rows()` in updater-manifest.sh writes.
+    const MANIFEST_KEYS: [&str; 12] = [
+        "darwin-aarch64",
+        "windows-x86_64",
+        "windows-x86_64-nsis",
+        "windows-aarch64",
+        "windows-aarch64-nsis",
+        "linux-x86_64",
+        "linux-x86_64-deb",
+        "linux-x86_64-rpm",
+        "linux-aarch64-deb",
+        "linux-aarch64-rpm",
+        "linux-armv7-deb",
+        "linux-armv7-rpm",
+    ];
+
+    #[test]
+    fn manifest_check_accepts_every_platform_the_manifest_writes() {
+        for (os, arch) in [
+            ("darwin", "aarch64"),
+            ("windows", "x86_64"),
+            ("windows", "aarch64"),
+            ("linux", "x86_64"),
+            ("linux", "aarch64"),
+            ("linux", "armv7"),
+        ] {
+            assert!(
+                manifest_has_update_for(MANIFEST_KEYS, os, arch),
+                "{os}-{arch} should be found"
+            );
+        }
+    }
+
+    #[test]
+    fn manifest_check_does_not_mix_up_platforms() {
+        // Intel Mac is not offered; ARM Linux entries do not satisfy x86.
+        assert!(!manifest_has_update_for(MANIFEST_KEYS, "darwin", "x86_64"));
+        assert!(!manifest_has_update_for(
+            ["linux-aarch64-deb"],
+            "linux",
+            "x86_64"
+        ));
+        assert!(!manifest_has_update_for(
+            ["linux-armv7-deb"],
+            "linux",
+            "aarch64"
+        ));
+        assert!(!manifest_has_update_for(["linux-x86_64"], "linux", "armv7"));
+        // A longer processor name must not match a shorter one by prefix.
+        assert!(!manifest_has_update_for(
+            ["linux-x86_64v3"],
+            "linux",
+            "x86_64"
+        ));
+        assert!(!manifest_has_update_for([], "linux", "x86_64"));
+    }
+
+    // ----------------------------------------------------------------
+    // Arch Linux package copies (#1504)
+    // ----------------------------------------------------------------
+
+    /// Every key the manifest can carry, plus the Arch package's.
+    const MANIFEST_KEYS_WITH_PACMAN: [&str; 13] = [
+        "darwin-aarch64",
+        "windows-x86_64",
+        "windows-x86_64-nsis",
+        "windows-aarch64",
+        "windows-aarch64-nsis",
+        "linux-x86_64",
+        "linux-x86_64-deb",
+        "linux-x86_64-rpm",
+        "linux-aarch64-deb",
+        "linux-aarch64-rpm",
+        "linux-armv7-deb",
+        "linux-armv7-rpm",
+        "linux-x86_64-pacman",
+    ];
+
+    #[test]
+    fn a_pacman_copy_needs_exactly_the_pacman_entry() {
+        // Without the package entry, the other Linux entries must not count.
+        assert!(!manifest_has_update_for_kind(
+            MANIFEST_KEYS,
+            "linux",
+            "x86_64",
+            InstallKind::Pacman
+        ));
+        assert!(manifest_has_update_for_kind(
+            MANIFEST_KEYS_WITH_PACMAN,
+            "linux",
+            "x86_64",
+            InstallKind::Pacman
+        ));
+        assert!(!manifest_has_update_for_kind(
+            ["linux-x86_64-pacmanx"],
+            "linux",
+            "x86_64",
+            InstallKind::Pacman
+        ));
+    }
+
+    #[test]
+    fn other_installs_keep_the_rule_they_had() {
+        for (os, arch) in [
+            ("darwin", "aarch64"),
+            ("windows", "x86_64"),
+            ("linux", "x86_64"),
+            ("linux", "aarch64"),
+            ("linux", "armv7"),
+        ] {
+            assert!(
+                manifest_has_update_for_kind(MANIFEST_KEYS, os, arch, InstallKind::Other),
+                "{os}-{arch}"
+            );
+        }
+        // Their rule is unchanged: any entry for the machine counts, the new
+        // one included (a release always carries the others beside it).
+        assert!(manifest_has_update_for_kind(
+            MANIFEST_KEYS_WITH_PACMAN,
+            "linux",
+            "x86_64",
+            InstallKind::Other
+        ));
+    }
+
+    #[test]
+    fn a_pacman_copy_looks_only_for_the_package_file() {
+        assert_eq!(
+            pacman_asset_patterns("linux", "x86_64", InstallKind::Pacman),
+            Some(vec!["_x86_64.pkg.tar.zst"])
+        );
+        // Not for any other install, nor for another machine type.
+        assert_eq!(
+            pacman_asset_patterns("linux", "x86_64", InstallKind::Other),
+            None
+        );
+        assert_eq!(
+            pacman_asset_patterns("linux", "aarch64", InstallKind::Pacman),
+            None
+        );
+        // A release with only a .deb has no package for an Arch copy.
+        let names = ["latest.json", "MeedyaDL_1.0.0_amd64.deb"];
+        let patterns = pacman_asset_patterns("linux", "x86_64", InstallKind::Pacman).unwrap();
+        assert!(!names.iter().any(|n| patterns.iter().any(|p| n.contains(p))));
+        let with_package = ["MeedyaDL_1.0.0_x86_64.pkg.tar.zst"];
+        assert!(with_package
+            .iter()
+            .any(|n| patterns.iter().any(|p| n.contains(p))));
+    }
+
+    #[test]
+    fn this_test_machine_is_not_a_pacman_copy() {
+        // Tests are never run from the Arch package, so the usual rules apply.
+        assert_eq!(InstallKind::current(), InstallKind::Other);
+        assert_eq!(no_package_reason(InstallKind::Other), None);
     }
 
     // ----------------------------------------------------------------

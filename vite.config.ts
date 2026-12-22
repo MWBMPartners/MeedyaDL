@@ -240,6 +240,11 @@ export default defineConfig({
      */
 
     rolldownOptions: {
+      // Two pages: the app, and the small progress panel's window (#1603).
+      input: {
+        main: path.resolve(__dirname, 'index.html'),
+        'progress-panel': path.resolve(__dirname, 'progress-panel.html'),
+      },
       output: {
         // Two files of their own (see the size note above):
         //  - React, React DOM and their scheduler. `test` matches those

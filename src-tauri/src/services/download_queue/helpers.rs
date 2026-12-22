@@ -539,6 +539,19 @@ pub(crate) fn normalize_url_for_dedup(url: &str) -> String {
     )
 }
 
+/// Whether an artist or album hint is a plain folder name: not empty, not
+/// absolute, no path separator, no `:` (a Windows drive-relative name such as
+/// `C:Music` would escape the folder), and not `.` or `..`.
+pub(crate) fn is_plain_name_hint(hint: &str) -> bool {
+    !hint.is_empty()
+        && hint != "."
+        && hint != ".."
+        && !hint.contains('/')
+        && !hint.contains('\\')
+        && !hint.contains(':')
+        && !std::path::Path::new(hint).is_absolute()
+}
+
 /// Finds the deepest (leaf) subdirectory containing audio files (.m4a/.m4v).
 ///
 /// GAMDL creates an `Artist/Album/` directory structure under the base output
@@ -560,6 +573,11 @@ pub(crate) fn find_album_directory(
 ) -> Option<String> {
     // --- Targeted search: use artist/album names to find the exact directory ---
     // GAMDL's default template creates: base_dir/Artist/Album/
+    // A hint that is a path (absolute, with a separator, or `..`) could walk
+    // out of the download folder, so such a hint is refused and the search
+    // carries on as if there were none (#1240).
+    let artist_hint = artist_hint.filter(|h| is_plain_name_hint(h));
+    let album_hint = album_hint.filter(|h| is_plain_name_hint(h));
     if let (Some(artist), Some(album)) = (artist_hint, album_hint) {
         let targeted = base_dir.join(artist).join(album);
         let in_working_folder = [artist, album]
@@ -1567,6 +1585,82 @@ pub(crate) fn write_manifest(
         Err(e) => {
             log::warn!("{e}");
         }
+    }
+}
+
+/// Puts stage records into the source of `manifest` that matches the link and
+/// format (#759). New records lie over the old ones key by key; a stage the
+/// records say nothing about keeps what it had. Returns `false` when no such
+/// source exists (nothing is changed then).
+pub(crate) fn apply_stage_records(
+    manifest: &mut crate::models::manifest::ManifestFile,
+    platform: &str,
+    url: &str,
+    codec: Option<&str>,
+    records: std::collections::BTreeMap<String, crate::models::manifest::EnrichmentRecord>,
+) -> bool {
+    let Some(source) = manifest
+        .sources
+        .iter_mut()
+        .find(|s| s.platform == platform && s.url == url && s.codec.as_deref() == codec)
+    else {
+        return false;
+    };
+    let mut kept = source.enrichment.take().unwrap_or_default();
+    kept.extend(records);
+    source.enrichment = if kept.is_empty() { None } else { Some(kept) };
+    manifest.updated_at = crate::utils::time_compat::now_rfc3339();
+    true
+}
+
+/// Saves what the enrichment stages have done so far into the album's
+/// `manifest.meedyadl` (#759 part A, D-140).
+///
+/// The manifest and its source must already exist (the early write at the
+/// start of enrichment makes them); this only adds the records. Holds
+/// [`lock_manifest_writes`] over the whole read, change and write. A manifest
+/// that cannot be read or written is logged and left as it is: recording what
+/// was done never fails a download.
+pub(crate) fn record_stages(
+    album_dir: &str,
+    urls: &[String],
+    primary_codec_id: Option<&str>,
+    log: &crate::services::enrichment_record::StageLog,
+) {
+    use crate::models::manifest::ManifestFile;
+
+    let Some(url) = urls.first() else {
+        return;
+    };
+    let platform = crate::models::media_service::MediaServiceId::from_url(url)
+        .map_or_else(|| "unknown".to_string(), |svc| svc.to_string());
+    let dir = std::path::Path::new(album_dir);
+    let records = log.to_records(dir, &crate::utils::time_compat::now_rfc3339());
+    if records.is_empty() {
+        return;
+    }
+
+    let _manifest_write = lock_manifest_writes();
+    let manifest_path = dir.join("manifest.meedyadl");
+    let Ok(contents) = std::fs::read_to_string(&manifest_path) else {
+        log::debug!("Stage records: no manifest at {}", manifest_path.display());
+        return;
+    };
+    let mut manifest = match serde_json::from_str::<ManifestFile>(&contents) {
+        Ok(m) => m,
+        Err(e) => {
+            log::warn!("Stage records: manifest could not be read, left as it is: {e}");
+            return;
+        }
+    };
+    if !apply_stage_records(&mut manifest, &platform, url, primary_codec_id, records) {
+        log::debug!("Stage records: the manifest has no source for {url}");
+        return;
+    }
+    if let Err(e) =
+        crate::utils::atomic_write::atomic_write_json(&manifest_path, &manifest, "manifest")
+    {
+        log::warn!("{e}");
     }
 }
 

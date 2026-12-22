@@ -77,6 +77,15 @@
     },
     "language": {
       "machineAssistedNote": "Diese Übersetzung wurde maschinell erstellt und noch nicht von einer Person geprüft, die die Sprache spricht. Manche Formulierungen können falsch oder ungeschickt sein. Sie können jederzeit zu Englisch zurückwechseln."
+    },
+    "coverArt": {
+      "missingCover": {
+        "groupTitle": "Wenn ein Album ohne Cover ankommt",
+        "fromAppleLabel": "Fehlendes Cover von Apple Music ergänzen",
+        "fromAppleDesc": "Wenn ein Album eines anderen Dienstes ohne Coverbild ankommt, wird es im öffentlichen Katalog von Apple Music gesucht und als neue Cover-Datei gespeichert. Zuerst wird über den Barcode zugeordnet, dann über genaue Angaben zu Künstler, Albumname, Titelanzahl und Titelliste; bei jedem Zweifel wird kein Bild hinzugefügt. Ein vorhandenes Cover wird nie ersetzt. Apple erfährt, welches Album Sie geladen haben. Standardmäßig aus.",
+        "fromMusicBrainzLabel": "Danach von MusicBrainz",
+        "fromMusicBrainzDesc": "Hat Apple Music keine sichere Übereinstimmung, werden MusicBrainz und das Cover Art Archive des Internet Archive anhand des Spotify-Links des Albums gefragt. Verwendet wird nur das Frontcover des Albums selbst, und nur wenn genau eine Veröffentlichung passt. Diese beiden Organisationen erfahren, welches Album Sie geladen haben. Standardmäßig aus."
+      }
     }
   },
   "updates": {
@@ -231,5 +240,43 @@
       "hibernate": "Ruhezustand",
       "shutdown": "Herunterfahren"
     }
+  },
+  "library": {
+    "fillGaps": {
+      "button": "Lücken füllen",
+      "buttonAll": "Alle Lücken füllen",
+      "buttonLabel": "Lücken füllen für {{album}}",
+      "working": "Wird ausgeführt…",
+      "done_one": "1 fehlender Schritt abgeschlossen.",
+      "done_other": "{{count}} fehlende Schritte abgeschlossen.",
+      "nothing": "Ohne Download konnte nichts nachgeholt werden.",
+      "needsRedownload": "Dafür ist ein erneuter Download nötig: {{list}}.",
+      "busy": "Es laufen noch Downloads, deshalb wurde nichts geändert. Versuche es erneut, wenn sie fertig sind.",
+      "failed": "MeedyaDL konnte die Lücken dieses Albums nicht füllen.",
+      "someFailed": "{{count}} Schritt(e) konnten nicht abgeschlossen werden. Drücke die Schaltfläche erneut, um sie noch einmal zu versuchen."
+    }
+  },
+  "liveProgress": {
+    "sectionTitle": "Fortschritt außerhalb des Fensters",
+    "sectionDescription": "Zeigt, wie weit Ihre Downloads sind, ohne MeedyaDL zu öffnen. Beides ist standardmäßig aus und erscheint nur auf einem Mac.",
+    "menuBarLabel": "Download-Fortschritt in der Menüleiste",
+    "menuBarDescription": "Zeigt neben dem MeedyaDL-Symbol oben auf dem Bildschirm eine kurze Zahl, während Downloads laufen.",
+    "optionOff": "Aus",
+    "optionPercent": "Prozent (42 %)",
+    "optionPercentAndCount": "Prozent und verbleibende Einträge (42 % · 3 übrig)",
+    "left": "übrig",
+    "paused": "Pausiert",
+    "panelLabel": "Kleines Fortschrittsfenster während des Downloads zeigen",
+    "panelDescription": "Ein kleines Fenster oben auf dem Bildschirm zeigt, was heruntergeladen wird und wie weit es ist. Es bleibt über anderen Fenstern und verschwindet, wenn die Downloads fertig sind. Zum Verschieben ziehen.",
+    "panelRegion": "Download-Fortschritt",
+    "panelBar": "Gesamtfortschritt",
+    "panelOf": "{{done}} von {{total}}",
+    "panelFinished": "Fertig",
+    "panelPause": "Pausieren",
+    "panelResume": "Fortsetzen",
+    "panelShowApp": "MeedyaDL anzeigen",
+    "panelHide": "Ausblenden",
+    "panelValueText": "{{percent}} Prozent, {{left}} übrig",
+    "panelWaiting": "Wartet…"
   }
 }

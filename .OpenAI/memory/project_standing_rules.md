@@ -476,3 +476,7 @@ stalls behind it without anything saying so.
 Related: [[project-session-handoff-pointer]], [[feedback-plain-english-always]],
 [[project-hand-over-when-an-assistant-runs-out]], [[project-api-surface-determination]],
 [[project-review-rounds-find-their-own-fixes]].
+
+## 14. Decisions go on the GitHub issues too (21 Dec 2026)
+
+Every owner decision is written on each GitHub issue it relates to, in the same sitting as its `docs/decisions/` record (number, answer in plain words, what it rules out, commit once built). No related issue: open one. Also machine-wide: core rules A9.6 and the decision-register paragraph in A21 (v3.7.0).

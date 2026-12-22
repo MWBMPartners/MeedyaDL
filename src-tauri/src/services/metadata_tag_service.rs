@@ -637,6 +637,16 @@ fn rename_with_suffixes(file_path: &Path, advisory: Option<&str>, codec: Option<
     current
 }
 
+/// The four formats that carry spatial sound: Dolby Atmos, Dolby Digital
+/// (AC3), binaural AAC and binaural HE-AAC (#1586 added the HE form). A file
+/// in one of these gets the `MeedyaMeta:SpatialAudioCodec` marker.
+const SPATIAL_CODECS: [SongCodec; 4] = [
+    SongCodec::Atmos,
+    SongCodec::Ac3,
+    SongCodec::AacBinaural,
+    SongCodec::AacHeBinaural,
+];
+
 // ============================================================
 // Internal: Per-File Enrichment
 // ============================================================
@@ -1013,13 +1023,13 @@ async fn enrich_single_file(
         mm::writer::extract_isrc_from_vendor(tag);
 
         // --- Layer 5b: Spatial ISRC annotation ---
-        // When the detected codec is Atmos or AC3 (spatial), tag the file
+        // When the detected codec is a spatial one (Atmos, AC3, binaural AAC or
+        // binaural HE-AAC), tag the file
         // with MeedyaMeta:SpatialAudioCodec so downstream tools know this
         // ISRC is from the spatial version of the track. The Apple Music API
         // returns a single ISRC per track — this marker helps identify
         // spatial variants for future cross-platform ISRC matching.
-        let spatial_codecs = [SongCodec::Atmos, SongCodec::Ac3, SongCodec::AacBinaural];
-        if spatial_codecs.contains(&effective_codec) {
+        if SPATIAL_CODECS.contains(&effective_codec) {
             let spatial_ident = FreeformIdent::new_static(names::MEEDYA_NAMESPACE, names::SPATIAL_AUDIO_CODEC);
             tag.set_data(
                 spatial_ident,
@@ -3003,6 +3013,13 @@ pub(crate) mod test_support {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn spatial_list_includes_both_binaural_forms() {
+        assert!(SPATIAL_CODECS.contains(&SongCodec::AacBinaural));
+        assert!(SPATIAL_CODECS.contains(&SongCodec::AacHeBinaural));
+        assert!(!SPATIAL_CODECS.contains(&SongCodec::Alac));
+    }
+
     /// With several audio streams the main programme is used, not the first
     /// (#1254): commentary and audio description are passed over, and the
     /// original wins over the default.

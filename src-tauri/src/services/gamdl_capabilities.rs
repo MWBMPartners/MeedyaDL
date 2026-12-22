@@ -4011,6 +4011,19 @@ v2_htp = "0.0.1"
     }
 
     #[test]
+    fn the_page_and_the_backend_agree_on_the_highest_drivable_major() {
+        let page = include_str!("../../../src/components/settings/tabs/ToolsTab.tsx");
+        let line = page
+            .lines()
+            .find(|l| l.starts_with("const HIGHEST_DRIVABLE_MAJOR"))
+            .expect("ToolsTab.tsx names HIGHEST_DRIVABLE_MAJOR");
+        assert!(
+            line.contains(&format!("= {HIGHEST_DRIVABLE_MAJOR};")),
+            "ToolsTab.tsx says {line:?} but the backend's limit is {HIGHEST_DRIVABLE_MAJOR}"
+        );
+    }
+
+    #[test]
     fn five_is_beyond_what_this_build_drives() {
         // Fails loudly the day the switch moves, so whoever moves it has to
         // update this test (and so read why it is where it is).

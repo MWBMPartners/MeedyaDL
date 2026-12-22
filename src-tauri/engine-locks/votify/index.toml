@@ -1,0 +1,10 @@
+# Which votify versions MeedyaDL has a checked file list for.
+# Written by `scripts/gamdl-lock/make_lock.py --package votify` -- do not edit by hand.
+#
+# PLACEHOLDER (#1584): no list has been made yet. Making one needs the
+# internet (PyPI), so it was not done where this was written. Until it is,
+# MeedyaDL asks before installing votify, as it does for any version with no
+# list. To make the real list, run on a computer with `uv` 0.13.13:
+#   python scripts/gamdl-lock/make_lock.py --package votify 1.9.9
+# and commit the two files it writes in this folder.
+lock = []

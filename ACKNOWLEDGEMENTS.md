@@ -37,8 +37,10 @@ of the `mp4decrypt` program that MeedyaDL distributes), are in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md#mp4decrypt--bento4).
 
 **FFmpeg**: the FFmpeg project's own default posture is LGPL-2.1+, but
-the specific pre-built copy MeedyaDL downloads (on every platform) is a
-"gpl" build — treat it as GPL. See the FFmpeg entry in
+the specific pre-built copy MeedyaDL downloads on Linux (x86_64) and Windows is
+BtbN's "gpl" build; the macOS copy and the 64-bit ARM Linux copy come from MeedyaDL's own mirror,
+which is also the fallback on Linux (x86_64) and Windows (x86_64). Treat all of those
+copies as GPL. See the FFmpeg entry in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md#ffmpeg) for why, and
 why that's fine for how MeedyaDL uses it.
 
@@ -79,6 +81,7 @@ exact number.
 | rand | 0.8 | MIT/Apache-2.0 | Random number generation (salt + nonce derivation, retry jitter, temporary file names that never repeat) |
 | regex | 1.13 | MIT/Apache-2.0 | Regular expression parsing |
 | reqwest | 0.13 | MIT/Apache-2.0 | HTTP client |
+| rustls | 0.23 | Apache-2.0/ISC/MIT | TLS crypto provider for the updater |
 | rookie | 0.5 | MIT | Browser cookie extraction (our own copy of 0.5.6 in `src-tauri/vendor/rookie`, moved to a fixed SQLite; #1413; Internet Explorer support removed, #1449) |
 | roxmltree | 0.21 | MIT/Apache-2.0 | XML parsing (TTML lyrics) |
 | rusqlite | 0.43 | MIT | SQLite bindings (Library Index database + Profile Bundle export manifests) |
@@ -157,4 +160,4 @@ For questions about licence compliance, please open an issue on the [GitHub repo
 
 ---
 
-*Last updated: 2026-11-17.*
+*Last updated: 2026-12-21.*

@@ -248,6 +248,8 @@ pub async fn install_python(app: &AppHandle) -> Result<String, String> {
         Ok(version) => {
             discard_aside(&app_data_dir);
             gamdl_install::forget_records(&app_data_dir);
+            // Other engines' environments were made from the old Python.
+            super::engine_env::python_replaced(&app_data_dir);
             version
         }
         Err(e) => {
@@ -924,6 +926,8 @@ pub async fn provision_venv_from_system_python(
         Ok(version) => {
             discard_aside(&app_data_dir);
             gamdl_install::forget_records(&app_data_dir);
+            // Other engines' environments were made from the old Python.
+            super::engine_env::python_replaced(&app_data_dir);
             version
         }
         Err(e) => {

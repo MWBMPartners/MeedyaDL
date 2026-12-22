@@ -179,6 +179,9 @@ def collect_frontend_invokes() -> dict[str, tuple[str, int]]:
 # listed becomes a finding at review time, and a listed command that gets
 # wired up or deleted shows up as a stale entry.
 #
+# The seven originally unused commands are kept on purpose and marked
+# "reserved for future use" (decision D-132); do not delete them.
+#
 # The rule for adding one: say why it is staying, in a sentence someone else
 # could act on. "Not used yet" is not a reason. "Waiting for the Library page,
 # tracked in #NNN" is.
@@ -193,7 +196,8 @@ UNREACHABLE_BY_DESIGN: dict[str, str] = {
         "answer from the backend, kept for anything that cannot do it locally."
     ),
     "fetch_syllable_lyrics": (
-        "Already tracked as its own decision in #1012: wire it up or remove it."
+        "Reserved for future use (D-132, #1160). Enrichment calls the service "
+        "function directly, so no screen needs this yet."
     ),
     "get_crash_report": (
         "Fetches one report by name. The screen lists them all in one call and "

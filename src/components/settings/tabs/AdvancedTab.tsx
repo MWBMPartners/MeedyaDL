@@ -209,6 +209,7 @@ import {
 } from '@/lib/errorMessages';
 import { fileOfferReason, keyPlace, useKeyStoreStatus, type FileOfferReason } from '@/lib/keyStore';
 import { KeyStoreSettings, NoKeyringDialog } from './KeyStorage';
+import { KeptFilesSection } from './KeptFilesSection';
 
 /**
  * Download mode dropdown options.
@@ -235,8 +236,10 @@ const REMUX_MODE_OPTIONS = [
  * Values passed to `settings.gamdl_idle_timeout_minutes`; the watchdog
  * in `services::companion_supervisor` treats this as the max span between
  * stdout/stderr lines during the active-download phase before killing
- * the child. The watchdog pauses automatically once post-processing
- * starts so a slow remux on a network volume doesn't trip it.
+ * the child. For the built-in programs the watchdog pauses automatically
+ * once post-processing starts so a slow remux on a network volume doesn't
+ * trip it. The engine runner (`services::engine_runner`) applies the same
+ * limit to other engines, but its timer never pauses.
  */
 const GAMDL_IDLE_TIMEOUT_OPTIONS = [
   { value: '2', label: '2 minutes' },
@@ -780,7 +783,7 @@ export function AdvancedTab() {
         </GamdlFourNote>
         <Select
           label="Stop a Stalled Download After"
-          description="If the download tool shows no sign of progress for this many minutes, MeedyaDL stops it so the queue can move on. The timer pauses while a finished download is being decrypted and packaged, so a slow save to a network drive is not cut short."
+          description="If the download tool shows no sign of progress for this many minutes, MeedyaDL stops it so the queue can move on. For downloads by the built-in programs the timer pauses while a finished download is being decrypted and packaged, so a slow save to a network drive is not cut short; other downloads stop after the same quiet time."
           options={GAMDL_IDLE_TIMEOUT_OPTIONS}
           value={String(gamdlIdleTimeout.value)}
           onChange={(e) => gamdlIdleTimeout.set(Number(e.target.value))}
@@ -870,6 +873,7 @@ export function AdvancedTab() {
 
       {/* ── Checking downloaded files ── */}
       <CheckingFilesSection />
+      <KeptFilesSection />
 
       {/* ── Error Reporting ── */}
       <SettingsSection

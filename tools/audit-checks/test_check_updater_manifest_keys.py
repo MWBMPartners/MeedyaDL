@@ -290,11 +290,38 @@ def case_clean_tree() -> list[str]:
     return failures
 
 
+# ---------------------------------------------------------------------------
+# Case 5 — the Arch package key typed into a workflow by hand (#1504).
+#
+# The key lives only in the shared script's row. A step that names it, even
+# correctly, is a second copy of the list and is reported.
+# ---------------------------------------------------------------------------
+def case_pacman_key_in_workflow() -> list[str]:
+    failures: list[str] = []
+    with tempfile.TemporaryDirectory() as tmp:
+        workflow = _CLEAN_WORKFLOW + (
+            "      - name: Hand-typed Arch key\n"
+            "        run: |\n"
+            "          echo linux-x86_64-pacman\n"
+        )
+        root = _make_tree(Path(tmp), workflow)
+        code, out = _run(root)
+        bullets = _bullets(out)
+        if not any("'linux-x86_64-pacman'" in b for b in bullets):
+            failures.append(f"case 5: the pacman key was not reported:\n{out}")
+        if not _has_heading(out):
+            failures.append("case 5: findings were printed with no '### ' heading")
+        if code != 0:
+            failures.append(f"case 5: expected exit 0 without --strict, got {code}")
+    return failures
+
+
 CASES = [
     ("a new platform key written into a workflow is caught", case_new_key_in_workflow),
     ("re-adding the old six-key loop is caught", case_rehardcoded_existing_keys),
     ("a check with nothing to compare against says so", case_blinded_check),
     ("the real repository is silent", case_clean_tree),
+    ("the Arch package key typed into a workflow is caught", case_pacman_key_in_workflow),
 ]
 
 

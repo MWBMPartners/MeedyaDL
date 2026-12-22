@@ -265,6 +265,7 @@ import './styles/themes/a11y-colour-blind.css';
  * @see ./lib/i18n.ts for configuration details
  */
 import { initI18n, changeUiLanguage, systemLanguageOrEnglish } from './lib/i18n';
+import { keepLiveProgressWordsCurrent } from './lib/liveProgressWords';
 
 /* ─── Types ──────────────────────────────────────────────────────────── */
 
@@ -554,6 +555,9 @@ function App() {
        * in main.tsx before the first render; this fetches the system's
        * language when MeedyaDL has a translation for it. */
       await initI18n();
+      /* The menu-bar figure is built by the backend, so it is told its two
+       * words now and after every language change (#1603). */
+      keepLiveProgressWordsCurrent();
 
       /* Step 1: Load settings from the Rust backend via IPC (get_settings command) */
       await loadSettings();

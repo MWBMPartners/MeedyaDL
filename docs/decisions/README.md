@@ -128,6 +128,37 @@ Issue #1453 holds the first record. Search this folder before asking the owner a
 | [D-120](D-120-gamdl-5-owner-tries-it-by-hand-first.md) | 2026-12-18 | GAMDL 5: the owner tries it by hand first, then decides on building the sign-in | In force |
 | [D-121](D-121-gamdl-5-stuck-run-ended-after-the-existing-hour.md) | 2026-12-18 | On GAMDL 5 only, a stuck run is ended after the existing one-hour limit | In force |
 | [D-122](D-122-delete-dormant-channel-workflows-from-beta-and-release-candidate.md) | 2026-12-18 | Delete the dormant nightly, weekly and monthly workflow files from beta and release-candidate | Carried out in pull requests #1596 and #1597 (not merged) |
+| [D-123](D-123-history-mirrors-the-queue-for-failed-file-checks.md) | 2026-12-21 | History shows a download that fails its file check as failed | In force |
+| [D-124](D-124-macos-progress-pill-menu-bar-first.md) | 2026-12-21 | The Mac live progress display starts as a menu-bar figure, then a small window | In force |
+| [D-125](D-125-captions-creation-lives-in-core-muxer-used-if-installed.md) | 2026-12-21 | CEA-608/708 caption creation belongs in MeedyaSuite-core; MeedyaMuxer is used if installed | In force |
+| [D-126](D-126-tools-mirror-signing-key-with-attestation-fallback.md) | 2026-12-21 | The tools mirror is signed with our own key, with GitHub attestations as a fallback | In force |
+| [D-127](D-127-spotify-uses-the-existing-silence-limit.md) | 2026-12-21 | Spotify downloads reuse the existing silence limit setting | In force |
+| [D-128](D-128-spotify-addon-own-environment-and-checked-lists.md) | 2026-12-21 | Spotify's add-on gets its own Python environment and a checked file list | In force |
+| [D-135](D-135-gamdl-put-back-to-checked-after-votify-moves-out.md) | 2026-12-21 | After votify moves out of the shared Python, GAMDL is put back to "checked" automatically | In force |
+| [D-129](D-129-remove-spotify-cover-art-branch-add-apple-music-fallback.md) | 2026-12-21 | Remove the unreachable Spotify cover-art branch; fall back to Apple Music, then MusicBrainz | In force |
+| [D-130](D-130-loudness-tags-for-mkv-and-mka.md) | 2026-12-21 | Loudness tags are saved into MKV and MKA files | In force |
+| [D-131](D-131-usage-statistics-design-document-first.md) | 2026-12-21 | Anonymous usage statistics: draft one design document before building | In force |
+| [D-132](D-132-keep-the-unused-commands-as-reserved.md) | 2026-12-21 | Keep the seven unused backend commands; mark them reserved for future use | In force |
+| [D-133](D-133-weekly-workflow-drift-report-easy-to-disable.md) | 2026-12-21 | A weekly report of workflow-file differences between branches, easy to switch off | In force |
+| [D-134](D-134-one-pull-request-for-the-enhancement-work.md) | 2026-12-21 | All the enhancement work goes into a single pull request to alpha | In force |
+| [D-136](D-136-loudness-tags-only-into-matroska-files-ffmpeg-made.md) | 2026-12-21 | Loudness tags are written only into Matroska files that FFmpeg itself made | In force |
+| [D-137](D-137-usage-statistics-event-list-and-retention.md) | 2026-12-21 | Usage statistics: the event list and how long reports are kept | In force (not built; waits for the server address) |
+| [D-138](D-138-arch-package-published-with-alpha-builds-only.md) | 2026-12-21 | The Arch Linux package is published with alpha builds only until tested on a real Arch machine | In force (built; not run on Arch or in a real release) |
+| [D-139](D-139-single-song-links-change-only-their-own-song.md) | 2026-12-21 | A single-song link changes only its own song | In force |
+| [D-140](D-140-the-manifest-records-what-each-enrichment-stage-did.md) | 2026-12-21 | The manifest records what each enrichment step did, per file | In force |
+| [D-141](D-141-tools-mirror-signs-itself-and-the-app-checks-the-signature.md) | 2026-12-21 | Tools mirror: it signs itself on publish; the app checks the signature | In force (not built; needs the owner's key) |
+| [D-142](D-142-fill-gaps-finishes-missing-steps-without-downloading.md) | 2026-12-21 | Fill gaps finishes an album's missing steps without downloading | In force |
+| [D-143](D-143-the-tidying-up-task-is-split-in-small-proved-moves.md) | 2026-12-21 | The tidying-up task is split in small moves, each proved unchanged | In force |
+| [D-144](D-144-cover-fallback-barcode-first-own-cover-saved-first.md) | 2026-12-21 | Cover art fallback (#1621): how is the album found, and is the service's own cover saved first? | In force (not built) |
+| [D-145](D-145-menu-bar-progress-phase-one-applied-from-principles.md) | 2026-12-21 | Menu-bar progress phase 1 (#1603): what is built and how? | In force (not built) |
+| [D-146](D-146-holding-folder-failed-songs-kept-and-album-loudness-measured.md) | 2026-12-21 | Holding folder (#1448): what happens to a song that fails its check and cannot be repaired, and to album loudness? | In force (not built) |
+| [D-150](D-150-menu-bar-figure-is-built-by-the-backend-in-the-chosen-language.md) | 2026-12-21 | Menu-bar figure (#1603 step A): who builds the text, and in which language? | In force |
+| [D-151](D-151-one-tray-icon-and-only-the-main-window-closing-quits.md) | 2026-12-21 | Tray icon and window close (#1603): one icon, and only the main window quits the app | In force |
+| [D-152](D-152-the-progress-panel-is-a-plain-rectangle-fed-by-the-backend.md) | 2026-12-21 | Progress panel (#1603 step B): how the window is built and fed | In force |
+| [D-153](D-153-moved-steps-are-marked-so-the-source-text-tests-read-them-in-place.md) | 2026-12-21 | Moved enrichment steps carry marks so the source-text tests read them in place | In force |
+| [D-154](D-154-moved-steps-take-one-shared-values-argument-and-may-be-plain-functions.md) | 2026-12-21 | Moved enrichment steps take one shared-values argument, may be plain functions, and hand values back | In force |
+| [D-155](D-155-replaced-files-can-be-kept-hidden-without-the-staging-route.md) | 2026-12-21 | Replaced cover pictures and lyrics files can be kept in the hidden folder before the new download route exists | In force |
+| [D-156](D-156-rewritten-links-are-not-single-song-links.md) | 2026-12-21 | Links the app rewrote into per-song links are not single-song links | In force |
 
 ## Forward links
 
@@ -141,3 +172,7 @@ Records are never edited, so where a later record replaces part of an earlier on
 - D-100 is replaced in part by D-109 (point 3 of its answer: a failed save is tried again on its own, on a file unchanged since).
 - D-107 note: the approval it records was passed on by an assistant; the maintainer's own words in chat on 1 December 2026 were "Then build the testing helpers in 1521" (#1525).
 - D-100 is also replaced in part by D-110 (point 3: a failed save is redone from a stored change).
+- D-130 is built as described, with the extra rule in D-136 (only files FFmpeg made are rewritten).
+- D-139 is added to by D-156 (links rewritten by duplicate detection are not single-song links).
+- D-145 note (21 Dec 2026): the menu-bar figure and the small panel are built (D-150, D-151, D-152; `services/live_progress.rs`, `services/live_progress_panel.rs`), though never run on a real Mac; the "Implemented in: Not built" line in D-145 is out of date.
+- D-146 note (21 Dec 2026): the plan-executor and the kept-failed-songs list are built (`staging/publish`, `staging/failed_keep`) but not wired into any download yet; the "Implemented in: Not built" line above is out of date for those two parts, and the rest of D-146 is unchanged.

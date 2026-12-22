@@ -1430,6 +1430,199 @@ pub fn rewrite_apple_music_storefront(url: &str, target_storefront: &str) -> Str
 // Unit Tests
 // ============================================================
 
+// ============================================================
+// Finding an album's releases from a Spotify link (#1621, D-144)
+// ============================================================
+//
+// Used only to fill in a missing cover. A Spotify link is a LOOKUP KEY at
+// MusicBrainz and nothing more: Spotify itself is never contacted. Every
+// request waits its turn at `mb_rate_limit()` like all other MusicBrainz
+// calls, and every relation is read through `RelationView`.
+
+/// What MusicBrainz says about one release, enough to check it against the
+/// downloaded files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseSummary {
+    pub id: String,
+    pub title: String,
+    /// The credited artist, joined the way MusicBrainz shows it.
+    pub artist: String,
+    /// Songs over all discs.
+    pub track_count: u32,
+}
+
+/// One MusicBrainz GET. `Ok(None)` for 404 (nothing stored); a non-success
+/// answer is reported as an endpoint anomaly, like the other calls.
+async fn mb_get_json(kind: &str, url: &str) -> Result<Option<serde_json::Value>, String> {
+    let client = crate::utils::http_client::build_client(
+        crate::utils::http_client::ClientConfig::with_timeout(REQUEST_TIMEOUT.as_secs())
+            .user_agent(USER_AGENT),
+    )?;
+    mb_rate_limit().await;
+    let response = client
+        .get(url)
+        .header("Accept", "application/json")
+        .send()
+        .await
+        .map_err(|e| format!("MusicBrainz {kind} request failed: {e}"))?;
+    let status = response.status().as_u16();
+    if status == 404 {
+        return Ok(None);
+    }
+    if !response.status().is_success() {
+        return Err(endpoint_anomaly_error(kind, status, None));
+    }
+    let json = response
+        .json()
+        .await
+        .map_err(|e| format!("Failed to parse MusicBrainz response: {e}"))?;
+    Ok(Some(json))
+}
+
+/// The ids of everything of `target_type` (`release`, `recording`) that a
+/// `/ws/2/url?resource=…` answer relates to, in answer order, no repeats.
+/// Reads both documented answer shapes (a single entity, or a `urls` list)
+/// and both relation shapes through `RelationView`.
+fn related_ids_from_url_answer(
+    json: &serde_json::Value,
+    target_type: &str,
+) -> Result<Vec<String>, String> {
+    let entity: &serde_json::Value = if json.get("relations").is_some()
+        || json.get("relation-list").is_some()
+        || json.get("id").is_some()
+    {
+        json
+    } else if let Some(urls) = json.get("urls").and_then(|u| u.as_array()) {
+        match urls.first() {
+            Some(first) => first,
+            None => return Ok(Vec::new()),
+        }
+    } else {
+        return Err(endpoint_anomaly_error(
+            "url-browse",
+            200,
+            Some("response body has none of the expected 'relations', 'urls', or 'id' keys"),
+        ));
+    };
+    let mut ids: Vec<String> = Vec::new();
+    for rel in relations::collect_relations(entity) {
+        if rel.target_type != target_type || rel.is_ended() {
+            continue;
+        }
+        if let Some(id) = rel.target_mbid() {
+            if !ids.iter().any(|x| x == id) {
+                ids.push(id.to_string());
+            }
+        }
+    }
+    Ok(ids)
+}
+
+/// The releases a `/ws/2/recording/{id}?inc=releases` answer lists.
+fn release_ids_from_recording_answer(json: &serde_json::Value) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    if let Some(list) = json.get("releases").and_then(|r| r.as_array()) {
+        for r in list {
+            if let Some(id) = r
+                .get("id")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
+                if !ids.iter().any(|x| x == id) {
+                    ids.push(id.to_string());
+                }
+            }
+        }
+    }
+    ids
+}
+
+/// Reads a `/ws/2/release/{id}?inc=artist-credits+media` answer.
+/// `None` when the title, the credited artist or the song count is missing:
+/// a release that cannot be checked is never used.
+fn parse_release_summary(json: &serde_json::Value) -> Option<ReleaseSummary> {
+    let id = json.get("id")?.as_str()?.to_string();
+    let title = json.get("title")?.as_str()?.to_string();
+    let mut artist = String::new();
+    for credit in json.get("artist-credit")?.as_array()? {
+        let name = credit
+            .get("name")
+            .and_then(|v| v.as_str())
+            .or_else(|| credit.get("artist")?.get("name")?.as_str())?;
+        artist.push_str(name);
+        if let Some(join) = credit.get("joinphrase").and_then(|v| v.as_str()) {
+            artist.push_str(join);
+        }
+    }
+    let mut count: u32 = 0;
+    let media = json.get("media")?.as_array()?;
+    if media.is_empty() {
+        return None;
+    }
+    for m in media {
+        let n = m.get("track-count").and_then(|v| v.as_u64()).or_else(|| {
+            m.get("tracks")
+                .and_then(|t| t.as_array())
+                .map(|t| t.len() as u64)
+        })?;
+        count = count.checked_add(u32::try_from(n).ok()?)?;
+    }
+    if title.trim().is_empty() || artist.trim().is_empty() || count == 0 {
+        return None;
+    }
+    Some(ReleaseSummary {
+        id,
+        title,
+        artist,
+        track_count: count,
+    })
+}
+
+/// The MusicBrainz releases that list `plain_link` (from
+/// `match_rules::normalise_spotify_link`) as their address. For an album
+/// link these are the releases it names; for a track link they are the
+/// releases of the one recording it names (more than one recording is no
+/// answer). The caller accepts a release only when exactly one passes its
+/// own checks.
+pub async fn release_ids_for_spotify_link(
+    plain_link: &str,
+    is_album: bool,
+) -> Result<Vec<String>, String> {
+    let resource = percent_encode_component(plain_link);
+    if is_album {
+        let url = format!("{MB_API_BASE}/url?resource={resource}&inc=release-rels&fmt=json");
+        return match mb_get_json("url-browse", &url).await? {
+            Some(json) => related_ids_from_url_answer(&json, "release"),
+            None => Ok(Vec::new()),
+        };
+    }
+    let url = format!("{MB_API_BASE}/url?resource={resource}&inc=recording-rels&fmt=json");
+    let Some(json) = mb_get_json("url-browse", &url).await? else {
+        return Ok(Vec::new());
+    };
+    let recordings = related_ids_from_url_answer(&json, "recording")?;
+    let [recording] = recordings.as_slice() else {
+        return Ok(Vec::new());
+    };
+    let url = format!("{MB_API_BASE}/recording/{recording}?inc=releases&fmt=json");
+    match mb_get_json("recording", &url).await? {
+        Some(json) => Ok(release_ids_from_recording_answer(&json)),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// What MusicBrainz says about one release, for checking it against the
+/// downloaded files. `Ok(None)` when it is not stored or cannot be read.
+pub async fn release_summary(release_id: &str) -> Result<Option<ReleaseSummary>, String> {
+    if !relations::is_uuid_shaped(release_id) {
+        return Ok(None);
+    }
+    let url = format!("{MB_API_BASE}/release/{release_id}?inc=artist-credits+media&fmt=json");
+    Ok(mb_get_json("release", &url)
+        .await?
+        .and_then(|json| parse_release_summary(&json)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2152,5 +2345,95 @@ mod tests {
             &mut flag2
         ));
         assert!(!flag2); // transport error neither emits nor consumes the budget
+    }
+
+    // ── #1621: releases from a Spotify link ──
+    //
+    // The answers below follow MusicBrainz's documented shapes; they are NOT
+    // recorded answers. How many real Spotify album links MusicBrainz knows
+    // still has to be sampled on a real machine.
+
+    const REL_A: &str = "11111111-1111-4111-8111-111111111111";
+    const REL_B: &str = "22222222-2222-4222-8222-222222222222";
+
+    #[test]
+    fn release_ids_are_read_from_the_single_entity_shape() {
+        let json = serde_json::json!({"id":"u","resource":"x","relations":[
+            {"type":"free streaming","target-type":"release","release":{"id":REL_A}}]});
+        assert_eq!(
+            related_ids_from_url_answer(&json, "release").unwrap(),
+            vec![REL_A]
+        );
+    }
+
+    #[test]
+    fn release_ids_are_read_from_the_list_and_nested_shapes() {
+        let json = serde_json::json!({"urls":[{"id":"u","relation-list":[{"relations":[
+            {"target-type":"release","release":{"id":REL_A}}]}]}]});
+        assert_eq!(
+            related_ids_from_url_answer(&json, "release").unwrap(),
+            vec![REL_A]
+        );
+    }
+
+    #[test]
+    fn two_releases_are_both_reported_so_the_caller_can_refuse() {
+        let json = serde_json::json!({"id":"u","relations":[
+            {"target-type":"release","release":{"id":REL_A}},
+            {"target-type":"release","release":{"id":REL_B}},
+            {"target-type":"release","release":{"id":REL_A}}]});
+        assert_eq!(
+            related_ids_from_url_answer(&json, "release").unwrap(),
+            vec![REL_A, REL_B]
+        );
+    }
+
+    #[test]
+    fn ended_relations_and_other_kinds_are_left_out() {
+        let json = serde_json::json!({"id":"u","relations":[
+            {"target-type":"release","ended":true,"release":{"id":REL_A}},
+            {"target-type":"recording","recording":{"id":REL_B}}]});
+        assert!(related_ids_from_url_answer(&json, "release")
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn an_answer_with_no_known_shape_is_an_anomaly_and_an_empty_list_is_a_miss() {
+        assert!(related_ids_from_url_answer(&serde_json::json!({"oops":1}), "release").is_err());
+        assert!(
+            related_ids_from_url_answer(&serde_json::json!({"urls":[]}), "release")
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn releases_of_a_recording_are_read() {
+        let json = serde_json::json!({"id":"r","releases":[{"id":REL_A},{"id":REL_B}]});
+        assert_eq!(release_ids_from_recording_answer(&json), vec![REL_A, REL_B]);
+        assert!(release_ids_from_recording_answer(&serde_json::json!({})).is_empty());
+    }
+
+    #[test]
+    fn a_release_summary_adds_up_songs_over_all_discs() {
+        let json = serde_json::json!({"id":REL_A,"title":"Album",
+            "artist-credit":[{"name":"A","joinphrase":" & "},{"name":"B","joinphrase":""}],
+            "media":[{"track-count":5},{"track-count":7}]});
+        let s = parse_release_summary(&json).unwrap();
+        assert_eq!(
+            (s.title.as_str(), s.artist.as_str(), s.track_count),
+            ("Album", "A & B", 12)
+        );
+    }
+
+    #[test]
+    fn a_release_that_cannot_be_checked_gives_no_summary() {
+        let no_media = serde_json::json!({"id":REL_A,"title":"T","artist-credit":[{"name":"A"}]});
+        assert!(parse_release_summary(&no_media).is_none());
+        let no_artist = serde_json::json!({"id":REL_A,"title":"T","media":[{"track-count":3}]});
+        assert!(parse_release_summary(&no_artist).is_none());
+        let zero = serde_json::json!({"id":REL_A,"title":"T","artist-credit":[{"name":"A"}],"media":[{"track-count":0}]});
+        assert!(parse_release_summary(&zero).is_none());
     }
 }

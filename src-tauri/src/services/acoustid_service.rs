@@ -150,11 +150,37 @@ pub async fn process_acoustid_for_directory(
     file_locks: Option<&std::sync::Arc<crate::utils::file_locks::FileWriteLocks>>,
     in_flight: Option<&std::sync::Arc<tokio::sync::RwLock<()>>>,
 ) -> Result<usize, String> {
+    process_acoustid_for_scope(
+        output_path,
+        None,
+        api_key,
+        on_progress,
+        file_locks,
+        in_flight,
+    )
+    .await
+}
+
+/// Like [`process_acoustid_for_directory`], but with `only_files` given it
+/// handles exactly those files and leaves the rest of the folder alone: a
+/// single-song download must not change the album's other songs (#1210).
+/// `None` means every `.m4a` in the folder, as before.
+pub async fn process_acoustid_for_scope(
+    output_path: &str,
+    only_files: Option<&[std::path::PathBuf]>,
+    api_key: &str,
+    on_progress: impl Fn(usize, usize) + Send,
+    file_locks: Option<&std::sync::Arc<crate::utils::file_locks::FileWriteLocks>>,
+    in_flight: Option<&std::sync::Arc<tokio::sync::RwLock<()>>>,
+) -> Result<usize, String> {
     if api_key.is_empty() {
         return Err("AcoustID API key not configured".to_string());
     }
     // Collect all M4A files
-    let m4a_files = collect_m4a_files(output_path);
+    let m4a_files = match only_files {
+        Some(files) => files_with_extension_m4a(files),
+        None => collect_m4a_files(output_path),
+    };
     if m4a_files.is_empty() {
         return Ok(0);
     }
@@ -198,6 +224,21 @@ pub async fn process_acoustid_for_directory(
     }
 
     Ok(tagged_count)
+}
+
+/// The `.m4a` files of a given list, in name order (a song link's own files).
+fn files_with_extension_m4a(files: &[std::path::PathBuf]) -> Vec<std::path::PathBuf> {
+    let mut out: Vec<std::path::PathBuf> = files
+        .iter()
+        .filter(|p| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("m4a"))
+        })
+        .cloned()
+        .collect();
+    out.sort();
+    out
 }
 
 // ============================================================
@@ -447,6 +488,21 @@ fn is_m4a(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_given_list_keeps_only_its_m4a_files() {
+        use std::path::PathBuf;
+        let files = vec![
+            PathBuf::from("/m/b.M4A"),
+            PathBuf::from("/m/a.m4a"),
+            PathBuf::from("/m/cover.jpg"),
+        ];
+        let got = super::files_with_extension_m4a(&files);
+        assert_eq!(
+            got,
+            vec![PathBuf::from("/m/a.m4a"), PathBuf::from("/m/b.M4A")]
+        );
+    }
+
     use super::{map_shared_acoustid_result, map_shared_chromaprint_result};
 
     // The pre-#353 `compressed_fingerprint_produces_valid_base64`

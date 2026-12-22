@@ -11,6 +11,11 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ---
 
+## Previous-note: Arch package slice 1 (#1504, D-138) on `work/b9-arch`, 21 Dec 2026
+
+Built, not yet independently reviewed: the release steps, the manifest row, the app's Arch-copy update route and its tests (see CLAUDE.md "Arch Linux package"). Never run: the container build, `tauri bundle` after tauri-action, signing, and any Arch machine step (install, pkexec update, refused/busy messages, desktop entry, links, removal, version order). #1577 needs no change (no warning in the alpha.111 log).
+
+
 ## ★★★★★★★★★★★★★★★★★★★★★★★★★ LATEST (1 of 2) — 2026-12-18: builds read the private MeedyaSuite-core library with a read-only key (D-118) — START HERE
 
 **What changed:** MeedyaSuite-core went private on 14 Dec, so every job that makes cargo download it failed. On pull request #1595's branch (`claude/org-prep-alpha`) a shared step `.github/actions/core-access` (script `.github/scripts/core_access.sh`) now runs first in every job that runs cargo, tauri or the upstream-licence check; cargo-deny runs as the pinned binary (`.github/actions/install-cargo-deny`); the language-policy check runs through `scripts/media-lang/run_check_copies_with_key.py`; `.github/dependabot.yml` has a `core-git` registry; the update checker asks `MWBMPartners/MeedyaDL` first; the mirror is spelled `MeedyaSuite-tools`. Not yet independently reviewed.

@@ -17,16 +17,20 @@
 // Musical key detection is planned as a follow-up using Python subprocess
 // (essentia library) since no production-ready Rust key detection exists.
 //
-// ## Method
+// ## Method (and what is measured about it)
 //
-// Uses FFmpeg's `aubio` tempo detection via the `atempo` filter, or falls
-// back to onset-based estimation. This requires FFmpeg to be installed
-// (already a MeedyaDL dependency).
+// FFmpeg's `silencedetect` counts the quiet gaps (at least 0.1 s, below
+// -30 dB, after a 40-300 Hz filter) and treats each gap's end as a beat. That
+// counts pauses, not beats: dense music rarely falls 30 dB for 0.1 s, so most
+// real tracks are expected to give no answer, which is unmeasured (D-132).
+// The `#[ignore]` test `measure_accuracy` below is the measurement; the
+// pass band and the decision to connect it come after it has been run on real
+// tracks.
 //
 // ## Integration
 //
-// Called as enrichment Step 7 in download_queue.rs, after ReplayGain (Step 5).
-// Opt-in via `bpm_analysis_enabled` setting.
+// NOT connected (#1160): nothing calls this module, so the
+// `bpm_analysis_enabled` setting has no effect.
 
 use std::path::Path;
 
@@ -112,44 +116,37 @@ pub async fn detect_bpm(file_path: &Path, ffmpeg_path: Option<&str>) -> Option<f
 
     if let Ok(output) = analysis {
         let stderr = String::from_utf8_lossy(&output.stderr);
-
-        // Count silence_end markers (each marks the start of a sound onset)
-        let onset_count = stderr.lines().filter(|l| l.contains("silence_end")).count();
-
-        let duration = parse_ffmpeg_duration(&stderr);
-
-        if let Some(dur) = duration {
-            if dur > 10.0 && onset_count > 10 {
-                // BPM ≈ beats per second * 60
-                let raw_bpm = (onset_count as f64 / dur) * 60.0;
-                // Musical BPM is typically 60-200. If our estimate is outside
-                // this range, try halving or doubling.
-                let bpm = if raw_bpm > 200.0 {
-                    raw_bpm / 2.0
-                } else if raw_bpm < 60.0 {
-                    raw_bpm * 2.0
-                } else {
-                    raw_bpm
-                };
-
-                // Only return if the result is plausible (60-200 BPM)
-                if (60.0..=200.0).contains(&bpm) {
-                    log::info!(
-                        "BPM estimated via onset detection: {bpm:.0} ({onset_count} onsets in {dur:.1}s) for {}",
-                        file_path.display()
-                    );
-                    return Some(bpm);
-                }
-            }
+        if let Some(bpm) = estimate_bpm_from_report(&stderr) {
+            log::info!(
+                "BPM estimated via silence gaps: {bpm:.0} for {}",
+                file_path.display()
+            );
+            return Some(bpm);
         }
-
-        log::debug!(
-            "BPM estimation inconclusive for {} ({onset_count} onsets)",
-            file_path.display()
-        );
+        log::debug!("BPM estimation inconclusive for {}", file_path.display());
     }
 
     None
+}
+
+/// Turn FFmpeg's `silencedetect` report into a tempo, or `None` when the
+/// report gives no usable answer (too short, too few gaps, or an implausible
+/// result). A rate outside 60-200 is halved or doubled once, then re-checked.
+pub(crate) fn estimate_bpm_from_report(stderr: &str) -> Option<f64> {
+    let onset_count = stderr.lines().filter(|l| l.contains("silence_end")).count();
+    let dur = parse_ffmpeg_duration(stderr)?;
+    if dur <= 10.0 || onset_count <= 10 {
+        return None;
+    }
+    let raw_bpm = (onset_count as f64 / dur) * 60.0;
+    let bpm = if raw_bpm > 200.0 {
+        raw_bpm / 2.0
+    } else if raw_bpm < 60.0 {
+        raw_bpm * 2.0
+    } else {
+        raw_bpm
+    };
+    (60.0..=200.0).contains(&bpm).then_some(bpm)
 }
 
 /// Parse duration from FFmpeg stderr output (e.g., "Duration: 00:03:45.12").
@@ -260,4 +257,147 @@ fn write_bpm_m4a(path: &Path, bpm: u16) -> Result<(), String> {
     tag_save::edit_mp4(path, SaveWhat::Tempo, |tag| tag.set_bpm(bpm))
         .map(|_| ())
         .map_err(|e| format!("Failed to write M4A tags: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn report(onsets: usize, duration: &str) -> String {
+        let mut s = format!("  Duration: {duration}, start: 0.0\n");
+        for i in 0..onsets {
+            s.push_str(&format!("[silencedetect @ 0x1] silence_end: {i}.5\n"));
+        }
+        s
+    }
+
+    #[test]
+    fn report_gives_the_gap_rate() {
+        // 60 gaps in 30 s = 120 per minute.
+        let bpm = estimate_bpm_from_report(&report(60, "00:00:30.00")).unwrap();
+        assert!((bpm - 120.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn fast_rate_is_halved_and_slow_rate_doubled() {
+        // 240 per minute folds to 120; 40 per minute folds to 80.
+        let fast = estimate_bpm_from_report(&report(120, "00:00:30.00")).unwrap();
+        assert!((fast - 120.0).abs() < 0.01);
+        let slow = estimate_bpm_from_report(&report(20, "00:00:30.00")).unwrap();
+        assert!((slow - 80.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn short_or_sparse_reports_give_no_answer() {
+        assert!(estimate_bpm_from_report(&report(60, "00:00:08.00")).is_none());
+        assert!(estimate_bpm_from_report(&report(5, "00:00:30.00")).is_none());
+        assert!(estimate_bpm_from_report("no duration here").is_none());
+    }
+
+    #[test]
+    fn rates_that_stay_implausible_after_folding_give_no_answer() {
+        // 500 per minute folds to 250, still above 200.
+        assert!(estimate_bpm_from_report(&report(250, "00:00:30.00")).is_none());
+    }
+
+    #[test]
+    fn duration_is_read_from_the_header_line() {
+        let d = parse_ffmpeg_duration("  Duration: 01:02:03.50, start: 0").unwrap();
+        assert!((d - 3723.5).abs() < 0.001);
+    }
+
+    /// Makes a click track of `bpm` clicks a minute with FFmpeg and returns
+    /// its path. `None` when FFmpeg is not installed (the test then skips).
+    fn click_track(dir: &Path, bpm: f64) -> Option<std::path::PathBuf> {
+        let out = dir.join(format!("click-{bpm}.wav"));
+        let period = 60.0 / bpm;
+        let expr = format!("sin(2*PI*100*t)*lt(mod(t,{period}),0.05)");
+        let status = std::process::Command::new("ffmpeg")
+            .args(["-v", "quiet", "-y", "-f", "lavfi", "-i"])
+            .arg(format!("aevalsrc='{expr}':s=22050:d=30"))
+            .arg(&out)
+            .status()
+            .ok()?;
+        status.success().then_some(out)
+    }
+
+    /// Clicks with silence between them are this method's best case, so this
+    /// only proves the plumbing (FFmpeg report, parsing, folding), never
+    /// accuracy on real music. `measure_accuracy` is the real measurement.
+    #[tokio::test]
+    async fn click_tracks_read_back_near_their_tempo() {
+        let dir = tempfile::tempdir().unwrap();
+        for target in [90.0_f64, 120.0, 150.0] {
+            let Some(path) = click_track(dir.path(), target) else {
+                eprintln!("ffmpeg not available; click-track test skipped");
+                return;
+            };
+            let got = detect_bpm(&path, None).await;
+            let got = got.unwrap_or_else(|| panic!("no answer for {target} BPM click track"));
+            assert!(
+                (got - target).abs() <= 2.0,
+                "click track at {target} read back as {got}"
+            );
+        }
+    }
+
+    /// The accuracy measurement (D-132). Not run in CI: set `MEEDYA_BPM_CSV`
+    /// to a file of `path,true_bpm` lines (about twenty tracks you own, 70-180
+    /// BPM, with a few near 60 and 200) and run
+    /// `cargo test measure_accuracy -- --ignored --nocapture`.
+    /// A track passes within 2 BPM or 2 % (whichever is larger); half or double
+    /// the true tempo is a fail. No music is committed.
+    #[tokio::test]
+    #[ignore = "needs real tracks: set MEEDYA_BPM_CSV"]
+    async fn measure_accuracy() {
+        let csv_path = std::env::var("MEEDYA_BPM_CSV").expect("set MEEDYA_BPM_CSV");
+        let csv = std::fs::read_to_string(&csv_path).expect("cannot read the CSV");
+        let (mut pass, mut wrong, mut none, mut total) = (0, 0, 0, 0);
+        println!(
+            "{:<50} {:>8} {:>8} {:>8}  result",
+            "track", "true", "guess", "error"
+        );
+        for line in csv.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            let Some((path, truth)) = line.rsplit_once(',') else {
+                continue;
+            };
+            let Ok(truth) = truth.trim().parse::<f64>() else {
+                continue;
+            };
+            total += 1;
+            let name = Path::new(path.trim())
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            match detect_bpm(Path::new(path.trim()), None).await {
+                None => {
+                    none += 1;
+                    println!("{name:<50} {truth:>8.1} {:>8} {:>8}  no answer", "-", "-");
+                }
+                Some(g) => {
+                    let ok = (g - truth).abs() <= (2.0_f64).max(truth * 0.02);
+                    let octave =
+                        ((g * 2.0 - truth).abs() <= 4.0) || ((g / 2.0 - truth).abs() <= 4.0);
+                    if ok {
+                        pass += 1;
+                    } else {
+                        wrong += 1;
+                    }
+                    println!(
+                        "{name:<50} {truth:>8.1} {g:>8.1} {:>8.1}  {}",
+                        g - truth,
+                        if ok {
+                            "pass"
+                        } else if octave {
+                            "WRONG (half/double)"
+                        } else {
+                            "WRONG"
+                        }
+                    );
+                }
+            }
+        }
+        println!("\n{pass} of {total} pass, {wrong} confidently wrong, {none} no answer");
+        println!("Band: connect only if at least 17 of 20 pass and at most 1 is wrong.");
+    }
 }

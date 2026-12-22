@@ -277,6 +277,7 @@ fn check_warnings_make_a_download_finish_with_warnings_and_all_failed_fails_it()
                 urls: vec!["https://music.apple.com/gb/album/x/1".to_string()],
                 options: None,
                 mv_companion_override: None,
+                urls_rewritten: false,
             },
             &settings,
         );

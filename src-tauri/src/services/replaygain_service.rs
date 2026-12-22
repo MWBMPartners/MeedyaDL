@@ -11,13 +11,13 @@
 //
 // ## How it works
 //
-// 1. For each M4A file, runs FFmpeg with the `ebur128` audio filter and
+// 1. For each supported audio or video file, runs FFmpeg with the `ebur128` audio filter and
 //    `peak=true` to measure integrated loudness (LUFS) and true peak (dBFS).
 // 2. Calculates the ReplayGain adjustment: `gain = -18.0 - integrated_loudness`
 //    where -18.0 LUFS is the standard reference level.
-// 3. Writes two freeform atoms:
-//    - `----:com.apple.iTunes:replaygain_track_gain` → e.g., "-4.20 dB"
-//    - `----:com.apple.iTunes:replaygain_track_peak` → e.g., "0.933254"
+// 3. Saves the loudness tags through `utils/tag_save.rs` (in an M4A file, for
+//    example, freeform atoms such as `----:com.apple.iTunes:replaygain_track_gain`
+//    → "-4.20 dB" and `replaygain_track_peak` → "0.933254")
 //
 // ## Reference Level
 //
@@ -109,9 +109,42 @@ pub async fn process_replaygain_for_directory(
     file_locks: Option<&std::sync::Arc<crate::utils::file_locks::FileWriteLocks>>,
     in_flight: Option<&std::sync::Arc<tokio::sync::RwLock<()>>>,
 ) -> Result<usize, String> {
+    process_replaygain_for_scope(
+        app,
+        output_path,
+        None,
+        reference_level,
+        prevent_clipping,
+        include_album_gain,
+        on_progress,
+        file_locks,
+        in_flight,
+    )
+    .await
+}
+
+/// Like [`process_replaygain_for_directory`], but with `only_files` given it
+/// handles exactly those files and leaves the rest of the folder alone: a
+/// single-song download must not rewrite the album's other songs (#1210).
+/// `None` means every audio file in the folder, as before.
+#[allow(clippy::too_many_arguments)]
+pub async fn process_replaygain_for_scope(
+    app: &AppHandle,
+    output_path: &str,
+    only_files: Option<&[PathBuf]>,
+    reference_level: f64,
+    prevent_clipping: bool,
+    include_album_gain: bool,
+    on_progress: impl Fn(usize, usize) + Send,
+    file_locks: Option<&std::sync::Arc<crate::utils::file_locks::FileWriteLocks>>,
+    in_flight: Option<&std::sync::Arc<tokio::sync::RwLock<()>>>,
+) -> Result<usize, String> {
     let ffmpeg_path = get_ffmpeg_path(app)?;
 
-    let audio_files = collect_audio_files(output_path);
+    let audio_files = match only_files {
+        Some(files) => files.to_vec(),
+        None => collect_audio_files(output_path),
+    };
     if audio_files.is_empty() {
         return Ok(0);
     }
@@ -206,20 +239,9 @@ pub async fn process_replaygain_for_directory(
         (None, None)
     };
 
-    // Phase 3: Write tags to each file (4 tags when album gain enabled, 2 when not)
+    // Phase 3: Write tags to each file (5 tags when album gain enabled, 3 when not)
     let mut tagged_count = 0;
     for (file_path, result) in &track_results {
-        if !can_hold_tags(file_path) {
-            // A known limit (#329), not a failure to report.
-            crate::utils::activity_log::emit_verbose_app_log(
-                app,
-                &format!(
-                    "Loudness values are not saved into MKV, WebM or OGV files: {}",
-                    file_path.display()
-                ),
-            );
-            continue;
-        }
         match write_replaygain_tags(
             file_path,
             result.gain_db,
@@ -442,11 +464,14 @@ fn map_shared_replaygain_result(
 /// - `Mp4`: iTunes freeform atoms (M4A, M4V, MP4, M4P, M4B)
 /// - `VorbisComment`: Vorbis Comment fields (FLAC, OGG, OGA, Opus)
 /// - `Id3v2`: TXXX user-defined text frames (MP3)
+/// - `Matroska`: file-level tags (MKV, MKA), by a checked FFmpeg rewrite
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AudioFormat {
     Mp4,
     VorbisComment,
     Id3v2,
+    /// MKV and MKA: file-level tags written by `utils::matroska_tags` (#329).
+    Matroska,
 }
 
 /// All file extensions supported for `ReplayGain` analysis and tagging.
@@ -467,22 +492,12 @@ const SUPPORTED_EXTENSIONS: &[(&str, AudioFormat)] = &[
     ("opus", AudioFormat::VorbisComment),
     // MP3 (future: YouTube via yt-dlp)
     ("mp3", AudioFormat::Id3v2),
-    // Matroska / WebM / OGV video containers (#329)
-    // Listed for analysis; the tag save is refused for these today (#329).
-    ("mkv", AudioFormat::VorbisComment),
-    ("webm", AudioFormat::VorbisComment),
-    ("ogv", AudioFormat::VorbisComment),
+    // Matroska video and audio (#329, D-130): saved by a checked FFmpeg
+    // rewrite, and only into a file FFmpeg itself made (D-136). WebM and OGV
+    // are not offered.
+    ("mkv", AudioFormat::Matroska),
+    ("mka", AudioFormat::Matroska),
 ];
-
-/// Whether loudness values can be saved into this kind of file. The shared
-/// library refuses MKV, WebM and OGV today (#329).
-fn can_hold_tags(path: &Path) -> bool {
-    path.extension().and_then(|e| e.to_str()).is_none_or(|e| {
-        !["mkv", "webm", "ogv"]
-            .iter()
-            .any(|v| e.eq_ignore_ascii_case(v))
-    })
-}
 
 /// Determine the audio format of a file by its extension.
 fn detect_format(path: &Path) -> Option<AudioFormat> {
@@ -692,16 +707,6 @@ mod tests {
     // ----------------------------------------------------------
 
     #[test]
-    fn matroska_and_ogg_video_are_not_asked_to_hold_loudness() {
-        for no in ["a.mkv", "a.WebM", "a.ogv"] {
-            assert!(!can_hold_tags(Path::new(no)), "{no}");
-        }
-        for yes in ["a.m4a", "a.flac", "a.ogg"] {
-            assert!(can_hold_tags(Path::new(yes)), "{yes}");
-        }
-    }
-
-    #[test]
     fn the_loudness_values_say_what_they_are_measured_against() {
         for (level, text) in [
             (DEFAULT_REFERENCE_LEVEL, "-18.00 LUFS"),
@@ -787,20 +792,17 @@ mod tests {
     }
 
     #[test]
-    fn detect_video_containers_returns_vorbis_comment() {
-        // MKV/WebM/OGV video containers use VorbisComment tags (#329)
-        assert_eq!(
-            detect_format(Path::new("video.mkv")),
-            Some(AudioFormat::VorbisComment)
-        );
-        assert_eq!(
-            detect_format(Path::new("video.webm")),
-            Some(AudioFormat::VorbisComment)
-        );
-        assert_eq!(
-            detect_format(Path::new("video.ogv")),
-            Some(AudioFormat::VorbisComment)
-        );
+    fn matroska_files_are_saved_and_webm_and_ogv_are_not_offered() {
+        for yes in ["video.mkv", "video.MKV", "sound.mka", "sound.Mka"] {
+            assert_eq!(
+                detect_format(Path::new(yes)),
+                Some(AudioFormat::Matroska),
+                "{yes}"
+            );
+        }
+        for no in ["video.webm", "video.ogv"] {
+            assert_eq!(detect_format(Path::new(no)), None, "{no}");
+        }
     }
 
     /// A FLAC file with no room for tags is refused, reported and left as it

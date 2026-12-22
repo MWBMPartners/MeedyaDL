@@ -83,61 +83,19 @@ pub async fn install_pip_engine(app: &AppHandle, package: &str) -> Result<String
 
     log::info!("Installing {package} via pip...");
 
-    let python_dir = platform::get_python_dir(app);
-    // Venv-aware resolver (#1017 / A3 fix): a reused system Python is
-    // provisioned as a venv, which on Windows puts `python.exe` under
-    // `Scripts/` rather than at the portable root. The pure
-    // `get_python_binary_path` only understands the portable layout, so
-    // using it here made every pip-engine install (votify, yt-dlp,
-    // ofscraper) silently fail with "Python is not installed" on Windows
-    // whenever the user was running a system-venv Python.
-    let python_bin = platform::resolve_managed_python_binary(&python_dir);
-
-    if !python_bin.exists() {
+    // Every engine except GAMDL has an environment of its own (#1584), so
+    // nothing it brings can replace a package GAMDL's checked list pins.
+    // GAMDL has its own, checked route (`gamdl_install`) and never comes here.
+    let Some(engine) = super::engine_env::engine_for_package(package) else {
         return Err(format!(
-            "Cannot install {package}: Python is not installed. Run the setup wizard first."
+            "Refusing to install {package} here: it has its own install route."
         ));
-    }
-
-    // The same Python as GAMDL: one change at a time, and this may replace
-    // packages GAMDL's list pinned, so the record stops saying they were
-    // checked (set before pip runs, so a failure part-way counts too).
-    let _one = crate::services::gamdl_install::one_install_at_a_time().await;
-    crate::services::gamdl_install::mark_unchecked(app);
-
-    let output = pip_command(&python_bin)
-        .args(["install", "--upgrade", package])
-        .output()
-        .await
-        .map_err(|e| format!("Failed to run pip install {package}: {e}"))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("pip install {package} failed: {}", stderr.trim()));
-    }
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    log::info!("pip install {package} output: {}", stdout.trim());
-
-    let version = get_pip_engine_version(app, package)
-        .await?
-        .unwrap_or_else(|| "unknown".to_string());
-
-    // Log where pip installed the package, for troubleshooting. This is NOT an
-    // integrity check: no checksum is computed or compared, so it cannot detect
-    // a tampered package. Installs checked against known file fingerprints are tracked in #397.
-    if let Ok(show_output) = pip_command(&python_bin)
-        .args(["show", package, "--verbose"])
-        .output()
-        .await
-    {
-        let show_text = String::from_utf8_lossy(&show_output.stdout);
-        if let Some(loc_line) = show_text.lines().find(|l| l.starts_with("Location:")) {
-            let location = loc_line.trim_start_matches("Location:").trim();
-            log::info!("{package} v{version} installed at: {location}");
-        }
-    }
-
+    };
+    // No tested version is known for these engines, so no list can apply:
+    // binary-only and recorded as not checked (an install of an engine that
+    // is still off by default).
+    let version =
+        super::engine_env::service::install_engine(app, &engine, package, None, true).await?;
     log::info!("{package} v{version} installed successfully");
     Ok(version)
 }
@@ -158,8 +116,12 @@ pub async fn get_pip_engine_version(
     app: &AppHandle,
     package: &str,
 ) -> Result<Option<String>, String> {
+    // An engine is looked for in its own environment only.
+    if let Some(engine) = super::engine_env::engine_for_package(package) {
+        return Ok(super::engine_env::service::version_in_env(app, &engine, package).await);
+    }
     let python_dir = platform::get_python_dir(app);
-    // Venv-aware resolver (#1017 / A3 fix) — see `install_pip_engine` above.
+    // Venv-aware resolver (#1017 / A3 fix): see `install_pip_engine`'s history.
     let python_bin = platform::resolve_managed_python_binary(&python_dir);
 
     if !python_bin.exists() {
@@ -205,29 +167,17 @@ pub async fn uninstall_pip_engine(app: &AppHandle, package: &str) -> Result<(), 
             "Refusing to run pip on an unsafe package spec: {package}"
         ));
     }
+    let Some(engine) = super::engine_env::engine_for_package(package) else {
+        return Err(format!("Refusing to uninstall {package} here."));
+    };
+    log::info!("Removing {package}'s environment...");
 
-    log::info!("Uninstalling {package} via pip...");
-
-    let python_dir = platform::get_python_dir(app);
-    // Venv-aware resolver (#1017 / A3 fix) — see `install_pip_engine` above.
-    let python_bin = platform::resolve_managed_python_binary(&python_dir);
-
-    if !python_bin.exists() {
-        return Err("Python is not installed".to_string());
-    }
-
-    let output = pip_command(&python_bin)
-        .args(["uninstall", "-y", package])
-        .output()
-        .await
-        .map_err(|e| format!("Failed to run pip uninstall {package}: {e}"))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("pip uninstall {package} failed: {}", stderr.trim()));
-    }
-
-    log::info!("{package} uninstalled successfully");
+    // Under the same lock as installs, so one is never removed mid-install.
+    let _one = crate::services::gamdl_install::one_install_at_a_time().await;
+    let _slot = crate::services::gamdl_install::reserve_queue(app, package).await?;
+    super::engine_env::remove_engine(&platform::get_app_data_dir(app), &engine)
+        .map_err(|e| format!("Could not remove {package}: {e}"))?;
+    log::info!("{package} removed successfully");
     Ok(())
 }
 

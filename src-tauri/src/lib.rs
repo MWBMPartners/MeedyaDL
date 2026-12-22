@@ -141,7 +141,13 @@ fn setup_tracing(sentry_enabled: bool) -> tracing_appender::non_blocking::Worker
 
     // Conditionally add the Sentry tracing layer
     if sentry_enabled {
-        registry.with(sentry_tracing::layer()).init();
+        // The older all-in-one layer is kept on purpose: it is exactly what
+        // was sent before the 0.49 upgrade (errors as events, the rest as
+        // breadcrumbs). The newer span and log layers would send more
+        // (D-109 point 4), so they are not used.
+        #[allow(deprecated)]
+        let sentry_layer = sentry_tracing::layer();
+        registry.with(sentry_layer).init();
     } else {
         registry.init();
     }
@@ -233,13 +239,12 @@ fn clear_old_logs(app_data_dir: &std::path::Path, extra_log_dir: Option<&std::pa
 ///   than crashing — a non-functional log override must not prevent
 ///   the app from starting.
 fn resolve_activity_log_dir(
-    app: &tauri::AppHandle,
+    startup_settings: Option<&models::settings::AppSettings>,
     app_data_dir: &std::path::Path,
 ) -> std::path::PathBuf {
     let default_dir = app_data_dir.join("logs");
-    let override_path = services::config_service::load_settings_at_startup(app)
-        .ok()
-        .map(|s| s.activity_log_path_override)
+    let override_path = startup_settings
+        .map(|s| s.activity_log_path_override.clone())
         .unwrap_or_default();
     let trimmed = override_path.trim();
     if trimmed.is_empty() {
@@ -330,6 +335,19 @@ fn setup_panic_handler() {
     }));
 }
 
+/// The label of the main window (see `tauri.conf.json`).
+const MAIN_WINDOW_LABEL: &str = "main";
+
+/// The label of the optional progress panel window (#1603).
+pub(crate) const PROGRESS_PANEL_LABEL: &str = "progress-panel";
+
+/// True only for the main window. The shutdown on `Destroyed` must run for
+/// this window alone: before #1603 any window's close was treated as the
+/// app quitting.
+fn is_main_window(label: &str) -> bool {
+    label == MAIN_WINDOW_LABEL
+}
+
 /// Creates and configures the system tray icon with its context menu and
 /// event handlers.
 ///
@@ -341,6 +359,9 @@ pub struct TrayState {
     pub id: tauri::tray::TrayIconId,
     /// The disabled "Downloads: …" status line in the tray menu.
     pub downloads_item: tauri::menu::MenuItem<tauri::Wry>,
+    /// "Show Progress Panel" (Mac only; enabled only while the panel is
+    /// hidden by the person and work is running, #1603).
+    pub panel_item: Option<tauri::menu::MenuItem<tauri::Wry>>,
 }
 
 /// The tray icon's tooltip for the given queue counts.
@@ -409,11 +430,9 @@ fn setup_system_tray(
     app: &tauri::App,
 ) -> Result<tauri::tray::TrayIcon, Box<dyn std::error::Error>> {
     use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem};
-    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder};
+    use tauri::tray::TrayIconBuilder;
     // `Manager` trait provides `.get_webview_window()` on AppHandle
     use tauri::Manager;
-    // `Emitter` trait provides `.emit()` for sending events to the frontend
-    use tauri::Emitter;
 
     // Build the tray menu items
     // "Show Window" -- brings the main window to focus
@@ -430,6 +449,18 @@ fn setup_system_tray(
             .enabled(false)
             .build(app)?;
 
+    // "Show Progress Panel" -- Mac only (#1603). Disabled until the person has
+    // hidden the panel while work is running.
+    let panel_item = if services::live_progress::supported_here() {
+        Some(
+            MenuItemBuilder::with_id("show_panel", "Show Progress Panel")
+                .enabled(false)
+                .build(app)?,
+        )
+    } else {
+        None
+    };
+
     // Second separator -- visually groups status info from application actions
     let separator2 = PredefinedMenuItem::separator(app)?;
 
@@ -440,10 +471,14 @@ fn setup_system_tray(
     let quit_item = MenuItemBuilder::with_id("quit", "Quit MeedyaDL").build(app)?;
 
     // Assemble the tray context menu from the items defined above
-    let tray_menu = MenuBuilder::new(app)
+    let mut menu_builder = MenuBuilder::new(app)
         .item(&show_item)
         .item(&separator1)
-        .item(&downloads_item)
+        .item(&downloads_item);
+    if let Some(item) = &panel_item {
+        menu_builder = menu_builder.item(item);
+    }
+    let tray_menu = menu_builder
         .item(&separator2)
         .item(&updates_item)
         .item(&quit_item)
@@ -458,62 +493,30 @@ fn setup_system_tray(
     // for the lifetime of its enclosing scope.
     //
     // Reference: https://docs.rs/tauri/latest/tauri/tray/struct.TrayIconBuilder.html
-    let tray = TrayIconBuilder::new()
-        .menu(&tray_menu)
-        // Register a handler for clicks on items within the tray
-        // context menu. The `event.id()` corresponds to the string
-        // ID passed to `MenuItemBuilder::with_id(...)` above.
-        .on_menu_event(|app, event| {
-            match event.id().as_ref() {
-                // Show and focus the main window
-                "show" => {
-                    if let Some(window) = app.get_webview_window("main") {
-                        let _ = window.show();
-                        let _ = window.set_focus();
-                    }
-                }
-                // Trigger an update check by emitting an event to the frontend
-                "check_updates" => {
-                    if let Some(window) = app.get_webview_window("main") {
-                        let _ = window.emit("tray-check-updates", ());
-                    }
-                }
-                // Cleanly exit the application.
-                // Trigger the shutdown signal first so background tasks
-                // stop starting new work before the process exits.
-                "quit" => {
-                    let shutdown = app.state::<services::download_queue::ShutdownSignal>();
-                    shutdown.trigger();
-                    log::info!("Tray quit — shutdown signal sent to background tasks");
-                    app.exit(0);
-                }
-                _ => {}
+    // The configuration in `tauri.conf.json` (`app.trayIcon`) already makes
+    // Tauri build ONE icon, id `main`, with a picture and no menu. Building a
+    // second icon here left two icons (one with no picture) and put the
+    // tooltip and "Downloads:" line on the wrong one. So: use that icon when
+    // it exists, and build a new one (with the app's own picture) only when
+    // there is none.
+    let tray = match app.tray_by_id("main") {
+        Some(existing) => {
+            existing.set_menu(Some(tray_menu.clone()))?;
+            existing.on_menu_event(handle_tray_menu_event);
+            existing.on_tray_icon_event(handle_tray_icon_event);
+            existing
+        }
+        None => {
+            let mut builder = TrayIconBuilder::new()
+                .menu(&tray_menu)
+                .on_menu_event(handle_tray_menu_event)
+                .on_tray_icon_event(handle_tray_icon_event);
+            if let Some(icon) = app.default_window_icon() {
+                builder = builder.icon(icon.clone());
             }
-        })
-        // Handle direct clicks on the tray icon itself (not the context
-        // menu). This uses Rust's pattern matching with struct
-        // destructuring to match only left-button-up events, ignoring
-        // right-clicks (which open the context menu), double-clicks,
-        // and mouse-down events.
-        //
-        // On macOS, a left-click on the tray icon shows the context
-        // menu by default; this handler provides an additional
-        // "show window" shortcut on platforms where left-click is
-        // separate from menu display (Windows, some Linux DEs).
-        .on_tray_icon_event(|tray, event| {
-            if let tauri::tray::TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..  // Ignore position and other fields via `..` rest pattern
-            } = event
-            {
-                if let Some(window) = tray.app_handle().get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
-            }
-        })
-        .build(app)?;
+            builder.build(app)?
+        }
+    };
 
     log::info!("System tray icon initialized");
 
@@ -522,8 +525,60 @@ fn setup_system_tray(
     app.manage(TrayState {
         id: tray.id().clone(),
         downloads_item,
+        panel_item,
     });
     Ok(tray)
+}
+
+/// Handles a click on an item in the tray menu (shared by both ways the
+/// icon can come into being; see `setup_system_tray`).
+fn handle_tray_menu_event(app: &tauri::AppHandle, event: tauri::menu::MenuEvent) {
+    use tauri::Emitter;
+    use tauri::Manager;
+    match event.id().as_ref() {
+        // Show and focus the main window
+        "show" => {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }
+        // Bring the progress panel back after Hide (#1603)
+        "show_panel" => services::live_progress_panel::show_again(),
+        // Trigger an update check by emitting an event to the frontend
+        "check_updates" => {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.emit("tray-check-updates", ());
+            }
+        }
+        // Cleanly exit the application. Trigger the shutdown signal first
+        // so background tasks stop starting new work before the process exits.
+        "quit" => {
+            let shutdown = app.state::<services::download_queue::ShutdownSignal>();
+            shutdown.trigger();
+            log::info!("Tray quit — shutdown signal sent to background tasks");
+            app.exit(0);
+        }
+        _ => {}
+    }
+}
+
+/// Handles a click on the tray icon itself: a left-button release shows the
+/// main window (right-clicks open the menu; other events are ignored).
+fn handle_tray_icon_event(tray: &tauri::tray::TrayIcon, event: tauri::tray::TrayIconEvent) {
+    use tauri::tray::{MouseButton, MouseButtonState};
+    use tauri::Manager;
+    if let tauri::tray::TrayIconEvent::Click {
+        button: MouseButton::Left,
+        button_state: MouseButtonState::Up,
+        ..
+    } = event
+    {
+        if let Some(window) = tray.app_handle().get_webview_window("main") {
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+    }
 }
 
 /// Restores persisted download queue items and schedules delayed processing.
@@ -536,7 +591,7 @@ fn setup_system_tray(
 /// This provides crash recovery: if the app closes (or crashes) while
 /// downloads are queued/active, those items are restored and automatically
 /// resumed on next launch.
-fn setup_queue_recovery(app: &tauri::App) {
+fn setup_queue_recovery(app: &tauri::App, settings: &models::settings::AppSettings) {
     use tauri::Manager;
 
     let app_handle = app.handle().clone();
@@ -547,9 +602,6 @@ fn setup_queue_recovery(app: &tauri::App) {
     }
 
     let count = persisted_items.len();
-    let settings =
-        services::config_service::load_settings_at_startup(&app_handle).unwrap_or_default();
-
     // Get the queue handle from managed state
     let queue_handle: tauri::State<'_, services::download_queue::QueueHandle> = app.state();
     let queue_arc = queue_handle.inner().clone();
@@ -561,7 +613,7 @@ fn setup_queue_recovery(app: &tauri::App) {
     // callback). `blocking_lock()` works without an active Tokio context.
     {
         let mut q = queue_arc.blocking_lock();
-        q.restore_items(persisted_items, &settings);
+        q.restore_items(persisted_items, settings);
     }
 
     log::info!("Queue restored: {count} item(s) will resume after frontend initialises");
@@ -1210,22 +1262,7 @@ pub fn run() {
         if sentry_enabled && !sentry_dsn.is_empty() && !sentry_dsn.contains("examplePublicKey") {
             Some(sentry::init((
                 sentry_dsn,
-                sentry::ClientOptions {
-                    release: Some(std::borrow::Cow::Borrowed(env!("CARGO_PKG_VERSION"))),
-                    environment: Some(std::borrow::Cow::Borrowed(if cfg!(debug_assertions) {
-                        "development"
-                    } else {
-                        "production"
-                    })),
-                    sample_rate: 1.0,
-                    traces_sample_rate: 0.2,
-                    // Clean personal details out of every event before it
-                    // leaves the machine, the same as GitHub reports (#1510).
-                    before_send: Some(std::sync::Arc::new(|event| {
-                        Some(services::crash_report_service::scrub_sentry_event(event))
-                    })),
-                    ..Default::default()
-                },
+                services::crash_report_service::sentry_client_options(),
             )))
         } else {
             None
@@ -1444,6 +1481,13 @@ pub fn run() {
             commands::gamdl::abort_all_downloads,
             // Non-destructive pause/resume scheduler controls (#889).
             commands::gamdl::pause_queue,
+            commands::kept_files::list_kept_files,
+            commands::kept_files::put_back_kept_file,
+            commands::kept_files::delete_kept_file_now,
+            commands::live_progress::set_live_progress_words,
+            commands::live_progress::hide_progress_panel,
+            commands::live_progress::show_main_window,
+            commands::live_progress::get_live_progress,
             commands::gamdl::resume_queue,
             commands::gamdl::is_queue_paused,
             commands::gamdl::get_queue_status,
@@ -1485,6 +1529,7 @@ pub fn run() {
             commands::gamdl::import_manifest,
             commands::gamdl::scan_folder_for_manifests,
             commands::gamdl::scan_enrichment_gaps,
+            commands::gamdl::fill_enrichment_gaps,
             // Legacy sibling-folder merge for pre-#528 downloads (#789)
             commands::gamdl::detect_legacy_folder_pairs,
             commands::gamdl::preview_legacy_folder_merge,
@@ -1651,6 +1696,17 @@ pub fn run() {
             if let tauri::WindowEvent::Destroyed = event {
                 use tauri::Manager;
                 let app = window.app_handle();
+                // Only the main window going away means the app is quitting.
+                // Any other window (the progress panel) closing must not
+                // start the shutdown or the exit backup.
+                if !is_main_window(window.label()) {
+                    return;
+                }
+                // The main window is gone: close the progress panel too,
+                // or the app would stay alive with shutdown already sent.
+                if let Some(panel) = app.get_webview_window(PROGRESS_PANEL_LABEL) {
+                    let _ = panel.destroy();
+                }
                 let shutdown = app.state::<services::download_queue::ShutdownSignal>();
                 shutdown.trigger();
                 log::info!("Window destroyed — shutdown signal sent to background tasks");
@@ -1778,13 +1834,23 @@ pub fn run() {
             // dropping it would remove the icon from the system tray.
             let _tray = setup_system_tray(app)?;
 
+            // The figure beside the menu-bar icon (Mac only, off by default).
+            services::live_progress::start(app.handle());
+
             // Clean up crash reports older than 30 days
             services::crash_report_service::clear_old_reports(app.handle());
 
             // Resolve the on-disk activity log directory, honouring the
             // user's `activity_log_path_override` setting when set.
             // Falls back to `{app_data_dir}/logs/` on error or when empty.
-            let activity_log_dir = resolve_activity_log_dir(app.handle(), &app_data_dir);
+            // Settings are loaded ONCE for the whole start-up. The load carries
+            // start-up actions (version record, `config.ini` rewrite, verbose
+            // logging reset), so doing it three times ran them three times
+            // (#1240). Every later start-up step reuses this result.
+            let startup_settings =
+                services::config_service::load_settings_at_startup(app.handle()).ok();
+            let activity_log_dir =
+                resolve_activity_log_dir(startup_settings.as_ref(), &app_data_dir);
 
             // Clean up log files older than their retention period. The
             // override dir (if set and different from default) is also
@@ -1913,9 +1979,13 @@ pub fn run() {
             // use it.
             services::python_manager::recover_unfinished_python(app.handle());
             services::gamdl_install::recover_at_start(app.handle());
+            // Give each other Python engine (votify) an environment of its
+            // own and rebuild one that was lost (#1584). In the background:
+            // nothing waits for it.
+            services::engine_env::migrate::start(app.handle());
 
             // Restore any persisted queue items and schedule delayed processing
-            setup_queue_recovery(app);
+            setup_queue_recovery(app, &startup_settings.clone().unwrap_or_default());
 
             // Finish checks and repairs of damaged downloads that an earlier
             // run left to do (#1508). After saving has started above, and
@@ -2002,6 +2072,7 @@ pub fn run() {
             // the frontend is listening.
             let startup_handle = app.handle().clone();
             let version = app.package_info().version.to_string();
+            let startup_settings_for_summary = startup_settings.clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(tokio::time::Duration::from_secs(3)).await;
                 utils::activity_log::emit_app_log(
@@ -2014,7 +2085,7 @@ pub fn run() {
                 );
 
                 // Log concise settings summary at startup for diagnostics
-                if let Ok(s) = services::config_service::load_settings_at_startup(&startup_handle) {
+                if let Some(s) = startup_settings_for_summary {
                     emit_startup_settings_summary(&startup_handle, &s);
                     // Once per launch: a metadata language that is not a
                     // language tag is reported, never changed (#1246).
@@ -2279,5 +2350,54 @@ mod tray_tests {
         );
         assert_eq!(tray_tooltip_text(0, 0, 3), "MeedyaDL — 3 completed");
         assert_eq!(tray_tooltip_text(0, 0, 0), "MeedyaDL");
+    }
+}
+
+#[cfg(test)]
+mod startup_settings_once_tests {
+    /// The start-up load carries side effects (version record, `config.ini`
+    /// rewrite, verbose-logging reset), so `lib.rs` must call it exactly once
+    /// and hand the result to every later start-up step (#1240).
+    #[test]
+    fn startup_settings_are_loaded_once() {
+        let source = include_str!("lib.rs");
+        let calls = source
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .filter(|l| l.contains(concat!("config_service::", "load_settings_at_startup(")))
+            .count();
+        assert_eq!(calls, 1, "lib.rs must load the start-up settings once");
+    }
+}
+
+#[cfg(test)]
+mod window_close_tests {
+    use super::is_main_window;
+
+    #[test]
+    fn only_the_main_window_counts_as_quitting() {
+        assert!(is_main_window("main"));
+        assert!(!is_main_window("progress-panel"));
+        assert!(!is_main_window(""));
+    }
+
+    /// The `Destroyed` handler must look at the window's label before it
+    /// starts the shutdown (#1603).
+    #[test]
+    fn the_destroyed_handler_checks_the_label() {
+        let source = include_str!("lib.rs");
+        let handler = source
+            .split("WindowEvent::Destroyed = event")
+            .nth(1)
+            .expect("handler present");
+        let before_shutdown = handler.split("shutdown.trigger()").next().unwrap();
+        assert!(before_shutdown.contains("is_main_window(window.label())"));
+    }
+
+    /// The tray must reuse the configured icon rather than build a second.
+    #[test]
+    fn the_tray_reuses_the_configured_icon() {
+        let source = include_str!("lib.rs");
+        assert!(source.contains("app.tray_by_id(\"main\")"));
     }
 }

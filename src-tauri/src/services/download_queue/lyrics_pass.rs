@@ -96,6 +96,30 @@ pub(crate) fn classify<E>(fetch: &Result<Option<String>, E>, placed: bool) -> Wo
     }
 }
 
+/// How Step 1b ended, for the record kept in the manifest (#759): `None` when
+/// it did not run (nothing to record), done when every track is word-timed or
+/// Apple Music has none for some, failed when any track could not be checked
+/// or saved, and nothing-available when Apple Music had none for any.
+pub(crate) fn step_1b_record_outcome(
+    result: &Step1b,
+) -> Option<crate::services::enrichment_record::Outcome> {
+    use crate::services::enrichment_record::Outcome;
+    let Step1b::Ran(tracks) = result else {
+        return None;
+    };
+    if needs_gamdl_fallback(result) {
+        return Some(Outcome::Failed);
+    }
+    if tracks
+        .iter()
+        .any(|t| t.outcome == WordLyricsOutcome::WordTimed)
+    {
+        Some(Outcome::Done)
+    } else {
+        Some(Outcome::NothingAvailable)
+    }
+}
+
 /// Whether the GAMDL pass has anything to do after Step 1b.
 ///
 /// Yes when Step 1b did not run, or left any track it could not check or
@@ -500,6 +524,12 @@ pub(crate) fn this_downloads_videos(
 // Step 1b: the lookup
 // ============================================================
 
+/// Whether a track is one the download's links ask for: every track when no
+/// link names a song, otherwise only the named songs (#1210).
+pub(crate) fn track_is_requested(requested: Option<&[String]>, song_id: &str) -> bool {
+    requested.is_none_or(|ids| ids.iter().any(|id| id == song_id))
+}
+
 /// MeedyaDL's own word-level lyrics lookup (enrichment Step 1b), for the
 /// primary download's files only.
 ///
@@ -539,7 +569,13 @@ pub(crate) async fn run_step_1b(
     let mut results: Vec<TrackLyricsResult> = Vec::new();
     // Tracks to look up, with the `.ttml` to write (None: no single file).
     let mut to_ask: Vec<(&TrackMetadata, Option<PathBuf>)> = Vec::new();
+    // A song link looks up the requested song only, never every album track
+    // that happens to be in the folder (#1210).
+    let requested_songs = crate::services::apple_music_api::requested_song_ids(urls);
     for track in &metadata.tracks {
+        if !track_is_requested(requested_songs.as_deref(), &track.song_id) {
+            continue;
+        }
         let placement = place_track(track.disc_number, track.track_number, &numbers, single_disc);
         if placement == Placement::NotInDownload {
             continue;
@@ -697,13 +733,21 @@ where
         let has_words =
             matches!(&answer, Ok(Some(t)) if enhanced_lyrics_service::ttml_has_word_timing(t));
         let wrote_ttml: Option<PathBuf> = match (&answer, &sidecar) {
-            (Ok(Some(ttml)), Some(path)) if has_words => match std::fs::write(path, ttml) {
-                Ok(()) => Some(path.clone()),
-                Err(e) => {
-                    log::debug!("Failed to write TTML for track {}: {e}", track.song_id);
-                    None
+            // With "keep replaced files" on, the line-by-line `.ttml` this
+            // takes the place of is kept in the hidden folder (#1448).
+            (Ok(Some(ttml)), Some(path)) if has_words => {
+                match crate::services::held_files::write_or_replace(
+                    path,
+                    ttml.as_bytes(),
+                    |p, b| std::fs::write(p, b).map_err(|e| e.to_string()),
+                ) {
+                    Ok(()) => Some(path.clone()),
+                    Err(e) => {
+                        log::debug!("Failed to write TTML for track {}: {e}", track.song_id);
+                        None
+                    }
                 }
-            },
+            }
             _ => None,
         };
         let placed = wrote_ttml.is_some();
@@ -2005,6 +2049,31 @@ mod tests {
             looked_up,
             wrote_ttml: None,
         }
+    }
+
+    // ---------------- the record kept in the manifest (#759) ----------------
+
+    #[test]
+    fn step_1b_outcome_for_the_manifest_record() {
+        use crate::services::enrichment_record::Outcome;
+        assert_eq!(step_1b_record_outcome(&Step1b::NotRun), None);
+        let ran = |o| Step1b::Ran(vec![result(o, true)]);
+        assert_eq!(
+            step_1b_record_outcome(&ran(WordLyricsOutcome::WordTimed)),
+            Some(Outcome::Done)
+        );
+        assert_eq!(
+            step_1b_record_outcome(&ran(WordLyricsOutcome::AppleHasNone)),
+            Some(Outcome::NothingAvailable)
+        );
+        assert_eq!(
+            step_1b_record_outcome(&ran(WordLyricsOutcome::CouldNotAsk)),
+            Some(Outcome::Failed)
+        );
+        assert_eq!(
+            step_1b_record_outcome(&ran(WordLyricsOutcome::NotPlaced)),
+            Some(Outcome::Failed)
+        );
     }
 
     // ---------------- classification ----------------

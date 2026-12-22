@@ -122,6 +122,8 @@ pub mod history;
 /// Provides `read_clipboard` to read the current clipboard text.
 /// The frontend polls this command to detect supported URLs.
 pub mod clipboard;
+pub mod kept_files;
+pub mod live_progress;
 
 /// API field audit command — diagnostic tool for discovering new API fields.
 ///

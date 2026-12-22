@@ -364,6 +364,85 @@ fn itunes_lookup_url(album_id: &str, storefront: Option<&str>) -> String {
     url
 }
 
+/// The address that asks the public lookup about ONE song by its number.
+fn itunes_song_lookup_url(song_id: &str, storefront: &str) -> String {
+    let mut url = format!("https://itunes.apple.com/lookup?id={song_id}");
+    if storefront.len() == 2 && storefront.chars().all(|c| c.is_ascii_alphabetic()) {
+        url.push_str("&country=");
+        url.push_str(&storefront.to_ascii_lowercase());
+    }
+    url
+}
+
+/// The album number out of a public lookup answer about one song: the first
+/// track entry's `collectionId`. `None` when there is no track entry or it
+/// carries no album number (checked live 21 Dec 2026: a song number returns one
+/// track entry with `collectionId`; an empty number returns no results).
+fn album_id_from_song_lookup(body: &serde_json::Value) -> Option<String> {
+    body.get("results")?
+        .as_array()?
+        .iter()
+        .find(|r| r.get("wrapperType").and_then(|w| w.as_str()) == Some("track"))
+        .and_then(|r| r.get("collectionId"))
+        .and_then(|c| c.as_u64())
+        .map(|c| c.to_string())
+}
+
+/// Which album a song is on, asked of the public iTunes lookup (no developer
+/// key). Used for stand-alone `/song/` links, which carry no album number
+/// (#1210). `None` when the lookup fails or has no answer.
+pub async fn fetch_song_album(song_id: &str, storefront: &str) -> Option<String> {
+    let url = itunes_song_lookup_url(song_id, storefront);
+    let client = crate::utils::http_client::build_simple(15).ok()?;
+    let response = client
+        .get(&url)
+        .header(
+            "User-Agent",
+            crate::utils::http_client::SAFARI_MACOS_USER_AGENT.as_str(),
+        )
+        .send()
+        .await
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let body: serde_json::Value = response.json().await.ok()?;
+    album_id_from_song_lookup(&body)
+}
+
+/// The link the enrichment steps read, for a stand-alone `/song/` link whose
+/// album is now known: `album/_/{album}?i={song}`, the same shape as a song
+/// inside an album, so every album-based step treats both alike. GAMDL is
+/// always given the original link, never this one. Any other link is returned
+/// unchanged.
+pub fn enrichment_link(url: &str, album_id: Option<&str>) -> String {
+    match (parse_apple_music_url(url), album_id) {
+        (Some(p), Some(album))
+            if p.content_type == "song" && p.album_id.is_empty() && !album.is_empty() =>
+        {
+            let song = p.song_id.unwrap_or_default();
+            format!(
+                "https://music.apple.com/{}/album/_/{album}?i={song}",
+                p.storefront
+            )
+        }
+        _ => url.to_string(),
+    }
+}
+
+/// The songs a download's links ask for by number (`?i=` or `/song/`). `None`
+/// when no link names a song, i.e. the whole album is wanted. Steps that would
+/// otherwise work on every track of the album (music-video and MusicBrainz
+/// lookups, word lyrics) use this to stay on the requested song (#1210).
+pub fn requested_song_ids(urls: &[String]) -> Option<Vec<String>> {
+    let ids: Vec<String> = urls
+        .iter()
+        .filter_map(|u| parse_apple_music_url(u))
+        .filter_map(|p| p.song_id)
+        .collect();
+    (!ids.is_empty()).then_some(ids)
+}
+
 /// Fetch album + track metadata from the public iTunes Lookup API.
 ///
 /// This API requires NO authentication — it's Apple's public search/lookup
@@ -441,6 +520,204 @@ pub async fn fetch_itunes_lookup(
         tracks.len()
     );
     Ok(Some(tracks))
+}
+
+// ============================================================
+// Finding an album in Apple's public catalogue (#1621, D-144)
+// ============================================================
+//
+// Used only to fill in a cover for an album that arrived without one.
+// Both calls are public (no key). They return plain facts about the
+// albums found; deciding whether one of them really is THE album is the
+// job of `services/missing_cover/match_rules.rs`, never of these calls.
+
+/// One album as Apple's public catalogue describes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItunesAlbum {
+    /// Apple's number for the album (`collectionId`).
+    pub collection_id: String,
+    /// The album artist as Apple spells it.
+    pub artist_name: String,
+    /// The album name as Apple spells it.
+    pub collection_name: String,
+    /// How many songs Apple says the album has.
+    pub track_count: Option<u32>,
+    /// `explicit`, `cleaned` or `notExplicit`, when Apple says.
+    pub explicitness: Option<String>,
+    /// The 100-pixel picture address; the size is swapped in the address
+    /// to ask for a bigger one (see [`itunes_artwork_url_at_size`]).
+    pub artwork_url_100: Option<String>,
+}
+
+/// Reads the albums out of an iTunes search or lookup answer. Entries that
+/// are not albums, or have no number, artist or name, are skipped.
+pub(crate) fn parse_itunes_albums(body: &serde_json::Value) -> Vec<ItunesAlbum> {
+    let Some(results) = body.get("results").and_then(|r| r.as_array()) else {
+        return Vec::new();
+    };
+    results
+        .iter()
+        .filter_map(|r| {
+            // A lookup by barcode answers with `wrapperType: collection`;
+            // a search with `entity=album` does too. Anything else (a
+            // track, an artist) is not an album.
+            if r.get("wrapperType").and_then(|w| w.as_str()) != Some("collection") {
+                return None;
+            }
+            let id = r.get("collectionId").and_then(|v| v.as_u64())?;
+            let artist = r.get("artistName").and_then(|v| v.as_str())?.to_string();
+            let name = r
+                .get("collectionName")
+                .and_then(|v| v.as_str())?
+                .to_string();
+            if artist.trim().is_empty() || name.trim().is_empty() {
+                return None;
+            }
+            Some(ItunesAlbum {
+                collection_id: id.to_string(),
+                artist_name: artist,
+                collection_name: name,
+                track_count: r
+                    .get("trackCount")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| u32::try_from(v).ok()),
+                explicitness: r
+                    .get("collectionExplicitness")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string),
+                artwork_url_100: r
+                    .get("artworkUrl100")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string),
+            })
+        })
+        .collect()
+}
+
+/// The address for the same picture at another size. Apple's picture
+/// addresses end in `/100x100bb.jpg`; the size part is replaced. `None`
+/// when the address has no such part (nothing is guessed).
+pub fn itunes_artwork_url_at_size(url_100: &str, size: u32) -> Option<String> {
+    let (head, tail) = url_100.rsplit_once('/')?;
+    let (dims, ext) = tail.split_once('.')?;
+    let (w, h_and_suffix) = dims.split_once('x')?;
+    if w.is_empty() || !w.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let suffix: String = h_and_suffix
+        .chars()
+        .skip_while(|c| c.is_ascii_digit())
+        .collect();
+    if h_and_suffix
+        .chars()
+        .next()
+        .is_none_or(|c| !c.is_ascii_digit())
+    {
+        return None;
+    }
+    Some(format!("{head}/{size}x{size}{suffix}.{ext}"))
+}
+
+/// A barcode is 8 to 14 digits (UPC, EAN). Anything else is refused before
+/// any request is made.
+pub(crate) fn is_plausible_barcode(code: &str) -> bool {
+    (8..=14).contains(&code.len()) && code.chars().all(|c| c.is_ascii_digit())
+}
+
+/// The shortest gap between two name searches, app-wide (D-144 plan): the
+/// public search is meant for occasional lookups, so searches are spaced.
+const ITUNES_SEARCH_GAP: std::time::Duration = std::time::Duration::from_secs(3);
+
+static ITUNES_SEARCH_LAST: std::sync::LazyLock<tokio::sync::Mutex<Option<std::time::Instant>>> =
+    std::sync::LazyLock::new(|| tokio::sync::Mutex::new(None));
+
+/// Waits until at least [`ITUNES_SEARCH_GAP`] has passed since the last
+/// name search, then stamps now. The lock is held while waiting, so
+/// searches queue up in order.
+async fn pace_itunes_search() {
+    let mut last = ITUNES_SEARCH_LAST.lock().await;
+    if let Some(prev) = *last {
+        let elapsed = prev.elapsed();
+        if elapsed < ITUNES_SEARCH_GAP {
+            tokio::time::sleep(ITUNES_SEARCH_GAP - elapsed).await;
+        }
+    }
+    *last = Some(std::time::Instant::now());
+}
+
+/// Finds albums by barcode in the public catalogue (no key). An empty list
+/// means Apple has none; `Err` means the request failed.
+pub async fn itunes_albums_by_barcode(
+    barcode: &str,
+    storefront: Option<&str>,
+) -> Result<Vec<ItunesAlbum>, String> {
+    if !is_plausible_barcode(barcode) {
+        return Err("not a barcode".to_string());
+    }
+    let mut query: Vec<(&str, String)> = vec![
+        ("upc", barcode.to_string()),
+        ("entity", "album".to_string()),
+    ];
+    if let Some(c) =
+        storefront.filter(|s| s.len() == 2 && s.chars().all(|c| c.is_ascii_alphabetic()))
+    {
+        query.push(("country", c.to_ascii_lowercase()));
+    }
+    itunes_get_albums("https://itunes.apple.com/lookup", &query).await
+}
+
+/// Searches the public catalogue for albums by artist and album name (no
+/// key), at most 25 results, in the person's store country. Searches are
+/// spaced at least three seconds apart across the whole app.
+pub async fn itunes_search_albums(
+    artist: &str,
+    album: &str,
+    storefront: Option<&str>,
+) -> Result<Vec<ItunesAlbum>, String> {
+    let term = format!("{artist} {album}");
+    if term.trim().is_empty() {
+        return Err("nothing to search for".to_string());
+    }
+    let mut query: Vec<(&str, String)> = vec![
+        ("term", term),
+        ("entity", "album".to_string()),
+        ("media", "music".to_string()),
+        ("limit", "25".to_string()),
+    ];
+    if let Some(c) =
+        storefront.filter(|s| s.len() == 2 && s.chars().all(|c| c.is_ascii_alphabetic()))
+    {
+        query.push(("country", c.to_ascii_lowercase()));
+    }
+    pace_itunes_search().await;
+    itunes_get_albums("https://itunes.apple.com/search", &query).await
+}
+
+/// One GET to the public catalogue, read as a list of albums.
+async fn itunes_get_albums(
+    base: &str,
+    query: &[(&str, String)],
+) -> Result<Vec<ItunesAlbum>, String> {
+    let client = crate::utils::http_client::build_simple(15)?;
+    let response = client
+        .get(base)
+        .query(query)
+        .header(
+            "User-Agent",
+            crate::utils::http_client::SAFARI_MACOS_USER_AGENT.as_str(),
+        )
+        .send()
+        .await
+        .map_err(|e| format!("iTunes request failed: {e}"))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("iTunes returned HTTP {status}"));
+    }
+    let body: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|e| format!("Failed to parse iTunes answer: {e}"))?;
+    Ok(parse_itunes_albums(&body))
 }
 
 // ============================================================
@@ -3344,6 +3621,143 @@ pub async fn fetch_artist_promo_video(
 
 #[cfg(test)]
 mod tests {
+    // ── #1621: finding an album in the public catalogue ──
+    //
+    // The answers below are built from Apple's documented search and lookup
+    // answer shapes. They are NOT recorded answers: whether Apple's real
+    // answers tell a clean and an explicit edition apart still needs a check
+    // on a real machine (listed in the #1621 plan).
+
+    #[test]
+    fn albums_are_read_from_a_documented_search_answer() {
+        let body = serde_json::json!({"resultCount":2,"results":[
+            {"wrapperType":"collection","collectionType":"Album","collectionId":123u64,
+             "artistName":"Some Artist","collectionName":"Some Album","trackCount":10,
+             "collectionExplicitness":"notExplicit",
+             "artworkUrl100":"https://is1-ssl.mzstatic.com/image/thumb/Music/a/b/c/100x100bb.jpg"},
+            {"wrapperType":"artist","artistName":"Someone"}]});
+        let albums = super::parse_itunes_albums(&body);
+        assert_eq!(albums.len(), 1);
+        assert_eq!(albums[0].collection_id, "123");
+        assert_eq!(albums[0].track_count, Some(10));
+        assert_eq!(albums[0].explicitness.as_deref(), Some("notExplicit"));
+    }
+
+    #[test]
+    fn empty_and_broken_answers_give_no_albums() {
+        assert!(
+            super::parse_itunes_albums(&serde_json::json!({"resultCount":0,"results":[]}))
+                .is_empty()
+        );
+        assert!(super::parse_itunes_albums(&serde_json::json!({})).is_empty());
+        assert!(super::parse_itunes_albums(&serde_json::json!("oops")).is_empty());
+        // An album with no name is not usable.
+        let body = serde_json::json!({"results":[
+            {"wrapperType":"collection","collectionId":1u64,"artistName":"A"}]});
+        assert!(super::parse_itunes_albums(&body).is_empty());
+    }
+
+    #[test]
+    fn picture_address_size_is_swapped_only_when_the_shape_is_known() {
+        assert_eq!(
+            super::itunes_artwork_url_at_size("https://x/a/b/100x100bb.jpg", 1400).as_deref(),
+            Some("https://x/a/b/1400x1400bb.jpg")
+        );
+        assert_eq!(
+            super::itunes_artwork_url_at_size("https://x/a/b/cover.jpg", 1400),
+            None
+        );
+        assert_eq!(super::itunes_artwork_url_at_size("nonsense", 1400), None);
+    }
+
+    #[test]
+    fn only_plausible_barcodes_are_sent() {
+        assert!(super::is_plausible_barcode("0602537123456"));
+        assert!(!super::is_plausible_barcode("123"));
+        assert!(!super::is_plausible_barcode("12345678901234567"));
+        assert!(!super::is_plausible_barcode("06025371234ab"));
+        assert!(!super::is_plausible_barcode(""));
+    }
+
+    // ── #1210: which album a song link belongs to ──
+
+    #[test]
+    fn song_lookup_answer_gives_the_album_number() {
+        let body = serde_json::json!({"resultCount":1,"results":[
+            {"wrapperType":"track","kind":"song","trackId":2,"collectionId":1567637891u64}]});
+        assert_eq!(
+            super::album_id_from_song_lookup(&body).as_deref(),
+            Some("1567637891")
+        );
+    }
+
+    #[test]
+    fn song_lookup_with_no_answer_or_no_album_number_gives_none() {
+        let empty = serde_json::json!({"resultCount":0,"results":[]});
+        assert!(super::album_id_from_song_lookup(&empty).is_none());
+        let no_album = serde_json::json!({"results":[{"wrapperType":"track","trackId":2}]});
+        assert!(super::album_id_from_song_lookup(&no_album).is_none());
+        let only_collection =
+            serde_json::json!({"results":[{"wrapperType":"collection","collectionId":5}]});
+        assert!(super::album_id_from_song_lookup(&only_collection).is_none());
+    }
+
+    #[test]
+    fn song_lookup_address_uses_a_two_letter_storefront_only() {
+        assert!(super::itunes_song_lookup_url("9", "GB").ends_with("id=9&country=gb"));
+        assert!(!super::itunes_song_lookup_url("9", "x&y").contains("country"));
+    }
+
+    #[test]
+    fn a_song_link_becomes_an_album_song_link_once_the_album_is_known() {
+        let song = "https://music.apple.com/gb/song/some-title/1567637892";
+        assert_eq!(
+            super::enrichment_link(song, Some("1567637891")),
+            "https://music.apple.com/gb/album/_/1567637891?i=1567637892"
+        );
+        // Unknown album, album links and song-in-album links stay as they are.
+        assert_eq!(super::enrichment_link(song, None), song);
+        let album = "https://music.apple.com/gb/album/x/55";
+        assert_eq!(super::enrichment_link(album, Some("9")), album);
+        let inside = "https://music.apple.com/gb/album/x/55?i=7";
+        assert_eq!(super::enrichment_link(inside, Some("9")), inside);
+        // The rewritten link parses as the song inside that album.
+        let p = super::parse_apple_music_url(&super::enrichment_link(song, Some("1567637891")))
+            .unwrap();
+        assert_eq!(
+            (
+                p.content_type.as_str(),
+                p.album_id.as_str(),
+                p.song_id.as_deref()
+            ),
+            ("album", "1567637891", Some("1567637892"))
+        );
+    }
+
+    #[test]
+    fn requested_songs_come_from_song_links_only() {
+        let u = |s: &str| s.to_string();
+        // Whole album: no song named.
+        assert_eq!(
+            super::requested_song_ids(&[u("https://music.apple.com/us/album/x/55")]),
+            None
+        );
+        // One song inside an album, and a stand-alone song.
+        assert_eq!(
+            super::requested_song_ids(&[u("https://music.apple.com/us/album/x/55?i=7")]),
+            Some(vec![u("7")])
+        );
+        assert_eq!(
+            super::requested_song_ids(&[u("https://music.apple.com/us/song/t/8")]),
+            Some(vec![u("8")])
+        );
+        // Playlist / artist: none.
+        assert_eq!(
+            super::requested_song_ids(&[u("https://music.apple.com/us/artist/a/3")]),
+            None
+        );
+    }
+
     #[test]
     fn the_itunes_lookup_asks_the_links_storefront() {
         use super::itunes_lookup_url as url;
@@ -4112,19 +4526,19 @@ mod tests {
     // JWT tests
     // ----------------------------------------------------------
 
+    // A made-up EC P-256 key, freshly generated for these tests and used
+    // nowhere else. It unlocks nothing: it belongs to no Apple account and
+    // pairs only with the fake TEAM123456 / KEY1234567 IDs below. For tests
+    // only. (Written as one piece, not assembled from parts.)
+    const TEST_ONLY_PRIVATE_KEY: &str = "-----BEGIN PRIVATE KEY-----\n\
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgu3rPud1ZG4hX8sWm\n\
+8Y0rS0t5uFvN1VSwNPI6ku5c4XahRANCAAQAi+kJoXTDoxEfHlO3vBfzbXkie8Eu\n\
+pPmB+o//vxvLhcs1dsghGM6fUjGJcx2C+bMTceRxifbaBVbvO9sSH4U9\n\
+-----END PRIVATE KEY-----\n";
+
     #[test]
     fn generate_jwt_produces_three_part_token() {
-        // Throwaway EC P-256 key for this test only — NOT a real credential
-        // (paired with the fake TEAM123456 / KEY1234567 IDs below). Assembled
-        // from parts so the PEM marker never appears as a contiguous literal in
-        // source, which otherwise trips a false-positive secret-scanning match.
-        let pem_kind = "PRIVATE KEY";
-        let body = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgeh6KDqvJ79pjAOBV\n\
-aSqMvySOY7Z/xSeiIvUA6uSA0a2hRANCAATuO7iI++EWLlqR8bBjpW3tGnOQnNXi\n\
-FJPkH0mNKDTBHi2UUm8qku8mDfB7vmFMjIbzhMqurhYu6/mjzGKIADEv";
-        let test_key = format!("-----BEGIN {pem_kind}-----\n{body}\n-----END {pem_kind}-----");
-
-        let result = generate_musickit_jwt("TEAM123456", "KEY1234567", &test_key);
+        let result = generate_musickit_jwt("TEAM123456", "KEY1234567", TEST_ONLY_PRIVATE_KEY);
         assert!(result.is_ok(), "JWT generation failed: {:?}", result.err());
 
         let token = result.unwrap();
@@ -4135,13 +4549,14 @@ FJPkH0mNKDTBHi2UUm8qku8mDfB7vmFMjIbzhMqurhYu6/mjzGKIADEv";
         assert!(!parts[2].is_empty());
     }
 
-    // Known-answer tests (#1505): a token made with the OLD jsonwebtoken must
-    // still verify, and a new one must carry the same header and claims.
+    // Known-answer tests (#1505): a token that the older JWT library made,
+    // saved here as a fixed string, must still verify against its public key,
+    // and a new one must carry the same header and claims.
     const KAT_JWT_PUBLIC_KEY: &str = "-----BEGIN PUBLIC KEY-----\n\
-MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7ju4iPvhFi5akfGwY6Vt7RpzkJzV\n\
-4hST5B9JjSg0wR4tlFJvKpLvJg3we75hTIyG84TKrq4WLuv5o8xiiAAxLw==\n\
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEAIvpCaF0w6MRHx5Tt7wX8215InvB\n\
+LqT5gfqP/78by4XLNXbIIRjOn1IxiXMdgvmzE3HkcYn22gVW7zvbEh+FPQ==\n\
 -----END PUBLIC KEY-----\n";
-    const KAT_JWT: &str = "eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiIsImtpZCI6IktFWTEyMzQ1NjcifQ.eyJpc3MiOiJURUFNMTIzNDU2IiwiaWF0IjoxNzAwMDAwMDAwLCJleHAiOjE3MDAwMDM2MDAsImF1ZCI6Imh0dHBzOi8vbXVzaWMuYXBwbGUuY29tIn0.1spKM7oDGn13CiM0WU0lSGgcvbqKlYRF6nCzT92HBaca5dBKasfLCl_N0dAo9M0fQFCHmuao0mRlBqqn25BEpQ";
+    const KAT_JWT: &str = "eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiIsImtpZCI6IktFWTEyMzQ1NjcifQ.eyJpc3MiOiJURUFNMTIzNDU2IiwiaWF0IjoxNzAwMDAwMDAwLCJleHAiOjE3MDAwMDM2MDAsImF1ZCI6Imh0dHBzOi8vbXVzaWMuYXBwbGUuY29tIn0.BFXoVqzbrWtqr3bz1xXqRRVfkhcnO7Wx7JWQnL39LmlS9HPn_GSKusbazi-_ukEZEr2sTDv-I4Cfa-hEc14UEA";
 
     fn kat_verify(token: &str, check_expiry: bool) -> serde_json::Value {
         use jsonwebtoken::{decode, Algorithm, DecodingKey, Validation};
@@ -4164,12 +4579,8 @@ MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7ju4iPvhFi5akfGwY6Vt7RpzkJzV\n\
     #[test]
     fn known_answer_new_jwt_has_same_header_claims_and_verifies() {
         use base64::Engine;
-        let pem_kind = "PRIVATE KEY";
-        let body = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgeh6KDqvJ79pjAOBV\n\
-aSqMvySOY7Z/xSeiIvUA6uSA0a2hRANCAATuO7iI++EWLlqR8bBjpW3tGnOQnNXi\n\
-FJPkH0mNKDTBHi2UUm8qku8mDfB7vmFMjIbzhMqurhYu6/mjzGKIADEv";
-        let key = format!("-----BEGIN {pem_kind}-----\n{body}\n-----END {pem_kind}-----");
-        let token = generate_musickit_jwt("TEAM123456", "KEY1234567", &key).unwrap();
+        let token =
+            generate_musickit_jwt("TEAM123456", "KEY1234567", TEST_ONLY_PRIVATE_KEY).unwrap();
         let header_b64 = token.split('.').next().unwrap();
         let header: serde_json::Value = serde_json::from_slice(
             &base64::engine::general_purpose::URL_SAFE_NO_PAD

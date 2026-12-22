@@ -48,7 +48,7 @@
  * @see {@link ../../setup/steps/DependenciesStep.tsx} -- Setup wizard equivalent
  */
 
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 import {
   CheckCircle,
@@ -789,6 +789,8 @@ function GamdlVersionManagement({
   const fetchAll = useDependencyStore((s) => s.checkAll);
   const addToast = useUiStore((s) => s.addToast);
   const [supportWindow, setSupportWindow] = useState<GamdlSupportWindow | null>(null);
+  const supportWindowRef = useRef<GamdlSupportWindow | null>(null);
+  supportWindowRef.current = supportWindow;
   const [versionInput, setVersionInput] = useState('');
   const [isInstallingRecommended, setIsInstallingRecommended] = useState(false);
   const [isInstallingSpecific, setIsInstallingSpecific] = useState(false);
@@ -859,6 +861,28 @@ function GamdlVersionManagement({
     },
   });
 
+  /** Asks before swapping a too-new GAMDL for the recommended one (#1585). */
+  const confirmPutBack = useConfirmation({
+    title: 'Put back the recommended GAMDL?',
+    description: (
+      <p>
+        The GAMDL on this computer is newer than this MeedyaDL can use. MeedyaDL will replace it
+        with the recommended version. Nothing is installed unless you say yes.
+      </p>
+    ),
+    confirmLabel: 'Put back',
+    onConfirm: () => {
+      if (supportWindowRef.current) {
+        void requestInstall({ version: supportWindowRef.current.recommended, isRecommended: true });
+      } else {
+        addToast(
+          'MeedyaDL could not find out which GAMDL version it recommends. Check your internet connection and try again.',
+          'error'
+        );
+      }
+    },
+  });
+
   /** True when the installed files were never checked against MeedyaDL's list. */
   const [unchecked, setUnchecked] = useState(false);
   useEffect(() => {
@@ -901,8 +925,13 @@ function GamdlVersionManagement({
     classifyLocally(installedVersion, minimum, maximum_tested);
   const isKnownBad = classification === 'known-bad';
 
+  // A GAMDL 5 or later cannot be run by this build (mirrors the backend's
+  // HIGHEST_DRIVABLE_MAJOR): offer the way back instead of a manual reinstall.
+  const installedMajor = parseInt((installedVersion ?? '').replace(/^v/i, ''), 10);
+  const tooNew = !Number.isNaN(installedMajor) && installedMajor > HIGHEST_DRIVABLE_MAJOR;
+
   const handleInstallRecommended = () =>
-    requestInstall({ version: recommended, isRecommended: true });
+    tooNew ? confirmPutBack.open() : requestInstall({ version: recommended, isRecommended: true });
 
   const handleInstallSpecific = () => {
     const trimmed = versionInput.trim();
@@ -960,6 +989,13 @@ function GamdlVersionManagement({
           </div>
         )}
 
+        {tooNew && (
+          <div className="p-3 rounded-platform border border-status-warning bg-status-warning-bg text-sm text-status-warning-text">
+            This GAMDL is newer than this MeedyaDL can use, so downloads will not start. Use the
+            button below to put back the recommended version.
+          </div>
+        )}
+
         {/* Install recommended button */}
         <div className="flex items-center gap-2">
           <Button
@@ -972,7 +1008,9 @@ function GamdlVersionManagement({
           >
             {installedVersion === recommended
               ? `Reinstall (v${recommended})`
-              : `Install recommended (v${recommended})`}
+              : tooNew
+                ? `Put back GAMDL v${recommended}`
+                : `Install recommended (v${recommended})`}
           </Button>
           {installedVersion === recommended && (
             <span className="text-xs text-content-secondary">
@@ -982,6 +1020,7 @@ function GamdlVersionManagement({
         </div>
 
         {confirmWrapper.modal}
+        {confirmPutBack.modal}
 
         {/* Install specific version input */}
         <div>
@@ -1019,6 +1058,14 @@ function GamdlVersionManagement({
     </SettingsSection>
   );
 }
+
+/**
+ * The newest GAMDL major version this build can run (the backend's
+ * `HIGHEST_DRIVABLE_MAJOR` in `gamdl_capabilities.rs`). A Rust test
+ * (`the_page_and_the_backend_agree_on_the_highest_drivable_major`) reads this
+ * line and fails if the two numbers differ.
+ */
+const HIGHEST_DRIVABLE_MAJOR = 4;
 
 /**
  * Tiny semver-ish comparator for the support-window badge classification.

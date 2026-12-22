@@ -228,7 +228,7 @@ pub fn get_engine_config() -> crate::services::engine_registry::EngineConfig {
 /// domains. Returns the service ID string if recognised, or `None` if the
 /// URL doesn't match any supported service.
 ///
-/// **Frontend caller:** `detectService(url)` in `src/lib/tauri-commands.ts`
+/// **Reserved for future use (D-132, #1160):** the page works out the service itself (url-parser.ts) because it needs the answer while the user is still typing. Kept for anything that cannot do that locally.
 #[tauri::command]
 pub fn detect_service(url: String) -> Option<crate::models::media_service::MediaServiceId> {
     crate::models::media_service::MediaServiceId::from_url(&url)

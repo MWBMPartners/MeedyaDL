@@ -22,6 +22,7 @@ on:
   pull_request:
     paths:
       - 'src-tauri/gamdl-locks/**'
+      - 'src-tauri/engine-locks/**'
       - 'scripts/gamdl-lock/**'
       - '.github/workflows/gamdl-locks.yml'
 
@@ -53,8 +54,10 @@ jobs:
           set -uo pipefail
           report="$RUNNER_TEMP/report.txt"
           failed=0
+          python -I scripts/gamdl-lock/test_make_lock.py >>"$report" 2>&1 || failed=1
           python scripts/gamdl-lock/build_vendored.py --check >>"$report" 2>&1 || failed=1
           python scripts/gamdl-lock/make_lock.py --check --all >>"$report" 2>&1 || failed=1
+          python scripts/gamdl-lock/make_lock.py --check --package votify --all >>"$report" 2>&1 || failed=1
           cat "$report"
           echo "failed=$failed" >> "$GITHUB_OUTPUT"
 

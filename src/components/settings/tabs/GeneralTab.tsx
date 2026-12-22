@@ -103,6 +103,7 @@ import {
 } from '@/components/common';
 import ChannelSwitchWarning from '@/components/settings/ChannelSwitchWarning';
 import { NotificationSettingsSection } from './NotificationSettingsSection';
+import { ProgressOutsideSection } from './ProgressOutsideSection';
 import { PRE_RELEASE_CHANNELS, type UpdateChannel } from '@/types';
 import { LOCALES, baseLanguageOf, isMachineAssisted, selectedUiLanguageValue } from '@/lib/i18n';
 
@@ -1033,6 +1034,8 @@ export function GeneralTab() {
           now says what it holds: Settings File (settings only), Full Copy of
           MeedyaDL (everything you tick), and Automatic Snapshots (Tools). */}
       <NotificationSettingsSection />
+
+      <ProgressOutsideSection />
 
       <SettingsSection title="Settings File">
         <p className="text-xs text-content-secondary mb-2">

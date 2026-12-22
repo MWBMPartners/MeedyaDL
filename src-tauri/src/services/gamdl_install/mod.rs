@@ -231,11 +231,6 @@ pub(crate) fn installed_without_check(app: &AppHandle, version: &str) -> bool {
         .is_some_and(|r| !r.checked && lock::same_version(&r.version, version))
 }
 
-/// Another part of the app changed packages in the same Python.
-pub(crate) fn mark_unchecked(app: &AppHandle) {
-    run::mark_unchecked(&platform::get_app_data_dir(app));
-}
-
 /// The Python was replaced: what was kept for the old one no longer applies.
 pub(crate) fn forget_records(data_dir: &std::path::Path) {
     run::forget(data_dir);

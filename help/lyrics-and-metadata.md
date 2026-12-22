@@ -341,7 +341,9 @@ Options in the same section:
 <details>
 <summary>More detail: which files support loudness tags</summary>
 
-Loudness tags can be written to M4A, M4V, MP4, M4P, M4B, FLAC, OGG, OGA, Opus and MP3 files. Four tags are written: track gain, track peak, album gain and album peak (for example `-4.20 dB` and `0.933254`). Only the tags change. The audio itself is not touched.
+Loudness tags can be written to M4A, M4V, MP4, M4P, M4B, FLAC, OGG, OGA, Opus, MP3, MKV and MKA files. Up to five tags are written: track gain, track peak, the reference loudness they were measured against, and (with **Include Album Gain** on) album gain and album peak (for example `-4.20 dB` and `0.933254`). Only the tags change. The audio itself is not touched.
+
+MKV and MKA files are handled with extra care. MeedyaDL makes a new copy, checks that every track, chapter and detail is exactly the same, and only then swaps it in. It does this only for files made by FFmpeg. A file made by any other program is left exactly as it is, with a warning in the activity log, because a rewrite could lose some of its details. WebM and OGV files are not given loudness tags. Saving into MKV and MKA needs FFmpeg installed and a little free space for the new copy.
 
 </details>
 

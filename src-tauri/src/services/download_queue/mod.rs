@@ -198,6 +198,7 @@ impl ShutdownSignal {
 pub(crate) mod checking;
 mod companion_lyrics;
 mod companions;
+pub(crate) mod enrichment;
 // A developer's recorder of file details (#1521); only a test.
 #[cfg(test)]
 #[path = "facts_record/tests.rs"]
@@ -212,6 +213,7 @@ mod processing;
 pub(crate) mod repair;
 mod repair_app;
 pub(crate) mod run_folder;
+pub(crate) mod staging;
 mod stuck_runs;
 use crate::models::settings::LibraryCheckMode;
 use crate::services::library_check::plan::Links;
@@ -1614,6 +1616,7 @@ impl DownloadQueue {
     pub fn pause(&mut self) -> bool {
         let was_paused = self.paused;
         self.paused = true;
+        crate::services::live_progress::kick_for_queue();
         was_paused
     }
 
@@ -1632,6 +1635,7 @@ impl DownloadQueue {
     pub fn resume(&mut self) -> bool {
         let was_paused = self.paused;
         self.paused = false;
+        crate::services::live_progress::kick_for_queue();
         was_paused
     }
 
@@ -1950,6 +1954,7 @@ impl DownloadQueue {
             .find(|i| i.status.id == download_id && is_running_state(&i.status.state))
         {
             item.status.processing_progress = Some(progress.clamp(0.0, 1.0));
+            crate::services::live_progress::kick_for_queue();
         }
     }
 

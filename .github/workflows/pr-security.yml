@@ -46,7 +46,9 @@
 #                                                never reads, updater manifest platform keys written down
 #                                                anywhere but the one shared release script, and the
 #                                                "nothing may look unfinished" polish rules, and
-#                                                capability grants that open files or post notifications)
+#                                                capability grants that open files or post notifications, and
+#                                                workflows that read `gh --json` and treat a missing field as
+#                                                an ordinary answer)
 #      Also: a BLOCKING step runs the audit checks' own self-tests (see "Audit-check self-tests").
 #
 # Checks 2-7 only scan files CHANGED in the PR. Check 8 validates whole-repo
@@ -640,6 +642,14 @@ jobs:
             add_section "GAMDL file lists (check_gamdl_locks.py)" "$(echo "$GAMDL_LOCKS" | grep -A100 '###')"
           fi
 
+          # --- gh --json readers that hide a missing field -----------------
+          # A workflow that reads `gh ... --json` and treats a missing field
+          # as an ordinary "no" goes green having done nothing (#1135, #1137).
+          GH_JSON_FIELDS=$(python3 tools/audit-checks/check_gh_json_fields.py 2>&1 || true)
+          if echo "$GH_JSON_FIELDS" | grep -q '•'; then
+            add_section "gh --json readers that could hide a missing field (check_gh_json_fields.py)" "$(echo "$GH_JSON_FIELDS" | grep -A100 '###')"
+          fi
+
           echo "hits=$HITS" >> "$GITHUB_OUTPUT"
           echo "Total finding sections: $HITS"
           if [[ -s "$REPORT" ]]; then
@@ -660,7 +670,13 @@ jobs:
         if: success() || failure()
         run: |
           failed=0
-          for t in tools/audit-checks/test_*.py; do
+          echo "::group::scripts/release/test_updater_manifest.sh"
+          if ! bash scripts/release/test_updater_manifest.sh; then
+            echo "::error file=scripts/release/test_updater_manifest.sh::Self-test failed"
+            failed=1
+          fi
+          echo "::endgroup::"
+          for t in tools/audit-checks/test_*.py .github/scripts/test_branch_drift_report.py; do
             echo "::group::$t"
             if ! python3 "$t"; then
               echo "::error file=$t::Self-test failed"

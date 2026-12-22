@@ -77,6 +77,15 @@
     },
     "language": {
       "machineAssistedNote": "Cette traduction a été réalisée par une machine et n'a pas encore été relue par une personne parlant cette langue. Certaines formulations peuvent être inexactes ou maladroites. Vous pouvez revenir à l'anglais à tout moment."
+    },
+    "coverArt": {
+      "missingCover": {
+        "groupTitle": "Quand un album arrive sans pochette",
+        "fromAppleLabel": "Ajouter la pochette manquante depuis Apple Music",
+        "fromAppleDesc": "Quand un album d'un autre service arrive sans pochette, la demander au catalogue public d'Apple Music et l'enregistrer comme nouveau fichier de pochette. L'album est reconnu d'abord par son code-barres, puis par l'artiste, le nom de l'album, le nombre de titres et la liste des titres, à l'identique ; au moindre doute, aucune image n'est ajoutée. Une pochette existante n'est jamais remplacée. Apple apprend quel album vous avez téléchargé. Désactivé par défaut.",
+        "fromMusicBrainzLabel": "Puis depuis MusicBrainz",
+        "fromMusicBrainzDesc": "Si Apple Music n'a pas de correspondance sûre, interroger MusicBrainz et le Cover Art Archive de l'Internet Archive à partir du lien Spotify de l'album. Seule la pochette avant de l'album est utilisée, et seulement si une seule sortie correspond. Ces deux organisations apprennent quel album vous avez téléchargé. Désactivé par défaut."
+      }
     }
   },
   "updates": {
@@ -231,5 +240,43 @@
       "hibernate": "Mettre en veille prolongée",
       "shutdown": "Éteindre"
     }
+  },
+  "library": {
+    "fillGaps": {
+      "button": "Combler les manques",
+      "buttonAll": "Tout combler",
+      "buttonLabel": "Combler les manques pour {{album}}",
+      "working": "En cours…",
+      "done_one": "1 étape manquante terminée.",
+      "done_other": "{{count}} étapes manquantes terminées.",
+      "nothing": "Rien n’a pu être complété sans télécharger.",
+      "needsRedownload": "Ces éléments demandent un nouveau téléchargement : {{list}}.",
+      "busy": "Des téléchargements sont encore en cours, rien n’a donc été modifié. Réessayez quand ils seront terminés.",
+      "failed": "MeedyaDL n’a pas pu combler les manques de cet album.",
+      "someFailed": "{{count}} étape(s) n’ont pas pu être terminées. Appuyez de nouveau sur le bouton pour les retenter."
+    }
+  },
+  "liveProgress": {
+    "sectionTitle": "Progression hors de la fenêtre",
+    "sectionDescription": "Affiche l'avancement de vos téléchargements sans ouvrir MeedyaDL. Les deux options sont désactivées par défaut et n'apparaissent que sur un Mac.",
+    "menuBarLabel": "Progression des téléchargements dans la barre des menus",
+    "menuBarDescription": "Affiche un court chiffre à côté de l'icône MeedyaDL en haut de l'écran pendant les téléchargements.",
+    "optionOff": "Désactivé",
+    "optionPercent": "Pourcentage (42 %)",
+    "optionPercentAndCount": "Pourcentage et éléments restants (42 % · 3 restants)",
+    "left": "restants",
+    "paused": "En pause",
+    "panelLabel": "Afficher un petit panneau de progression pendant les téléchargements",
+    "panelDescription": "Un petit panneau en haut de l'écran montre ce qui se télécharge et où il en est. Il reste au-dessus des autres fenêtres et se masque à la fin des téléchargements. Faites-le glisser pour le déplacer.",
+    "panelRegion": "Progression des téléchargements",
+    "panelBar": "Progression globale",
+    "panelOf": "{{done}} sur {{total}}",
+    "panelFinished": "Terminé",
+    "panelPause": "Mettre en pause",
+    "panelResume": "Reprendre",
+    "panelShowApp": "Afficher MeedyaDL",
+    "panelHide": "Masquer",
+    "panelValueText": "{{percent}} pour cent, {{left}} restants",
+    "panelWaiting": "En attente…"
   }
 }

@@ -205,6 +205,32 @@ pub struct EnrichmentRecord {
     /// EBU R128). Defaults to 1 for any stage that hasn't bumped.
     #[serde(default = "default_stage_version")]
     pub stage_version: u32,
+    /// What the stage did (#759 part A): `done`, `nothing_available`
+    /// (the service had nothing to give), `failed` or `off` (switched off
+    /// when the download ran). `None` on records written before this field
+    /// existed, which are judged by `completed_at` alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
+    /// The files the stage finished, as paths relative to the folder
+    /// holding the manifest, at their FINAL names (after the renames).
+    /// Empty means "the record does not say per file".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    /// The files the stage tried and could not finish, same naming.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed_files: Vec<String>,
+}
+
+impl Default for EnrichmentRecord {
+    fn default() -> Self {
+        Self {
+            completed_at: None,
+            stage_version: default_stage_version(),
+            outcome: None,
+            files: Vec::new(),
+            failed_files: Vec::new(),
+        }
+    }
 }
 
 /// Serde default: a processing stage with no recorded version is version 1.
@@ -306,6 +332,15 @@ impl ManifestFile {
         if let Some(existing) = self.sources.iter_mut().find(|s| {
             s.platform == source.platform && s.url == source.url && s.codec == source.codec
         }) {
+            // The stage records already kept (#759) survive a re-write of
+            // the source: the new records lie over the old ones key by key,
+            // and a stage the new write says nothing about keeps its record.
+            let mut source = source;
+            let mut kept = existing.enrichment.take().unwrap_or_default();
+            if let Some(newer) = source.enrichment.take() {
+                kept.extend(newer);
+            }
+            source.enrichment = if kept.is_empty() { None } else { Some(kept) };
             *existing = source;
         } else {
             self.sources.push(source);
@@ -481,5 +516,65 @@ mod tests {
             Some("atmos"),
         ));
         assert_ne!(m.updated_at, original_updated);
+    }
+
+    // ---- Stage records (#759 part A, D-140) ----
+
+    /// A manifest written before the records had outcomes and file lists must
+    /// still load, and read as it always did.
+    #[test]
+    fn old_enrichment_record_still_loads() {
+        let json = r#"{"completed_at":"2026-05-18T00:00:00Z","stage_version":1}"#;
+        let rec: EnrichmentRecord = serde_json::from_str(json).unwrap();
+        assert_eq!(rec.completed_at.as_deref(), Some("2026-05-18T00:00:00Z"));
+        assert_eq!(rec.outcome, None);
+        assert!(rec.files.is_empty() && rec.failed_files.is_empty());
+        // And a record with no new fields writes none of them.
+        let out = serde_json::to_string(&rec).unwrap();
+        assert!(!out.contains("outcome") && !out.contains("files"));
+    }
+
+    fn record(outcome: &str, file: &str) -> EnrichmentRecord {
+        EnrichmentRecord {
+            completed_at: Some("2026-12-21T00:00:00Z".into()),
+            outcome: Some(outcome.into()),
+            files: vec![file.into()],
+            ..EnrichmentRecord::default()
+        }
+    }
+
+    /// Writing the source again (a later write of the same link and format)
+    /// keeps the records saved before, and lays new ones over them by key.
+    #[test]
+    fn merge_source_keeps_earlier_stage_records() {
+        let mut first = make_source("apple-music", "https://x/album/1", Some("alac"));
+        first.enrichment = Some(
+            [
+                ("replaygain".to_string(), record("done", "01 A.m4a")),
+                ("webvtt".to_string(), record("done", "01 A.m4a")),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        let mut mf = ManifestFile::new(first);
+        // The final write carries no records of its own.
+        mf.merge_source(make_source(
+            "apple-music",
+            "https://x/album/1",
+            Some("alac"),
+        ));
+        let kept = mf.sources[0].enrichment.as_ref().unwrap();
+        assert_eq!(kept.len(), 2);
+        // A write that carries one record replaces only that key.
+        let mut third = make_source("apple-music", "https://x/album/1", Some("alac"));
+        third.enrichment = Some(
+            [("webvtt".to_string(), record("failed", "02 B.m4a"))]
+                .into_iter()
+                .collect(),
+        );
+        mf.merge_source(third);
+        let kept = mf.sources[0].enrichment.as_ref().unwrap();
+        assert_eq!(kept["replaygain"].files, vec!["01 A.m4a".to_string()]);
+        assert_eq!(kept["webvtt"].outcome.as_deref(), Some("failed"));
     }
 }

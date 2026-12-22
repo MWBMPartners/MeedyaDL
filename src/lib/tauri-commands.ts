@@ -439,6 +439,34 @@ export function scanEnrichmentGaps(albumDir: string): Promise<EnrichmentGapRepor
   return invoke<EnrichmentGapReport>('scan_enrichment_gaps', { albumDir });
 }
 
+/** What one "Fill gaps" step did. */
+export interface FillStepResult {
+  key: string;
+  label: string;
+  /** `done`, `nothing_available` or `failed`. */
+  outcome: string;
+  files: number;
+}
+/** What `fillEnrichmentGaps` returns. */
+export interface FillSummary {
+  album_dir: string;
+  steps: FillStepResult[];
+  /** Missing steps that need a download; Re-download is the way. */
+  left_for_redownload: string[];
+  /** The queue was busy for too long: nothing was changed. */
+  busy: boolean;
+}
+/**
+ * Wrapper for the `fill_enrichment_gaps` command: finishes the steps an
+ * album is missing without downloading anything (#759 part B). Waits for
+ * the queue to be idle, so it can take a while.
+ *
+ * @param albumDir Absolute path of the album folder.
+ */
+export function fillEnrichmentGaps(albumDir: string): Promise<FillSummary> {
+  return invoke<FillSummary>('fill_enrichment_gaps', { albumDir });
+}
+
 /**
  * Diagnostic bundle composer (#572 Phase 1).
  *
@@ -2935,6 +2963,43 @@ export function readClipboard(): Promise<string | null> {
 }
 
 /**
+ * Gives the desktop app the two words used in the menu-bar progress figure
+ * ("left", "Paused") in the chosen language (#1603).
+ *
+ * IPC target: `set_live_progress_words` → `commands::live_progress::set_live_progress_words`
+ */
+export function setLiveProgressWords(left: string, paused: string): Promise<void> {
+  return invoke<void>('set_live_progress_words', { left, paused });
+}
+
+/**
+ * Hides the small progress panel until the queue next starts (#1603).
+ *
+ * IPC target: `hide_progress_panel` → `commands::live_progress::hide_progress_panel`
+ */
+export function hideProgressPanel(): Promise<void> {
+  return invoke<void>('hide_progress_panel');
+}
+
+/**
+ * Brings the main window to the front (the panel's "Show MeedyaDL").
+ *
+ * IPC target: `show_main_window` → `commands::live_progress::show_main_window`
+ */
+export function showMainWindow(): Promise<void> {
+  return invoke<void>('show_main_window');
+}
+
+/**
+ * The last thing the progress panel was sent, for its first paint (#1603).
+ *
+ * IPC target: `get_live_progress` → `commands::live_progress::get_live_progress`
+ */
+export function getLiveProgress(): Promise<unknown | null> {
+  return invoke<unknown | null>('get_live_progress');
+}
+
+/**
  * Saves trimmed activity log entries to a session log file for debugging.
  *
  * Called when the activity store trims entries beyond MAX_ENTRIES.
@@ -3233,4 +3298,50 @@ export type StoredPreference =
  */
 export function setStoredPreference(preference: StoredPreference): Promise<void> {
   return invoke<void>('set_stored_preference', { preference });
+}
+
+// ============================================================
+// Files MeedyaDL kept after replacing them (#1448)
+// ============================================================
+
+/** One old copy MeedyaDL set aside when it replaced a file. */
+export interface KeptFile {
+  /** Names the file to Put back and Delete now. */
+  id: string;
+  /** The file's own name. */
+  name: string;
+  /** The folder it was in. */
+  folder: string;
+  /** Seconds since 1 January 1970: when it was set aside. */
+  kept_at: number;
+  /** Seconds since 1 January 1970: when it goes to the Trash. */
+  goes_to_trash_at: number;
+}
+
+/**
+ * The files MeedyaDL kept after replacing them, newest first.
+ *
+ * Rust handler: `list_kept_files()` in `src-tauri/src/commands/kept_files.rs`
+ */
+export function listKeptFiles(): Promise<KeptFile[]> {
+  return invoke<KeptFile[]>('list_kept_files');
+}
+
+/**
+ * Puts a kept file back where it was; resolves to where it went (a numbered
+ * name beside the new file when the old name is taken).
+ *
+ * Rust handler: `put_back_kept_file()` in `src-tauri/src/commands/kept_files.rs`
+ */
+export function putBackKeptFile(id: string): Promise<string> {
+  return invoke<string>('put_back_kept_file', { id });
+}
+
+/**
+ * Deletes a kept file now.
+ *
+ * Rust handler: `delete_kept_file_now()` in `src-tauri/src/commands/kept_files.rs`
+ */
+export function deleteKeptFileNow(id: string): Promise<void> {
+  return invoke<void>('delete_kept_file_now', { id });
 }

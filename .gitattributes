@@ -61,3 +61,8 @@ src-tauri/src/utils/golden/*.txt -text
 # Windows runners). Placed after the policy copies above; none of them is a
 # shell script, so nothing there is overridden.
 *.sh text eol=lf
+
+# Rust source stays LF in every checkout: several tests read source text and
+# search it for "\n". Only changes what a Windows checkout writes; the
+# repository already holds LF, so no file is rewritten.
+*.rs text eol=lf

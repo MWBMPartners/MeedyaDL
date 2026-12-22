@@ -1,0 +1,9 @@
+# D-152 — Progress panel (#1603 step B): how the window is built and fed
+
+- **Date:** 2026-12-21
+- **Question:** How is the small always-on-top progress panel built so that it stays small, never steals focus, and cannot drift from the in-app progress strip?
+- **Answer:** Applied from principles (D-145), not asked. A separate window, label `progress-panel`, made the first time it is needed and then hidden or shown (`services/live_progress_panel.rs`): no title bar, fixed size (340 x 72 points), always on top, on every desktop, not in the dock, cannot take keyboard focus, one click works at once, plain opaque rectangle with a shadow. It sits top centre under the menu bar and the notch, and keeps the place the person dragged it to for the session (reset if that place is on no screen). It shows while work is running, says "Finished" for 5 seconds, then hides; Hide keeps it away until the queue next starts; the tray's "Show Progress Panel" brings it back. The backend sends what to show (the running item plus the whole-queue numbers); the page draws the caption and item percentage with the same helpers the main window uses. Its capability file allows only listening for events and dragging, and the main window's capability is not widened. No Abort, no sound, no notification, no live region for screen readers.
+- **Rules out:** An Abort button in the panel; a see-through rounded panel (it needs Apple's unpublished window features and would block a future App Store version); the panel taking keyboard focus; the panel being a second notification channel.
+- **Implemented in:** `src-tauri/src/services/live_progress_panel.rs`, `src-tauri/capabilities/progress-panel.json`, `progress-panel.html`, `src/progress-panel/`.
+- **Issue:** #1603
+- **Supersedes:** No decision record. Builds the second half of D-145.

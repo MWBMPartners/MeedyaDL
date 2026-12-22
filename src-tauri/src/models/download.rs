@@ -108,6 +108,14 @@ pub struct DownloadRequest {
     /// per-item MV decisions survives a crash recovery.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mv_companion_override: Option<bool>,
+
+    /// True when duplicate detection replaced the person's own album,
+    /// playlist or artist link(s) with per-song `album?i=` links (D-156).
+    /// Those links are an internal way of asking for part of an album, so
+    /// the download is NOT a "single-song link" in the sense of D-139:
+    /// the after-download steps must treat it like an album download.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub urls_rewritten: bool,
 }
 
 /// Response returned by the `start_download` Tauri command.

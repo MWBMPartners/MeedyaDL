@@ -54,6 +54,8 @@ fn default_limit() -> usize {
 ///
 /// Returns an empty Vec on any DB error so the frontend can render
 /// "no results" gracefully instead of surfacing a crash.
+///
+/// **Reserved for future use (D-132, #1160):** the Activity page searches the copy it already holds, which is faster. This is for when the log outgrows that.
 #[tauri::command]
 pub async fn search_activity_log_db(
     app: AppHandle,
@@ -83,6 +85,8 @@ pub async fn search_activity_log_db(
 /// but absent from `downloads` (any codec). Drives the gap-fill
 /// surface in the Library Scan UI (#717 5b-5f groundwork via #875
 /// M4). Returns `[]` on any DB error.
+///
+/// **Reserved for future use (D-132, #1160):** part of the download-index groundwork; waits for the Library page that would show the gaps.
 #[tauri::command]
 pub async fn list_library_gaps_cmd(
     app: AppHandle,
@@ -107,6 +111,8 @@ pub async fn list_library_gaps_cmd(
 /// inputs through the same DB path so the gap query above sees
 /// them. Returns `false` on DB error so the frontend can show a
 /// non-fatal "couldn't index this track" message.
+///
+/// **Reserved for future use (D-132, #1160):** part of the download-index groundwork, with the gaps command above; waits for the library sync that would feed it.
 #[tauri::command]
 pub async fn upsert_known_track_cmd(app: AppHandle, track: KnownTrackRow) -> Result<bool, String> {
     let db_path = crate::utils::platform::get_app_data_dir(&app).join("meedyadl.db");

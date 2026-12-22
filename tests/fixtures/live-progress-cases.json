@@ -1,0 +1,244 @@
+{
+  "comment": "Shared by the Rust (live_progress.rs) and TypeScript (progress-percent.ts) tests (#1603). Words are English: left=\"left\", paused=\"Paused\".",
+  "cases": [
+    {
+      "name": "idle",
+      "paused": false,
+      "items": [],
+      "percent": 0,
+      "left": 0,
+      "completed": 0,
+      "total": 0,
+      "text_percent": null,
+      "text_both": null
+    },
+    {
+      "name": "one queued",
+      "paused": false,
+      "items": [
+        {
+          "state": "queued",
+          "processing_progress": null
+        }
+      ],
+      "percent": 0,
+      "left": 1,
+      "completed": 0,
+      "total": 1,
+      "text_percent": "0%",
+      "text_both": "0% \u00b7 1 left"
+    },
+    {
+      "name": "one downloading",
+      "paused": false,
+      "items": [
+        {
+          "state": "downloading",
+          "processing_progress": null
+        }
+      ],
+      "percent": 0,
+      "left": 1,
+      "completed": 0,
+      "total": 1,
+      "text_percent": "0%",
+      "text_both": "0% \u00b7 1 left"
+    },
+    {
+      "name": "mixed finished",
+      "paused": false,
+      "items": [
+        {
+          "state": "complete",
+          "processing_progress": null
+        },
+        {
+          "state": "error",
+          "processing_progress": null
+        },
+        {
+          "state": "cancelled",
+          "processing_progress": null
+        },
+        {
+          "state": "downloading",
+          "processing_progress": null
+        },
+        {
+          "state": "queued",
+          "processing_progress": null
+        },
+        {
+          "state": "queued",
+          "processing_progress": null
+        }
+      ],
+      "percent": 50,
+      "left": 3,
+      "completed": 3,
+      "total": 6,
+      "text_percent": "50%",
+      "text_both": "50% \u00b7 3 left"
+    },
+    {
+      "name": "tidying up with a weight",
+      "paused": false,
+      "items": [
+        {
+          "state": "complete",
+          "processing_progress": null
+        },
+        {
+          "state": "processing",
+          "processing_progress": 0.5
+        }
+      ],
+      "percent": 75,
+      "left": 1,
+      "completed": 2,
+      "total": 2,
+      "text_percent": "75%",
+      "text_both": "75% \u00b7 1 left"
+    },
+    {
+      "name": "tidying up without a weight",
+      "paused": false,
+      "items": [
+        {
+          "state": "processing",
+          "processing_progress": null
+        }
+      ],
+      "percent": 50,
+      "left": 1,
+      "completed": 1,
+      "total": 1,
+      "text_percent": "50%",
+      "text_both": "50% \u00b7 1 left"
+    },
+    {
+      "name": "weight is clamped",
+      "paused": false,
+      "items": [
+        {
+          "state": "processing",
+          "processing_progress": 1.7
+        },
+        {
+          "state": "queued",
+          "processing_progress": null
+        }
+      ],
+      "percent": 50,
+      "left": 2,
+      "completed": 1,
+      "total": 2,
+      "text_percent": "50%",
+      "text_both": "50% \u00b7 2 left"
+    },
+    {
+      "name": "all finished",
+      "paused": false,
+      "items": [
+        {
+          "state": "complete",
+          "processing_progress": null
+        },
+        {
+          "state": "complete",
+          "processing_progress": null
+        }
+      ],
+      "percent": 100,
+      "left": 0,
+      "completed": 2,
+      "total": 2,
+      "text_percent": null,
+      "text_both": null
+    },
+    {
+      "name": "paused with only waiting items",
+      "paused": true,
+      "items": [
+        {
+          "state": "complete",
+          "processing_progress": null
+        },
+        {
+          "state": "queued",
+          "processing_progress": null
+        },
+        {
+          "state": "queued",
+          "processing_progress": null
+        }
+      ],
+      "percent": 33,
+      "left": 2,
+      "completed": 1,
+      "total": 3,
+      "text_percent": "Paused",
+      "text_both": "Paused"
+    },
+    {
+      "name": "paused but one still running",
+      "paused": true,
+      "items": [
+        {
+          "state": "downloading",
+          "processing_progress": null
+        },
+        {
+          "state": "queued",
+          "processing_progress": null
+        }
+      ],
+      "percent": 0,
+      "left": 2,
+      "completed": 0,
+      "total": 2,
+      "text_percent": "0%",
+      "text_both": "0% \u00b7 2 left"
+    },
+    {
+      "name": "paused with nothing left",
+      "paused": true,
+      "items": [
+        {
+          "state": "complete",
+          "processing_progress": null
+        }
+      ],
+      "percent": 100,
+      "left": 0,
+      "completed": 1,
+      "total": 1,
+      "text_percent": null,
+      "text_both": null
+    },
+    {
+      "name": "rounds to a whole number",
+      "paused": false,
+      "items": [
+        {
+          "state": "complete",
+          "processing_progress": null
+        },
+        {
+          "state": "queued",
+          "processing_progress": null
+        },
+        {
+          "state": "queued",
+          "processing_progress": null
+        }
+      ],
+      "percent": 33,
+      "left": 2,
+      "completed": 1,
+      "total": 3,
+      "text_percent": "33%",
+      "text_both": "33% \u00b7 2 left"
+    }
+  ]
+}

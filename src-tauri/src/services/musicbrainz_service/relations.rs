@@ -197,7 +197,7 @@ impl<'a> RelationView<'a> {
 /// than char-oriented — a UUID is pure ASCII by definition, so counting
 /// bytes and offsets is both correct and avoids a multi-byte-char
 /// miscount on adversarial input.
-fn is_uuid_shaped(s: &str) -> bool {
+pub(super) fn is_uuid_shaped(s: &str) -> bool {
     let bytes = s.as_bytes();
     if bytes.len() != 36 {
         return false;

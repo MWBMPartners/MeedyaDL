@@ -1,22 +1,22 @@
 === 01 Word.lyrics ===
 version: '1.0'
 metadata:
-  title: Word
-  artist: Album Artist
-  language: en-US
+  title: 'Word'
+  artist: 'Album Artist'
+  language: 'en-US'
   instrumental: false
 lines:
-- text: Hello world today
+- text: 'Hello world today'
   start_ms: 12450
   end_ms: 15800
   words:
-  - text: Hello
+  - text: 'Hello'
     start_ms: 12450
     end_ms: 13200
-  - text: world
+  - text: 'world'
     start_ms: 13200
     end_ms: 14100
-  - text: today
+  - text: 'today'
     start_ms: 14100
     end_ms: 15800
 
@@ -41,11 +41,11 @@ Fourcc(Fourcc(trkn)) = Data::Reserved([0, 0, 0, 1, 0, 0, 0, 0])
 === 02 Line.lyrics ===
 version: '1.0'
 metadata:
-  title: Line
-  artist: Album Artist
+  title: 'Line'
+  artist: 'Album Artist'
   instrumental: false
 lines:
-- text: Hello world today
+- text: 'Hello world today'
   start_ms: 12450
   end_ms: 15800
 
@@ -89,22 +89,22 @@ Hello
 === 06 日本語 🎵 [Lossless].lyrics ===
 version: '1.0'
 metadata:
-  title: 日本語 🎵
-  artist: Album Artist
-  language: en-US
+  title: '日本語 🎵'
+  artist: 'Album Artist'
+  language: 'en-US'
   instrumental: false
 lines:
-- text: Hello world today
+- text: 'Hello world today'
   start_ms: 12450
   end_ms: 15800
   words:
-  - text: Hello
+  - text: 'Hello'
     start_ms: 12450
     end_ms: 13200
-  - text: world
+  - text: 'world'
     start_ms: 13200
     end_ms: 14100
-  - text: today
+  - text: 'today'
     start_ms: 14100
     end_ms: 15800
 

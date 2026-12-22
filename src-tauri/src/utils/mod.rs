@@ -206,14 +206,21 @@ pub mod language;
 /// into host and port (#1433).
 pub mod wrapper_address;
 
+/// Recognising sync-service folders from a path's names (#1448, S4a).
+pub mod sync_folders;
+
 /// MeedyaDL's own working folders (#1448): the two folder names every search
-/// through the download folder must step over.
+/// through the download folder must step over, and where they live.
 pub mod working_folders;
 
 /// Date and time helpers (#1449): the one place that writes and reads
 /// stored dates, so their text form never drifts from what older versions
 /// of the app wrote.
 pub mod time_compat;
+
+/// Saving loudness values into Matroska files (MKV, MKA) by an FFmpeg rewrite
+/// that is checked before it replaces anything (#329, D-136).
+pub mod matroska_tags;
 
 /// Saving changes to music and video files (#1444): the only caller of the
 /// shared library's save functions, with the records, the later tries and the

@@ -50,7 +50,7 @@ print(json.dumps({"minor": "%d.%d" % sys.version_info[:2],
 
 /// Checks every line of the list that applies to this Python: installed, at
 /// that version, in this environment's own package folder.
-const VERIFY_SCRIPT: &str = r#"
+pub(crate) const VERIFY_SCRIPT: &str = r#"
 import json, os, sys, sysconfig
 from importlib import metadata
 try:
@@ -228,7 +228,7 @@ pub(crate) struct Plan {
     pub current: Option<String>,
 }
 
-fn json_line<T: serde::de::DeserializeOwned>(out: &Out) -> Result<T, String> {
+pub(crate) fn json_line<T: serde::de::DeserializeOwned>(out: &Out) -> Result<T, String> {
     if !out.success {
         return Err(format!("Python reported: {}", out.stderr.trim()));
     }
@@ -444,16 +444,6 @@ fn write_record(data_dir: &Path, record: &Record) {
     }
 }
 
-/// Something else changed packages in the same Python, so the record may no
-/// longer say they were checked.
-pub(crate) fn mark_unchecked(data_dir: &Path) {
-    if let Some(mut record) = read_record(data_dir) {
-        record.checked = false;
-        record.lock_sha256 = None;
-        write_record(data_dir, &record);
-    }
-}
-
 /// The Python was replaced: nothing kept for the old one applies.
 pub(crate) fn forget(data_dir: &Path) {
     let _ = std::fs::remove_dir_all(data_dir.join("gamdl-install"));
@@ -468,7 +458,7 @@ fn args(list: &[&str]) -> Vec<OsString> {
 }
 
 /// Step 3: fetch every listed file and check it. Nothing installed changes.
-fn download_args(stage: &Path, requirements: &Path, platform: &str) -> Vec<OsString> {
+pub(crate) fn download_args(stage: &Path, requirements: &Path, platform: &str) -> Vec<OsString> {
     let mut out = args(&[
         "download",
         "--require-hashes",
@@ -490,7 +480,7 @@ fn download_args(stage: &Path, requirements: &Path, platform: &str) -> Vec<OsStr
 }
 
 /// Step 5: install from the checked files and nothing else.
-fn offline_install_args(stage: &Path, requirements: &Path) -> Vec<OsString> {
+pub(crate) fn offline_install_args(stage: &Path, requirements: &Path) -> Vec<OsString> {
     let mut out = args(&[
         "install",
         "--require-hashes",

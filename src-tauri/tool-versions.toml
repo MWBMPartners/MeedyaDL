@@ -857,3 +857,6 @@ latest_checked_release = "1.0.1"
 minimum_version = "1.9.0"
 maximum_tested_version = "1.9.9"
 recommended_version = "1.9.9"
+# The computers MeedyaDL makes a checked file list for (#1584). votify needs
+# `unicorn`, which publishes no file for Windows on ARM or 32-bit ARM Linux.
+routine_platforms = ["macos", "windows-x86_64", "linux-x86_64", "linux-aarch64"]

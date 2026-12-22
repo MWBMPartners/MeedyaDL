@@ -1,0 +1,52 @@
+// --- Step 1: Enriched metadata tagging ---
+    letcodec=enrich_codec_str.as_deref().and_then(|s|{
+// --- Step 0: iTunes Lookup API enrichment (#454) ---
+    letmutitunes_tracks:Option<Vec<super::apple_music_api::ItunesTrackResult>>=None;
+// --- Step 1b: MeedyaDL's own word-level lyrics lookup ---
+    letlyrics_label=|label:&str|{
+// --- Step 1b (GAMDL 4.0.2+): fill in what Step 1b could not check ---
+    letpass_conditions=super::lyrics_pass::WordLyricsPassConditions{
+// --- Step 1: Enriched metadata tagging ---
+    set_label("Enrichingmetadatatags…",ProgressStage::WordLyrics.weight());
+// --- Other album folders (#1446): Step 1 only ---
+    letmutother_album_dirs:Vec<std::path::PathBuf>=Vec::new();
+// --- Post-step 1: Rename cover art per user setting (#448) ---
+    rename_cover_art(&album_dir,enrich_settings.cover_art_name.to_filename_stem());
+// --- Post-step 1b: Cover-art fallback chain (#756) ---
+    ifletSome(refmetadata)=album_metadata{
+// --- Post-step 1c: Use the best cover art we can find (#1159) ---
+    ifenrich_settings.best_cover_art_enabled{
+// --- Step 1a: Dump raw API response JSON (verbose diagnostics) ---
+    ifcrate::utils::activity_log::is_verbose_logging(){
+// --- Step 2: Enhanced LRC conversion (opt-in, default on) ---
+    ifenrich_settings.enhanced_lrc{
+// --- Step 2b: Lyrics format fallback ---
+    tokio::task::yield_now().await;
+// --- Step 2c: WebVTT subtitle generation (opt-in) ---
+    tokio::task::yield_now().await;
+// --- Step 2d: Rich SRT generation (opt-in, default on) ---
+    tokio::task::yield_now().await;
+// --- Step 2e: Subtitle embedding (opt-in) ---
+    tokio::task::yield_now().await;
+// --- Step 2f: ASS subtitle generation (opt-in) ---
+    tokio::task::yield_now().await;
+// --- Step 2g: Lyricsfile (.lyrics) generation (opt-in, #596) ---
+    ifenrich_settings.generate_lyricsfile&&enrich_settings.keep_lyrics_sidecar&&!enrich_shutdown.is_triggered(){
+// --- Per-file renames, after every lyrics step ---
+    letmutfile_codecs=file_codecs;
+// --- Step 3: Animated artwork download ---
+    ifenrich_settings.animated_artwork_enabled{
+// --- Step 3b: Artist promo video download (opt-in) ---
+    ifenrich_settings.artist_promo_video_enabled{
+// --- Steps 4 + 5 + 6b lookup: AcoustID + ReplayGain + MusicBrainz lookup (all three together) ---
+    letmv_companion_enabled=enrich_mv_override.unwrap_or(enrich_settings.music_video_companion);
+// --- AcoustID async block (Step 4, opt-in) ---
+    letacoustid_task=async{
+// --- MusicBrainz lookup async block (Step 6b lookup, opt-in) ---
+    letmusicbrainz_lookup_task=async{
+// --- ReplayGain async block (Step 5, opt-in) ---
+    letreplaygain_task=async{
+// --- Step 6: Music video companion downloads via MusicKit (opt-in) ---
+    ifmv_companion_enabled&&!enrich_shutdown.is_triggered(){
+// --- Step 6b: Download MusicBrainz-discovered videos (opt-in) ---
+    ifletSome(videos)=musicbrainz_videos{
