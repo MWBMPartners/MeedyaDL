@@ -277,3 +277,35 @@ fn the_new_copy_is_kept_where_the_shared_library_keeps_everything() {
     assert!(keeps_the_new_copy(&left));
     assert!(!keeps_the_new_copy(&pubs::HoldError::NotChecked));
 }
+
+#[test]
+fn the_sentence_does_not_claim_the_file_is_unchanged_after_a_late_failure() {
+    let target = Path::new("lib/A/Cover.jpg");
+    let early = NotReplaced {
+        why: "no room".into(),
+        unchanged: true,
+    };
+    assert!(not_replaced_sentence(target, &early).contains("left as it was"));
+    let late = NotReplaced {
+        why: "taken meanwhile".into(),
+        unchanged: false,
+    };
+    let text = not_replaced_sentence(target, &late);
+    assert!(!text.contains("left as it was"), "{text}");
+    assert!(text.contains("may not be as it was"));
+}
+
+#[test]
+fn only_failures_before_the_old_file_is_touched_count_as_unchanged() {
+    use pubs::HoldError as E;
+    assert!(left_untouched(&E::OverwriteOff));
+    assert!(!left_untouched(&E::NameTakenMeanwhile {
+        final_name: "a".into(),
+        held_at: "b".into(),
+    }));
+    assert!(!left_untouched(&E::LeftHeld {
+        final_name: "a".into(),
+        held_at: "b".into(),
+        why: "x".into(),
+    }));
+}

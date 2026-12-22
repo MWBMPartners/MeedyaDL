@@ -176,7 +176,24 @@ fn same_drive(a: &Path, b: &Path) -> bool {
 
 /// Why a file was not replaced. The old file is exactly where it was.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct NotReplaced(pub String);
+pub(crate) struct NotReplaced {
+    /// Plain words for why.
+    pub why: String,
+    /// True only when it is certain the old file is exactly as it was. After
+    /// a failure part-way (the name taken meanwhile, an old copy that could
+    /// not be put back, or anything this code does not know) it is false.
+    pub unchanged: bool,
+}
+
+impl NotReplaced {
+    /// A failure before anything was touched.
+    fn untouched(why: String) -> Self {
+        Self {
+            why,
+            unchanged: true,
+        }
+    }
+}
 
 /// What the person chose, and where things live.
 pub(crate) struct Keeping<'a> {
@@ -197,10 +214,10 @@ pub(crate) fn replace_keeping_old(
     target: &Path,
     bytes: &[u8],
 ) -> Result<Option<pubs::HeldFile>, NotReplaced> {
-    keeping.place.make().map_err(NotReplaced)?;
+    keeping.place.make().map_err(NotReplaced::untouched)?;
     let folder = target.parent().unwrap_or(Path::new("."));
     let temp = write_new_copy(folder, target, bytes)
-        .map_err(|e| NotReplaced(format!("could not write: {e}")))?;
+        .map_err(|e| NotReplaced::untouched(format!("could not write: {e}")))?;
     let hold_place = {
         let place = keeping.place.as_core();
         move |_: &Path| Some(place.clone())
@@ -223,11 +240,54 @@ pub(crate) fn replace_keeping_old(
             // taken meanwhile, or the original could not be put back), the
             // new file under its temporary name is part of that: it stays.
             // Otherwise nothing was replaced, so take the temporary away.
-            if !keeps_the_new_copy(&e) {
+            let kept = keeps_the_new_copy(&e);
+            if !kept {
                 let _ = std::fs::remove_file(&temp);
             }
-            Err(NotReplaced(e.to_string()))
+            let mut why = e.to_string();
+            if kept {
+                // The hidden file stays, so say where it is (#1626 item 3).
+                why.push_str(&format!("; the new copy is kept as {}", temp.display()));
+            }
+            Err(NotReplaced {
+                why,
+                unchanged: left_untouched(&e),
+            })
         }
+    }
+}
+
+/// Whether this failure is one the shared library reports before it has
+/// touched the old file. Anything else, including a failure kind added later,
+/// counts as "may have changed".
+fn left_untouched(e: &pubs::HoldError) -> bool {
+    matches!(
+        e,
+        pubs::HoldError::NotChecked
+            | pubs::HoldError::OverwriteOff
+            | pubs::HoldError::NoHoldPlace { .. }
+            | pubs::HoldError::CloudOnly { .. }
+            | pubs::HoldError::Refused { .. }
+            | pubs::HoldError::NotEnoughSpace { .. }
+            | pubs::HoldError::CopyDiffers { .. }
+            | pubs::HoldError::Cancelled { .. }
+    )
+}
+
+/// The sentence for a person when a replacement did not happen.
+fn not_replaced_sentence(target: &Path, failure: &NotReplaced) -> String {
+    if failure.unchanged {
+        format!(
+            "the old copy could not be kept, so {} was left as it was: {}",
+            target.display(),
+            failure.why
+        )
+    } else {
+        format!(
+            "{} may not be as it was ({}); nothing was deleted, and MeedyaDL checks it again the next time it starts",
+            target.display(),
+            failure.why
+        )
     }
 }
 
@@ -311,7 +371,9 @@ pub(crate) fn start(app: &AppHandle) {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             let mut tick = tokio::time::interval(EXPIRY_EVERY);
-            tick.tick().await; // the start-up pass has just run
+            // The first tick fires at once and is skipped: the start-up pass is
+            // run separately, so this loop only covers the time the app stays open.
+            tick.tick().await;
             loop {
                 tick.tick().await;
                 let stopping = app
@@ -456,10 +518,7 @@ pub(crate) fn write_or_replace(
             }
             Ok(())
         }
-        Err(NotReplaced(why)) => Err(format!(
-            "the old copy could not be kept, so {} was left as it was: {why}",
-            target.display()
-        )),
+        Err(failure) => Err(not_replaced_sentence(target, &failure)),
     }
 }
 
