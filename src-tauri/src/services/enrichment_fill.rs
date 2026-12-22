@@ -289,6 +289,11 @@ pub async fn fill_gaps(app: &AppHandle, album_dir: &Path) -> Result<FillSummary,
     if planned.is_empty() {
         return Ok(summary);
     }
+    // A stand-alone `/song/` link names no album, so the album details the
+    // Lyricsfile and cover steps need would not be found (#1626 item 5).
+    // Ask which album the song is on, as the download itself does; the
+    // record is still written under the original link.
+    let lookup_url = album_link_for(&url).await;
 
     let shutdown = app
         .try_state::<crate::services::download_queue::ShutdownSignal>()
@@ -309,7 +314,7 @@ pub async fn fill_gaps(app: &AppHandle, album_dir: &Path) -> Result<FillSummary,
             FillStep::Lyricsfile => {
                 // The file keeps its names for good, so they must be the real
                 // ones: from the album's details, or the step is left out.
-                let names = lyricsfile_names(app, &url).await;
+                let names = lyricsfile_names(app, &lookup_url).await;
                 if names.is_none() {
                     log.record_whole(EnrichmentStage::Lyricsfile, Outcome::NothingAvailable);
                     0
@@ -324,7 +329,7 @@ pub async fn fill_gaps(app: &AppHandle, album_dir: &Path) -> Result<FillSummary,
             FillStep::ReplayGain => {
                 run_replaygain(app, &dir_text, &audio, &settings, &in_flight, &mut log).await
             }
-            FillStep::Cover => run_cover(app, album_dir, &url, &settings, &mut log).await,
+            FillStep::Cover => run_cover(app, album_dir, &lookup_url, &settings, &mut log).await,
         };
         let stage = step.stage();
         summary.steps.push(StepResult {
@@ -342,6 +347,24 @@ pub async fn fill_gaps(app: &AppHandle, album_dir: &Path) -> Result<FillSummary,
         &log,
     );
     Ok(summary)
+}
+
+/// The link the album-details steps read: for a stand-alone `/song/` link,
+/// the album link of the album the song is on (found the same way the
+/// download finds it); any other link, or when the lookup finds nothing,
+/// unchanged.
+async fn album_link_for(url: &str) -> String {
+    use crate::services::apple_music_api as api;
+    let song_only = api::parse_apple_music_url(url)
+        .filter(|p| p.content_type == "song" && p.album_id.is_empty());
+    let album = match song_only {
+        Some(p) => match p.song_id.as_deref() {
+            Some(id) => api::fetch_song_album(id, &p.storefront).await,
+            None => None,
+        },
+        None => None,
+    };
+    api::enrichment_link(url, album.as_deref())
 }
 
 /// One lyrics step over the files that lack its file.
@@ -605,18 +628,23 @@ pub async fn fill_with_slot(
         }
         tokio::time::sleep(SLOT_POLL).await;
     };
-    // The guard gives the slot back however this ends (an early return, the
-    // task being dropped, a panic), so the queue can never be left blocked.
+    // The guard travels with the job, so the slot is given back when the
+    // work itself has ended (finished, failed or panicked), never earlier:
+    // if this caller is dropped, the job still runs on and keeps the slot
+    // until it is done (#1626 item 6).
     let guard = SlotGuard::new(queue.clone(), slot);
     let job = {
         let (app, album_dir) = (app.clone(), album_dir.clone());
-        tokio::spawn(async move { fill_gaps(&app, &album_dir).await })
+        tokio::spawn(async move {
+            let result = fill_gaps(&app, &album_dir).await;
+            guard.release().await;
+            result
+        })
     };
     let result = match job.await {
         Ok(r) => r,
         Err(_) => Err("Fill gaps stopped unexpectedly. Nothing else was changed.".to_string()),
     };
-    guard.release().await;
     let _ = crate::services::download_queue::process_queue(app.clone(), queue).await;
     if let Ok(summary) = &result {
         crate::utils::activity_log::emit_app_log(
