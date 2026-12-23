@@ -1,13 +1,27 @@
 # MeedyaDL — Session Handoff
 
-**Last updated:** 2026-12-18 — see the LATEST section below
-**Working branch:** `work/a1-core-access` (ONE consolidated pull request to `alpha`: #1595 key access + Dependabot #1601 + GAMDL 5.0 refresh; see LATEST). **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
+**Last updated:** 2026-12-23 — see the LATEST section below
+**Working branch:** `claude/vibrant-fermat-gkld6e`, merged forward into `work-in-progress`. No pull request is open for it. **Git history was rewritten on 25 Sept** to remove the maintainer's real name — commit IDs quoted in sections older than that are the OLD ones.
 
-**Channel versions:** `alpha` **1.13.0-alpha.109** · `main` **1.10.15** · `beta` **1.9.4-beta.32** · `release-candidate` **1.0.0-rc.58** — re-read before trusting.
+**Channel versions:** `alpha` **1.13.0-alpha.112** · `main` **1.10.15** · `beta` **1.9.4-beta.35** · `release-candidate` **1.0.0-rc.61** — re-read before trusting.
 
 (This line goes stale faster than it looks, and nothing checks it. A push to `alpha` cuts the next version by itself, so the commit that updates this line will often tag the next version moments later — leaving it wrong the instant it was written. It has been wrong twice already: once saying alpha.65 when the writing commit had just produced .66, and once carrying a beta number a release behind. **Re-read each number from that branch's own `package.json` rather than trusting what is written here.**)
 
 Read top-to-bottom before continuing. **This is the single canonical handoff.** Do not create a second one under `.claude/` — see `project_session_handoff_pointer` for why.
+
+---
+
+## ★★★★★★★★★★★★★★★★★★★★★★★★★ LATEST — 2026-12-23: the staging steps of #1448, units 1-4 built (not wired in) — START HERE
+
+**Asked by the maintainer:** build the staging steps (#1448 S4e to S4g). Build order and audit: `docs/plans/2026-12-23-1448-s4e-s4g-brief.md` (11 units).
+
+**Done and on `work-in-progress` (c4ab5e09), none of it called by any download:** unit 1 (run record, resume after a stop), unit 2 (planner and publisher on core's sets), unit 3 (`staging/facts.rs`, reading the run folder and the library), unit 4 (`staging/after_publish.rs`, records follow the files). Each was built by a Sonnet agent and reviewed by fresh Opus agents until a round came back clean (Codex not available). Live code touched: history writers now share one lock; `library_check` reads a damaged file as unreadable instead of crashing.
+
+**Next:** unit 5 (kept failed songs), then 6 (setting, off and hidden), 7 (wait for late writers), 8 (wiring, behind `STAGING_ROUTE_READY = false`), 9 (start-up recovery, must run after-publish BEFORE pending tag saves and repairs), 10 (album loudness). Unit 11 (show the switch) only after a real-machine pass.
+
+**Owner question open (brief, part 4):** what should count as a large replacement. Until answered, a download with Overwrite on keeps today's route.
+
+**Not run:** anything on a real Mac or Windows drive, a cloud folder, a second drive, or a real download. Rust builds locally in the cloud session (core is readable there); one `library_check` test fails there only because it runs as root.
 
 ---
 
@@ -16,13 +30,13 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 Built, not yet independently reviewed: the release steps, the manifest row, the app's Arch-copy update route and its tests (see CLAUDE.md "Arch Linux package"). Never run: the container build, `tauri bundle` after tauri-action, signing, and any Arch machine step (install, pkexec update, refused/busy messages, desktop entry, links, removal, version order). #1577 needs no change (no warning in the alpha.111 log).
 
 
-## ★★★★★★★★★★★★★★★★★★★★★★★★★ LATEST (1 of 2) — 2026-12-18: builds read the private MeedyaSuite-core library with a read-only key (D-118) — START HERE
+## ★★★★★★★★★★★★★★★★★★★★★★★★★ Previous — 2026-12-18: builds read the private MeedyaSuite-core library with a read-only key (D-118) 
 
 **What changed:** MeedyaSuite-core went private on 14 Dec, so every job that makes cargo download it failed. On pull request #1595's branch (`claude/org-prep-alpha`) a shared step `.github/actions/core-access` (script `.github/scripts/core_access.sh`) now runs first in every job that runs cargo, tauri or the upstream-licence check; cargo-deny runs as the pinned binary (`.github/actions/install-cargo-deny`); the language-policy check runs through `scripts/media-lang/run_check_copies_with_key.py`; `.github/dependabot.yml` has a `core-git` registry; the update checker asks `MWBMPartners/MeedyaDL` first; the mirror is spelled `MeedyaSuite-tools`. Not yet independently reviewed.
 
 **Waiting on the maintainer:** create the key and store it as `MEEDYASUITE_CORE_READ_TOKEN` under BOTH Actions and Dependabot secrets (steps: DEV_NOTES.md, "Building with the private core library"). Until then every Rust check fails with the plain "key missing" message, which is the intended behaviour. The same changes were merged into main, beta and release-candidate on 18 Dec (#1594, #1596, #1597); the key now exists under Actions secrets (Dependabot secrets still to be stored: Dependabot pull requests fail until then).
 
-## ★★★★★★★★★★★★★★★★★★★★★★★★★ Also LATEST (2 of 2) — 2026-12-18: GAMDL 5.0 was released; the unused 5.x pieces are refreshed (work package B1) — START HERE
+## ★★★★★★★★★★★★★★★★★★★★★★★★★ Previous — 2026-12-18: GAMDL 5.0 was released; the unused 5.x pieces are refreshed (work package B1) 
 
 **Done (on `work-in-progress`, not yet independently reviewed):** GAMDL 5.0 (tag `v5.0`, released 18 Dec) is still REFUSED (`HIGHEST_DRIVABLE_MAJOR` 4). Refreshed only the unused 5.x pieces: released Store wording and new messages in `utils/process.rs`; two new failure kinds (`apple_account_device_limit`, `gamdl_needs_an_answer`); `GamdlFeature::LyricsOnlyRun` and `--lyrics-only` for 5.x only; refreshed option-list test; 5.x install check also loads `gamdl._native`; no checked 5.0 list yet (the lock check refuses one above the highest drivable major; make it when that is raised). New audit `.github/audits/gamdl-v5.0-audit.md`; decisions D-119 to D-122 (D-118 is written on the alpha pull request branch for the core-library key). 3.x and 4.x golden files untouched. This branch merged `origin/alpha` (alpha.109); version bumps and lock files were taken from alpha.
 
@@ -294,7 +308,7 @@ Built, not yet independently reviewed: the release steps, the manifest row, the 
 
 ---
 
-## ★★★★★★★★★★★★★ Previous — 2026-11-30 (later): #1448 steps S0 to S3, #1437 and #1238 built on next-alpha — START HERE
+## ★★★★★★★★★★★★★ Previous — 2026-11-30 (later): #1448 steps S0 to S3, #1437 and #1238 built on next-alpha 
 
 **Where the work is:** branch `next-alpha`, pushed, for the next pull request into `alpha` (#1508). **Not opened; nothing merged.**
 
@@ -328,7 +342,7 @@ Built, not yet independently reviewed: the release steps, the manifest row, the 
 
 ---
 
-## ★★★★★★★★★★★ Previous — 2026-11-30 (midday): #1495 now also carries documents, two package updates and the Linux key fix — START HERE
+## ★★★★★★★★★★★ Previous — 2026-11-30 (midday): #1495 now also carries documents, two package updates and the Linux key fix 
 
 **Done:** `beta` (#1496), `release-candidate` (#1497) and `main` (#1498) merged; `v1.9.4-beta.26` and `v1.0.0-rc.53` published. The repository auto-merged `zip` updates #1499 to #1501.
 
@@ -344,7 +358,7 @@ Built, not yet independently reviewed: the release steps, the manifest row, the 
 
 ---
 
-## ★★★★★★★★★★ Previous — 2026-11-30: the ten open pull requests combined into one per branch — START HERE
+## ★★★★★★★★★★ Previous — 2026-11-30: the ten open pull requests combined into one per branch 
 
 **What was asked (D-017):** one combined pull request each for `alpha` (#1481, #1485, #1486), `beta` (#1490, #1492), `release-candidate` (#1488, #1491) and `main` (#1487, #1489, #1493); close the originals and delete their branches (including `work-in-progress` on GitHub; the local copy stays); merge when green; watch the runs that follow until they pass.
 
@@ -354,7 +368,7 @@ Built, not yet independently reviewed: the release steps, the manifest row, the 
 
 ---
 
-## ★★★★★★★★★ Previous — 2026-11-27: GAMDL 4.1.2 built, reviewed and in pull request #1481 — START HERE
+## ★★★★★★★★★ Previous — 2026-11-27: GAMDL 4.1.2 built, reviewed and in pull request #1481 
 
 **Where the work is:** `work-in-progress`, pushed. Pull request **#1481** (into `alpha`) is the one combined pull request (D-013): GAMDL 4.1.0 to 4.1.2, Wrapper v2 1.x, and the `cookie`/`url` lock-file fixes. **Not merged; the maintainer merges it. Squash-merge**, so the `Release-Note:` lines in its description are used. Any further push to this branch changes that pull request.
 
