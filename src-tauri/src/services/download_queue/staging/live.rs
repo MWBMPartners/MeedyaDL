@@ -1227,8 +1227,10 @@ impl StagedRuns {
         self.note_no_loudness(item);
     }
 
-    /// The person cancelled or removed the download of `item`: whatever
-    /// becomes of its files, no older song is measured for it.
+    /// The person cancelled or removed the download of `item`: no older song is
+    /// measured for this run. One gap, accepted: a song that failed its check
+    /// is kept under its own record, and if it passes at a later start the
+    /// album is measured then, as for any newly added song.
     pub(crate) fn note_no_loudness(&self, item: &QueueItem) {
         let (Some(records), Some(run_id)) = (&self.records, item.staging_run.as_deref()) else {
             return;
