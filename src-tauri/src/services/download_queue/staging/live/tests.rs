@@ -165,11 +165,17 @@ impl Rig {
 
     async fn processing(&self, begun: &Begun) {
         self.queue.lock().await.set_processing(&begun.attempt);
-        begun.run().mark_processing(Some("h1"));
+        begun.run().mark_processing(Some("h1")).await;
     }
 
     fn record(&self, run_id: &str) -> Option<RunJournal> {
         RunJournal::load(&self.records(), run_id).unwrap()
+    }
+
+    async fn discard(&self, runs: Vec<LetGo>) {
+        let said = self.said.clone();
+        let say = move |_: &str, line: &str| locked(&said).push(line.to_string());
+        discard_all(&self.data(), runs, &self.shutdown, &say).await;
     }
 
     /// Waits until the background end of a dropped run has let go of it.
@@ -600,6 +606,24 @@ async fn a_failed_download_with_no_files_leaves_nothing_behind() {
     assert!(!rig.said(THROWN_AWAY));
 }
 
+#[tokio::test]
+async fn a_failed_download_whose_files_all_stayed_out_does_not_say_they_were_moved() {
+    let rig = Rig::new().await;
+    let begun = rig.begin().await;
+    put(&begun.dir(), "A/01.m4a", "bad");
+    rig.queue.lock().await.set_error(&begun.attempt, "network");
+    let bad = begun.dir().join("A").join("01.m4a");
+    let end = begun
+        .run()
+        .after_failure(false, SHORT, |_| async {
+            HashMap::from([(bad, SavedVerdict::Failed)])
+        })
+        .await;
+    assert_eq!(end.end, End::Moved);
+    assert!(!rig.lib().join("A").join("01.m4a").exists());
+    assert!(!rig.said(FAILED_BUT_MOVED));
+}
+
 // ------------------------------------------------------------
 // Retries
 // ------------------------------------------------------------
@@ -639,7 +663,7 @@ async fn an_automatic_retry_after_the_tidying_up_began_gets_a_new_folder() {
     let begun = rig.begin().await;
     let song = put(&begun.dir(), "A/01.m4a", "x");
     let id = begun.id();
-    begun.run().mark_processing(None);
+    begun.run().mark_processing(None).await;
     let _ = rig.queue.lock().await.try_network_retry(&begun.attempt);
     drop(begun);
     let next = rig.begin().await;
@@ -756,10 +780,11 @@ async fn a_waiting_retry_that_is_stopped_is_thrown_away_too() {
                 "clear" => assert_eq!(q.clear_all(), 1),
                 _ => assert_eq!(q.abort_all().queued_cancelled, 1),
             }
-            std::mem::take(&mut q.dropped_runs)
+            std::mem::take(&mut q.staged_runs.dropped)
         };
-        assert_eq!(dropped, std::slice::from_ref(&id), "{stop}");
-        discard_all(&rig.data(), dropped, &rig.shutdown).await;
+        assert_eq!(dropped.len(), 1, "{stop}");
+        assert_eq!(dropped[0].run_id, id, "{stop}");
+        rig.discard(dropped).await;
         assert!(!dir.exists(), "{stop}");
         assert_eq!(rig.record(&id), None, "{stop}");
     }
@@ -789,6 +814,56 @@ async fn cancelling_during_the_move_finishes_it_and_keeps_the_files() {
     assert!(path.is_some());
 }
 
+/// The words after a cancel follow what really happened to the files.
+#[tokio::test]
+async fn a_cancelled_move_that_did_not_finish_does_not_say_it_did() {
+    for away in [false, true] {
+        let rig = Rig::new().await;
+        let begun = rig.begin().await;
+        let song = put(&begun.dir(), "A/01.m4a", "x");
+        rig.processing(&begun).await;
+        let run = begun.run();
+        run.prepare(&passed(&[&song]), &AtomicBool::new(false))
+            .unwrap();
+        assert!(run.may_start_moving().await);
+        rig.queue.lock().await.cancel(&begun.attempt.id);
+        if away {
+            std::fs::rename(rig.lib(), rig.dir.path().join("away")).unwrap();
+        }
+        let end = run.move_and_tell().await;
+        assert_eq!(end.end, if away { End::Later } else { End::Moved });
+        assert_eq!(rig.said(KEPT_AFTER_CANCEL), !away);
+        assert_eq!(rig.said(PART_KEPT_AFTER_CANCEL), away);
+    }
+}
+
+#[tokio::test]
+async fn what_is_said_of_an_earlier_attempt_follows_its_record() {
+    let rig = Rig::new().await;
+    let begun = rig.begin().await;
+    let mut record = rig.record(&begun.id()).unwrap();
+    let mut line = |state| {
+        record.state = state;
+        left_behind_line(Some(&record))
+    };
+    assert_eq!(line(RunState::Downloading), Some(LEFT_BEHIND));
+    assert_eq!(line(RunState::ReadyToPublish), Some(LEFT_BEHIND));
+    assert_eq!(line(RunState::Publishing), Some(LEFT_BEHIND_PART));
+    assert_eq!(line(RunState::PublishedWithLeft), Some(LEFT_BEHIND_PART));
+    assert_eq!(line(RunState::Discarding), Some(LEFT_BEHIND_CANCELLED));
+    assert_eq!(line(RunState::Published), None);
+    assert_eq!(left_behind_line(None), Some(LEFT_BEHIND_UNKNOWN));
+
+    // And it is what an automatic retry says, once.
+    record.state = RunState::Publishing;
+    record.save(&rig.records()).unwrap();
+    let _ = rig.queue.lock().await.try_network_retry(&begun.attempt);
+    let next = rig.begin().await;
+    assert_ne!(next.id(), begun.id());
+    let said = locked(&rig.said).clone();
+    assert_eq!(said, [LEFT_BEHIND_PART]);
+}
+
 #[tokio::test]
 async fn a_cancel_between_planning_and_moving_still_counts() {
     let rig = Rig::new().await;
@@ -797,6 +872,136 @@ async fn a_cancel_between_planning_and_moving_still_counts() {
     rig.queue.lock().await.cancel(&begun.attempt.id);
     assert!(!begun.run().may_start_moving().await);
     assert!(!begun.run().kept.load(Ordering::SeqCst));
+}
+
+/// A failed download has told the person that its files are kept.
+#[tokio::test]
+async fn removing_a_failed_item_never_deletes_its_files() {
+    for stuck in [true, false] {
+        for how in ["delete", "clear", "add again"] {
+            let rig = Rig::new().await;
+            let begun = rig.begin().await;
+            let song = put(&begun.dir(), "A/01.m4a", "x");
+            let id = begun.id();
+            {
+                let mut q = rig.queue.lock().await;
+                if stuck {
+                    assert!(q.fail_stalled_attempt(&begun.attempt, "stuck"));
+                } else {
+                    q.set_error(&begun.attempt, "failed");
+                }
+                match how {
+                    "delete" => assert!(q.delete(&begun.attempt.id).unwrap()),
+                    "clear" => assert_eq!(q.clear_all(), 1),
+                    _ => {
+                        let again = DownloadRequest {
+                            urls: vec![URL.to_string()],
+                            ..Default::default()
+                        };
+                        q.enqueue(again, &rig.saved_settings());
+                    }
+                }
+                assert!(!q.items.iter().any(|i| i.status.id == begun.attempt.id));
+                assert!(q.staged_runs.dropped.is_empty());
+            }
+            // Its run was still being dealt with.
+            let (end, checked) = failed(&begun, false).await;
+            assert_eq!((end.end, checked), (End::EndedOutside, false));
+            drop(begun);
+            rig.settled(&id).await;
+            assert!(song.exists(), "{how}, stuck: {stuck}");
+            assert!(rig.record(&id).is_some());
+            assert!(rig.said(LEFT_BEHIND) && !rig.said(THROWN_AWAY));
+        }
+    }
+}
+
+/// Queued again by MeedyaDL after it had failed, then cancelled or removed.
+#[tokio::test]
+async fn a_download_that_had_failed_before_keeps_its_files_when_cancelled() {
+    for running in [false, true] {
+        let rig = Rig::new().await;
+        let begun = rig.begin().await;
+        let song = put(&begun.dir(), "A/01.m4a", "x");
+        let id = begun.id();
+        {
+            let mut q = rig.queue.lock().await;
+            assert!(q.fail_stalled_attempt(&begun.attempt, "stuck"));
+            assert!(q.retry_after_late_finish(&begun.attempt, &rig.saved_settings()));
+        }
+        drop(begun);
+        rig.settled(&id).await;
+        if running {
+            let again = rig.begin().await;
+            assert_eq!(again.id(), id);
+            rig.queue.lock().await.cancel(&again.attempt.id);
+            drop(again);
+            rig.settled(&id).await;
+            assert!(rig.said(LEFT_BEHIND));
+        } else {
+            let dropped = {
+                let mut q = rig.queue.lock().await;
+                assert_eq!(q.clear_all(), 1);
+                std::mem::take(&mut q.staged_runs.dropped)
+            };
+            rig.discard(dropped).await;
+            assert!(rig.said(LEFT_BEHIND_UNKNOWN));
+        }
+        assert!(song.exists(), "running: {running}");
+        assert!(!rig.said(THROWN_AWAY));
+    }
+}
+
+/// Tidying the list must not touch an item that is still waiting.
+#[tokio::test]
+async fn clearing_finished_items_leaves_a_waiting_retry_its_folder() {
+    let rig = Rig::new().await;
+    let begun = rig.begin().await;
+    let song = put(&begun.dir(), "A/01.m4a", "x");
+    let id = begun.id();
+    {
+        let mut q = rig.queue.lock().await;
+        let _ = q.try_network_retry(&begun.attempt);
+        q.clear_finished();
+        assert!(q.staged_runs.dropped.is_empty());
+    }
+    drop(begun);
+    assert_eq!(rig.begin().await.id(), id);
+    assert!(song.exists());
+}
+
+#[tokio::test]
+async fn stopping_a_stuck_run_says_where_its_files_are() {
+    for abort in [true, false] {
+        let rig = Rig::new().await;
+        let begun = rig.begin().await;
+        let song = put(&begun.dir(), "A/01.m4a", "x");
+        let id = begun.id();
+        {
+            let mut q = rig.queue.lock().await;
+            assert!(q.fail_stalled_attempt(&begun.attempt, "stuck"));
+            if abort {
+                q.abort_all();
+            } else {
+                q.cancel(&begun.attempt.id);
+            }
+        }
+        drop(begun);
+        rig.settled(&id).await;
+        assert!(song.exists());
+        assert!(rig.said(LEFT_BEHIND), "abort: {abort}");
+    }
+}
+
+/// An item read from the saved queue: whether it had failed is not known.
+#[test]
+fn a_restored_item_keeps_its_files_and_forgets_the_folder_with_the_route_off() {
+    let mut runs = StagedRuns::default();
+    assert_eq!(runs.restored_when(false, Some("a".into())), None);
+    assert!(runs.failed.is_empty());
+    let kept = runs.restored_when(true, Some("a".into()));
+    assert_eq!(kept.as_deref(), Some("a"));
+    assert!(runs.failed.contains("a"));
 }
 
 // ------------------------------------------------------------
@@ -873,6 +1078,28 @@ async fn a_shortcut_is_never_followed_when_throwing_away() {
     assert!(rig.dir.path().join("mine/01.m4a").exists());
 }
 
+/// Slow disk work must not hold the queue up.
+#[test]
+fn slow_disk_work_is_kept_away_from_the_queue() {
+    let processing = include_str!("../../processing.rs");
+    let marked = processing.find(".mark_processing(Some(").unwrap();
+    let before = &processing[..marked];
+    let unlocked = before.rfind("drop(q);").unwrap();
+    assert!(before.rfind("queue_clone.lock()").unwrap() < unlocked);
+
+    let live = include_str!("../live.rs");
+    let body = |start: &str| {
+        let from = live.find(start).unwrap_or_else(|| panic!("{start}"));
+        let to = from + live[from..].find("\n}\n").unwrap();
+        &live[from..to]
+    };
+    let dropped = body("pub(crate) async fn discard_dropped(");
+    assert!(dropped.find("tokio::spawn(").unwrap() < dropped.find("discard_all(").unwrap());
+    // The plain form is called only inside a blocking job.
+    assert_eq!(live.matches(" holds_no_file(").count(), 2);
+    assert!(body("async fn holds_no_file_now(").contains("spawn_blocking(move || holds_no_file("));
+}
+
 // ------------------------------------------------------------
 // What the next start will read, and source checks
 // ------------------------------------------------------------
@@ -885,7 +1112,7 @@ async fn the_records_left_behind_are_ones_the_next_start_can_read() {
     let machine = machine_id(&rig.data()).unwrap();
     let recovery = || rig.record(&id).unwrap().recovery(&machine);
     assert_eq!(recovery(), Recovery::RunAgain);
-    begun.run().mark_processing(None);
+    begun.run().mark_processing(None).await;
     assert_eq!(recovery(), Recovery::RunAgain);
 }
 

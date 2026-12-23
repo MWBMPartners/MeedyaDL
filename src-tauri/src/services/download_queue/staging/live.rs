@@ -40,7 +40,7 @@ use super::super::run_folder::RunFolder;
 use super::super::{
     find_owned, load_settings_for_queue, process_queue, save_queue_to_disk, wait_for_copies,
     ActiveSlotGuard, Attempt, AttemptWait, CompanionTaskHandle, DownloadQueue, EndedOutside,
-    QueueHandle, ShutdownSignal,
+    QueueHandle, QueueItem, ShutdownSignal,
 };
 use super::choice::{staging_choice, PlaceFacts, RunPlace, STAGING_ROUTE_READY};
 use super::journal::{
@@ -50,6 +50,7 @@ use super::journal::{
 use super::plan::{plan_publish, PlanInput, SavedVerdict, Step};
 use super::publish::{set_plan, Publisher, RunResult};
 use super::{after_publish, facts, writers};
+use crate::models::download::DownloadState;
 use crate::models::gamdl_options::GamdlOptions;
 use crate::models::media_service::MediaServiceId;
 use crate::models::settings::AppSettings;
@@ -79,12 +80,21 @@ const LATER_STUCK: &str = "This download had been marked as stuck. It ended afte
 const KEPT_AFTER_CANCEL: &str =
     "This download was cancelled while its files were being moved into \
      your library. The move was finished, and the files were kept.";
+const PART_KEPT_AFTER_CANCEL: &str =
+    "This download was cancelled while its files were being moved \
+     into your library. The files that had already been moved were kept.";
 const LEFT_BEHIND: &str = "The files this earlier attempt had downloaded are kept in its working \
      folder. Nothing was moved into your library or deleted.";
+const LEFT_BEHIND_PART: &str = "An earlier attempt at this download had begun moving its files \
+     into your library. Any it had not moved yet are kept in its working folder.";
+const LEFT_BEHIND_CANCELLED: &str = "An earlier attempt at this download was cancelled. Some of \
+     its unfinished files may still be in its working folder.";
+const LEFT_BEHIND_UNKNOWN: &str = "Any files an earlier attempt at this download had saved are \
+     kept in its working folder.";
 const THROWN_AWAY: &str =
     "The unfinished files of this cancelled download were removed. Your library was not changed.";
 const FAILED_BUT_MOVED: &str =
-    "The files that did arrive before this download failed were moved into your library.";
+    "Files that arrived before this download failed were moved into your library.";
 
 /// What a run needs from the app, passed in so that tests need no app.
 pub(super) struct Tools {
@@ -266,8 +276,8 @@ pub(super) async fn begin_with(
                     "This download goes straight into your music folder: {why}"
                 ));
             }
-            if earlier.is_some() {
-                (tools.say)(LEFT_BEHIND);
+            if let Some(id) = &earlier {
+                say_left_behind(&tools, &records, id).await;
                 point_at(&start, &folder, None).await;
                 let to = folder.dir_text().map(str::to_string);
                 start.options.output_path.clone_from(&to);
@@ -277,6 +287,9 @@ pub(super) async fn begin_with(
         }
     };
 
+    if let Some(id) = earlier.filter(|id| *id != journal.run_id) {
+        say_left_behind(&tools, &records, &id).await;
+    }
     let folder = folder.staged(&choice, &journal.run_id);
     if let Some(note) = choice.as_ref().ok().filter(|p| !p.note.is_empty()) {
         (tools.say)(&note.note);
@@ -322,9 +335,36 @@ fn is_real_folder(path: &Path) -> bool {
     path.symlink_metadata().is_ok_and(|m| m.is_dir())
 }
 
+/// Says what became of an earlier attempt's files that this one does not use.
+async fn say_left_behind(tools: &Tools, records: &Path, run_id: &str) {
+    let (records, run_id) = (records.to_path_buf(), run_id.to_string());
+    let record = tokio::task::spawn_blocking(move || RunJournal::load(&records, &run_id)).await;
+    let record = record.ok().and_then(Result::ok).flatten();
+    if let Some(line) = left_behind_line(record.as_ref()) {
+        (tools.say)(line);
+    }
+}
+
+/// What can truly be said of a run left behind, by its record. `None` when
+/// everything went into the library.
+fn left_behind_line(record: Option<&RunJournal>) -> Option<&'static str> {
+    let Some(record) = record else {
+        return Some(LEFT_BEHIND_UNKNOWN);
+    };
+    match record.state {
+        RunState::Published => None,
+        RunState::Discarding => Some(LEFT_BEHIND_CANCELLED),
+        RunState::Downloading | RunState::Processing | RunState::ReadyToPublish
+            if record.nothing_moved() =>
+        {
+            Some(LEFT_BEHIND)
+        }
+        _ => Some(LEFT_BEHIND_PART),
+    }
+}
+
 /// The record and lock of the run this download goes on in: the one an
 /// automatic retry already has, if it was still downloading, else a new one.
-/// The record is saved before the folder is made.
 async fn open_run(
     tools: &Tools,
     records: &Path,
@@ -332,64 +372,100 @@ async fn open_run(
     start: &Start<'_>,
     earlier: Option<&str>,
 ) -> Result<(RunJournal, RunLock), String> {
-    let machine_id = machine_id(&tools.data_dir)?;
+    let wanted = NewRun {
+        data_dir: tools.data_dir.clone(),
+        records: records.to_path_buf(),
+        staging_dir: place.staging_dir.clone(),
+        library: place.library.clone(),
+        download_id: start.attempt.id.clone(),
+        links: start.urls.to_vec(),
+    };
     if let Some(id) = earlier {
-        let usable = || {
-            RunJournal::load(records, id).ok().flatten().filter(|j| {
-                j.state == RunState::Downloading
-                    && j.machine_id == machine_id
-                    && j.download_id == start.attempt.id
-                    && j.staging_dir == place.staging_dir.join(id)
-                    && j.library_root == place.library
-                    && j.library_identity == identity_or_unknown(&place.library)
-                    && is_real_folder(&j.staging_dir)
-            })
-        };
-        if usable().is_some() {
+        if wanted.usable(id).await?.is_some() {
             if let Some(lock) = take_lock(records, id, start.shutdown).await? {
                 // Read again now that nobody else can change it.
-                if let Some(journal) = usable() {
+                if let Some(journal) = wanted.usable(id).await? {
                     return Ok((journal, lock));
                 }
             }
         }
-        (tools.say)(LEFT_BEHIND);
+    }
+    tokio::task::spawn_blocking(move || wanted.make())
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// What a new run is made from. Its disk work runs on a blocking thread, as
+/// the library may be on a slow network drive.
+#[derive(Clone)]
+struct NewRun {
+    data_dir: PathBuf,
+    records: PathBuf,
+    staging_dir: PathBuf,
+    library: PathBuf,
+    download_id: String,
+    links: Vec<String>,
+}
+
+impl NewRun {
+    /// The record of the earlier run `id`, if this download can go on in it.
+    async fn usable(&self, id: &str) -> Result<Option<RunJournal>, String> {
+        let (me, id) = (self.clone(), id.to_string());
+        tokio::task::spawn_blocking(move || {
+            let machine_id = machine_id(&me.data_dir)?;
+            let record = RunJournal::load(&me.records, &id).ok().flatten();
+            Ok(record.filter(|j| {
+                j.state == RunState::Downloading
+                    && j.machine_id == machine_id
+                    && j.download_id == me.download_id
+                    && j.staging_dir == me.staging_dir.join(&id)
+                    && j.library_root == me.library
+                    && j.library_identity == identity_or_unknown(&me.library)
+                    && is_real_folder(&j.staging_dir)
+            }))
+        })
+        .await
+        .map_err(|e| e.to_string())?
     }
 
-    let run_id = new_run_id(records, &place.staging_dir)?;
-    let lock = RunLock::try_take(records, &run_id)?
-        .ok_or("another copy of MeedyaDL is using the same working folder")?;
-    let journal = RunJournal {
-        version: RUN_JOURNAL_VERSION,
-        machine_id,
-        download_id: start.attempt.id.clone(),
-        links: start.urls.to_vec(),
-        history_id: None,
-        first_started_at: SystemTime::now(),
-        staging_dir: place.staging_dir.join(&run_id),
-        library_root: place.library.clone(),
-        library_identity: identity_or_unknown(&place.library),
-        same_drive: false,
-        state: RunState::Downloading,
-        plan: None,
-        files: Vec::new(),
-        records_updated: false,
-        run_id,
-    };
-    journal.save(records)?;
-    let made = write_markers(&place.staging_dir).and_then(|()| {
-        if !is_real_folder(&place.staging_dir) {
-            return Err("the working folder is a shortcut to somewhere else".to_string());
+    /// Makes the run. The record is saved before the folder is made. Blocks.
+    fn make(self) -> Result<(RunJournal, RunLock), String> {
+        let machine_id = machine_id(&self.data_dir)?;
+        let run_id = new_run_id(&self.records, &self.staging_dir)?;
+        let lock = RunLock::try_take(&self.records, &run_id)?
+            .ok_or("another copy of MeedyaDL is using the same working folder")?;
+        let journal = RunJournal {
+            version: RUN_JOURNAL_VERSION,
+            machine_id,
+            download_id: self.download_id,
+            links: self.links,
+            history_id: None,
+            first_started_at: SystemTime::now(),
+            staging_dir: self.staging_dir.join(&run_id),
+            library_identity: identity_or_unknown(&self.library),
+            library_root: self.library,
+            same_drive: false,
+            state: RunState::Downloading,
+            plan: None,
+            files: Vec::new(),
+            records_updated: false,
+            run_id,
+        };
+        journal.save(&self.records)?;
+        let made = write_markers(&self.staging_dir).and_then(|()| {
+            if !is_real_folder(&self.staging_dir) {
+                return Err("the working folder is a shortcut to somewhere else".to_string());
+            }
+            std::fs::create_dir(&journal.staging_dir)
+                .map_err(|e| format!("the working folder could not be made: {e}"))
+        });
+        if let Err(why) = made {
+            // Nothing was put anywhere, so the record says nothing of use.
+            let _ = std::fs::remove_file(RunJournal::path_in(&self.records, &journal.run_id));
+            return Err(why);
         }
-        std::fs::create_dir(&journal.staging_dir)
-            .map_err(|e| format!("the working folder could not be made: {e}"))
-    });
-    if let Err(why) = made {
-        // Nothing was put anywhere, so the record says nothing of use.
-        let _ = std::fs::remove_file(RunJournal::path_in(records, &journal.run_id));
-        return Err(why);
+        Ok((journal, lock))
     }
-    Ok((journal, lock))
 }
 
 /// Waits a short while for the lock of a run that is just being let go of.
@@ -484,13 +560,18 @@ impl Run {
 
     /// Notes that GAMDL is done and the tidying-up begins. From here on the
     /// folder is not used again by a retry.
-    pub(crate) fn mark_processing(&self, history_id: Option<&str>) {
-        let mut journal = locked(&self.journal);
-        journal.state = RunState::Processing;
-        if history_id.is_some() {
-            journal.history_id = history_id.map(str::to_string);
-        }
-        if let Err(e) = journal.save(&self.records) {
+    pub(crate) async fn mark_processing(self: &Arc<Self>, history_id: Option<&str>) {
+        let (me, history_id) = (self.clone(), history_id.map(str::to_string));
+        let saved = tokio::task::spawn_blocking(move || {
+            let mut journal = locked(&me.journal);
+            journal.state = RunState::Processing;
+            if history_id.is_some() {
+                journal.history_id = history_id;
+            }
+            journal.save(&me.records)
+        })
+        .await;
+        if let Err(e) = saved.map_err(|e| e.to_string()).and_then(|saved| saved) {
             log::warn!("Staged run {}: {e}", self.run_id);
         }
     }
@@ -610,6 +691,11 @@ impl Run {
             return self.leave_for_later(LATER_STUCK).await;
         }
 
+        self.move_and_tell().await
+    }
+
+    /// The move itself, and what the person is told of it.
+    async fn move_and_tell(self: &Arc<Self>) -> StagedEnd {
         let moved = self.move_in_showing_progress().await;
         let mut end = match moved {
             Ok(Ok(end)) => end,
@@ -624,12 +710,30 @@ impl Run {
             q.ended_outside(&self.attempt)
         };
         if ended.is_some_and(|e| e != EndedOutside::StoppedAsStuck) {
-            (self.tools.say)(KEPT_AFTER_CANCEL);
+            let whole = end.end == End::Moved && self.everything_moved();
+            (self.tools.say)(if whole {
+                KEPT_AFTER_CANCEL
+            } else {
+                PART_KEPT_AFTER_CANCEL
+            });
         }
         if self.shutdown.is_triggered() && end.end == End::Later {
             end = StagedEnd::plain(End::Quitting);
         }
         end
+    }
+
+    /// Whether the whole plan was carried out.
+    fn everything_moved(&self) -> bool {
+        let state = locked(&self.journal).state;
+        !matches!(state, RunState::ReadyToPublish | RunState::Publishing)
+    }
+
+    /// Whether any file of this run went into the library.
+    fn something_moved(&self) -> bool {
+        let journal = locked(&self.journal);
+        let mut files = journal.files.iter();
+        files.any(|f| matches!(f.result, FileResult::Moved { .. }))
     }
 
     /// The point of no return: `false` when the item ended from outside, else
@@ -851,18 +955,18 @@ impl Run {
     where
         F: std::future::Future<Output = HashMap<PathBuf, SavedVerdict>>,
     {
-        self.mark_processing(None);
+        self.mark_processing(None).await;
         let in_flight = new_in_flight_writes();
         if let Some(end) = self.wait_for_writers(&in_flight, cut_short, limit).await {
             return end;
         }
-        if holds_no_file(&self.run_dir) {
+        if holds_no_file_now(&self.run_dir).await {
             // Dropping the run removes the empty folder.
             return StagedEnd::plain(End::EndedOutside);
         }
         let verdicts = check(self.run_files()).await;
         let end = self.finish(verdicts).await;
-        if end.end == End::Moved {
+        if end.end == End::Moved && self.something_moved() {
             (self.tools.say)(FAILED_BUT_MOVED);
         }
         end
@@ -943,17 +1047,102 @@ enum AtEnd {
     Leave,
 }
 
-fn at_end(q: &DownloadQueue, attempt: &Attempt, run_id: &str) -> AtEnd {
-    match q.ended_outside(attempt) {
-        Some(EndedOutside::Cancelled | EndedOutside::Removed) => AtEnd::ThrowAway,
-        Some(EndedOutside::Replaced)
-            if q.items
-                .iter()
-                .any(|i| i.status.id == attempt.id && i.staging_run.as_deref() == Some(run_id)) =>
+fn at_end(q: &mut DownloadQueue, attempt: &Attempt, run_id: &str) -> AtEnd {
+    let item = q
+        .items
+        .iter()
+        .find(|i| i.status.id == attempt.id && i.staging_run.as_deref() == Some(run_id));
+    let Some(item) = item else {
+        // Removed, or given another folder. Only a cancel is a reason to throw
+        // away what had arrived.
+        return if q.staged_runs.cancelled.remove(run_id) {
+            AtEnd::ThrowAway
+        } else {
+            AtEnd::Leave
+        };
+    };
+    match item.status.state {
+        DownloadState::Cancelled if !q.staged_runs.failed.contains(run_id) => AtEnd::ThrowAway,
+        DownloadState::Queued | DownloadState::Downloading | DownloadState::Processing
+            if item.attempt != attempt.number =>
         {
             AtEnd::UsedAgain
         }
         _ => AtEnd::Leave,
+    }
+}
+
+/// What the queue remembers about working folders whose item is cancelled or
+/// removed. A folder is thrown away only for a download that was cancelled, or
+/// removed while it waited, and that had never been marked failed: a failed
+/// download has told the person that its files are kept.
+#[derive(Debug, Default)]
+pub(crate) struct StagedRuns {
+    /// Runs of a waiting or running item whose download had failed before, or
+    /// for which that is not known.
+    failed: HashSet<String>,
+    /// Runs to throw away once nothing holds them.
+    cancelled: HashSet<String>,
+    /// Runs nothing holds, or will hold again.
+    dropped: Vec<LetGo>,
+}
+
+/// One entry of [`StagedRuns::dropped`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LetGo {
+    download_id: String,
+    run_id: String,
+    throw_away: bool,
+}
+
+impl StagedRuns {
+    /// The item was shown as failed, and MeedyaDL is about to queue it again
+    /// in the same folder. (A failed item needs no note while its state says
+    /// so.)
+    pub(crate) fn note_failed(&mut self, item: &QueueItem) {
+        self.failed.extend(item.staging_run.clone());
+    }
+
+    /// A cancelled item, or a removed one that had not failed, gives up its
+    /// folder. `waiting`: no run of it was going on.
+    pub(crate) fn let_go(&mut self, item: &mut QueueItem, waiting: bool) {
+        let Some(run_id) = item.staging_run.take() else {
+            return;
+        };
+        let throw_away = !self.failed.contains(&run_id);
+        if throw_away {
+            self.cancelled.insert(run_id.clone());
+        }
+        if waiting {
+            self.dropped.push(LetGo {
+                download_id: item.status.id.clone(),
+                run_id,
+                throw_away,
+            });
+        }
+    }
+
+    /// The item is about to be removed from the queue, if its state allows it.
+    pub(crate) fn removed(&mut self, item: &mut QueueItem) {
+        match item.status.state {
+            DownloadState::Queued => self.let_go(item, true),
+            DownloadState::Cancelled => self.let_go(item, false),
+            _ => {}
+        }
+    }
+
+    /// The working folder of an item read from the saved queue. Forgotten
+    /// while the route is off: the item then goes the usual way, and the
+    /// folder and its record stay. Whether the download had failed is not
+    /// saved, so the folder is never thrown away for a cancel.
+    pub(crate) fn restored(&mut self, run_id: Option<String>) -> Option<String> {
+        self.restored_when(STAGING_ROUTE_READY, run_id)
+    }
+
+    fn restored_when(&mut self, ready: bool, run_id: Option<String>) -> Option<String> {
+        let run_id = run_id.filter(|_| ready);
+        self.failed.extend(run_id.clone());
+        run_id
     }
 }
 
@@ -982,8 +1171,8 @@ impl Drop for Run {
         let in_flight = locked(&self.in_flight).take();
         runtime.spawn(async move {
             let Some(lock) = lock else { return };
-            let what = at_end(&*queue.lock().await, &attempt, &run_id);
-            let empty = holds_no_file(&run_dir);
+            let what = at_end(&mut *queue.lock().await, &attempt, &run_id);
+            let empty = holds_no_file_now(&run_dir).await;
             match what {
                 AtEnd::UsedAgain => return,
                 AtEnd::Leave if !empty => {
@@ -1056,6 +1245,14 @@ fn holds_no_file(dir: &Path) -> bool {
     }
 }
 
+/// [`holds_no_file`] on a blocking thread: the folder may be on a slow drive.
+async fn holds_no_file_now(dir: &Path) -> bool {
+    let dir = dir.to_path_buf();
+    tokio::task::spawn_blocking(move || holds_no_file(&dir))
+        .await
+        .unwrap_or(false)
+}
+
 /// Throws away the run `lock` is for: its folder with everything in it, then
 /// its record. Refused, with nothing changed, unless the record is this
 /// computer's, nothing has been moved yet, and the folder is a real folder
@@ -1105,21 +1302,40 @@ fn discard_run(data_dir: &Path, records: &Path, lock: &RunLock) -> Result<(), St
     std::fs::remove_file(RunJournal::path_in(records, run_id)).map_err(|e| e.to_string())
 }
 
-/// Throws away the working folders of waiting items that were cancelled or
-/// removed ([`DownloadQueue::dropped_runs`]).
+/// Deals with the working folders of waiting items that were cancelled or
+/// removed ([`StagedRuns`]), in the background: a folder may still be held for
+/// a while, and the queue must not wait for it.
 pub(crate) async fn discard_dropped(app: &AppHandle, queue: &QueueHandle) {
-    let runs = std::mem::take(&mut queue.lock().await.dropped_runs);
+    let runs = std::mem::take(&mut queue.lock().await.staged_runs.dropped);
     if runs.is_empty() {
         return;
     }
     let shutdown = tauri::Manager::state::<ShutdownSignal>(app).inner().clone();
     let data_dir = crate::utils::platform::get_app_data_dir(app);
-    discard_all(&data_dir, runs, &shutdown).await;
+    let app = app.clone();
+    tokio::spawn(async move {
+        let say = |id: &str, line: &str| emit_download_log(&app, id, line);
+        discard_all(&data_dir, runs, &shutdown, &say).await;
+    });
 }
 
-async fn discard_all(data_dir: &Path, runs: Vec<String>, shutdown: &ShutdownSignal) {
+async fn discard_all(
+    data_dir: &Path,
+    runs: Vec<LetGo>,
+    shutdown: &ShutdownSignal,
+    say: &(dyn Fn(&str, &str) + Send + Sync),
+) {
     let records = records_dir(data_dir);
-    for run_id in runs {
+    for LetGo {
+        download_id,
+        run_id,
+        throw_away,
+    } in runs
+    {
+        if !throw_away {
+            say(&download_id, LEFT_BEHIND_UNKNOWN);
+            continue;
+        }
         let result = match take_lock(&records, &run_id, shutdown).await {
             Ok(Some(lock)) => {
                 let (data_dir, records) = (data_dir.to_path_buf(), records.clone());

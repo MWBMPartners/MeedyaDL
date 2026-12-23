@@ -816,10 +816,9 @@ pub struct DownloadQueue {
     /// holds the queue back, so an unattended overnight queue still ends
     /// (and still shuts the computer down, if that was asked for).
     live_stalled_runs: Vec<LiveStalledRun>,
-    /// Working folders (#1448) of waiting items that were cancelled or removed
-    /// before anything ran again: nothing else would throw them away. Emptied
-    /// by `staging::live::discard_dropped`.
-    pub(crate) dropped_runs: Vec<String>,
+    /// What is known of the working folders of cancelled, removed and failed
+    /// items (#1448). Always empty while no download is staged.
+    pub(crate) staged_runs: staging::live::StagedRuns,
 }
 
 /// One run the stall check marked failed that has not ended yet (#1432).
@@ -995,7 +994,7 @@ impl DownloadQueue {
             ran_since_drain: false,
             paused: false,
             live_stalled_runs: Vec::new(),
-            dropped_runs: Vec::new(),
+            staged_runs: Default::default(),
         }
     }
 
@@ -1144,7 +1143,8 @@ impl DownloadQueue {
 
         let incoming: HashSet<String> = urls.iter().map(|u| normalize_url_for_dedup(u)).collect();
         let original_len = self.items.len();
-        self.items.retain(|item| {
+        let staged_runs = &mut self.staged_runs;
+        self.items.retain_mut(|item| {
             let is_terminal = matches!(
                 item.status.state,
                 DownloadState::Complete | DownloadState::Error | DownloadState::Cancelled
@@ -1154,7 +1154,11 @@ impl DownloadQueue {
                 .urls
                 .iter()
                 .any(|u| incoming.contains(&normalize_url_for_dedup(u)));
-            !(is_terminal && matches_incoming)
+            let goes = is_terminal && matches_incoming;
+            if goes {
+                staged_runs.removed(item);
+            }
+            !goes
         });
 
         original_len - self.items.len()
@@ -1298,7 +1302,7 @@ impl DownloadQueue {
             match item.status.state {
                 DownloadState::Queued => {
                     item.status.state = DownloadState::Cancelled;
-                    self.dropped_runs.extend(item.staging_run.take());
+                    self.staged_runs.let_go(item, true);
                     // A new attempt number, so nothing from the cancelled
                     // run can act on the item any more (#1432).
                     retire_running_attempt(
@@ -1378,9 +1382,7 @@ impl DownloadQueue {
                     self.end_live_stalled_run(n);
                 }
                 if let Some(mut item) = self.items.remove(idx) {
-                    if item.status.state == DownloadState::Queued {
-                        self.dropped_runs.extend(item.staging_run.take());
-                    }
+                    self.staged_runs.removed(&mut item);
                     remember_removed_finished(
                         &mut self.removed_finished,
                         &self.extra_lyrics_running,
@@ -1400,8 +1402,11 @@ impl DownloadQueue {
     /// Number of items removed.
     pub fn clear_finished(&mut self) -> usize {
         let before = self.items.len();
-        for item in &self.items {
+        for item in &mut self.items {
             remember_removed_finished(&mut self.removed_finished, &self.extra_lyrics_running, item);
+            if item.status.state == DownloadState::Cancelled {
+                self.staged_runs.removed(item);
+            }
         }
         self.items.retain(|item| {
             !matches!(
@@ -1442,9 +1447,7 @@ impl DownloadQueue {
         }
         for item in &mut self.items {
             remember_removed_finished(&mut self.removed_finished, &self.extra_lyrics_running, item);
-            if item.status.state == DownloadState::Queued {
-                self.dropped_runs.extend(item.staging_run.take());
-            }
+            self.staged_runs.removed(item);
         }
         self.items.retain(|item| {
             matches!(
@@ -1524,7 +1527,7 @@ impl DownloadQueue {
             match item.status.state {
                 DownloadState::Queued => {
                     item.status.state = DownloadState::Cancelled;
-                    self.dropped_runs.extend(item.staging_run.take());
+                    self.staged_runs.let_go(item, true);
                     // Same as `cancel`: retire the attempt (#1432).
                     retire_running_attempt(
                         item,
@@ -2416,6 +2419,8 @@ impl DownloadQueue {
             return None;
         }
 
+        self.staged_runs.note_failed(item);
+
         // Rewrite every URL on the item. The helper is a no-op for any URL
         // shape it can't safely rewrite, so /library/ URLs and other novel
         // forms in a multi-URL request pass through unchanged — the queue
@@ -3057,6 +3062,7 @@ impl DownloadQueue {
         }) else {
             return false;
         };
+        self.staged_runs.note_failed(item);
         reset_for_fresh_run(
             item,
             settings,
@@ -3377,6 +3383,7 @@ impl DownloadQueue {
             return false;
         };
         // MeedyaDL's own retry carries on in the same working folder (#1448).
+        self.staged_runs.note_failed(item);
         let staging_run = item.staging_run.clone();
         let queued = self.retry_without_wrapper(&attempt.id, settings);
         if let Some(item) = self.items.iter_mut().find(|i| i.status.id == attempt.id) {
@@ -3584,7 +3591,7 @@ impl DownloadQueue {
                 reported_paths: Vec::new(),
                 already_there: Vec::new(),
                 run_output: None,
-                staging_run: p.staging_run,
+                staging_run: self.staged_runs.restored(p.staging_run),
                 // A fresh attempt number for a restored item (#1432).
                 attempt: take_attempt_number(&mut self.next_attempt),
                 stalled_attempt: None,

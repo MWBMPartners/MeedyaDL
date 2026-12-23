@@ -9787,9 +9787,20 @@ fn an_old_queue_file_loads_and_the_working_folder_name_survives_a_save() {
 
     let mut queue = DownloadQueue::new();
     queue.restore_items(back, &AppSettings::default());
-    assert_eq!(queue.items[0].staging_run.as_deref(), Some("ab12cd34"));
+    // Taken up again only when downloads can use it: with the route off,
+    // "Open Folder" would otherwise be missing (#1448).
+    let kept = staging::choice::STAGING_ROUTE_READY.then_some("ab12cd34");
+    assert_eq!(queue.items[0].staging_run.as_deref(), kept);
     assert_eq!(
         queue.get_persistable_items()[0].staging_run.as_deref(),
-        Some("ab12cd34")
+        kept
     );
+    let attempt = queue.next_pending().expect("queued again").attempt;
+    queue.update_item_progress(
+        &attempt,
+        &GamdlOutputEvent::Complete {
+            path: "/m/A/01.m4a".to_string(),
+        },
+    );
+    assert_eq!(queue.items[0].status.output_path.is_some(), kept.is_none());
 }

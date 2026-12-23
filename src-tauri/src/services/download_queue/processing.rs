@@ -2082,9 +2082,6 @@ pub fn process_queue(
                         // The item stays in Processing state until all background
                         // tasks complete, keeping the progress bar active.
                         q.set_processing(&attempt);
-                        if let Some(run) = &staged {
-                            run.mark_processing(Some(&history_entry_id));
-                        }
                         let mut all_warnings = warnings.clone();
                         if warnings.iter().any(|w| process::is_io_error(w)) {
                             all_warnings.push(
@@ -2127,6 +2124,10 @@ pub fn process_queue(
                         drop(q);
                         result
                     };
+                    // Written to disk, so not while the queue is locked.
+                    if let Some(run) = &staged {
+                        run.mark_processing(Some(&history_entry_id)).await;
+                    }
 
                     // Verify the output path actually exists on disk. If GAMDL
                     // reported a path but the file/folder is missing, add a warning.
