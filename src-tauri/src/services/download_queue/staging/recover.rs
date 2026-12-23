@@ -60,6 +60,7 @@ use super::super::{
     load_settings_for_queue, process_queue, save_queue_to_disk, DownloadQueue, InstallWaiting,
     QueueHandle, ShutdownSignal,
 };
+use super::album_loudness::{self, Halt, Outcome};
 use super::failed_keep::{self, AtStart, Check, KeptSong, KEPT_DIR_NAME};
 use super::journal::{
     fingerprint, forget_cancelled, machine_id, records_dir, FileResult, Recovery, RunJournal,
@@ -68,7 +69,7 @@ use super::journal::{
 use super::live::{carry_out, check_at, discard_run, holds_no_file, make_plan, End, Tools};
 use super::plan::{PublishPlan, SavedVerdict, StagedFile, Step};
 use super::publish::{files_left, plan_left_files_again, remove_empty_tree, set_plan, Publisher};
-use super::{after_publish, album_loudness, facts};
+use super::{after_publish, facts};
 use crate::models::download::DownloadState;
 use crate::services::download_check::expect_for;
 use crate::services::held_files::{self, HoldWhere};
@@ -734,16 +735,28 @@ impl Finisher {
                 }
             }
         }
-        lines.extend(self.album_loudness(&records, &mut run, &lock));
+        let loudness = self.album_loudness(&records, &mut run, &lock);
+        lines.extend(loudness.lines);
         self.tell(&mut self.queue.blocking_lock(), &run, &lines);
-        tidy(&self.tools.data_dir, &records, &run, machine, lock)?;
+        // The record is what says it is still owed.
+        if !loudness.unfinished {
+            tidy(&self.tools.data_dir, &records, &run, machine, lock)?;
+        }
         Ok(lines)
     }
 
     /// The album loudness still owed for `run`, if its move ended before that
     /// was looked at.
-    fn album_loudness(&self, records: &Path, run: &mut RunJournal, lock: &RunLock) -> Vec<String> {
-        album_loudness::run(&self.tools, records, run, lock, Some(&self.stop))
+    fn album_loudness(&self, records: &Path, run: &mut RunJournal, lock: &RunLock) -> Outcome {
+        album_loudness::run(&self.tools, records, run, lock, &|| self.halt_loudness())
+    }
+
+    fn halt_loudness(&self) -> Halt {
+        if self.stopped() {
+            Halt::Later
+        } else {
+            Halt::No
+        }
     }
 
     /// Carries out the plan of `run`, and answers what to tell the person.
@@ -760,7 +773,8 @@ impl Finisher {
         let moved = |r: &FileResult| matches!(r, FileResult::Moved { .. });
         let discarded = |r: &FileResult| matches!(r, FileResult::Discarded { .. });
         let mut lines = Vec::new();
-        let end = carry_out(&self.tools, records, run, lock, Some(&self.stop))?;
+        let halt = || self.halt_loudness();
+        let end = carry_out(&self.tools, records, run, lock, Some(&self.stop), &halt)?;
         if end.end == End::Moved {
             if settled(run, moved) > 0 {
                 lines.push(NOW_IN.into());
@@ -1148,10 +1162,13 @@ impl Finisher {
             if run.recovery(machine) == Recovery::ApplyUpdates {
                 self.apply(&records, machine, &mut run, &lock)?;
             }
-            for line in self.album_loudness(&records, &mut run, &lock) {
-                self.say(&run, &line);
+            let loudness = self.album_loudness(&records, &mut run, &lock);
+            for line in &loudness.lines {
+                self.say(&run, line);
             }
-            tidy(&self.tools.data_dir, &records, &run, machine, lock)?;
+            if !loudness.unfinished {
+                tidy(&self.tools.data_dir, &records, &run, machine, lock)?;
+            }
         }
         Ok(())
     }

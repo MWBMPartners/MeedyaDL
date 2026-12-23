@@ -88,6 +88,9 @@ pub struct KeptSong {
     /// The link it was downloaded from.
     #[serde(default)]
     pub link: String,
+    /// Its download was a link to one song (D-139, D-156).
+    #[serde(default)]
+    pub single_song: bool,
     #[serde(default)]
     pub song_id: Option<String>,
     /// Starts that still check it again.
@@ -247,6 +250,7 @@ pub struct Keep<'a> {
     pub run_id: String,
     pub library_root: &'a Path,
     pub link: String,
+    pub single_song: bool,
     pub song_id: Option<String>,
     /// Seconds since 1 January 1970.
     pub now: i64,
@@ -314,6 +318,7 @@ pub fn keep(req: &Keep<'_>) -> Result<Vec<Result<PathBuf, Refused>>, String> {
                 media: media.rel.clone(),
                 files: req.files.iter().map(listed).collect(),
                 link: req.link.clone(),
+                single_song: req.single_song,
                 song_id: req.song_id.clone(),
                 runs_left: RETRIES,
                 kept_at: req.now,
@@ -892,6 +897,7 @@ fn publish_kept(
         records_updated: false,
         check_tries: 0,
         loudness_covered: 0,
+        single_song: song.single_song,
     };
     set_plan(&mut record, plan, &staged)?;
     record.save(deps.publisher.journal_dir)?;

@@ -120,6 +120,7 @@ impl Rig {
             records_updated: false,
             check_tries: 0,
             loudness_covered: 0,
+            single_song: false,
         };
         std::fs::create_dir_all(&run.staging_dir).unwrap();
         for (rel, text) in files {
@@ -436,7 +437,14 @@ fn a_move_that_was_broken_off_is_finished() {
     // before the record could say so.
     let library = rig.lib();
     publish::stop_before_a_change(|| {});
-    let _ = carry_out(&rig.finisher.tools, &rig.records(), &mut run, &lock, None);
+    let _ = carry_out(
+        &rig.finisher.tools,
+        &rig.records(),
+        &mut run,
+        &lock,
+        None,
+        &|| crate::services::download_queue::staging::album_loudness::Halt::No,
+    );
     publish::stop_before_changes(false);
     drop(lock);
     std::fs::rename(at(&run.staging_dir, SONG), at(&library, SONG)).unwrap();
@@ -1291,4 +1299,52 @@ async fn a_cancelled_run_that_cannot_be_removed_is_not_said_to_be_kept() {
     rig.finisher.run().await;
     assert_eq!(text(&run.staging_dir, SONG), "one");
     assert!(rig.said("could not be removed yet") && !rig.said("still in its working"));
+}
+
+/// Closed while the album is being measured: the record stays, and the next
+/// start measures it.
+#[tokio::test]
+async fn album_loudness_stopped_at_closing_is_done_at_the_next_start() {
+    use crate::services::download_queue::staging::album_loudness::AlbumGain;
+    let mut rig = Rig::new();
+    rig.finisher.check_fully = Arc::new(|_| SavedVerdict::Passed);
+    for (rel, id) in [(SONG, "1"), (TWO, "2")] {
+        let root = if id == "1" {
+            rig.lib()
+        } else {
+            rig.run("aaaa1111", RunState::Processing, &[]).staging_dir
+        };
+        real_song(&root, rel, id);
+        let path = at(&root, rel);
+        let mut tag = mp4ameta::Tag::read_from_path(&path).unwrap();
+        tag.set_data(
+            mp4ameta::FreeformIdent::new_static("MeedyaMeta", "AppleMusicAlbumId"),
+            mp4ameta::Data::Utf8("100".to_string()),
+        );
+        tag.write_to_path(&path).unwrap();
+    }
+    let measured = Arc::new(AtomicUsize::new(0));
+    let (count, stop) = (measured.clone(), rig.finisher.stop.clone());
+    let tools = Arc::get_mut(&mut rig.finisher.tools).unwrap();
+    tools.loudness = Some(AlbumGain {
+        reference_level: -18.0,
+        prevent_clipping: false,
+        measure: Box::new(move |_, _| {
+            if count.fetch_add(1, Ordering::SeqCst) == 0 {
+                stop.store(true, Ordering::SeqCst);
+            }
+            Ok((-12.0, 0.5))
+        }),
+        cloud_only: Box::new(|_| false),
+    });
+    rig.finisher.run().await;
+    assert!(at(&rig.lib(), TWO).exists());
+    assert_eq!(measured.load(Ordering::SeqCst), 1);
+    let record = rig.record("aaaa1111").expect("it is still owed");
+    assert_eq!(record.loudness_covered, 0);
+
+    rig.finisher.stop.store(false, Ordering::SeqCst);
+    rig.finisher.run().await;
+    assert_eq!(measured.load(Ordering::SeqCst), 3);
+    assert!(rig.record("aaaa1111").is_none());
 }

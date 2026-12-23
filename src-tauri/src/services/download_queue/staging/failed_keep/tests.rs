@@ -79,6 +79,7 @@ impl Rig {
             run_id: "run1".into(),
             library_root: &self.at("lib"),
             link: "https://music.apple.com/x".into(),
+            single_song: false,
             song_id: Some("42".into()),
             now: 0,
             files,
@@ -353,6 +354,7 @@ fn with_a_move_planned(r: &Rig) -> KeptSong {
         records_updated: false,
         check_tries: 0,
         loudness_covered: 0,
+        single_song: false,
     };
     set_plan(&mut record, PublishPlan { steps, ask: None }, &staged).unwrap();
     record.save(&r.at("records")).unwrap();
@@ -455,6 +457,7 @@ fn a_list_that_cannot_be_read_is_never_written_over() {
         run_id: "run1".into(),
         library_root: &r.at("lib"),
         link: String::new(),
+        single_song: false,
         song_id: None,
         now: 0,
         files: vec![file],
@@ -521,6 +524,7 @@ fn run_with_a_failed_song(r: &Rig) -> RunJournal {
         records_updated: false,
         check_tries: 0,
         loudness_covered: 0,
+        single_song: false,
     };
     set_plan(&mut record, PublishPlan { steps, ask: None }, &staged).unwrap();
     record
@@ -609,6 +613,7 @@ fn another_song_is_never_added_to_an_entry() {
         run_id: "run1".into(),
         library_root: &r.at("lib"),
         link: String::new(),
+        single_song: false,
         song_id: None,
         now: 0,
         files: vec![other],
@@ -767,6 +772,7 @@ fn run_with_a_failed_song_record(r: &Rig) -> RunJournal {
         records_updated: false,
         check_tries: 0,
         loudness_covered: 0,
+        single_song: false,
     }
 }
 

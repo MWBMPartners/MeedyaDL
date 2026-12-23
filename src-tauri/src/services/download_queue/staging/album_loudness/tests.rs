@@ -3,6 +3,7 @@
 //
 // Paths are compared as paths, never as text: Windows joins with "\".
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
@@ -23,6 +24,7 @@ struct Rig {
     tools: Tools,
     /// Songs measured, by file name.
     measured: Arc<Mutex<Vec<String>>>,
+    single_song: bool,
 }
 
 impl Rig {
@@ -42,6 +44,10 @@ impl Rig {
         let notes = Box::leak(Box::new(tag_save::Store::at(&dir.path().join("notes"))));
         let measured: Arc<Mutex<Vec<String>>> = Arc::default();
         let seen = measured.clone();
+        // Set by measuring a song named "moves": the songs named "later" are
+        // in the cloud from then on.
+        let moved = Arc::new(AtomicBool::new(false));
+        let gone = moved.clone();
         let tools = Tools {
             data_dir: data,
             store,
@@ -52,20 +58,27 @@ impl Rig {
             loudness: Some(AlbumGain {
                 reference_level: -18.0,
                 prevent_clipping: false,
-                measure: Box::new(move |path| {
+                measure: Box::new(move |path, _| {
                     seen.lock().unwrap().push(name(path));
+                    if name(path).contains("moves") {
+                        moved.store(true, Ordering::SeqCst);
+                    }
                     if name(path).contains("broken") {
                         return Err("no sound".into());
                     }
                     Ok((-12.0, 0.5))
                 }),
-                cloud_only: Box::new(|path| name(path).contains("cloud")),
+                cloud_only: Box::new(move |path| {
+                    name(path).contains("cloud")
+                        || (name(path).contains("later") && gone.load(Ordering::SeqCst))
+                }),
             }),
         };
         Self {
             dir,
             tools,
             measured,
+            single_song: false,
         }
     }
 
@@ -86,6 +99,16 @@ impl Rig {
 
     /// The loudness step for a run that moved `songs` in.
     fn run(&self, songs: &[&PathBuf], covered: u32) -> (Vec<String>, RunJournal) {
+        let (outcome, journal) = self.run_halting(songs, covered, &|| Halt::No);
+        (outcome.lines, journal)
+    }
+
+    fn run_halting(
+        &self,
+        songs: &[&PathBuf],
+        covered: u32,
+        halt: &dyn Fn() -> Halt,
+    ) -> (Outcome, RunJournal) {
         let records = records_dir(&self.tools.data_dir);
         let files = songs
             .iter()
@@ -129,10 +152,11 @@ impl Rig {
             records_updated: true,
             check_tries: 0,
             loudness_covered: covered,
+            single_song: self.single_song,
         };
         let lock = RunLock::try_take(&records, "aaaa1111").unwrap().unwrap();
-        let lines = run(&self.tools, &records, &mut journal, &lock, None);
-        (lines, journal)
+        let outcome = run(&self.tools, &records, &mut journal, &lock, halt);
+        (outcome, journal)
     }
 }
 
@@ -294,4 +318,85 @@ fn it_is_done_once_and_again_only_when_more_songs_arrive() {
     rig.run(&[&a, &b], 1);
     assert_eq!(album_gain(&a).as_deref(), Some(NEW_GAIN));
     assert_eq!(album_gain(&b).as_deref(), Some(NEW_GAIN));
+}
+
+#[test]
+fn a_link_to_one_song_changes_no_other_song() {
+    let mut rig = Rig::new();
+    let old = rig.song("A/01.m4a", ALBUM);
+    let new = rig.song("A/02.m4a", ALBUM);
+    rig.single_song = true;
+    let (lines, _) = rig.run(&[&new], 0);
+    assert!(lines.is_empty() && rig.measured.lock().unwrap().is_empty());
+    assert_eq!((album_gain(&old), album_gain(&new)), (None, None));
+}
+
+#[test]
+fn stopped_while_measuring_is_owed_later_or_dropped_for_a_cancel() {
+    for (answer, unfinished, covered) in [(Halt::Later, true, 0), (Halt::Never, false, 1)] {
+        let rig = Rig::new();
+        let old = rig.song("A/01.m4a", ALBUM);
+        let new = rig.song("A/02.m4a", ALBUM);
+        let measured = rig.measured.clone();
+        let halt = move || {
+            if measured.lock().unwrap().is_empty() {
+                Halt::No
+            } else {
+                answer
+            }
+        };
+        let (outcome, journal) = rig.run_halting(&[&new], 0, &halt);
+        assert_eq!(
+            (outcome.unfinished, journal.loudness_covered),
+            (unfinished, covered)
+        );
+        assert!(outcome.lines.is_empty());
+        assert_eq!(rig.measured.lock().unwrap().len(), 1);
+        assert_eq!((album_gain(&old), album_gain(&new)), (None, None));
+    }
+}
+
+#[test]
+fn the_target_loudness_is_named_only_where_none_was() {
+    let rig = Rig::new();
+    let named = rig.song("A/01.m4a", ALBUM);
+    set(
+        &named,
+        "com.apple.iTunes",
+        "REPLAYGAIN_REFERENCE_LOUDNESS",
+        "-18.0 LUFS",
+    );
+    let new = rig.song("A/02.m4a", ALBUM);
+    rig.run(&[&new], 0);
+    assert_eq!(album_gain(&named).as_deref(), Some(NEW_GAIN));
+    assert_eq!(read(&named, "replaygain_reference_loudness"), None);
+    assert_eq!(
+        read(&new, "replaygain_reference_loudness").as_deref(),
+        Some("-18.00 LUFS")
+    );
+}
+
+#[test]
+fn one_album_that_cannot_be_measured_says_nothing_about_another() {
+    let rig = Rig::new();
+    let a_old = rig.song("A/01.m4a", ALBUM);
+    let a_new = rig.song("A/02.m4a", ALBUM);
+    let b_old = rig.song("A/03 broken.m4a", "200");
+    let b_new = rig.song("A/04.m4a", "200");
+    let (lines, _) = rig.run(&[&a_new, &b_new], 0);
+    assert_eq!(album_gain(&a_old).as_deref(), Some(NEW_GAIN));
+    assert_eq!((album_gain(&b_old), album_gain(&b_new)), (None, None));
+    assert_eq!(lines.len(), 1);
+    assert!(!lines[0].contains("No song there"), "{}", lines[0]);
+}
+
+#[test]
+fn a_song_moved_to_the_cloud_while_measuring_is_not_opened() {
+    let rig = Rig::new();
+    let first = rig.song("A/01 moves.m4a", ALBUM);
+    let second = rig.song("A/02 later.m4a", ALBUM);
+    let (lines, _) = rig.run(&[&second], 0);
+    assert_eq!(*rig.measured.lock().unwrap(), ["01 moves.m4a"]);
+    assert_eq!(lines.len(), 1);
+    assert_eq!((album_gain(&first), album_gain(&second)), (None, None));
 }

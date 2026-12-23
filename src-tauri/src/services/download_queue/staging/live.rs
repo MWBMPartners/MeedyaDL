@@ -36,6 +36,7 @@ use meedya_core::metadata::check::{CheckDepths, CheckRequest};
 use tauri::AppHandle;
 
 use super::super::checking::{check_and_repair, verdict_of, RunFiles};
+use super::super::enrichment::links_are_single_song;
 use super::super::lyrics_steps::{new_in_flight_writes, InFlightWrites};
 use super::super::run_folder::RunFolder;
 use super::super::{
@@ -43,6 +44,7 @@ use super::super::{
     ActiveSlotGuard, Attempt, AttemptWait, CompanionTaskHandle, DownloadQueue, EndedOutside,
     QueueHandle, QueueItem, ShutdownSignal,
 };
+use super::album_loudness::{self, Halt};
 use super::choice::{staging_choice, PlaceFacts, RunPlace, STAGING_ROUTE_READY};
 use super::journal::{
     forget_cancelled, identity_or_unknown, machine_id, new_run_id, note_cancelled, records_dir,
@@ -50,7 +52,7 @@ use super::journal::{
 };
 use super::plan::{plan_publish, PlanInput, PublishPlan, SavedVerdict, StagedFile, Step};
 use super::publish::{set_plan, Publisher, RunResult};
-use super::{after_publish, album_loudness, facts, writers};
+use super::{after_publish, facts, writers};
 use crate::models::download::DownloadState;
 use crate::models::gamdl_options::GamdlOptions;
 use crate::models::media_service::MediaServiceId;
@@ -390,6 +392,11 @@ async fn open_run(
     start: &Start<'_>,
     earlier: Option<&str>,
 ) -> Result<(RunJournal, RunLock), String> {
+    let rewritten = {
+        let q = start.queue.lock().await;
+        let item = q.items.iter().find(|i| i.status.id == start.attempt.id);
+        item.is_some_and(|i| i.request.urls_rewritten)
+    };
     let wanted = NewRun {
         data_dir: tools.data_dir.clone(),
         records: records.to_path_buf(),
@@ -397,6 +404,7 @@ async fn open_run(
         library: place.library.clone(),
         download_id: start.attempt.id.clone(),
         links: start.urls.to_vec(),
+        single_song: links_are_single_song(start.urls, rewritten),
     };
     if let Some(id) = earlier {
         if wanted.usable(id).await?.is_some() {
@@ -423,6 +431,7 @@ struct NewRun {
     library: PathBuf,
     download_id: String,
     links: Vec<String>,
+    single_song: bool,
 }
 
 impl NewRun {
@@ -457,6 +466,7 @@ impl NewRun {
             machine_id,
             download_id: self.download_id,
             links: self.links,
+            single_song: self.single_song,
             history_id: None,
             first_started_at: SystemTime::now(),
             staging_dir: self.staging_dir.join(&run_id),
@@ -852,7 +862,34 @@ impl Run {
         let mut journal = locked(&self.journal);
         let lock = locked(&self.lock);
         let lock = lock.as_ref().ok_or("its lock is gone")?;
-        carry_out(&self.tools, &self.records, &mut journal, lock, None)
+        carry_out(
+            &self.tools,
+            &self.records,
+            &mut journal,
+            lock,
+            None,
+            &|| self.halt_loudness(),
+        )
+    }
+
+    /// The files are moved whatever happens to the item, but no older song is
+    /// measured and rewritten for a download the person stopped.
+    fn halt_loudness(&self) -> Halt {
+        if self.shutdown.is_triggered() {
+            return Halt::Later;
+        }
+        // Not `blocking_lock`: this is also asked from inside the runtime.
+        for _ in 0..200 {
+            if let Ok(q) = self.queue.try_lock() {
+                return match q.ended_outside(&self.attempt) {
+                    None => Halt::No,
+                    Some(EndedOutside::StoppedAsStuck) => Halt::Later,
+                    Some(_) => Halt::Never,
+                };
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Halt::No
     }
 
     /// Points the queue item at the published files, if it is still this run's
@@ -955,6 +992,7 @@ pub(super) fn carry_out(
     journal: &mut RunJournal,
     lock: &RunLock,
     cancel: Option<&AtomicBool>,
+    halt_loudness: &dyn Fn() -> Halt,
 ) -> Result<StagedEnd, String> {
     let data_dir = tools.data_dir.as_path();
     let hold = HoldWhere::for_library(&journal.library_root, data_dir);
@@ -1018,7 +1056,8 @@ pub(super) fn carry_out(
             ));
         }
     }
-    warnings.extend(album_loudness::run(tools, records, journal, lock, cancel));
+    // An unfinished one needs nothing here: the record stays for the next start.
+    warnings.extend(album_loudness::run(tools, records, journal, lock, halt_loudness).lines);
     if journal.state == RunState::Publishing {
         warnings.push(
             "Some files could not be moved into your library yet. They are kept in this \

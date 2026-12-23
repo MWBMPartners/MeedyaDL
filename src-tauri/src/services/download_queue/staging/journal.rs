@@ -182,6 +182,10 @@ pub struct RunJournal {
     /// at (`album_loudness`).
     #[serde(default)]
     pub loudness_covered: u32,
+    /// The person asked for one song (D-139, D-156), so no other song is
+    /// changed for it.
+    #[serde(default)]
+    pub single_song: bool,
 }
 
 fn epoch() -> SystemTime {
@@ -653,6 +657,7 @@ mod tests {
             records_updated: true,
             check_tries: 0,
             loudness_covered: 0,
+            single_song: false,
         }
     }
 

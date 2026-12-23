@@ -683,6 +683,7 @@ impl Publisher<'_> {
             run_id: journal.run_id.clone(),
             library_root: &journal.library_root,
             link: journal.links.first().cloned().unwrap_or_default(),
+            single_song: journal.single_song,
             song_id: match &song.kind {
                 Kind::Media { id, .. } => id.clone(),
                 _ => None,

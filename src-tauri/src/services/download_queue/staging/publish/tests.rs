@@ -168,6 +168,7 @@ fn record_in(r: &Rig, staging: &str, plan: &PublishPlan, staged: &[StagedFile]) 
         records_updated: false,
         check_tries: 0,
         loudness_covered: 0,
+        single_song: false,
     };
     set_plan(&mut journal, plan.clone(), staged).unwrap();
     journal

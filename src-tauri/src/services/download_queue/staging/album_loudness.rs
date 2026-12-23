@@ -19,16 +19,19 @@
 //     file as it was, and the person is told;
 //   - a single song whose values were made for another target loudness, or
 //     that still waits for a check or repair, is left as it was;
-//   - every save goes through `tag_save` under the app-wide per-file lock.
+//   - every save goes through `tag_save` under the app-wide per-file lock;
+//   - a link to one song changes no other song (D-139, D-156).
 //
 // Reached only from `live` and `recover`; no download takes this route yet
 // (D-155).
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
-use meedya_core::metadata::publish as pubs;
+use meedya_core::metadata::{publish as pubs, CommonTag};
 use mp4ameta::{Data, FreeformIdent, Tag};
 use tauri::AppHandle;
 
@@ -41,7 +44,27 @@ use crate::services::replaygain_service::{self, DEFAULT_REFERENCE_LEVEL};
 use crate::utils::signs_of_life::sign;
 use crate::utils::tag_save::{self, read_tag_guarded, SaveWhat};
 
-type Measure = dyn Fn(&Path) -> Result<(f64, f64), String> + Send + Sync;
+/// Asks its second argument while it works and gives up once that says so.
+type Measure = dyn Fn(&Path, &dyn Fn() -> bool) -> Result<(f64, f64), String> + Send + Sync;
+
+/// Whether the step may go on. Asked only until the saving of an album has
+/// begun: that short part is always finished, so no album is left mixed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Halt {
+    No,
+    /// MeedyaDL is closing or has stopped waiting: it is owed at a later start.
+    Later,
+    /// The person cancelled or removed the download: it is not done at all.
+    Never,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct Outcome {
+    /// What the person should be told.
+    pub lines: Vec<String>,
+    /// It was stopped and is still owed: the run's record must be kept.
+    pub unfinished: bool,
+}
 
 /// What measuring an album again needs, passed in so that tests need no app.
 pub(super) struct AlbumGain {
@@ -66,12 +89,22 @@ impl AlbumGain {
         Some(Self {
             reference_level,
             prevent_clipping: settings.replaygain_prevent_clipping,
-            measure: Box::new(move |file| {
-                runtime.block_on(replaygain_service::measure_song(
-                    &app,
-                    file,
-                    reference_level,
-                ))
+            measure: Box::new(move |file, stopped| {
+                runtime.block_on(async {
+                    let job = replaygain_service::measure_song(&app, file, reference_level);
+                    tokio::pin!(job);
+                    loop {
+                        tokio::select! {
+                            done = &mut job => return done,
+                            // Dropping the job ends FFmpeg.
+                            () = tokio::time::sleep(Duration::from_millis(250)) => {
+                                if stopped() {
+                                    return Err("it was stopped".into());
+                                }
+                            }
+                        }
+                    }
+                })
             }),
             cloud_only: Box::new(|path| pubs::is_cloud_only(path).unwrap_or(true)),
         })
@@ -79,24 +112,27 @@ impl AlbumGain {
 }
 
 /// Measures the albums that `journal`'s songs were moved into, once the move
-/// is over, and answers what the person should be told. The download counts as
-/// complete whatever happens here. Blocks.
+/// is over. The download counts as complete whatever happens here. Blocks.
 pub(super) fn run(
     tools: &Tools,
     records: &Path,
     journal: &mut RunJournal,
     lock: &RunLock,
-    stop: Option<&AtomicBool>,
-) -> Vec<String> {
+    halt: &dyn Fn() -> Halt,
+) -> Outcome {
     let Some(gain) = &tools.loudness else {
-        return Vec::new();
+        return Outcome::default();
     };
     let over = matches!(
         journal.state,
         RunState::Published | RunState::PublishedWithLeft
     );
-    if !over || lock.run_id() != journal.run_id || !journal.library_root.is_dir() {
-        return Vec::new();
+    if journal.single_song
+        || !over
+        || lock.run_id() != journal.run_id
+        || !journal.library_root.is_dir()
+    {
+        return Outcome::default();
     }
     let moved: Vec<PathBuf> = journal
         .files
@@ -111,11 +147,10 @@ pub(super) fn run(
     let covered = journal.loudness_covered;
     let count = u32::try_from(moved.len()).unwrap_or(u32::MAX);
     if count <= covered {
-        return Vec::new();
+        return Outcome::default();
     }
 
-    let unstoppable = AtomicBool::new(false);
-    let stop = stop.unwrap_or(&unstoppable);
+    let halted = Cell::new(Halt::No);
     let new: BTreeSet<String> = moved.iter().map(|p| key(p)).collect();
     let mut folders: BTreeMap<&Path, Vec<&PathBuf>> = BTreeMap::new();
     for song in &moved {
@@ -133,8 +168,12 @@ pub(super) fn run(
             // Songs of this download moved in at an earlier try were already
             // there for the ones moved in now.
             again: covered > 0,
-            stop,
+            halt,
+            halted: &halted,
         };
+        if album.halted() {
+            break;
+        }
         match album.measure_again(&songs) {
             Ok(said) => lines.extend(said),
             Err(why) => lines.push(format!(
@@ -143,16 +182,21 @@ pub(super) fn run(
                 folder.display()
             )),
         }
-        if stop.load(Ordering::Relaxed) {
-            // Looked at again at the next start.
-            return Vec::new();
-        }
+    }
+    if halted.get() == Halt::Later {
+        return Outcome {
+            lines,
+            unfinished: true,
+        };
     }
     journal.loudness_covered = count;
     if let Err(e) = journal.save(records) {
         log::warn!("Staged run {}: {e}", journal.run_id);
     }
-    lines
+    Outcome {
+        lines,
+        unfinished: false,
+    }
 }
 
 /// A path as two spellings of it share it.
@@ -196,13 +240,27 @@ struct Album<'a> {
     folder: &'a Path,
     new: &'a BTreeSet<String>,
     again: bool,
-    stop: &'a AtomicBool,
+    halt: &'a dyn Fn() -> Halt,
+    halted: &'a Cell<Halt>,
 }
 
 impl Album<'_> {
+    /// Asks, and remembers the first answer that was not to go on.
+    fn halted(&self) -> bool {
+        if self.halted.get() == Halt::No {
+            self.halted.set((self.halt)());
+        }
+        self.halted.get() != Halt::No
+    }
+
+    /// Whether a song may be opened: a plain file that is on this computer.
+    fn openable(&self, song: &Path) -> bool {
+        song.symlink_metadata().is_ok_and(|m| m.is_file()) && !(self.gain.cloud_only)(song)
+    }
+
     /// `Err` when nothing was changed and the person should know why.
     fn measure_again(&self, moved: &[&PathBuf]) -> Result<Vec<String>, String> {
-        let songs = facts::album_songs(self.folder, self.stop)?;
+        let songs = facts::album_songs(self.folder, &AtomicBool::new(false))?;
         if songs.iter().all(|s| self.new.contains(&key(s))) && !self.again {
             // The whole of it is new: what it carries is right.
             return Ok(Vec::new());
@@ -213,9 +271,7 @@ impl Album<'_> {
         let mut numbered = Vec::new();
         let mut unsure = false;
         for song in songs {
-            let openable = song.symlink_metadata().is_ok_and(|m| m.is_file())
-                && !(self.gain.cloud_only)(&song);
-            let ids = if openable {
+            let ids = if self.openable(&song) {
                 sign();
                 album_ids(&song)
             } else {
@@ -242,7 +298,18 @@ impl Album<'_> {
             if members.len() < 2 || !(older || self.again) {
                 continue;
             }
-            lines.extend(self.save(&members)?);
+            if self.halted() {
+                break;
+            }
+            // One album that cannot be done says nothing about another.
+            match self.save(&members) {
+                Ok(said) => lines.extend(said),
+                Err(why) => lines.push(format!(
+                    "The album loudness of an album in {} was not updated: {why}. No song of \
+                     that album was changed for it.",
+                    self.folder.display()
+                )),
+            }
         }
         Ok(lines)
     }
@@ -250,14 +317,27 @@ impl Album<'_> {
     fn save(&self, members: &[&PathBuf]) -> Result<Vec<String>, String> {
         let mut tracks = Vec::new();
         for song in members {
-            if self.stop.load(Ordering::Relaxed) {
+            if self.halted() {
                 return Ok(Vec::new());
             }
             sign();
             (self.tools.still_busy)();
-            let measured = (self.gain.measure)(song)
-                .map_err(|e| format!("{} could not be measured: {e}", name(song)))?;
-            tracks.push(measured);
+            // Again, as measuring takes long and a file may have been moved
+            // to the cloud since: opening it would download it.
+            if !self.openable(song) {
+                return Err(format!(
+                    "{} is only in the cloud or can no longer be opened",
+                    name(song)
+                ));
+            }
+            match (self.gain.measure)(song, &|| self.halted()) {
+                Ok(measured) => tracks.push(measured),
+                Err(_) if self.halted() => return Ok(Vec::new()),
+                Err(e) => return Err(format!("{} could not be measured: {e}", name(song))),
+            }
+        }
+        if self.halted() {
+            return Ok(Vec::new());
         }
         let (gain, peak) = replaygain_service::album_values(
             &tracks,
@@ -265,16 +345,22 @@ impl Album<'_> {
             self.gain.prevent_clipping,
         );
         let tags = replaygain_service::album_tags(gain, peak);
+        let reference = (
+            CommonTag::ReplayGainReferenceLoudness,
+            format!("{:.2} LUFS", self.gain.reference_level),
+        );
         let mut left = Vec::new();
+        // Nothing stops this once it has begun.
         for song in members {
-            if self.stop.load(Ordering::Relaxed) {
-                break;
-            }
             sign();
             let _held = crate::utils::file_locks::global().lock_blocking(song);
             match self.may_write(song, &tags[0].1, &tags[1].1) {
-                Ok(false) => {}
-                Ok(true) => {
+                Ok(None) => {}
+                Ok(Some(no_reference)) => {
+                    let mut tags = tags.to_vec();
+                    if no_reference {
+                        tags.push(reference.clone());
+                    }
                     if let Err(e) = tag_save::write_common(song, SaveWhat::Loudness, &tags) {
                         left.push(format!("{} ({e})", name(song)));
                         if e.is_no_space() {
@@ -298,8 +384,9 @@ impl Album<'_> {
         })
     }
 
-    /// `Ok(false)` when the song already says this.
-    fn may_write(&self, song: &Path, gain: &str, peak: &str) -> Result<bool, String> {
+    /// `Ok(None)` when the song already says this; else whether it names no
+    /// target loudness yet.
+    fn may_write(&self, song: &Path, gain: &str, peak: &str) -> Result<Option<bool>, String> {
         if (self.gain.cloud_only)(song) {
             return Err("it is only in the cloud".into());
         }
@@ -313,6 +400,7 @@ impl Album<'_> {
             "REPLAYGAIN_REFERENCE_LOUDNESS",
         );
         let track = value(&tag, "replaygain_track_gain", "REPLAYGAIN_TRACK_GAIN");
+        let no_reference = reference.is_none();
         let made_for = match reference {
             Some(text) => text.split_whitespace().next().and_then(|n| n.parse().ok()),
             // Values with no target named are by custom for the usual one.
@@ -323,10 +411,9 @@ impl Album<'_> {
             return Err("its loudness values are for another target loudness".into());
         }
         let has = |lower, upper, want: &str| value(&tag, lower, upper).as_deref() == Some(want);
-        Ok(
-            !(has("replaygain_album_gain", "REPLAYGAIN_ALBUM_GAIN", gain)
-                && has("replaygain_album_peak", "REPLAYGAIN_ALBUM_PEAK", peak)),
-        )
+        let same = has("replaygain_album_gain", "REPLAYGAIN_ALBUM_GAIN", gain)
+            && has("replaygain_album_peak", "REPLAYGAIN_ALBUM_PEAK", peak);
+        Ok((!same || no_reference).then_some(no_reference))
     }
 }
 

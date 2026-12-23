@@ -8,7 +8,9 @@ use crate::models::download::{DownloadRequest, DownloadState};
 use crate::services::download_queue::staging::journal::Recovery;
 use crate::services::download_queue::{new_queue_handle, QueueItem};
 use crate::services::held_files::RECORDS_FILE;
+use crate::services::metadata_tag_service::test_support::minimal_alac;
 use meedya_core::metadata::{publish as pubs, SaveSettings};
+use std::sync::atomic::AtomicUsize;
 
 const URL: &str = "https://music.apple.com/us/album/x/1";
 const SHORT: Duration = Duration::from_millis(80);
@@ -18,6 +20,10 @@ struct Rig {
     queue: QueueHandle,
     shutdown: ShutdownSignal,
     settings: AppSettings,
+    /// The link the download is for.
+    link: &'static str,
+    /// Songs measured for the album loudness; `None` switches that off.
+    measured: Option<Arc<AtomicUsize>>,
     /// Whether Windows' limits on the length of a path apply. Off on every
     /// computer: the temporary folder of a Windows test computer is itself too
     /// long for them.
@@ -74,6 +80,8 @@ impl Rig {
                 staging_enabled: true,
                 ..Default::default()
             },
+            link: URL,
+            measured: None,
             windows: false,
             said: Arc::default(),
             store,
@@ -120,7 +128,18 @@ impl Rig {
             say: Box::new(move |line| locked(&said).push(line.to_string())),
             still_busy: Box::new(|| {}),
             check: Box::new(|_| SavedVerdict::Passed),
-            loudness: None,
+            loudness: self
+                .measured
+                .clone()
+                .map(|count| album_loudness::AlbumGain {
+                    reference_level: -18.0,
+                    prevent_clipping: false,
+                    measure: Box::new(move |_, _| {
+                        count.fetch_add(1, Ordering::SeqCst);
+                        Ok((-12.0, 0.5))
+                    }),
+                    cloud_only: Box::new(|_| false),
+                }),
         }
     }
 
@@ -152,7 +171,7 @@ impl Rig {
                 attempt: &attempt,
                 shutdown: &self.shutdown,
                 apple_music: true,
-                urls: &[URL.to_string()],
+                urls: &[self.link.to_string()],
                 options: &mut options,
                 companions: &mut companions,
             },
@@ -1338,4 +1357,62 @@ fn the_download_code_sends_the_same_events() {
             "gamdl-output",
         ]
     );
+}
+
+#[tokio::test]
+async fn the_record_says_whether_the_person_asked_for_one_song() {
+    const SONG_LINK: &str = "https://music.apple.com/us/album/x/1?i=2";
+    for (link, rewritten, single) in [
+        (URL, false, false),
+        (SONG_LINK, false, true),
+        (SONG_LINK, true, false),
+    ] {
+        let mut rig = Rig::new().await;
+        rig.link = link;
+        rig.queue.lock().await.items[0].request.urls_rewritten = rewritten;
+        let begun = rig.begin().await;
+        assert_eq!(
+            rig.record(&begun.id()).unwrap().single_song,
+            single,
+            "{link} {rewritten}"
+        );
+    }
+}
+
+/// The files are moved in all the same, but no older song is measured.
+#[tokio::test]
+async fn a_cancel_during_the_move_leaves_the_older_songs_loudness_alone() {
+    for cancel in [false, true] {
+        let mut rig = Rig::new().await;
+        let measured = Arc::new(AtomicUsize::new(0));
+        rig.measured = Some(measured.clone());
+        let begun = rig.begin().await;
+        let old = rig.lib().join("A").join("01.m4a");
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(begun.dir().join("A")).unwrap();
+        let new = begun.dir().join("A").join("02.m4a");
+        for song in [&old, &new] {
+            minimal_alac(song, 16, 44_100);
+            let mut tag = mp4ameta::Tag::read_from_path(song).unwrap();
+            tag.set_data(
+                mp4ameta::FreeformIdent::new_static("MeedyaMeta", "AppleMusicAlbumId"),
+                mp4ameta::Data::Utf8("100".to_string()),
+            );
+            tag.write_to_path(song).unwrap();
+        }
+        let before = std::fs::read(&old).unwrap();
+        rig.processing(&begun).await;
+        let run = begun.run().clone();
+        run.prepare(&passed(&[&new]), &AtomicBool::new(false))
+            .unwrap();
+        assert!(run.may_start_moving().await);
+        if cancel {
+            rig.queue.lock().await.cancel(&begun.attempt.id);
+        }
+        let end = run.move_in_showing_progress().await.unwrap().unwrap();
+        assert_eq!(end.end, End::Moved);
+        assert!(rig.lib().join("A").join("02.m4a").exists());
+        assert_eq!(measured.load(Ordering::SeqCst), if cancel { 0 } else { 2 });
+        assert_eq!(std::fs::read(&old).unwrap() == before, cancel);
+    }
 }
