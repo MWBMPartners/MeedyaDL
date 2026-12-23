@@ -45,8 +45,8 @@ use super::super::{
 };
 use super::choice::{staging_choice, PlaceFacts, RunPlace, STAGING_ROUTE_READY};
 use super::journal::{
-    identity_or_unknown, machine_id, new_run_id, records_dir, Blocked, FileResult, RunJournal,
-    RunLock, RunState, RUN_JOURNAL_VERSION,
+    forget_cancelled, identity_or_unknown, machine_id, new_run_id, note_cancelled, records_dir,
+    Blocked, FileResult, RunJournal, RunLock, RunState, RUN_JOURNAL_VERSION,
 };
 use super::plan::{plan_publish, PlanInput, PublishPlan, SavedVerdict, StagedFile, Step};
 use super::publish::{set_plan, Publisher, RunResult};
@@ -292,7 +292,7 @@ pub(super) async fn begin_with(
             }
             if let Some(id) = &earlier {
                 say_left_behind(&tools, &records, id).await;
-                point_at(&start, &folder, None).await;
+                point_at(&start, &records, &folder, None).await;
                 let to = folder.dir_text().map(str::to_string);
                 start.options.output_path.clone_from(&to);
                 start.companions.output_path = to;
@@ -308,7 +308,7 @@ pub(super) async fn begin_with(
     if let Some(note) = choice.as_ref().ok().filter(|p| !p.note.is_empty()) {
         (tools.say)(&note.note);
     }
-    point_at(&start, &folder, Some(&journal.run_id)).await;
+    point_at(&start, &records, &folder, Some(&journal.run_id)).await;
     let to = folder.dir_text().map(str::to_string);
     start.options.output_path.clone_from(&to);
     start.companions.output_path = to;
@@ -335,8 +335,9 @@ pub(super) async fn begin_with(
 }
 
 /// Points the queue item at the folder its files go to.
-async fn point_at(start: &Start<'_>, folder: &RunFolder, run_id: Option<&str>) {
+async fn point_at(start: &Start<'_>, records: &Path, folder: &RunFolder, run_id: Option<&str>) {
     let mut q = start.queue.lock().await;
+    q.staged_runs.records = Some(records.to_path_buf());
     if let Some(item) = find_owned(&mut q.items, start.attempt) {
         item.staging_run = run_id.map(str::to_string);
         item.run_output = None;
@@ -448,7 +449,7 @@ impl NewRun {
         let run_id = new_run_id(&self.records, &self.staging_dir)?;
         let lock = RunLock::try_take(&self.records, &run_id)?
             .ok_or("another copy of MeedyaDL is using the same working folder")?;
-        let journal = RunJournal {
+        let mut journal = RunJournal {
             version: RUN_JOURNAL_VERSION,
             machine_id,
             download_id: self.download_id,
@@ -463,6 +464,7 @@ impl NewRun {
             plan: None,
             files: Vec::new(),
             records_updated: false,
+            check_tries: 0,
             run_id,
         };
         journal.save(&self.records)?;
@@ -477,6 +479,13 @@ impl NewRun {
             // Nothing was put anywhere, so the record says nothing of use.
             let _ = std::fs::remove_file(RunJournal::path_in(&self.records, &journal.run_id));
             return Err(why);
+        }
+        // What this tells is wanted at a later start, if the drive has another
+        // number by then.
+        journal.same_drive = journal.library_identity != (0, 0)
+            && identity_or_unknown(&journal.staging_dir).0 == journal.library_identity.0;
+        if journal.same_drive {
+            journal.save(&self.records)?;
         }
         Ok((journal, lock))
     }
@@ -724,6 +733,8 @@ impl Run {
             q.ended_outside(&self.attempt)
         };
         if ended.is_some_and(|e| e != EndedOutside::StoppedAsStuck) {
+            // The person is told that they are kept.
+            forget_cancelled(&self.records, &self.run_id);
             let whole = end.end == End::Moved && self.everything_moved();
             (self.tools.say)(if whole {
                 KEPT_AFTER_CANCEL
@@ -1123,6 +1134,8 @@ pub(crate) struct StagedRuns {
     cancelled: HashSet<String>,
     /// Runs nothing holds, or will hold again.
     dropped: Vec<LetGo>,
+    /// Where a cancel is noted. Known once a download has a working folder.
+    records: Option<PathBuf>,
     /// The runs the saved queue named for its items at this start, whether or
     /// not the items go on in them.
     from_last_time: HashSet<String>,
@@ -1144,6 +1157,26 @@ impl StagedRuns {
         self.failed.extend(item.staging_run.clone());
     }
 
+    /// The item was cancelled while its run was going on. The run throws its
+    /// folder away once it has stopped; this note is for the next start, should
+    /// it not get that far.
+    pub(crate) fn note_cancelled(&self, item: &QueueItem) {
+        if let Some(run_id) = item.staging_run.as_deref() {
+            if !self.failed.contains(run_id) {
+                self.write_note(run_id);
+            }
+        }
+    }
+
+    fn write_note(&self, run_id: &str) {
+        let Some(records) = &self.records else {
+            return;
+        };
+        if let Err(e) = note_cancelled(records, run_id) {
+            log::warn!("Staged run {run_id}: its cancel could not be noted: {e}");
+        }
+    }
+
     /// A cancelled item, or a removed one that had not failed, gives up its
     /// folder. `waiting`: no run of it was going on.
     pub(crate) fn let_go(&mut self, item: &mut QueueItem, waiting: bool) {
@@ -1152,6 +1185,7 @@ impl StagedRuns {
         };
         let throw_away = !self.failed.contains(&run_id);
         if throw_away {
+            self.write_note(&run_id);
             self.cancelled.insert(run_id.clone());
         }
         if waiting {
@@ -1219,6 +1253,10 @@ impl Drop for Run {
         runtime.spawn(async move {
             let Some(lock) = lock else { return };
             let what = at_end(&mut *queue.lock().await, &attempt, &run_id);
+            if what != AtEnd::ThrowAway {
+                // Cancelled, but wanted again since.
+                forget_cancelled(&records, &run_id);
+            }
             let empty = holds_no_file_now(&run_dir).await;
             match what {
                 AtEnd::UsedAgain => return,
@@ -1336,8 +1374,14 @@ pub(super) fn discard_run(data_dir: &Path, records: &Path, lock: &RunLock) -> Re
     let there = match folder.symlink_metadata() {
         Ok(meta) if meta.is_dir() && is_real_folder(&root) => true,
         Ok(_) => return Err("its folder is a shortcut to somewhere else".into()),
-        // Gone, not only out of reach.
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound && root.is_dir() => false,
+        // Gone, not only out of reach. The working folder around it may have
+        // been removed too.
+        Err(e)
+            if e.kind() == std::io::ErrorKind::NotFound
+                && (root.is_dir() || journal.run_folder_gone_from(data_dir)) =>
+        {
+            false
+        }
         Err(e) => return Err(format!("its folder could not be reached: {e}")),
     };
     journal.state = RunState::Discarding;
@@ -1346,7 +1390,9 @@ pub(super) fn discard_run(data_dir: &Path, records: &Path, lock: &RunLock) -> Re
         // Does not follow shortcuts inside the folder.
         std::fs::remove_dir_all(&folder).map_err(|e| e.to_string())?;
     }
-    std::fs::remove_file(RunJournal::path_in(records, run_id)).map_err(|e| e.to_string())
+    std::fs::remove_file(RunJournal::path_in(records, run_id)).map_err(|e| e.to_string())?;
+    forget_cancelled(records, run_id);
+    Ok(())
 }
 
 /// Deals with the working folders of waiting items that were cancelled or

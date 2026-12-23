@@ -528,7 +528,62 @@ async fn closing_the_app_moves_and_deletes_nothing() {
     drop(begun);
     rig.settled(&id).await;
     assert!(song.exists());
-    assert_eq!(rig.record(&id).unwrap().state, RunState::Processing);
+    let record = rig.record(&id).unwrap();
+    assert_eq!(record.state, RunState::Processing);
+    // The next start knows that it was cancelled.
+    assert!(record.was_cancelled(&rig.records()));
+}
+
+/// However a download is stopped, that is noted at once: the app can close
+/// before the folder is thrown away.
+#[tokio::test]
+async fn a_cancel_is_noted_at_once_and_taken_back_when_the_files_are_kept() {
+    for how in ["cancel", "abort", "waiting"] {
+        let rig = Rig::new().await;
+        let begun = rig.begin().await;
+        put(&begun.dir(), "A/01.m4a", "x");
+        let id = begun.id();
+        let cancelled = || rig.record(&id).unwrap().was_cancelled(&rig.records());
+        assert!(!cancelled());
+        {
+            let mut q = rig.queue.lock().await;
+            match how {
+                "cancel" => assert!(q.cancel(&begun.attempt.id)),
+                "abort" => assert_eq!(q.abort_all().downloading_stopped, 1),
+                _ => {
+                    assert!(q.try_network_retry(&begun.attempt).is_some());
+                    assert!(q.cancel(&begun.attempt.id));
+                }
+            }
+        }
+        assert!(cancelled(), "{how}");
+        if how == "cancel" {
+            // Wanted again before the run had stopped: its files are kept and
+            // the person is told so, so the next start must keep them too.
+            let settings = rig.saved_settings();
+            assert!(rig.queue.lock().await.retry(&begun.attempt.id, &settings));
+            drop(begun);
+            rig.settled(&id).await;
+            assert!(rig.said(LEFT_BEHIND));
+            assert!(!cancelled());
+        }
+    }
+}
+
+/// A download that had failed before keeps its files when it is cancelled.
+#[tokio::test]
+async fn cancelling_a_download_that_had_failed_is_not_noted() {
+    let rig = Rig::new().await;
+    let begun = rig.begin().await;
+    {
+        let mut q = rig.queue.lock().await;
+        q.staged_runs.failed.insert(begun.id());
+        q.cancel(&begun.attempt.id);
+    }
+    assert!(!rig
+        .record(&begun.id())
+        .unwrap()
+        .was_cancelled(&rig.records()));
 }
 
 #[tokio::test]

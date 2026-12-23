@@ -127,6 +127,7 @@ impl Rig {
             plan: None,
             files: Vec::new(),
             records_updated: false,
+            check_tries: 0,
         };
         set_plan(&mut journal, PublishPlan { steps, ask: None }, &staged).unwrap();
         let store = WriteStore::new(self.at("data").join(RECORDS_FILE));
@@ -481,16 +482,12 @@ fn a_new_album_record_is_merged_without_forgetting_the_old_one() {
 }
 
 #[test]
-fn an_unreadable_or_newer_album_record_is_not_overwritten() {
+fn a_newer_album_record_is_not_overwritten() {
     let mut newer: Value = serde_json::from_str(&manifest("alac", "a", &[], vec![])).unwrap();
     newer["sources"][0]["something_new"] = json!("keep me");
     let mut later: Value = serde_json::from_str(&manifest("alac", "a", &[], vec![])).unwrap();
     later["version"] = json!(2);
-    for old in [
-        "{ not json".to_string(),
-        newer.to_string(),
-        later.to_string(),
-    ] {
+    for old in [newer.to_string(), later.to_string()] {
         let r = Rig::new();
         r.write("lib/A/manifest.meedyadl", &old);
         r.write(&format!("{RUN}/A/01.m4a"), "song");
@@ -506,6 +503,43 @@ fn an_unreadable_or_newer_album_record_is_not_overwritten() {
             assert_eq!(journal.state, RunState::Updating);
         }
     }
+}
+
+/// A damaged one would be in the way for ever. It is kept, under another name.
+#[test]
+fn a_damaged_album_record_is_set_aside_and_replaced() {
+    let r = Rig::new();
+    let old = "{ not json";
+    r.write("lib/A/manifest.meedyadl", old);
+    r.write("lib/A/manifest.meedyadl.damaged", "an earlier one");
+    r.write(&format!("{RUN}/A/01.m4a"), "song");
+    let staged = manifest("alac", "2026-02-01T00:00:00Z", &["01.m4a"], vec![]);
+    r.write(&format!("{RUN}/A/manifest.meedyadl"), &staged);
+    let mut journal = r.publish("run1", &["A/01.m4a", "A/manifest.meedyadl"], &[]);
+    let report = r.apply(&mut journal);
+    assert_eq!(report.retry, Vec::<String>::new());
+    assert_eq!(report.notes.len(), 1, "{:?}", report.notes);
+    assert_eq!(journal.state, RunState::Published);
+    assert_eq!(r.read("lib/A/manifest.meedyadl.damaged"), "an earlier one");
+    assert_eq!(r.read("lib/A/manifest.meedyadl.damaged-2"), old);
+    let m = parsed(&r.read("lib/A/manifest.meedyadl"));
+    assert_eq!(stage_files(&m, "alac"), ["01.m4a"]);
+}
+
+/// A damaged new record is left behind, and is not tried for ever.
+#[test]
+fn a_damaged_staged_album_record_is_left() {
+    let r = Rig::new();
+    let old = manifest("aac", "a", &[], vec![]);
+    r.write("lib/A/manifest.meedyadl", &old);
+    r.write(&format!("{RUN}/A/01.m4a"), "song");
+    r.write(&format!("{RUN}/A/manifest.meedyadl"), "{ not json");
+    let mut journal = r.publish("run1", &["A/01.m4a", "A/manifest.meedyadl"], &[]);
+    let report = r.apply(&mut journal);
+    assert_eq!(report.retry, Vec::<String>::new());
+    assert_eq!(journal.state, RunState::PublishedWithLeft);
+    assert_eq!(r.read("lib/A/manifest.meedyadl"), old);
+    assert_eq!(r.read(&format!("{RUN}/A/manifest.meedyadl")), "{ not json");
 }
 
 #[test]

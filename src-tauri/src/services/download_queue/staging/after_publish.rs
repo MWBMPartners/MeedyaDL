@@ -18,7 +18,9 @@
 //
 // The rules:
 //   - a record that cannot be read, or was written by a newer MeedyaDL, is
-//     left exactly as it is, said, and tried again at the next start;
+//     left exactly as it is, said, and tried again at the next start. Only an
+//     album record in the library that is damaged for good is given another
+//     name, unchanged, so that the new one can take its place;
 //   - a stored file fact is refreshed only where the library file is shown to
 //     hold what was published and the record described that file;
 //   - every step can be done again after a stop;
@@ -474,16 +476,33 @@ fn loses_nothing(original: &serde_json::Value, kept: &serde_json::Value) -> bool
     }
 }
 
+/// Why an album record was not read.
+enum Unread {
+    /// It is not an album record any more, and no later try will change that.
+    Damaged,
+    /// Anything that may pass, or that another version can read.
+    Other(String),
+}
+
+impl Unread {
+    fn why(self, path: &Path) -> String {
+        match self {
+            Self::Damaged => format!("The album record {} is damaged", path.display()),
+            Self::Other(why) => why,
+        }
+    }
+}
+
 /// An album record this version can rewrite without losing anything.
-fn read_manifest(path: &Path) -> Result<ManifestFile, String> {
+fn read_manifest(path: &Path) -> Result<ManifestFile, Unread> {
     let fail = |e: String| {
-        format!(
+        Unread::Other(format!(
             "The album record {} could not be read, so it was left as it is: {e}",
             path.display()
-        )
+        ))
     };
-    let text = std::fs::read_to_string(path).map_err(|e| fail(e.to_string()))?;
-    let value: serde_json::Value = serde_json::from_str(&text).map_err(|e| fail(e.to_string()))?;
+    let bytes = std::fs::read(path).map_err(|e| fail(e.to_string()))?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| Unread::Damaged)?;
     let manifest: ManifestFile =
         serde_json::from_value(value.clone()).map_err(|e| fail(e.to_string()))?;
     let again = serde_json::to_value(&manifest).map_err(|e| fail(e.to_string()))?;
@@ -491,6 +510,26 @@ fn read_manifest(path: &Path) -> Result<ManifestFile, String> {
         return Err(fail("it was written by a newer MeedyaDL".into()));
     }
     Ok(manifest)
+}
+
+/// Gives a damaged album record another name beside its own, never one that is
+/// taken. Its content is not changed.
+fn set_aside(path: &Path) -> Result<PathBuf, String> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let aside = (1..1000)
+        .map(|n| match n {
+            1 => path.with_file_name(format!("{name}.damaged")),
+            n => path.with_file_name(format!("{name}.damaged-{n}")),
+        })
+        .find(|p| matches!(p.symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound))
+        .ok_or("no free name was found for the damaged album record")?;
+    std::fs::rename(path, &aside).map_err(|e| {
+        format!(
+            "The damaged album record {} could not be renamed: {e}",
+            path.display()
+        )
+    })?;
+    Ok(aside)
 }
 
 /// Adds `records` to the app's list. The caller holds the manifest lock.
@@ -637,7 +676,12 @@ fn rename_moved(
     if fingerprint(path).map_err(|e| fail(e.to_string()))? != moved.sha256 {
         return Ok(());
     }
-    let mut manifest = read_manifest(path)?;
+    let mut manifest = match read_manifest(path) {
+        Ok(manifest) => manifest,
+        // It arrived like that, so there is no name in it to put right.
+        Err(Unread::Damaged) => return Ok(()),
+        Err(Unread::Other(why)) => return Err(why),
+    };
     let before = serde_json::to_value(&manifest).map_err(|e| e.to_string())?;
     let elsewhere = rename_in(&mut manifest, names);
     keep_in_app(ctx.data_dir, elsewhere)?;
@@ -695,27 +739,46 @@ fn merge_record(
         return Ok(());
     }
     // Marked already: the merge was written, and only the removal is left.
+    let written = journal.files[i].discarding.is_some() && target.is_file();
+    if !written && matches!(read_manifest(&source), Err(Unread::Damaged)) {
+        journal.files[i].result = FileResult::Left {
+            why: "it is damaged".into(),
+        };
+        return Ok(());
+    }
+    let mut aside = None;
     let merged = (|| -> Result<(), String> {
-        if journal.files[i].discarding.is_some() && target.is_file() {
+        if written {
             return Ok(());
         }
-        let mut staged = read_manifest(&source)?;
+        let mut staged = read_manifest(&source).map_err(|e| e.why(&source))?;
         let elsewhere = rename_in(&mut staged, &fates(journal, i));
         let library = match target.symlink_metadata() {
-            Ok(_) => {
-                let mut library = read_manifest(&target)?;
-                if already_merged(&library, &staged) {
-                    return Ok(());
+            Ok(_) => match read_manifest(&target) {
+                Ok(library) if already_merged(&library, &staged) => return Ok(()),
+                Ok(mut library) => {
+                    merge_into(&mut library, staged);
+                    library
                 }
-                merge_into(&mut library, staged);
-                library
-            }
+                Err(Unread::Damaged) => {
+                    aside = Some(set_aside(&target)?);
+                    staged
+                }
+                Err(e) => return Err(e.why(&target)),
+            },
             Err(e) if e.kind() == io::ErrorKind::NotFound => staged,
             Err(e) => return Err(format!("The album record could not be looked at: {e}")),
         };
         keep_in_app(ctx.data_dir, elsewhere)?;
         atomic_write_json(&target, &library, "manifest")
     })();
+    if let Some(aside) = aside {
+        report.notes.push(format!(
+            "The album record {} was damaged. It was kept as {}, and a new one takes its place.",
+            target.display(),
+            aside.display()
+        ));
+    }
     if let Err(why) = merged {
         report.retry.push(why);
         return Ok(());

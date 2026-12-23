@@ -351,6 +351,7 @@ fn with_a_move_planned(r: &Rig) -> KeptSong {
         plan: None,
         files: Vec::new(),
         records_updated: false,
+        check_tries: 0,
     };
     set_plan(&mut record, PublishPlan { steps, ask: None }, &staged).unwrap();
     record.save(&r.at("records")).unwrap();
@@ -517,6 +518,7 @@ fn run_with_a_failed_song(r: &Rig) -> RunJournal {
         plan: None,
         files: Vec::new(),
         records_updated: false,
+        check_tries: 0,
     };
     set_plan(&mut record, PublishPlan { steps, ask: None }, &staged).unwrap();
     record
@@ -761,6 +763,7 @@ fn run_with_a_failed_song_record(r: &Rig) -> RunJournal {
         plan: None,
         files: Vec::new(),
         records_updated: false,
+        check_tries: 0,
     }
 }
 

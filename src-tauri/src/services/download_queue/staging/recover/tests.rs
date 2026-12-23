@@ -6,7 +6,9 @@
 use super::*;
 use crate::models::download::DownloadRequest;
 use crate::models::settings::AppSettings;
-use crate::services::download_queue::staging::journal::{identity_or_unknown, RUN_JOURNAL_VERSION};
+use crate::services::download_queue::staging::journal::{
+    identity_or_unknown, note_cancelled, RUN_JOURNAL_VERSION,
+};
 use crate::services::download_queue::staging::publish;
 use crate::services::download_queue::{new_queue_handle, PersistedQueueItem};
 use crate::services::held_files::{WriteStore, RECORDS_FILE};
@@ -62,7 +64,10 @@ impl Rig {
             }),
             can_check: true,
             queue: new_queue_handle(),
+            closing: Arc::default(),
             stop: Arc::default(),
+            signs: Arc::default(),
+            quiet: QUIET,
             search: Arc::new(AlbumSearch::from_templates(&[])),
             probe: Arc::new(answers),
             probe_limit: PROBE_LIMIT,
@@ -106,6 +111,7 @@ impl Rig {
             plan: None,
             files: Vec::new(),
             records_updated: false,
+            check_tries: 0,
         };
         std::fs::create_dir_all(&run.staging_dir).unwrap();
         for (rel, text) in files {
@@ -181,6 +187,11 @@ impl Rig {
 fn at(dir: &Path, rel: &str) -> PathBuf {
     rel.split('/')
         .fold(dir.to_path_buf(), |p, part| p.join(part))
+}
+
+/// A path inside a folder, made of its parts.
+fn rel(path: &str) -> PathBuf {
+    path.split('/').collect()
 }
 
 fn put(dir: &Path, rel: &str, text: &str) -> PathBuf {
@@ -801,4 +812,353 @@ fn downloads_come_before_kept_songs() {
     let code = include_str!("../recover.rs");
     let body = code.split("    async fn run(&self) {").nth(1).unwrap();
     assert!(body.find("self.deal_with(").unwrap() < body.find("self.kept_songs(").unwrap());
+}
+
+// ------------------------------------------------------------
+// Cancelled
+// ------------------------------------------------------------
+
+/// Closed before the folder could be thrown away: the record still says the
+/// download was going on.
+#[tokio::test]
+async fn a_cancelled_download_never_ends_up_in_the_library() {
+    for state in [
+        RunState::Downloading,
+        RunState::Processing,
+        RunState::ReadyToPublish,
+    ] {
+        let rig = Rig::new();
+        if state == RunState::ReadyToPublish {
+            rig.planned("aaaa1111", &[(SONG, "one")]);
+        } else {
+            rig.run("aaaa1111", state, &[(SONG, "one")]);
+        }
+        note_cancelled(&rig.records(), "aaaa1111").unwrap();
+        // The person's own Retry uses another folder, so it changes nothing.
+        rig.restore(None, None).await;
+        rig.finisher.run().await;
+        assert!(!at(&rig.lib(), "Artist").exists(), "{state:?}");
+        assert!(!rig.folder("aaaa1111").exists());
+        assert!(rig.said(CANCELLED));
+        assert_eq!(rig.state().await, DownloadState::Queued);
+        // Record, note and lock are all gone.
+        assert!(walk(&rig.records())
+            .iter()
+            .all(|p| p.extension().unwrap() == "lock"));
+    }
+}
+
+/// Once files have moved a cancel no longer throws the rest away.
+#[tokio::test]
+async fn a_cancel_after_the_move_began_changes_nothing() {
+    let rig = Rig::new();
+    let mut run = rig.planned("aaaa1111", &[(SONG, "one"), (TWO, "two")]);
+    std::fs::rename(at(&run.staging_dir, SONG), put(&rig.lib(), SONG, "")).unwrap();
+    run.files[0].started = true;
+    run.files[0].result = FileResult::Moved { to: rel(SONG) };
+    run.state = RunState::Publishing;
+    run.save(&rig.records()).unwrap();
+    note_cancelled(&rig.records(), "aaaa1111").unwrap();
+    rig.finisher.run().await;
+    assert_eq!(text(&rig.lib(), SONG), "one");
+    assert_eq!(text(&rig.lib(), TWO), "two");
+}
+
+// ------------------------------------------------------------
+// Partly moved
+// ------------------------------------------------------------
+
+/// A lossless song with an Apple Music number, as `facts` reads them.
+fn real_song(dir: &Path, rel: &str, id: &str) {
+    let path = put(dir, rel, "");
+    crate::services::metadata_tag_service::test_support::minimal_alac(&path, 16, 44_100);
+    let mut tag = mp4ameta::Tag::read_from_path(&path).unwrap();
+    tag.set_data(
+        mp4ameta::FreeformIdent::new_static("MeedyaMeta", "AppleMusicSongId"),
+        mp4ameta::Data::Utf8(id.to_string()),
+    );
+    tag.write_to_path(&path).unwrap();
+}
+
+/// The first of two songs is in the library, the second had to wait.
+fn part_moved(rig: &mut Rig) -> RunJournal {
+    rig.finisher.check_fully = Arc::new(|_| SavedVerdict::Passed);
+    let mut run = rig.run("aaaa1111", RunState::Processing, &[]);
+    real_song(&run.staging_dir, SONG, "1");
+    real_song(&run.staging_dir, TWO, "2");
+    put(&run.staging_dir, "Artist/Album/02 Two.lrc", "la");
+    let planned = rig.finisher.plan_again(&rig.records(), &mut run);
+    assert!(matches!(planned, Ok(Planned::Ready)));
+    std::fs::rename(at(&run.staging_dir, SONG), put(&rig.lib(), SONG, "")).unwrap();
+    for f in &mut run.files {
+        f.started = true;
+        f.result = if f.staged == rel(SONG) {
+            FileResult::Moved { to: rel(SONG) }
+        } else {
+            FileResult::Retry {
+                why: "the disk was full".into(),
+            }
+        };
+    }
+    run.state = RunState::Publishing;
+    run.save(&rig.records()).unwrap();
+    run
+}
+
+#[tokio::test]
+async fn a_song_downloaded_again_meanwhile_does_not_get_a_second_copy() {
+    let mut rig = Rig::new();
+    part_moved(&mut rig);
+    // The whole album came down again by another way: the same song, but not
+    // byte for byte the same file.
+    real_song(&rig.lib(), TWO, "2");
+    let path = at(&rig.lib(), TWO);
+    let mut tag = mp4ameta::Tag::read_from_path(&path).unwrap();
+    tag.set_comment("another download");
+    tag.write_to_path(&path).unwrap();
+    rig.finisher.run().await;
+    let mut names: Vec<_> = walk(&at(&rig.lib(), "Artist"))
+        .iter()
+        .map(|p| p.file_name().unwrap().to_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["01 One.m4a", "02 Two.lrc", "02 Two.m4a"]);
+    assert!(rig.record("aaaa1111").is_none());
+}
+
+/// Another song of that name is not taken for it.
+#[tokio::test]
+async fn a_different_song_in_its_place_is_kept_beside_it() {
+    let mut rig = Rig::new();
+    part_moved(&mut rig);
+    real_song(&rig.lib(), TWO, "3");
+    rig.finisher.run().await;
+    // Both songs of that name, the first song and the lyrics.
+    assert_eq!(walk(&at(&rig.lib(), "Artist")).len(), 4);
+}
+
+/// What is left of a part-moved download is moved later; its item must not
+/// download the whole of it again.
+#[tokio::test]
+async fn the_item_of_a_partly_moved_download_does_not_download_again() {
+    // Still waiting after this start, because its place is taken by a file
+    // where the album folder should be.
+    let mut rig = Rig::new();
+    let mut run = part_moved(&mut rig);
+    for f in run.files.iter_mut().filter(|f| f.staged != rel(SONG)) {
+        f.wanted = rel("Blocked").join(f.staged.file_name().unwrap());
+    }
+    for step in &mut run.plan.as_mut().unwrap().steps {
+        if let Step::Set { wanted_media, .. } = step {
+            *wanted_media = rel("Blocked").join(wanted_media.file_name().unwrap());
+        }
+    }
+    run.save(&rig.records()).unwrap();
+    put(&rig.lib(), "Blocked", "a file");
+    rig.restore(Some("aaaa1111"), None).await;
+    rig.finisher.run().await;
+    assert_eq!(rig.record("aaaa1111").unwrap().state, RunState::Publishing);
+    assert_eq!(rig.state().await, DownloadState::Complete);
+    let warned = !rig.finisher.queue.lock().await.items[0]
+        .status
+        .warnings
+        .is_empty();
+    assert!(warned);
+
+    // The same with the whole drive away.
+    let mut rig = Rig::new();
+    part_moved(&mut rig);
+    std::fs::rename(rig.lib(), rig.dir.path().join("away")).unwrap();
+    rig.restore(Some("aaaa1111"), None).await;
+    rig.finisher.run().await;
+    assert_eq!(rig.state().await, DownloadState::Complete);
+    assert!(rig.record("aaaa1111").is_some());
+}
+
+// ------------------------------------------------------------
+// Folders that are away, and folders that are gone
+// ------------------------------------------------------------
+
+/// An unmounted drive can leave an empty folder of the library's name.
+#[tokio::test]
+async fn an_empty_folder_in_the_drives_place_forgets_nothing() {
+    let rig = Rig::new();
+    let mut run = rig.run("aaaa1111", RunState::PublishedWithLeft, &[(SONG, "one")]);
+    run.records_updated = true;
+    run.save(&rig.records()).unwrap();
+    let away = rig.dir.path().join("away");
+    std::fs::rename(rig.lib(), &away).unwrap();
+    std::fs::create_dir(rig.lib()).unwrap();
+    rig.finisher.run().await;
+    assert_eq!(rig.record("aaaa1111"), Some(run));
+    assert!(rig.said("is not there just now"));
+    // Back again, the files are named again.
+    std::fs::remove_dir(rig.lib()).unwrap();
+    std::fs::rename(&away, rig.lib()).unwrap();
+    rig.finisher.run().await;
+    assert!(rig.said("still in"));
+}
+
+/// The whole working folder was removed by hand.
+#[tokio::test]
+async fn discarding_ends_when_the_working_folder_is_gone() {
+    let rig = Rig::new();
+    let run = rig.run("aaaa1111", RunState::Discarding, &[(SONG, "one")]);
+    std::fs::remove_dir_all(rig.lib().join(STAGING_DIR_NAME)).unwrap();
+    // On a drive without file numbers it cannot be told.
+    if run.library_identity != (0, 0) {
+        rig.finisher.run().await;
+        assert!(rig.record("aaaa1111").is_none());
+        assert!(rig.quiet());
+    }
+}
+
+/// A run in the app's own folder (a synced library), whose folder was never
+/// made or was removed.
+#[tokio::test]
+async fn a_missing_folder_in_the_apps_own_folder_is_gone() {
+    for (state, root_too) in [
+        (RunState::Downloading, false),
+        (RunState::Downloading, true),
+        (RunState::Discarding, true),
+        (RunState::PublishedWithLeft, true),
+    ] {
+        let rig = Rig::new();
+        let mut run = rig.run("aaaa1111", state, &[]);
+        run.staging_dir = rig.data().join("staging").join("aaaa1111");
+        run.records_updated = true;
+        run.save(&rig.records()).unwrap();
+        if !root_too {
+            std::fs::create_dir(rig.data().join("staging")).unwrap();
+            if identity_or_unknown(&rig.data()) == (0, 0) {
+                continue;
+            }
+        }
+        rig.finisher.run().await;
+        assert!(rig.record("aaaa1111").is_none(), "{state:?} {root_too}");
+        assert!(rig.quiet(), "{state:?} {root_too}");
+    }
+}
+
+// ------------------------------------------------------------
+// Checks that did not finish
+// ------------------------------------------------------------
+
+/// A first start that held one song back, because its check did not finish.
+async fn with_a_song_held_back() -> Rig {
+    let rig = Rig::new();
+    rig.run(
+        "aaaa1111",
+        RunState::Processing,
+        &[
+            (SONG, "one"),
+            (TWO, "odd"),
+            ("Artist/Album/02 Two.lrc", "la"),
+        ],
+    );
+    rig.finisher.run().await;
+    assert_eq!(text(&rig.folder("aaaa1111"), TWO), "odd");
+    assert!(rig.said(NOT_CHECKED));
+    rig.said.lock().unwrap().clear();
+    rig
+}
+
+#[tokio::test]
+async fn a_song_whose_check_finishes_later_goes_in() {
+    let mut rig = with_a_song_held_back().await;
+    rig.finisher.check_fully = Arc::new(|_| SavedVerdict::Passed);
+    rig.finisher.run().await;
+    assert_eq!(text(&rig.lib(), TWO), "odd");
+    assert_eq!(text(&rig.lib(), "Artist/Album/02 Two.lrc"), "la");
+    assert!(rig.said(NOW_IN) && !rig.said("still in"));
+    assert!(rig.record("aaaa1111").is_none());
+    assert!(!rig.folder("aaaa1111").exists());
+}
+
+#[tokio::test]
+async fn a_song_that_turns_out_damaged_goes_to_the_kept_songs() {
+    let mut rig = with_a_song_held_back().await;
+    rig.finisher.check_fully = Arc::new(|_| SavedVerdict::Failed);
+    rig.finisher.run().await;
+    assert_eq!(text(&rig.lib(), TWO), "");
+    let songs = kept_list(&rig.data()).unwrap();
+    assert_eq!(songs.len(), 1);
+    assert_eq!(text(&songs[0].folder, TWO), "odd");
+}
+
+#[tokio::test]
+async fn an_unfinished_check_is_tried_at_three_starts_only() {
+    let mut rig = with_a_song_held_back().await;
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    rig.finisher.check_fully = Arc::new(move |_| {
+        count.fetch_add(1, Ordering::SeqCst);
+        SavedVerdict::NotFullyChecked
+    });
+    // Without a checker no try is used up.
+    rig.finisher.can_check = false;
+    rig.finisher.run().await;
+    rig.finisher.can_check = true;
+    for start in 1..=5 {
+        rig.said.lock().unwrap().clear();
+        rig.finisher.run().await;
+        assert_eq!(asked.load(Ordering::SeqCst), start.min(3));
+        assert!(rig.said("still in"));
+        assert_eq!(rig.said(CHECKED_AGAIN), start < 3);
+        assert_eq!(text(&rig.folder("aaaa1111"), TWO), "odd");
+    }
+}
+
+// ------------------------------------------------------------
+// Work that stands still
+// ------------------------------------------------------------
+
+/// A drive that answered at first and hangs afterwards.
+#[tokio::test]
+async fn work_that_stands_still_is_said_and_then_not_waited_for() {
+    let mut rig = Rig::new();
+    rig.run("aaaa1111", RunState::Processing, &[(SONG, "one")]);
+    rig.run("bbbb2222", RunState::Processing, &[(TWO, "two")]);
+    let (release, wait) = std::sync::mpsc::channel::<()>();
+    let wait = Mutex::new(wait);
+    rig.finisher.check_fully = Arc::new(move |_| {
+        // Hangs until the test is over.
+        let _ = wait.lock().unwrap().recv();
+        SavedVerdict::NotFullyChecked
+    });
+    rig.finisher.quiet = Quiet {
+        say: Duration::from_millis(200),
+        give_up: Duration::from_millis(600),
+        poll: Duration::from_millis(20),
+    };
+    let ended = tokio::time::timeout(Duration::from_secs(20), rig.finisher.run()).await;
+    assert!(ended.is_ok());
+    assert!(rig.said(STILL_WAITING) && rig.said(NOT_WAITED_FOR));
+    // Nothing more is begun, and MeedyaDL itself is not closing.
+    assert!(rig.finisher.stop.load(Ordering::SeqCst));
+    assert!(!rig.finisher.closing.load(Ordering::SeqCst));
+    assert_eq!(text(&rig.folder("bbbb2222"), TWO), "two");
+    assert!(!at(&rig.lib(), "Artist").exists());
+    drop(release);
+}
+
+/// Work that goes on is waited for however long it takes.
+#[tokio::test]
+async fn slow_work_that_goes_on_is_waited_for() {
+    let mut rig = Rig::new();
+    rig.finisher.quiet = Quiet {
+        say: Duration::from_secs(5),
+        give_up: Duration::from_millis(1500),
+        poll: Duration::from_millis(20),
+    };
+    let signs = rig.finisher.signs.clone();
+    let done = rig.finisher.blocking(move |_| {
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(100));
+            signs.fetch_add(1, Ordering::Relaxed);
+        }
+        7
+    });
+    assert_eq!(done.await, Ok(7));
+    assert!(rig.quiet());
 }

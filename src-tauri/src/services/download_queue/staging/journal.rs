@@ -174,6 +174,10 @@ pub struct RunJournal {
     /// date with what was moved.
     #[serde(default)]
     pub records_updated: bool,
+    /// At how many later starts the files held back because their check did
+    /// not finish have been checked again.
+    #[serde(default)]
+    pub check_tries: u32,
 }
 
 fn epoch() -> SystemTime {
@@ -213,6 +217,28 @@ pub enum Blocked {
 /// Where the run records live under the app data folder.
 pub fn records_dir(data_dir: &Path) -> PathBuf {
     data_dir.join(RECORDS_DIR_NAME)
+}
+
+/// The note that the person cancelled the download of `run_id`. A file of its
+/// own: the download still going on has the record in hand and saves it whole.
+fn cancel_note(records: &Path, run_id: &str) -> PathBuf {
+    records.join(format!("{run_id}.cancelled"))
+}
+
+/// Notes, at the moment of the cancel, that a run is to be thrown away, so
+/// that closing the app before that is done cannot turn it into a download
+/// that was merely interrupted.
+///
+/// # Errors
+///
+/// When the note cannot be written.
+pub fn note_cancelled(records: &Path, run_id: &str) -> std::io::Result<()> {
+    File::create(cancel_note(records, run_id))?.sync_all()
+}
+
+/// Takes the note back: the files are kept after all, or are gone.
+pub fn forget_cancelled(records: &Path, run_id: &str) {
+    let _ = std::fs::remove_file(cancel_note(records, run_id));
 }
 
 /// The drive and file number of `path`, `(0, 0)` when they cannot be told.
@@ -313,6 +339,7 @@ fn free_run_id(
             RunJournal::path_in(records, &id),
             staging_dir.join(&id),
             records.join(format!("{id}.lock")),
+            cancel_note(records, &id),
         ]
         .iter()
         .any(|p| p.symlink_metadata().is_ok());
@@ -487,6 +514,43 @@ impl RunJournal {
             && named.iter().all(|to| self.library_root.join(to).is_file())
     }
 
+    /// [`Self::run_folder_gone`], or the folder was in the app's own data
+    /// folder. That one is there (this record is read from it), so nothing
+    /// more has to be shown, unless the working folder inside it is itself
+    /// on another drive.
+    pub fn run_folder_gone_from(&self, data_dir: &Path) -> bool {
+        if self.run_folder_gone() {
+            return true;
+        }
+        let missing = |path: &Path| {
+            matches!(
+                path.symlink_metadata(),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound
+            )
+        };
+        let root = data_dir.join("staging");
+        if self.staging_dir.parent() != Some(&root)
+            || !missing(&self.staging_dir)
+            || !data_dir.is_dir()
+        {
+            return false;
+        }
+        let drive = identity_or_unknown(data_dir);
+        missing(&root)
+            || (root.symlink_metadata().is_ok_and(|m| m.is_dir())
+                && drive != (0, 0)
+                && identity_or_unknown(&root).0 == drive.0)
+    }
+
+    /// Whether the person cancelled this download before any of it was moved.
+    pub fn was_cancelled(&self, records: &Path) -> bool {
+        matches!(
+            self.state,
+            RunState::Downloading | RunState::Processing | RunState::ReadyToPublish
+        ) && self.nothing_moved()
+            && cancel_note(records, &self.run_id).exists()
+    }
+
     /// Whether what is seen on disk can be believed.
     pub fn can_look(&self) -> bool {
         self.drives_present() || self.run_folder_gone()
@@ -582,6 +646,7 @@ mod tests {
                 },
             }],
             records_updated: true,
+            check_tries: 0,
         }
     }
 

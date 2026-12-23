@@ -279,6 +279,62 @@ pub fn set_plan(
     Ok(())
 }
 
+/// Puts `new` in place of steps of a plan that has been carried out, whose
+/// files all stayed behind, and makes those files wait again. `gone` are the
+/// places of the steps in the plan.
+///
+/// # Errors
+///
+/// A plain message when a step names files it cannot.
+pub(super) fn plan_left_files_again(
+    journal: &mut RunJournal,
+    gone: &[usize],
+    new: Vec<Step>,
+) -> Result<(), String> {
+    let mut files = journal.files.clone();
+    for step in &new {
+        for i in step.files() {
+            let file = files
+                .get_mut(i)
+                .ok_or("The plan names a file that is not in the list.")?;
+            file.result = FileResult::Waiting;
+            file.started = false;
+            file.discarding = None;
+        }
+        match step {
+            Step::Set {
+                media,
+                sides,
+                wanted_media,
+            } => want_set(&mut files, *media, sides, wanted_media, wanted_media)?,
+            Step::Duplicate {
+                file,
+                sides,
+                existing,
+                wanted_media,
+            } => want_set(&mut files, *file, sides, wanted_media, existing)?,
+            Step::KeepAside { .. } => {}
+            _ => return Err("Only a song can be planned again by itself.".into()),
+        }
+    }
+    if files.iter().any(|f| !is_safe_relative(&f.wanted)) {
+        return Err("The plan names something outside its folders.".into());
+    }
+    let plan = journal
+        .plan
+        .as_mut()
+        .ok_or("This download's record has no plan.")?;
+    let mut at = 0;
+    plan.steps.retain(|_| {
+        at += 1;
+        !gone.contains(&(at - 1))
+    });
+    plan.steps.extend(new);
+    journal.files = files;
+    journal.state = RunState::Publishing;
+    Ok(())
+}
+
 /// Records where a song and its side files are wanted: the song at `wanted`,
 /// the side files named after `sides_follow`.
 fn want_set(

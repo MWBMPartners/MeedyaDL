@@ -1317,6 +1317,7 @@ impl DownloadQueue {
                 }
                 DownloadState::Downloading | DownloadState::Processing => {
                     item.status.state = DownloadState::Cancelled;
+                    self.staged_runs.note_cancelled(item);
                     // Retire the running attempt at once (#1432): its run
                     // sees the number change within a quarter of a second,
                     // stops, and gives back its own slot (only its own).
@@ -1539,6 +1540,7 @@ impl DownloadQueue {
                 }
                 DownloadState::Downloading => {
                     item.status.state = DownloadState::Cancelled;
+                    self.staged_runs.note_cancelled(item);
                     retire_running_attempt(
                         item,
                         &mut self.next_attempt,
@@ -1549,6 +1551,7 @@ impl DownloadQueue {
                 }
                 DownloadState::Processing => {
                     item.status.state = DownloadState::Cancelled;
+                    self.staged_runs.note_cancelled(item);
                     retire_running_attempt(
                         item,
                         &mut self.next_attempt,

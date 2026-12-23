@@ -16,7 +16,10 @@
 //     folder is checked, and what passes is moved in. So an old folder is only
 //     emptied after the newer download has ended;
 //   - it was being thrown away: that is finished;
-//   - files stayed behind on purpose: they stay, and the person is told.
+//   - files stayed behind on purpose: they stay, and the person is told. Only
+//     those whose check did not finish are checked again, at three starts;
+//   - the person had cancelled it: it is thrown away, wherever it had got to,
+//     unless files had already been moved.
 //
 // Then the kept songs that had failed their check are looked at again
 // (`failed_keep::at_start`): after the downloads, which may still be handing
@@ -31,7 +34,9 @@
 //   - no download starts while this runs, and whatever goes wrong here the
 //     queue carries on afterwards ([`with_queue_held`]);
 //   - a drive that is away, or that does not answer within ten seconds, means
-//     "try at the next start". Nothing is concluded from it;
+//     "try at the next start". Nothing is concluded from it, and no record is
+//     forgotten because of it;
+//   - work that stands still for fifteen minutes no longer holds the queue;
 //   - no file is overwritten. A folder is removed only when it is empty, or
 //     when its download had been cancelled before anything moved.
 //
@@ -42,7 +47,7 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -52,16 +57,17 @@ use tauri::{AppHandle, Emitter, Manager};
 use super::super::repair::repair_depths;
 use super::super::repair_app::ensure_ffmpeg;
 use super::super::{
-    load_settings_for_queue, process_queue, save_queue_to_disk, InstallWaiting, QueueHandle,
-    ShutdownSignal,
+    load_settings_for_queue, process_queue, save_queue_to_disk, DownloadQueue, InstallWaiting,
+    QueueHandle, ShutdownSignal,
 };
 use super::failed_keep::{self, AtStart, Check, KeptSong, KEPT_DIR_NAME};
 use super::journal::{
-    fingerprint, machine_id, records_dir, FileResult, Recovery, RunJournal, RunLock, RunState,
+    fingerprint, forget_cancelled, machine_id, records_dir, FileResult, Recovery, RunJournal,
+    RunLock, RunState,
 };
 use super::live::{carry_out, check_at, discard_run, holds_no_file, make_plan, End, Tools};
-use super::plan::{PublishPlan, SavedVerdict, Step};
-use super::publish::{files_left, remove_empty_tree, set_plan, Publisher};
+use super::plan::{PublishPlan, SavedVerdict, StagedFile, Step};
+use super::publish::{files_left, plan_left_files_again, remove_empty_tree, set_plan, Publisher};
 use super::{after_publish, facts};
 use crate::models::download::DownloadState;
 use crate::services::download_check::expect_for;
@@ -72,6 +78,24 @@ use crate::utils::tag_save;
 
 /// How long a drive may take to answer before it is left for the next start.
 const PROBE_LIMIT: Duration = Duration::from_secs(10);
+
+/// Work that shows no sign of life for this long is spoken of, and after the
+/// second time the queue no longer waits for it.
+const QUIET: Quiet = Quiet {
+    say: Duration::from_secs(60),
+    give_up: Duration::from_secs(15 * 60),
+    poll: Duration::from_millis(200),
+};
+
+#[derive(Clone, Copy)]
+struct Quiet {
+    say: Duration,
+    give_up: Duration,
+    poll: Duration,
+}
+
+/// At how many later starts a file whose check did not finish is checked again.
+const CHECK_TRIES: u32 = 3;
 
 /// How often the queue is asked for its slot.
 const SLOT_POLL: Duration = Duration::from_millis(500);
@@ -86,9 +110,17 @@ const SLOW: &str = "its drive did not answer, so nothing was changed. MeedyaDL w
      the next time it starts.";
 const NO_CHECKER: &str = "its files could not be checked yet because FFmpeg is missing, so they \
      were left where they are. MeedyaDL will try again the next time it starts.";
+const CHECKED_AGAIN: &str = "MeedyaDL will check them again the next time it starts.";
 const NOW_IN: &str = "its files are now in your library.";
 const WAS_IN: &str = "its files were already in your library.";
 const CANCELLED: &str = "it had been cancelled, so its unfinished files were removed.";
+const STILL_WAITING: &str =
+    "Still finishing a download of an earlier session. A drive may be slow \
+     to answer. New downloads wait until it is done, for a quarter of an hour at most.";
+const NOT_WAITED_FOR: &str = "Finishing a download of an earlier session has stood still for too \
+     long, so new downloads no longer wait for it. What is not finished is tried again the next \
+     time MeedyaDL starts.";
+const CLOSING: &str = "MeedyaDL is closing";
 const BROKE_OFF: &str = "Finishing the downloads of an earlier session stopped unexpectedly. \
      Files that were not moved are still in their working folders, and MeedyaDL will try again \
      the next time it starts.";
@@ -189,7 +221,9 @@ async fn finish_in_app(app: AppHandle, queue: QueueHandle, shutdown: ShutdownSig
     if needs_checks(&data_dir, &queue).await {
         ensure_ffmpeg(&app, None).await;
     }
-    let stop = shutdown.flag();
+    // Its own, and not the app's: it is also set when the work is given up on.
+    let stop = Arc::new(AtomicBool::new(false));
+    let signs = Arc::new(AtomicUsize::new(0));
     let say_app = app.clone();
     let tools = Tools {
         data_dir,
@@ -197,19 +231,25 @@ async fn finish_in_app(app: AppHandle, queue: QueueHandle, shutdown: ShutdownSig
         notes: tag_save::notes_store(),
         say: Box::new(move |line| emit_app_log(&say_app, line)),
         still_busy: Box::new(|| {}),
-        check: check_at(
-            &app,
-            meedya_core::metadata::check::CheckDepths::STANDARD,
-            Some(stop.clone()),
+        check: counted(
+            check_at(
+                &app,
+                meedya_core::metadata::check::CheckDepths::STANDARD,
+                Some(stop.clone()),
+            ),
+            &signs,
         ),
     };
     let depths = repair_depths(settings.download_check_depths);
     let finisher = Finisher {
         tools: Arc::new(tools),
-        check_fully: Arc::from(check_at(&app, depths, Some(stop.clone()))),
+        check_fully: Arc::from(counted(check_at(&app, depths, Some(stop.clone())), &signs)),
         can_check: crate::services::download_check::ffmpeg_checker(&app).is_some(),
         queue: queue.clone(),
+        closing: shutdown.flag(),
         stop,
+        signs,
+        quiet: QUIET,
         search: Arc::new(AlbumSearch::from_templates(&[
             Some(&settings.album_folder_template),
             Some(&settings.compilation_folder_template),
@@ -225,14 +265,27 @@ async fn finish_in_app(app: AppHandle, queue: QueueHandle, shutdown: ShutdownSig
     }
 }
 
+type CheckFn = dyn Fn(&Path) -> SavedVerdict + Send + Sync;
+
+/// `check`, counting each file as a sign that the work goes on.
+fn counted(check: Box<CheckFn>, signs: &Arc<AtomicUsize>) -> Box<CheckFn> {
+    let signs = signs.clone();
+    Box::new(move |path| {
+        signs.fetch_add(1, Ordering::Relaxed);
+        let verdict = check(path);
+        signs.fetch_add(1, Ordering::Relaxed);
+        verdict
+    })
+}
+
 /// Whether anything will have to be checked, so that FFmpeg is wanted.
 async fn needs_checks(data_dir: &Path, queue: &QueueHandle) -> bool {
-    let data_dir = data_dir.to_path_buf();
+    let dir = data_dir.to_path_buf();
     let read = tokio::task::spawn_blocking(move || {
-        let songs = kept_list(&data_dir).unwrap_or_default();
+        let songs = kept_list(&dir).unwrap_or_default();
         let kept = songs.iter().any(|s| s.runs_left > 0 && !s.published);
-        let machine = machine_id(&data_dir).unwrap_or_default();
-        let (runs, _) = RunJournal::load_all(&records_dir(&data_dir));
+        let machine = machine_id(&dir).unwrap_or_default();
+        let (runs, _) = RunJournal::load_all(&records_dir(&dir));
         (kept, machine, runs)
     })
     .await;
@@ -243,8 +296,9 @@ async fn needs_checks(data_dir: &Path, queue: &QueueHandle) -> bool {
         return true;
     }
     for run in runs.iter().filter(|r| !is_of_kept_song(r)) {
-        match run.recovery(&machine) {
+        match what_to_do(run, &records_dir(data_dir), &machine) {
             Recovery::FinishPublishing => return true,
+            Recovery::LeftBehind if !steps_to_check_again(run).is_empty() => return true,
             Recovery::RunAgain if !downloads_again(queue, run).await => return true,
             _ => {}
         }
@@ -265,12 +319,18 @@ struct Finisher {
     tools: Arc<Tools>,
     /// The check of a file that is to go in: the person's depths, never below
     /// the standard.
-    check_fully: Arc<dyn Fn(&Path) -> SavedVerdict + Send + Sync>,
+    check_fully: Arc<CheckFn>,
     /// Whether there is anything to check files with.
     can_check: bool,
     queue: QueueHandle,
     /// MeedyaDL is closing.
+    closing: Arc<AtomicBool>,
+    /// Ends the work where it can still be ended: MeedyaDL is closing, or the
+    /// work was given up on.
     stop: Arc<AtomicBool>,
+    /// Goes up as files are checked.
+    signs: Arc<AtomicUsize>,
+    quiet: Quiet,
     search: Arc<AlbumSearch>,
     /// Whether a library folder and a working folder can be looked at.
     probe: Arc<ProbeFn>,
@@ -283,6 +343,81 @@ struct Finisher {
 fn answers(library: &Path, folder: &Path) -> bool {
     let _ = folder.symlink_metadata();
     library.is_dir()
+}
+
+/// What start-up does with a run: what its record says, unless the person had
+/// cancelled it.
+fn what_to_do(run: &RunJournal, records: &Path, machine: &str) -> Recovery {
+    match run.recovery(machine) {
+        Recovery::RunAgain | Recovery::FinishPublishing if run.was_cancelled(records) => {
+            Recovery::FinishDiscarding
+        }
+        what => what,
+    }
+}
+
+/// The steps of a run that ended with files held back because their check did
+/// not finish, while there are tries left.
+fn steps_to_check_again(run: &RunJournal) -> Vec<usize> {
+    let held = |i: &usize| {
+        run.files
+            .get(*i)
+            .is_some_and(|f| matches!(&f.result, FileResult::Left { why } if why == NOT_CHECKED))
+    };
+    let steps = run.plan.iter().flat_map(|p| &p.steps).enumerate();
+    steps
+        .filter(|(_, step)| {
+            run.check_tries < CHECK_TRIES
+                && matches!(step, Step::KeepAside { files, why }
+                    if why == NOT_CHECKED && files.first().is_some_and(held))
+        })
+        .map(|(at, _)| at)
+        .collect()
+}
+
+/// `step`, made for a list of some of a run's files, with their places in the
+/// whole list.
+fn placed(step: Step, places: &[usize]) -> Step {
+    let all = |files: Vec<usize>| files.into_iter().map(|i| places[i]).collect();
+    match step {
+        Step::Set {
+            media,
+            sides,
+            wanted_media,
+        } => Step::Set {
+            media: places[media],
+            sides: all(sides),
+            wanted_media,
+        },
+        Step::Duplicate {
+            file,
+            sides,
+            existing,
+            wanted_media,
+        } => Step::Duplicate {
+            file: places[file],
+            sides: all(sides),
+            existing,
+            wanted_media,
+        },
+        Step::ReplaceMedia { file, sides, to } => Step::ReplaceMedia {
+            file: places[file],
+            sides: all(sides),
+            to,
+        },
+        Step::ReplaceCover { file, to } => Step::ReplaceCover {
+            file: places[file],
+            to,
+        },
+        Step::MergeRecord { file, to } => Step::MergeRecord {
+            file: places[file],
+            to,
+        },
+        Step::KeepAside { files, why } => Step::KeepAside {
+            files: all(files),
+            why,
+        },
+    }
 }
 
 /// The record of a kept song's own move, which `failed_keep` deals with.
@@ -332,6 +467,13 @@ fn name_of(run: &RunJournal) -> String {
     }
 }
 
+fn not_finished(why: &str) -> String {
+    format!(
+        "it could not be finished ({why}). Files that were not moved are still in its working \
+         folder, and MeedyaDL will try again the next time it starts."
+    )
+}
+
 /// What became of planning a run again.
 enum Planned {
     Ready,
@@ -343,21 +485,54 @@ enum Planned {
 
 impl Finisher {
     fn stopped(&self) -> bool {
-        self.stop.load(Ordering::Relaxed)
+        self.stop.load(Ordering::Relaxed) || self.closing.load(Ordering::Relaxed)
     }
 
     fn say(&self, run: &RunJournal, line: &str) {
         (self.tools.say)(&format!("Unfinished download ({}): {line}", name_of(run)));
     }
 
+    /// Runs `job` on a thread of its own. A job that stands still (a drive that
+    /// answered and then hung) is given up on after a while: it is asked to
+    /// stop, and nothing waits for it any longer. It keeps its run's lock.
     async fn blocking<T: Send + 'static>(
         &self,
         job: impl FnOnce(&Self) -> T + Send + 'static,
     ) -> Result<T, String> {
         let me = self.clone();
-        tokio::task::spawn_blocking(move || job(&me))
-            .await
-            .map_err(|e| e.to_string())
+        let mut job = tokio::task::spawn_blocking(move || job(&me));
+        let (mut seen, mut since) = (self.sign_of_life(), tokio::time::Instant::now());
+        let mut said = false;
+        loop {
+            tokio::select! {
+                done = &mut job => return done.map_err(|e| e.to_string()),
+                () = tokio::time::sleep(self.quiet.poll) => {}
+            }
+            if self.closing.load(Ordering::Relaxed) {
+                self.stop.store(true, Ordering::SeqCst);
+            }
+            let now = self.sign_of_life();
+            if now != seen {
+                (seen, since) = (now, tokio::time::Instant::now());
+            } else if since.elapsed() >= self.quiet.give_up {
+                self.stop.store(true, Ordering::SeqCst);
+                (self.tools.say)(NOT_WAITED_FOR);
+                return Err("it stood still for too long".into());
+            } else if !said && since.elapsed() >= self.quiet.say {
+                said = true;
+                (self.tools.say)(STILL_WAITING);
+            }
+        }
+    }
+
+    /// Changes whenever a file is checked or a record is saved, which happens
+    /// after every file that is moved. Looks only at the app's own folder.
+    fn sign_of_life(&self) -> (usize, Option<std::time::SystemTime>) {
+        let saved = records_dir(&self.tools.data_dir).metadata();
+        (
+            self.signs.load(Ordering::Relaxed),
+            saved.and_then(|m| m.modified()).ok(),
+        )
     }
 
     async fn run(&self) {
@@ -427,7 +602,8 @@ impl Finisher {
     }
 
     async fn deal_with(&self, run: RunJournal, machine: &str, slow: &mut HashSet<PathBuf>) {
-        let what = run.recovery(machine);
+        let records = records_dir(&self.tools.data_dir);
+        let what = what_to_do(&run, &records, machine);
         if what == Recovery::NotOurs {
             log::info!("Staged run {} is another computer's", run.run_id);
             return;
@@ -439,6 +615,7 @@ impl Finisher {
             if what != Recovery::Tidy {
                 self.say(&run, why);
             }
+            self.tell(&mut *self.queue.lock().await, &run, &[why.into()]);
             return;
         }
         let (id, machine) = (run.run_id.clone(), machine.to_string());
@@ -446,18 +623,18 @@ impl Finisher {
             .blocking(move |me| me.finish_run(&id, &machine, what))
             .await
             .and_then(|done| done);
+        if let Err(why) = &done {
+            // Some of it may be in the library by now.
+            let now = RunJournal::load(&records, &run.run_id).ok().flatten();
+            let now = now.as_ref().unwrap_or(&run);
+            self.tell(&mut *self.queue.lock().await, now, &[not_finished(why)]);
+        }
         if self.stopped() {
             return;
         }
         match done {
             Ok(lines) => lines.iter().for_each(|line| self.say(&run, line)),
-            Err(why) => self.say(
-                &run,
-                &format!(
-                    "it could not be finished ({why}). Files that were not moved are still in its \
-                     working folder, and MeedyaDL will try again the next time it starts."
-                ),
-            ),
+            Err(why) => self.say(&run, &not_finished(&why)),
         }
     }
 
@@ -469,7 +646,8 @@ impl Finisher {
             return Ok(Vec::new());
         };
         // Read again now that nobody else can change it.
-        let Some(mut run) = RunJournal::load(&records, id)?.filter(|r| r.recovery(machine) == what)
+        let Some(mut run) =
+            RunJournal::load(&records, id)?.filter(|r| what_to_do(r, &records, machine) == what)
         else {
             return Ok(Vec::new());
         };
@@ -485,13 +663,15 @@ impl Finisher {
                 return Ok(lines);
             }
             Recovery::RunAgain | Recovery::FinishPublishing => {
-                if run.run_folder_gone() && run.nothing_moved() {
+                if run.nothing_moved() && run.run_folder_gone_from(&self.tools.data_dir) {
                     // Someone removed the folder, so there is nothing to move.
                     forget(&records, lock)?;
                     return Ok(lines);
                 }
                 if !run.can_look() {
-                    return Ok(vec![AWAY.into()]);
+                    lines.push(AWAY.into());
+                    self.tell(&mut self.queue.blocking_lock(), &run, &lines);
+                    return Ok(lines);
                 }
                 // With nothing moved the library may have changed since, so
                 // the plan is made again.
@@ -504,35 +684,178 @@ impl Finisher {
                             return Ok(lines);
                         }
                     }
+                } else {
+                    self.look_for_waiting_songs(&mut run)?;
                 }
-                let end = carry_out(&self.tools, &records, &mut run, &lock, Some(&self.stop))?;
-                if end.end == End::Moved {
-                    let any = |want: fn(&FileResult) -> bool| {
-                        run.files
-                            .iter()
-                            .any(|f| f.kind_is_song() && want(&f.result))
-                    };
-                    if any(|r| matches!(r, FileResult::Moved { .. })) {
-                        lines.push(NOW_IN.into());
-                    } else if any(|r| matches!(r, FileResult::Discarded { .. })) {
-                        lines.push(WAS_IN.into());
-                    }
-                }
-                lines.extend(end.warnings);
+                lines = self.move_in(&records, &mut run, &lock)?;
             }
             Recovery::ApplyUpdates => lines.extend(self.apply(&records, machine, &mut run, &lock)?),
             Recovery::Tidy => {}
-            Recovery::LeftBehind => lines.push(format!(
-                "some of its files were not moved into your library and are still in {}",
-                run.staging_dir.display()
-            )),
+            Recovery::LeftBehind => {
+                if !run.staging_dir.is_dir() && !run.run_folder_gone_from(&self.tools.data_dir) {
+                    return Ok(vec![AWAY.into()]);
+                }
+                if self.check_held_again(&records, &mut run)? {
+                    lines = self.move_in(&records, &mut run, &lock)?;
+                }
+                if !holds_no_file(&run.staging_dir) && run.state == RunState::PublishedWithLeft {
+                    lines.push(format!(
+                        "some of its files were not moved into your library and are still in {}",
+                        run.staging_dir.display()
+                    ));
+                    if !steps_to_check_again(&run).is_empty() {
+                        lines.push(CHECKED_AGAIN.into());
+                    }
+                }
+            }
         }
-        self.tell_the_queue(&run, &lines);
-        if tidy(&records, &run, machine, lock)? && what == Recovery::LeftBehind {
-            // Nothing is left behind any more.
-            lines.clear();
-        }
+        self.tell(&mut self.queue.blocking_lock(), &run, &lines);
+        tidy(&self.tools.data_dir, &records, &run, machine, lock)?;
         Ok(lines)
+    }
+
+    /// Carries out the plan of `run`, and answers what to tell the person.
+    fn move_in(
+        &self,
+        records: &Path,
+        run: &mut RunJournal,
+        lock: &RunLock,
+    ) -> Result<Vec<String>, String> {
+        let settled = |run: &RunJournal, want: fn(&FileResult) -> bool| {
+            let songs = run.files.iter().filter(|f| f.kind_is_song());
+            songs.filter(|f| want(&f.result)).count()
+        };
+        let moved = |r: &FileResult| matches!(r, FileResult::Moved { .. });
+        let discarded = |r: &FileResult| matches!(r, FileResult::Discarded { .. });
+        let mut lines = Vec::new();
+        let end = carry_out(&self.tools, records, run, lock, Some(&self.stop))?;
+        if end.end == End::Moved {
+            if settled(run, moved) > 0 {
+                lines.push(NOW_IN.into());
+            } else if settled(run, discarded) > 0 {
+                lines.push(WAS_IN.into());
+            }
+        }
+        lines.extend(end.warnings);
+        Ok(lines)
+    }
+
+    /// Part of `run` was moved in earlier, so its plan stays. The songs still
+    /// to be moved may have been downloaded again since then: those the library
+    /// has by now are planned as already there, not beside it under a number.
+    /// Publishing compares the two again before it takes one for the other.
+    fn look_for_waiting_songs(&self, run: &mut RunJournal) -> Result<(), String> {
+        let waiting: Vec<(usize, usize)> = run
+            .plan
+            .iter()
+            .flat_map(|p| p.steps.iter().enumerate())
+            .filter_map(|(at, step)| match step {
+                Step::Set { media, .. } => Some((at, *media)),
+                _ => None,
+            })
+            .filter(|(_, i)| {
+                run.files.get(*i).is_some_and(|f| {
+                    f.kind_is_song()
+                        && matches!(f.result, FileResult::Waiting | FileResult::Retry { .. })
+                        && run.staging_dir.join(&f.staged).is_file()
+                })
+            })
+            .collect();
+        if waiting.is_empty() {
+            return Ok(());
+        }
+        let places: Vec<usize> = waiting.iter().map(|(_, i)| *i).collect();
+        let found = self.plan_some(run, &places)?;
+        let Some(plan) = run.plan.as_mut() else {
+            return Ok(());
+        };
+        for step in found {
+            let Step::Duplicate { file, existing, .. } = step else {
+                continue;
+            };
+            let Some((at, _)) = waiting.iter().find(|(_, i)| *i == file) else {
+                continue;
+            };
+            if let Step::Set {
+                media,
+                sides,
+                wanted_media,
+            } = plan.steps[*at].clone()
+            {
+                plan.steps[*at] = Step::Duplicate {
+                    file: media,
+                    sides,
+                    existing,
+                    wanted_media,
+                };
+            }
+        }
+        Ok(())
+    }
+
+    /// The steps for only the files at `places`, from fresh library facts.
+    fn plan_some(&self, run: &RunJournal, places: &[usize]) -> Result<Vec<Step>, String> {
+        let staged: Vec<StagedFile> = places
+            .iter()
+            .map(|&i| StagedFile {
+                rel: run.files[i].staged.clone(),
+                kind: run.files[i].kind.clone(),
+                verdict: run.files[i].verdict,
+            })
+            .collect();
+        let plan = make_plan(&self.tools, run, &staged, &self.search, &self.stop)?;
+        let steps = plan.steps.into_iter();
+        Ok(steps.map(|step| placed(step, places)).collect())
+    }
+
+    /// Checks again the files held back only because their check did not
+    /// finish. `true` when at least one has an answer now and is planned: one
+    /// that passes goes in, one that fails goes to the kept songs.
+    fn check_held_again(&self, records: &Path, run: &mut RunJournal) -> Result<bool, String> {
+        let steps = steps_to_check_again(run);
+        if steps.is_empty() || !self.can_check || !run.drives_present() {
+            return Ok(false);
+        }
+        // Counted first, so that a check that brings MeedyaDL down is not
+        // begun again for ever.
+        run.check_tries += 1;
+        run.save(records)?;
+        let (mut settled, mut places) = (Vec::new(), Vec::new());
+        for at in steps {
+            if self.stopped() {
+                break;
+            }
+            let files = run.plan.as_ref().map(|p| p.steps[at].files());
+            let Some(files) = files.filter(|f| f.iter().all(|&i| i < run.files.len())) else {
+                continue;
+            };
+            let song = &run.files[files[0]];
+            let path = run.staging_dir.join(&song.staged);
+            let unchanged = || fingerprint(&path).is_ok_and(|now| now == song.sha256);
+            if !unchanged() {
+                continue;
+            }
+            let verdict = (self.check_fully)(&path);
+            if verdict == SavedVerdict::NotFullyChecked || !unchanged() {
+                continue;
+            }
+            run.files[files[0]].verdict = verdict;
+            settled.push(at);
+            places.extend(files);
+        }
+        if self.stopped() {
+            // Not a fair try.
+            run.check_tries -= 1;
+            run.save(records)?;
+            return Err(CLOSING.into());
+        }
+        if settled.is_empty() {
+            return Ok(false);
+        }
+        let new = self.plan_some(run, &places)?;
+        plan_left_files_again(run, &settled, new)?;
+        run.save(records)?;
+        Ok(true)
     }
 
     /// Makes the plan again from what is on disk now, and saves it. A file
@@ -547,7 +870,7 @@ impl Finisher {
         let mut held = HashSet::new();
         for (i, file) in staged.iter_mut().enumerate() {
             if self.stopped() {
-                return Err("MeedyaDL is closing".into());
+                return Err(CLOSING.into());
             }
             let path = run.staging_dir.join(&file.rel);
             if expect_for(&path, None).is_none() {
@@ -572,7 +895,7 @@ impl Finisher {
             }
         }
         if self.stopped() {
-            return Err("MeedyaDL is closing".into());
+            return Err(CLOSING.into());
         }
         let mut plan = make_plan(&self.tools, run, &staged, &self.search, &self.stop)?;
         for step in &mut plan.steps {
@@ -622,12 +945,14 @@ impl Finisher {
 
     /// Marks the restored queue item complete when this run was the whole of
     /// its download and only the move was still to come, so that it is not
-    /// downloaded a second time. Blocks.
-    fn tell_the_queue(&self, run: &RunJournal, lines: &[String]) {
-        let settled = matches!(
+    /// downloaded a second time. Also when songs are still to be moved, as
+    /// during the download itself: this run is tried again at the next start.
+    fn tell(&self, q: &mut DownloadQueue, run: &RunJournal, lines: &[String]) {
+        let finished = matches!(
             run.state,
             RunState::Published | RunState::PublishedWithLeft | RunState::Updating
         );
+        let settled = finished || run.state == RunState::Publishing;
         let song_in = run.files.iter().any(|f| {
             f.kind_is_song()
                 && matches!(
@@ -640,7 +965,6 @@ impl Finisher {
         if !settled || !song_in || run.history_id.is_none() {
             return;
         }
-        let mut q = self.queue.blocking_lock();
         if !q.staged_runs.was_named_last_time(&run.run_id) {
             return;
         }
@@ -655,7 +979,8 @@ impl Finisher {
         item.status.progress = 100.0;
         item.status.warnings.extend(lines.iter().cloned());
         item.staging_run = None;
-        if let Some((place, is_dir)) = after_publish::published_place(run) {
+        let place = after_publish::published_place(run).filter(|_| finished);
+        if let Some((place, is_dir)) = place {
             q.set_published_output(&run.download_id, &run.staging_dir, &place, is_dir);
         }
         self.queue_changed.store(true, Ordering::SeqCst);
@@ -787,7 +1112,7 @@ impl Finisher {
             if run.recovery(machine) == Recovery::ApplyUpdates {
                 self.apply(&records, machine, &mut run, &lock)?;
             }
-            tidy(&records, &run, machine, lock)?;
+            tidy(&self.tools.data_dir, &records, &run, machine, lock)?;
         }
         Ok(())
     }
@@ -803,36 +1128,45 @@ fn was_held_back(plan: Option<&PublishPlan>, i: usize) -> bool {
     })
 }
 
-/// Removes the record of a run that is over, once its folder is gone or can be
-/// removed as empty. Never removes a file of the run. `false` when anything is
-/// left: record and folder then stay.
-fn tidy(records: &Path, run: &RunJournal, machine: &str, lock: RunLock) -> Result<bool, String> {
+/// Removes the record of a run that is over, once its folder is shown to be
+/// gone or can be removed as empty. Never removes a file of the run. When
+/// anything is left, or may be on a drive that is away, record and folder stay.
+fn tidy(
+    data_dir: &Path,
+    records: &Path,
+    run: &RunJournal,
+    machine: &str,
+    lock: RunLock,
+) -> Result<(), String> {
     if !matches!(run.recovery(machine), Recovery::Tidy | Recovery::LeftBehind) {
-        return Ok(false);
+        return Ok(());
     }
     let mut left = Vec::new();
     files_left(&run.staging_dir, &run.staging_dir, &mut left);
     if !left.is_empty() {
-        return Ok(false);
+        return Ok(());
     }
     match run.staging_dir.symlink_metadata() {
         Ok(m) if m.is_dir() => {
             if let Err(e) = remove_empty_tree(&run.staging_dir) {
                 log::warn!("{} stays: {e}", run.staging_dir.display());
-                return Ok(false);
+                return Ok(());
             }
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        _ => return Ok(false),
+        // Everything had left it, or it is shown to be gone.
+        Err(e)
+            if e.kind() == std::io::ErrorKind::NotFound
+                && (run.state == RunState::Published || run.run_folder_gone_from(data_dir)) => {}
+        _ => return Ok(()),
     }
-    forget(records, lock)?;
-    Ok(true)
+    forget(records, lock)
 }
 
 /// Removes a run's record, then its lock file.
 fn forget(records: &Path, lock: RunLock) -> Result<(), String> {
     let id = lock.run_id().to_string();
     std::fs::remove_file(RunJournal::path_in(records, &id)).map_err(|e| e.to_string())?;
+    forget_cancelled(records, &id);
     drop(lock);
     let _ = std::fs::remove_file(records.join(format!("{id}.lock")));
     Ok(())
