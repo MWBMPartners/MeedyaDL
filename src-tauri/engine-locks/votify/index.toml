@@ -1,10 +1,27 @@
 # Which votify versions MeedyaDL has a checked file list for.
-# Written by `scripts/gamdl-lock/make_lock.py --package votify` -- do not edit by hand.
-#
-# PLACEHOLDER (#1584): no list has been made yet. Making one needs the
-# internet (PyPI), so it was not done where this was written. Until it is,
-# votify is installed without a checked list (and recorded as "not checked"):
-# it is a developer-only preview, so nothing asks the person first. To make the real list, run on a computer with `uv` 0.13.13:
-#   python scripts/gamdl-lock/make_lock.py --package votify 1.9.9
-# and commit the two files it writes in this folder.
-lock = []
+# Written by scripts/gamdl-lock/make_lock.py -- do not edit by hand.
+
+
+[[lock]]
+version = "1.9.9"
+extras = []
+exclude_newer = "2026-12-23"
+uv_version = "0.13.13"
+download_bytes = 38007262
+attestation = "glomatico/votify python-publish.yml"
+[lock.covers]
+macos = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+windows-x86_64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+linux-x86_64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+linux-aarch64 = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+[lock.gaps]
+"windows-aarch64 3.10" = "no file for pydantic-core 2.50.5, pyyaml 6.0.5, unicorn 2.1.4"
+"windows-aarch64 3.11" = "no file for pyyaml 6.0.5, unicorn 2.1.4"
+"windows-aarch64 3.12" = "no file for unicorn 2.1.4"
+"windows-aarch64 3.13" = "no file for unicorn 2.1.4"
+"windows-aarch64 3.14" = "no file for unicorn 2.1.4"
+"linux-armv7 3.10" = "no file for pillow 12.3.0, pyyaml 6.0.5, unicorn 2.1.4"
+"linux-armv7 3.11" = "no file for unicorn 2.1.4"
+"linux-armv7 3.12" = "no file for pillow 13.0.0, pyyaml 6.0.5, unicorn 2.1.4"
+"linux-armv7 3.13" = "no file for unicorn 2.1.4"
+"linux-armv7 3.14" = "no file for pillow 13.0.0, pyyaml 6.0.5, unicorn 2.1.4"
