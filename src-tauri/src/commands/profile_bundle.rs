@@ -1104,6 +1104,13 @@ pub async fn import_profile(
     Ok(result)
 }
 
+/// Replaces the history with a bundle's, under the history's lock, so a
+/// change being made to it at that moment cannot put the old list back.
+fn write_history(app_data_dir: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let _held = crate::services::history_service::hold_history();
+    std::fs::write(app_data_dir.join("history.json"), bytes)
+}
+
 /// Zip-Slip defence for profile-bundle restore.
 ///
 /// A `.meedyabundle` is a ZIP-family archive whose entry names are fully
@@ -1119,13 +1126,6 @@ pub async fn import_profile(
 /// contains any `..` component (either of which escapes `base`). Callers
 /// must skip `None` entries. Only `Normal` and `CurDir` components are
 /// permitted; `ParentDir`, `RootDir`, and `Prefix` are all rejected.
-/// Replaces the history with a bundle's, under the history's lock, so a
-/// change being made to it at that moment cannot put the old list back.
-fn write_history(app_data_dir: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    let _held = crate::services::history_service::hold_history();
-    std::fs::write(app_data_dir.join("history.json"), bytes)
-}
-
 fn safe_bundle_dest(base: &std::path::Path, rel: &str) -> Option<std::path::PathBuf> {
     let rel_path = std::path::Path::new(rel);
     for component in rel_path.components() {

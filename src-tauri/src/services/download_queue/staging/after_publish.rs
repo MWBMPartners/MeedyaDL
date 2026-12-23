@@ -392,7 +392,8 @@ fn fates(journal: &RunJournal, i: usize) -> BTreeMap<String, Named> {
 /// Gives `manifest` (made in the staged folder) the names the files have now.
 /// A step whose named files all went drops out of the staged record, so that
 /// merging keeps what the library's record says about that step: an empty
-/// list would read as "every file", which nothing here showed.
+/// list would read as "every file", which nothing here showed. A step left
+/// with only failures stays, marked not finished, so they are not lost.
 /// Returns the check results that have to go to the app's list instead.
 fn rename_in(manifest: &mut ManifestFile, names: &BTreeMap<String, Named>) -> Vec<AppCheckRecord> {
     let mut elsewhere = Vec::new();
@@ -442,10 +443,11 @@ fn rename_in(manifest: &mut ManifestFile, names: &BTreeMap<String, Named>) -> Ve
             let named_failed = !record.failed_files.is_empty();
             rename(&mut record.files);
             rename(&mut record.failed_files);
-            let emptied_done = named_done && record.files.is_empty();
-            let emptied_all =
-                named_failed && record.files.is_empty() && record.failed_files.is_empty();
-            !(emptied_done || emptied_all)
+            if named_done && record.files.is_empty() {
+                record.completed_at = None;
+            }
+            let nothing_named = record.files.is_empty() && record.failed_files.is_empty();
+            !((named_done || named_failed) && nothing_named)
         });
     }
     elsewhere
@@ -525,8 +527,10 @@ fn keep_earlier_files(new: &mut ManifestSource, old: &ManifestSource) {
         let Some(earlier) = old.get(stage) else {
             continue;
         };
-        // An empty list means "not said per file", which is not added to.
-        if record.files.is_empty() || earlier.stage_version != record.stage_version {
+        // Naming no file at all means "not said per file", which is not
+        // added to. A record that names only failures is added to.
+        let unsaid = record.files.is_empty() && record.failed_files.is_empty();
+        if unsaid || earlier.stage_version != record.stage_version {
             continue;
         }
         let named: BTreeSet<String> = record

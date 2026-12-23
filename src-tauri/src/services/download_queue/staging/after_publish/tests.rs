@@ -793,3 +793,24 @@ fn a_note_about_the_file_there_now_is_kept() {
     assert_eq!(path_in(&notes[1]["pending"]["path"]), r.staged("A/01.m4a"));
     assert!(r.at("notes/changes/earlier.json").exists());
 }
+
+#[test]
+fn a_failure_is_kept_when_every_finished_file_stayed_out() {
+    let mut library = parsed(&manifest("alac", "a", &["01.m4a", "02.m4a"], vec![]));
+    let mut staged = parsed(&manifest("alac", "b", &["01.m4a"], vec![]));
+    let stages = staged.sources[0].enrichment.as_mut().unwrap();
+    stages.get_mut("lyrics").unwrap().failed_files = vec!["02.m4a".into()];
+    let named = |fate| Named { fate, len: 4 };
+    let names = BTreeMap::from([
+        ("01.m4a".to_string(), named(Fate::Gone)),
+        ("02.m4a".to_string(), named(Fate::Here("02.m4a".into()))),
+    ]);
+
+    rename_in(&mut staged, &names);
+    merge_into(&mut library, staged);
+
+    let record = &library.sources[0].enrichment.as_ref().unwrap()["lyrics"];
+    assert_eq!(record.completed_at, None);
+    assert_eq!(record.files, ["01.m4a"]);
+    assert_eq!(record.failed_files, ["02.m4a"]);
+}

@@ -492,7 +492,18 @@ impl RunJournal {
 #[derive(Debug)]
 pub struct RunLock {
     run_id: String,
-    _file: File,
+    file: File,
+}
+
+impl Drop for RunLock {
+    /// Lets go of the lock by name, not only by closing the file. A program
+    /// being started on another thread holds a copy of the open file for a
+    /// moment, and closing ours would leave the lock held until that copy
+    /// closed too.
+    fn drop(&mut self) {
+        // Closing the file still releases it if this fails.
+        let _ = fs2::FileExt::unlock(&self.file);
+    }
 }
 
 impl RunLock {
@@ -515,7 +526,7 @@ impl RunLock {
         match fs2::FileExt::try_lock_exclusive(&file) {
             Ok(()) => Ok(Some(Self {
                 run_id: run_id.to_string(),
-                _file: file,
+                file,
             })),
             Err(e) if e.kind() == fs2::lock_contended_error().kind() => Ok(None),
             Err(e) => Err(format!("Could not lock the run: {e}")),
@@ -665,6 +676,18 @@ mod tests {
             .unwrap()
             .expect("first gets it");
         assert!(RunLock::try_take(tmp.path(), "abcd1234").unwrap().is_none());
+        drop(first);
+        assert!(RunLock::try_take(tmp.path(), "abcd1234").unwrap().is_some());
+    }
+
+    #[test]
+    fn a_lock_is_let_go_even_while_a_copy_of_its_file_is_open() {
+        let tmp = tempfile::tempdir().unwrap();
+        let first = RunLock::try_take(tmp.path(), "abcd1234")
+            .unwrap()
+            .expect("first gets it");
+        // What a program being started holds until it replaces itself.
+        let _copy = first.file.try_clone().unwrap();
         drop(first);
         assert!(RunLock::try_take(tmp.path(), "abcd1234").unwrap().is_some());
     }
