@@ -18,12 +18,15 @@
 //     its working folder would be. Pure; it says no while
 //     `STAGING_ROUTE_READY` is false.
 //
+//   - `writers` — whether anything is still writing a download's files.
+//
 // Also here: `publish` (carries a plan out), `after_publish` (S4e: brings the
 // records that name the files up to date) and `failed_keep` (S4f: the list of
 // songs that failed their check, which `publish` hands them to), tested on
 // temporary folders and not yet called by the live path (decision D-155).
 //
-// Nothing here is called by the live download path. The parts that move files
+// Apart from `writers`, which only counts, nothing here acts on the live
+// download path. The parts that move files
 // (`publish`, `failed_keep`) are built on the shared library's publishing code
 // (MeedyaSuite-core #125), and never overwrite. Where the folders live and their marker files are in
 // `utils::working_folders`.
@@ -37,3 +40,4 @@ pub(crate) mod failed_keep;
 pub(crate) mod journal;
 pub(crate) mod plan;
 pub(crate) mod publish;
+pub(crate) mod writers;

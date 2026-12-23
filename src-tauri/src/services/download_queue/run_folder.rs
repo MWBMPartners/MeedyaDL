@@ -135,7 +135,6 @@ impl RunFolder {
     }
 
     /// Whether this run's files are put together in a working folder first.
-    #[allow(dead_code)]
     pub(crate) fn is_staged(&self) -> bool {
         matches!(self.route, Route::Staged { .. })
     }

@@ -4637,7 +4637,9 @@ pub(crate) fn spawn_companion_downloads(
 
         let lyrics_queue = queue.clone();
         let lyrics_attempt = attempt.clone();
-        tokio::spawn(async move {
+        // Counted as a writer (#1448): nothing else waits for this task, and
+        // a staged run must not move files while it is writing them.
+        super::staging::writers::spawn_tracked(attempt, async move {
             let build = |format: &LyricsFormat| {
                 let mut opts = lyrics_base_opts.clone();
                 opts.synced_lyrics_format = Some(format.clone());

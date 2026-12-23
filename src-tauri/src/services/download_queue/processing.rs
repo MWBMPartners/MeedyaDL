@@ -2361,6 +2361,7 @@ pub fn process_queue(
                         let completion_advisory_scope = advisory_scope.clone();
                         let completion_pending_main = pending_main_lyrics.clone();
                         let completion_in_flight = in_flight_writes.clone();
+                        let completion_staged = run_folder.is_staged();
                         let completion_shutdown = shutdown_clone.clone();
                         tokio::spawn(async move {
                             // Wait for enrichment to finish with a timeout (#461).
@@ -2789,7 +2790,12 @@ pub fn process_queue(
                                             "Final advisory pass for {completion_dl_id} in {dir_for_advisory}: {}",
                                             if scope.is_some() { "this download's files only" } else { "skipped (no scope)" }
                                         );
+                                        // Counted until it really ends, even
+                                        // past the time limit below (#1448).
+                                        let writing =
+                                            super::staging::writers::begin(&completion_attempt);
                                         let blocking = tokio::task::spawn_blocking(move || {
+                                            let _writing = writing;
                                             if let Some(scope) = scope {
                                                 super::metadata_tag_service::apply_advisory_suffixes_to_files(
                                                     &super::lyrics_pass::advisory_pass_files(&scope),
@@ -2830,6 +2836,29 @@ pub fn process_queue(
                                         }
                                     }
                                 }
+                            }
+
+                            // A staged run's files are moved only once nothing
+                            // is writing them (#1448). No download is staged
+                            // yet, so no download waits here.
+                            if completion_staged
+                                && super::staging::writers::wait_for_writers(
+                                    &completion_queue,
+                                    &completion_attempt,
+                                    &completion_in_flight,
+                                    tidy_up_cut_short,
+                                    super::staging::writers::WRITERS_WAIT,
+                                )
+                                .await
+                                    == super::staging::writers::Writers::LeaveForLater
+                            {
+                                tidy_up_cut_short = true;
+                                emit_download_log(
+                                    &completion_app,
+                                    &completion_dl_id,
+                                    "Some files may still be being written, so this download stays \
+                                     in its working folder to be finished later",
+                                );
                             }
 
                             // Check the files this run wrote (#1508), after
