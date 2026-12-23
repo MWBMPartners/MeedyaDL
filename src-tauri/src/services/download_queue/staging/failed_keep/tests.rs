@@ -982,3 +982,81 @@ fn another_file_at_the_kept_name_is_not_listed_as_ours() {
     assert_eq!(r.read(&words), "somebody else's");
     assert_eq!(r.read(&format!("{STAGING}/run1/{WORDS}")), "words");
 }
+
+/// Writes the kept song's move record so that it cannot be read.
+fn spoil(r: &Rig, song: &KeptSong, newer: bool) {
+    let path = RunJournal::path_in(&r.at("records"), &song.id);
+    let text = if newer {
+        let mut value: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        value["version"] = (RUN_JOURNAL_VERSION + 1).into();
+        value.to_string()
+    } else {
+        "{".to_string()
+    };
+    std::fs::write(path, text).unwrap();
+}
+
+#[test]
+fn a_move_record_under_an_old_machine_name_is_taken_over() {
+    let r = Rig::new();
+    let song = with_both_places(&r);
+    let mut record = RunJournal::load(&r.at("records"), &song.id)
+        .unwrap()
+        .unwrap();
+    record.machine_id = "the old name".into();
+    record.save(&r.at("records")).unwrap();
+    let report = r.start_with(
+        DAY,
+        &|_, _| panic!("it is already in the library"),
+        pubs::TrashKind::Available,
+        true,
+    );
+    assert_eq!(report.published, vec![PathBuf::from(SONG)]);
+    assert!(!song.folder.join(SONG).exists());
+}
+
+#[test]
+fn an_unreadable_move_record_does_not_hold_back_a_song_not_in_the_library() {
+    for newer in [false, true] {
+        let r = Rig::new();
+        let song = with_a_move_planned(&r);
+        spoil(&r, &song, newer);
+        let report = r.start(DAY, Check::Passed);
+        assert_eq!(report.published.len(), 1, "newer: {newer}");
+    }
+}
+
+#[test]
+fn an_unreadable_move_record_with_the_song_in_the_library_counts_as_published() {
+    let r = Rig::new();
+    let song = with_both_places(&r);
+    // Under a number, as a taken name would have given it.
+    let there = r.at("lib/A/B/01 S (2).m4a");
+    std::fs::rename(r.at(&format!("lib/{SONG}")), &there).unwrap();
+    spoil(&r, &song, false);
+    let never = |_: &KeptSong, _: &Path| -> Check { panic!("it is already in the library") };
+    r.start_with(DAY, &never, pubs::TrashKind::Available, true);
+    assert!(r.songs()[0].published);
+    assert!(!r.at(&format!("lib/{SONG}")).exists());
+    assert!(song.folder.join(SONG).is_file(), "nothing is removed");
+    let report = r.start_with(31 * DAY, &never, pubs::TrashKind::Available, true);
+    assert_eq!(report.trashed.len(), 2);
+}
+
+#[test]
+fn an_unreadable_move_record_waits_while_the_library_cannot_be_looked_at() {
+    let r = Rig::new();
+    let song = with_a_move_planned(&r);
+    spoil(&r, &song, false);
+    std::fs::create_dir_all(r.at("lib/A")).unwrap();
+    r.write("lib/A/B", "in the way");
+    r.start_with(
+        DAY,
+        &|_, _| panic!("it may be in the library"),
+        pubs::TrashKind::Available,
+        true,
+    );
+    assert!(RunJournal::path_in(&r.at("records"), &song.id).exists());
+    assert_eq!(r.songs()[0].runs_left, 3);
+}

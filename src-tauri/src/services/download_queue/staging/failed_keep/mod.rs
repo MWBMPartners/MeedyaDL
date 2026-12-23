@@ -559,6 +559,96 @@ fn song_moved(record: &RunJournal, media: &Path) -> bool {
     })
 }
 
+/// Deals with a move record that cannot be read. `false` while the library
+/// cannot be looked at: the song may be in it, so nothing is done yet. A song
+/// found there counts as published and is not checked or moved again; one
+/// shown not to be there loses the old record. No file is touched.
+fn set_aside(song: &mut KeptSong, deps: &AtStart<'_>, report: &mut StartReport) -> bool {
+    // Nothing left that could be moved in.
+    if song.published || !song.files.iter().any(|f| f.rel == song.media) {
+        return true;
+    }
+    let name = song.media.display().to_string();
+    match in_library(song, deps) {
+        None => false,
+        Some(true) => {
+            song.published = true;
+            song.runs_left = 0;
+            if gone(&song.folder.join(&song.media)) && readable(&song.folder) {
+                let media = song.media.clone();
+                song.files.retain(|f| f.rel != media);
+            }
+            report
+                .lines
+                .push(format!("{name} is already in your library."));
+            true
+        }
+        Some(false) => match retire(deps.publisher.journal_dir, &song.id) {
+            Ok(()) => true,
+            Err(e) => {
+                report
+                    .lines
+                    .push(format!("The old record of {name} stays: {e}"));
+                false
+            }
+        },
+    }
+}
+
+/// Whether a file holding the kept song's bytes is in the album folder a move
+/// would have put it in, under any name. `None` when that cannot be told.
+fn in_library(song: &KeptSong, deps: &AtStart<'_>) -> Option<bool> {
+    let listed = song.files.iter().find(|f| f.rel == song.media)?;
+    let kept = song.folder.join(&song.media);
+    let (len, sha256) = if listed.sha256.is_empty() {
+        (kept.metadata().ok()?.len(), fingerprint(&kept).ok()?)
+    } else {
+        (listed.len, listed.sha256.clone())
+    };
+    if !song.library_root.is_dir() {
+        return None;
+    }
+    let album = song.media.parent().unwrap_or(Path::new("")).to_path_buf();
+    let mut folders = vec![album.clone()];
+    // An album folder the library already had under another name.
+    if stat(&kept).is_ok() {
+        let verdicts = HashMap::from([(song.media.clone(), SavedVerdict::Passed)]);
+        let mut staged = facts::staged_files(&song.folder, &verdicts, deps.stop).ok()?;
+        staged.retain(|s| s.rel == song.media);
+        let found = facts::library_files(
+            &song.library_root,
+            &song.folder,
+            &staged,
+            deps.search,
+            deps.stop,
+            deps.library_passes,
+        )
+        .ok()?;
+        folders.extend(found.existing_folders.get(&album).cloned());
+    }
+    for folder in folders {
+        let entries = match std::fs::read_dir(song.library_root.join(&folder)) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => return None,
+        };
+        for entry in entries {
+            let path = entry.ok()?.path();
+            let found = path.symlink_metadata().ok()?;
+            if found.is_file() && found.len() == len {
+                // Never opened while it is only in the cloud.
+                if pubs::is_cloud_only(&path).ok()? {
+                    return None;
+                }
+                if fingerprint(&path).ok()? == sha256 {
+                    return Some(true);
+                }
+            }
+        }
+    }
+    Some(false)
+}
+
 fn look_at(
     song: &mut KeptSong,
     lock: &RunLock,
@@ -571,12 +661,19 @@ fn look_at(
     // may be gone from here because it is there.
     let record = match RunJournal::load(deps.publisher.journal_dir, &song.id) {
         Ok(record) => record,
+        // Damaged, or from another version: it will never be carried out.
         Err(why) => {
-            report.lines.push(format!("{name} is still kept. {why}"));
-            return;
+            if !set_aside(song, deps, report) {
+                report.lines.push(format!("{name} is still kept. {why}"));
+                return;
+            }
+            None
         }
     };
     if let Some(mut record) = record {
+        // The kept list is this computer's own, so the record of one of its
+        // songs is too, whatever name the computer had when it was written.
+        record.machine_id = deps.publisher.machine_id.to_string();
         // Carried on only when the song may already have moved. While it is
         // still here and shown not to be in the library, the old plan is
         // dropped and the song checked again.
