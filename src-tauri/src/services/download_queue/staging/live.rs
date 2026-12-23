@@ -631,14 +631,14 @@ impl Run {
             return StagedEnd::plain(End::Quitting);
         }
         {
-            let q = self.queue.lock().await;
+            let mut q = self.queue.lock().await;
             if !matches!(
                 q.ended_outside(&self.attempt),
                 None | Some(EndedOutside::StoppedAsStuck)
             ) {
                 return StagedEnd::plain(End::EndedOutside);
             }
-            self.kept.store(true, Ordering::SeqCst);
+            self.keep(&mut q);
         }
         log::warn!(
             "Staged run {} left in {}",
@@ -733,8 +733,6 @@ impl Run {
             q.ended_outside(&self.attempt)
         };
         if ended.is_some_and(|e| e != EndedOutside::StoppedAsStuck) {
-            // The person is told that they are kept.
-            forget_cancelled(&self.records, &self.run_id);
             let whole = end.end == End::Moved && self.everything_moved();
             (self.tools.say)(if whole {
                 KEPT_AFTER_CANCEL
@@ -764,12 +762,19 @@ impl Run {
     /// The point of no return: `false` when the item ended from outside, else
     /// the files are moved whatever happens to the item afterwards.
     async fn may_start_moving(&self) -> bool {
-        let q = self.queue.lock().await;
+        let mut q = self.queue.lock().await;
         if q.ended_outside(&self.attempt).is_some() {
             return false;
         }
-        self.kept.store(true, Ordering::SeqCst);
+        self.keep(&mut q);
         true
+    }
+
+    /// From here on the files are kept, whatever happens to the item. Under
+    /// the queue's lock, so that no cancel can come in between.
+    fn keep(&self, q: &mut DownloadQueue) {
+        self.kept.store(true, Ordering::SeqCst);
+        q.staged_runs.kept.insert(self.run_id.clone());
     }
 
     /// Reads the run folder and the library, makes the plan and saves it.
@@ -939,7 +944,7 @@ pub(super) fn make_plan(
 }
 
 /// Carries out the saved plan, then brings the records that name the files up
-/// to date. `cancel` is looked at before the first file only. Blocks.
+/// to date. Once `cancel` is set no other file is begun. Blocks.
 pub(super) fn carry_out(
     tools: &Tools,
     records: &Path,
@@ -1111,7 +1116,7 @@ fn at_end(q: &mut DownloadQueue, attempt: &Attempt, run_id: &str) -> AtEnd {
         };
     };
     match item.status.state {
-        DownloadState::Cancelled if !q.staged_runs.failed.contains(run_id) => AtEnd::ThrowAway,
+        DownloadState::Cancelled if q.staged_runs.may_throw_away(run_id) => AtEnd::ThrowAway,
         DownloadState::Queued | DownloadState::Downloading | DownloadState::Processing
             if item.attempt != attempt.number =>
         {
@@ -1130,6 +1135,9 @@ pub(crate) struct StagedRuns {
     /// Runs of a waiting or running item whose download had failed before, or
     /// for which that is not known.
     failed: HashSet<String>,
+    /// Runs whose files the person is told are kept. A later cancel, or
+    /// clearing the item away, must not undo that, now or at the next start.
+    kept: HashSet<String>,
     /// Runs to throw away once nothing holds them.
     cancelled: HashSet<String>,
     /// Runs nothing holds, or will hold again.
@@ -1162,10 +1170,14 @@ impl StagedRuns {
     /// it not get that far.
     pub(crate) fn note_cancelled(&self, item: &QueueItem) {
         if let Some(run_id) = item.staging_run.as_deref() {
-            if !self.failed.contains(run_id) {
+            if self.may_throw_away(run_id) {
                 self.write_note(run_id);
             }
         }
+    }
+
+    fn may_throw_away(&self, run_id: &str) -> bool {
+        !self.failed.contains(run_id) && !self.kept.contains(run_id)
     }
 
     fn write_note(&self, run_id: &str) {
@@ -1183,7 +1195,7 @@ impl StagedRuns {
         let Some(run_id) = item.staging_run.take() else {
             return;
         };
-        let throw_away = !self.failed.contains(&run_id);
+        let throw_away = self.may_throw_away(&run_id);
         if throw_away {
             self.write_note(&run_id);
             self.cancelled.insert(run_id.clone());
@@ -1252,7 +1264,14 @@ impl Drop for Run {
         let in_flight = locked(&self.in_flight).take();
         runtime.spawn(async move {
             let Some(lock) = lock else { return };
-            let what = at_end(&mut *queue.lock().await, &attempt, &run_id);
+            let what = {
+                let mut q = queue.lock().await;
+                let what = at_end(&mut q, &attempt, &run_id);
+                if what == AtEnd::Leave {
+                    q.staged_runs.kept.insert(run_id.clone());
+                }
+                what
+            };
             if what != AtEnd::ThrowAway {
                 // Cancelled, but wanted again since.
                 forget_cancelled(&records, &run_id);

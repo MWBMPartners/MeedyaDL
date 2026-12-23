@@ -613,7 +613,7 @@ async fn throwing_away_a_cancelled_download_is_finished() {
     let before = rig.all();
     rig.finisher.run().await;
     assert_eq!(rig.all(), before);
-    assert!(rig.said("could not be finished"));
+    assert!(rig.said("could not be removed yet"));
 }
 
 #[tokio::test]
@@ -1161,4 +1161,59 @@ async fn slow_work_that_goes_on_is_waited_for() {
     });
     assert_eq!(done.await, Ok(7));
     assert!(rig.quiet());
+}
+
+/// Reading files that are already checked, and looking through the library,
+/// can take longer than the limit on a slow drive.
+#[tokio::test]
+async fn reading_is_a_sign_that_the_work_goes_on() {
+    let rig = Rig::new();
+    let big = rig.dir.path().join("big");
+    std::fs::write(&big, vec![7u8; (3 << 20) + 1]).unwrap();
+    put(&rig.lib(), SONG, "one");
+    let lib = rig.lib();
+    let signs = rig.finisher.signs.clone();
+    let counts = rig.finisher.blocking(move |_| {
+        let since = |job: &dyn Fn()| {
+            let before = signs.load(Ordering::Relaxed);
+            job();
+            signs.load(Ordering::Relaxed) - before
+        };
+        let go = AtomicBool::new(false);
+        [
+            since(&|| {
+                fingerprint(&big).unwrap();
+            }),
+            since(&|| {
+                facts::list_staged(&lib, &go).unwrap();
+            }),
+            since(&|| {
+                crate::services::library_check::read::candidate_album_dirs(
+                    &lib,
+                    "Not there",
+                    &AlbumSearch::from_templates(&[]),
+                    &go,
+                );
+            }),
+        ]
+    });
+    let [file, folder, search] = counts.await.unwrap();
+    // One for each megabyte, and at least one for each folder and file.
+    assert_eq!(file, 4);
+    assert!(folder >= 3 && search >= 1, "{folder} {search}");
+}
+
+/// A cancelled run is to go, so its files are not said to be kept.
+#[tokio::test]
+async fn a_cancelled_run_that_cannot_be_removed_is_not_said_to_be_kept() {
+    let rig = Rig::new();
+    let mut run = rig.run("aaaa1111", RunState::Processing, &[(SONG, "one")]);
+    // Not one of the folders MeedyaDL may delete.
+    run.staging_dir = rig.lib().join("aaaa1111");
+    put(&run.staging_dir, SONG, "one");
+    run.save(&rig.records()).unwrap();
+    note_cancelled(&rig.records(), "aaaa1111").unwrap();
+    rig.finisher.run().await;
+    assert_eq!(text(&run.staging_dir, SONG), "one");
+    assert!(rig.said("could not be removed yet") && !rig.said("still in its working"));
 }

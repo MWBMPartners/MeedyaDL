@@ -257,6 +257,7 @@ pub fn fingerprint(path: &Path) -> std::io::Result<String> {
             break;
         }
         hash.update(&buffer[..n]);
+        crate::utils::signs_of_life::sign();
     }
     Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }

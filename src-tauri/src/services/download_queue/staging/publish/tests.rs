@@ -1199,8 +1199,17 @@ fn cancel_is_honoured_until_a_file_has_really_moved() {
         })
         .unwrap();
         if moved {
-            assert!(matches!(result, RunResult::Done(_)), "{result:?}");
+            // That one stays, no other is begun, and the next time it is
+            // finished.
+            assert_eq!(result, RunResult::Blocked(Blocked::Cancelled));
+            assert!(!exists(&r, "lib/Blocked/02.m4a"));
+            let saved = RunJournal::load(&r.journals, "run1").unwrap().unwrap();
+            assert_eq!(saved, j);
+            assert!(matches!(j.files[0].result, FileResult::Moved { .. }));
+            drop(lock);
+            run(&r, &mut j);
             assert_eq!(read(&r, "lib/Blocked/02.m4a"), "two");
+            assert_eq!(j.state, RunState::Published);
         } else {
             assert_eq!(result, RunResult::Blocked(Blocked::Cancelled));
             assert_eq!(j, before);
@@ -1412,4 +1421,78 @@ fn a_stop_anywhere_while_keeping_a_failed_song_is_carried_on_to_the_same_end() {
             break;
         }
     }
+}
+
+/// A drive that hung during a song and answers again later: by then the run
+/// was given up on, and another download may be going on.
+#[test]
+fn a_stop_during_the_move_begins_no_other_song() {
+    for in_the_first in [true, false] {
+        let r = rig();
+        let staged = fill(&r, &[("A/01.m4a", "one"), ("A/02.m4a", "two")]);
+        let mut j = record(&r, &planned(&staged, &[], false), &staged);
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let stop = cancel.clone();
+        fault::set(move |point| {
+            // While the first song is made ready, or once it has gone in.
+            let now = match point {
+                Point::Save { after: true, .. } => in_the_first,
+                Point::Tidy { .. } => true,
+                _ => false,
+            };
+            if now {
+                stop.store(true, Ordering::Relaxed);
+            }
+            false
+        });
+        let lock = RunLock::try_take(&r.journals, "run1").unwrap().unwrap();
+        let result = with_publisher(&r, &GOOD, |p| {
+            Publisher {
+                cancel: Some(&cancel),
+                ..*p
+            }
+            .run(&mut j, &lock)
+        });
+        fault::clear();
+        assert_eq!(result.unwrap(), RunResult::Blocked(Blocked::Cancelled));
+        assert_eq!(exists(&r, "lib/A/01.m4a"), !in_the_first);
+        assert!(!exists(&r, "lib/A/02.m4a"));
+        drop(lock);
+        // The next start finishes it, each song once.
+        let mut j = RunJournal::load(&r.journals, "run1").unwrap().unwrap();
+        run(&r, &mut j);
+        assert_eq!(j.state, RunState::Published);
+        assert_eq!(read(&r, "lib/A/01.m4a"), "one");
+        assert_eq!(read(&r, "lib/A/02.m4a"), "two");
+        assert!(!exists(&r, "lib/A/01 (2).m4a"));
+    }
+}
+
+/// Nor is anything else of the plan done: here a song the library has.
+#[test]
+fn a_stop_during_the_move_discards_nothing_more() {
+    let r = rig();
+    let staged = fill(&r, &[("A/01.m4a", "one"), ("A/02.m4a", "two")]);
+    write(&r, "lib/A/02.m4a", "two");
+    let mut j = record(&r, &planned(&staged, &["A/02.m4a"], false), &staged);
+    let cancel = std::sync::Arc::new(AtomicBool::new(false));
+    let stop = cancel.clone();
+    fault::set(move |point| {
+        if matches!(point, Point::Tidy { .. }) {
+            stop.store(true, Ordering::Relaxed);
+        }
+        false
+    });
+    let lock = RunLock::try_take(&r.journals, "run1").unwrap().unwrap();
+    let result = with_publisher(&r, &GOOD, |p| {
+        Publisher {
+            cancel: Some(&cancel),
+            ..*p
+        }
+        .run(&mut j, &lock)
+    });
+    fault::clear();
+    assert_eq!(result.unwrap(), RunResult::Blocked(Blocked::Cancelled));
+    let waiting = j.files.iter().filter(|f| f.result == FileResult::Waiting);
+    assert_eq!(waiting.count(), 1);
 }

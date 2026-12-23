@@ -224,6 +224,7 @@ fn list(dir: &Path, stop: &AtomicBool, visit: &mut dyn FnMut(PathBuf, bool) -> b
         if stop.load(Ordering::Relaxed) {
             return false;
         }
+        crate::utils::signs_of_life::sign();
         let Ok(entry) = entry else {
             complete = false;
             continue;

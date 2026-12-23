@@ -927,6 +927,64 @@ async fn a_cancelled_move_that_did_not_finish_does_not_say_it_did() {
     }
 }
 
+/// Told once that the files are kept, the person finds them again, also after
+/// the item is gone and MeedyaDL was started again.
+#[tokio::test]
+async fn files_said_to_be_kept_are_never_thrown_away_later() {
+    for how in ["clear finished", "clear all", "delete", "add again"] {
+        for left in ["cancelled while moving", "left, then cancelled"] {
+            let rig = Rig::new().await;
+            let begun = rig.begin().await;
+            let song = put(&begun.dir(), "A/01.m4a", "x");
+            rig.processing(&begun).await;
+            let id = begun.id();
+            let run = begun.run().clone();
+            if left == "cancelled while moving" {
+                run.prepare(&passed(&[&song]), &AtomicBool::new(false))
+                    .unwrap();
+                assert!(run.may_start_moving().await);
+                rig.queue.lock().await.cancel(&begun.attempt.id);
+                let away = rig.dir.path().join("away");
+                std::fs::rename(rig.lib(), &away).unwrap();
+                assert_eq!(run.move_and_tell().await.end, End::Later);
+                std::fs::rename(&away, rig.lib()).unwrap();
+            } else {
+                assert_eq!(run.leave_for_later(LATER_WRITING).await.end, End::Later);
+                rig.queue.lock().await.cancel(&begun.attempt.id);
+            }
+            let noted = || rig.record(&id).unwrap().was_cancelled(&rig.records());
+            assert!(!noted(), "{left}");
+            {
+                let mut q = rig.queue.lock().await;
+                assert_eq!(q.items[0].status.state, DownloadState::Cancelled);
+                match how {
+                    "clear finished" => {
+                        q.clear_finished();
+                    }
+                    "clear all" => {
+                        q.clear_all();
+                    }
+                    "delete" => assert!(q.delete(&begun.attempt.id).unwrap()),
+                    _ => {
+                        let again = DownloadRequest {
+                            urls: vec![URL.to_string()],
+                            ..Default::default()
+                        };
+                        q.enqueue(again, &rig.saved_settings());
+                    }
+                }
+                assert!(!q.items.iter().any(|i| i.status.id == begun.attempt.id));
+                assert!(q.staged_runs.dropped.iter().all(|d| !d.throw_away));
+            }
+            // What the next start goes by.
+            assert!(!noted(), "{left}, {how}");
+            drop((run, begun));
+            rig.settled(&id).await;
+            assert!(song.exists(), "{left}, {how}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn what_is_said_of_an_earlier_attempt_follows_its_record() {
     let rig = Rig::new().await;

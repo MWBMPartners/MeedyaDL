@@ -112,6 +112,7 @@ enum Point<'a> {
 #[derive(Debug)]
 enum Stop {
     DriveAway,
+    Cancelled,
     Failed(String),
 }
 
@@ -156,8 +157,8 @@ pub struct Publisher<'a> {
     pub machine_id: &'a str,
     /// How to save over a file that has several names.
     pub save: &'a SaveSettings<'a>,
-    /// Looked at before the first file only: once one has moved, the run is
-    /// finished.
+    /// Looked at before each song: once set, no other is begun. What has moved
+    /// stays, and the rest waits for the next time.
     pub cancel: Option<&'a AtomicBool>,
     /// Whether a staged song and a library song are the same, from both files'
     /// tags read now: same ID, Clean/Explicit and format.
@@ -442,6 +443,7 @@ impl Publisher<'_> {
         match self.carry_out(journal, lock) {
             Ok(result) => Ok(result),
             Err(Stop::DriveAway) => Ok(RunResult::Blocked(Blocked::DriveAway)),
+            Err(Stop::Cancelled) => Ok(RunResult::Blocked(Blocked::Cancelled)),
             Err(Stop::Failed(why)) => Err(why),
         }
     }
@@ -520,6 +522,7 @@ impl Publisher<'_> {
                 if !journal.can_look() {
                     return Err(Stop::DriveAway);
                 }
+                self.may_go_on(journal)?;
                 self.one_step(journal, step, &hold_place)?;
             }
             // Only now, with each result saved, may a copied source go. Also
@@ -554,6 +557,19 @@ impl Publisher<'_> {
             let _ = remove_empty_tree(&journal.staging_dir);
         }
         Ok(RunResult::Done(out))
+    }
+
+    /// Ends the run here when it was asked to stop. Asked again right before a
+    /// song goes in: a drive may have hung since, and another download may
+    /// have been started meanwhile.
+    fn may_go_on(&self, journal: &RunJournal) -> Result<(), Stop> {
+        if !self.cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            return Ok(());
+        }
+        if !journal.nothing_moved() {
+            self.save_record(journal, false)?;
+        }
+        Err(Stop::Cancelled)
     }
 
     fn save_record(&self, journal: &RunJournal, last: bool) -> Result<(), Stop> {
@@ -855,6 +871,7 @@ impl Publisher<'_> {
             set = set.side(new_file(journal, i, beside(&target, &suffix)));
         }
         self.unmark(journal, &ids)?;
+        self.may_go_on(journal)?;
         fault::at(Point::Change {
             after: false,
             files: &ids,

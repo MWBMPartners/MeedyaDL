@@ -40,8 +40,8 @@ use serde::{Deserialize, Serialize};
 
 use super::facts;
 use super::journal::{
-    fingerprint, identity_or_unknown, is_safe_relative, FileResult, RunJournal, RunLock, RunState,
-    RUN_JOURNAL_VERSION,
+    fingerprint, identity_or_unknown, is_safe_relative, Blocked, FileResult, RunJournal, RunLock,
+    RunState, RUN_JOURNAL_VERSION,
 };
 use super::plan::{plan_publish, Kind, PlanInput, SavedVerdict};
 use super::publish::{may_be_in_library, set_plan, Publisher, RunResult};
@@ -908,6 +908,7 @@ fn publish_kept(
             report.lines.extend(out.left);
             Ok(())
         }
+        RunResult::Blocked(Blocked::Cancelled) => Err("it was stopped".into()),
         RunResult::Blocked(_) => Err("a drive is away".into()),
     }
 }

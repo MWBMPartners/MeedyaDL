@@ -74,6 +74,7 @@ use crate::services::download_check::expect_for;
 use crate::services::held_files::{self, HoldWhere};
 use crate::services::library_check::AlbumSearch;
 use crate::utils::activity_log::emit_app_log;
+use crate::utils::signs_of_life::counting;
 use crate::utils::tag_save;
 
 /// How long a drive may take to answer before it is left for the next start.
@@ -328,7 +329,7 @@ struct Finisher {
     /// Ends the work where it can still be ended: MeedyaDL is closing, or the
     /// work was given up on.
     stop: Arc<AtomicBool>,
-    /// Goes up as files are checked.
+    /// Goes up as files are read and checked, and folders looked through.
     signs: Arc<AtomicUsize>,
     quiet: Quiet,
     search: Arc<AlbumSearch>,
@@ -500,7 +501,7 @@ impl Finisher {
         job: impl FnOnce(&Self) -> T + Send + 'static,
     ) -> Result<T, String> {
         let me = self.clone();
-        let mut job = tokio::task::spawn_blocking(move || job(&me));
+        let mut job = tokio::task::spawn_blocking(move || counting(&me.signs, || job(&me)));
         let (mut seen, mut since) = (self.sign_of_life(), tokio::time::Instant::now());
         let mut said = false;
         loop {
@@ -525,8 +526,8 @@ impl Finisher {
         }
     }
 
-    /// Changes whenever a file is checked or a record is saved, which happens
-    /// after every file that is moved. Looks only at the app's own folder.
+    /// Changes whenever a file or folder is read or checked, or a record is
+    /// saved, which happens after every file that is moved. Looks only at the app's own folder.
     fn sign_of_life(&self) -> (usize, Option<std::time::SystemTime>) {
         let saved = records_dir(&self.tools.data_dir).metadata();
         (
@@ -623,6 +624,14 @@ impl Finisher {
             .blocking(move |me| me.finish_run(&id, &machine, what))
             .await
             .and_then(|done| done);
+        let not_finished = |why: &str| match what {
+            // Not said to be kept: they are to go.
+            Recovery::FinishDiscarding => format!(
+                "it had been cancelled, but its unfinished files could not be removed yet ({why}). \
+                 MeedyaDL will try again the next time it starts."
+            ),
+            _ => not_finished(why),
+        };
         if let Err(why) = &done {
             // Some of it may be in the library by now.
             let now = RunJournal::load(&records, &run.run_id).ok().flatten();

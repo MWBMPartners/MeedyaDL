@@ -209,6 +209,9 @@ pub mod wrapper_address;
 /// Recognising sync-service folders from a path's names (#1448, S4a).
 pub mod sync_folders;
 
+/// Telling slow disk work from work that stands still (#1448).
+pub mod signs_of_life;
+
 /// MeedyaDL's own working folders (#1448): the two folder names every search
 /// through the download folder must step over, and where they live.
 pub mod working_folders;

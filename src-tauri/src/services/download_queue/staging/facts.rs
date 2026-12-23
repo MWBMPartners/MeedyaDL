@@ -37,6 +37,7 @@ use crate::services::library_check::read::{
 use crate::services::metadata_tag_service::song_id_of;
 use crate::utils::fs_safe::{is_filesystem_sidecar, is_temporary_subtitle_file};
 use crate::utils::image_info::{picture_state, read_image_info_from_file, PictureState};
+use crate::utils::signs_of_life::sign;
 use crate::utils::tag_save::read_tag_guarded;
 use crate::utils::working_folders::is_working_folder;
 
@@ -89,6 +90,7 @@ fn entries(dir: &Path, stop: &AtomicBool) -> io::Result<Vec<(PathBuf, Entry)>> {
         if stop.load(Ordering::Relaxed) {
             return Err(stopped());
         }
+        sign();
         let entry = entry?;
         if is_working_folder(&entry.file_name()) {
             continue;
@@ -178,6 +180,7 @@ fn cloud_only(path: &Path) -> bool {
 /// What a song's or video's tags say: its Apple Music number, Clean/Explicit
 /// and format. Two different numbers in one file give none.
 fn media_kind(path: &Path, open: bool) -> Kind {
+    sign();
     let unsure = Kind::Media {
         id: None,
         advisory: Advisory::None,
@@ -278,6 +281,7 @@ fn is_cover_picture(path: &Path) -> bool {
 
 /// A file that cannot be read just now is not known to be anything.
 fn picture_of(path: &Path) -> PictureState {
+    sign();
     std::fs::read(path).map_or(PictureState::Unknown, |bytes| picture_state(&bytes))
 }
 
