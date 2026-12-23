@@ -2,11 +2,14 @@
 // Licensed under the MIT License. See LICENSE file in the project root.
 
 use super::*;
+use crate::services::download_queue::staging::journal::Recovery;
 use crate::services::download_queue::staging::plan::{
     plan_publish, Advisory, LibraryFile, PlanInput,
 };
 use crate::services::held_files::RECORDS_FILE;
-use std::collections::{BTreeMap, HashMap};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 use std::sync::Mutex;
 use std::time::SystemTime;
 
@@ -157,6 +160,7 @@ fn record_in(r: &Rig, staging: &str, plan: &PublishPlan, staged: &[StagedFile]) 
         first_started_at: SystemTime::now(),
         staging_dir: r.dir.path().join(staging),
         library_identity: identity_or_unknown(&library_root),
+        same_drive: false,
         library_root,
         state: RunState::Processing,
         plan: None,
@@ -268,33 +272,6 @@ fn a_whole_run_moves_everything_and_keeps_the_old_cover() {
 }
 
 #[test]
-fn a_stop_after_any_step_is_carried_on_to_the_same_end() {
-    let steps = 4;
-    for stopped_after in 0..=steps {
-        let r = rig();
-        let mut j = mixed(&r);
-        let plan = j.plan.clone().unwrap();
-        assert_eq!(plan.steps.len(), steps);
-        j.state = RunState::Publishing;
-        with_publisher(&r, &GOOD, |publisher| {
-            let place = r.hold.as_core();
-            let hp = move |_: &Path| Some(place.clone());
-            for step in plan.steps.iter().take(stopped_after) {
-                publisher.one_step(&mut j, step, &hp).unwrap();
-            }
-        });
-        let out = run(&r, &mut j);
-        check_mixed(&r);
-        assert!(out.left.is_empty(), "stopped after {stopped_after}");
-        assert_eq!(
-            out.renamed.len(),
-            6,
-            "every rename is reported (#1626 item 9)"
-        );
-    }
-}
-
-#[test]
 fn running_it_twice_changes_nothing_the_second_time() {
     let r = rig();
     let mut j = mixed(&r);
@@ -357,6 +334,41 @@ fn a_stop_after_a_replace_does_not_replace_again() {
     assert_eq!(out.renamed.len(), 1);
     assert_eq!(held(&r, "cover"), 0, "the new cover is not held as if old");
     assert!(!exists(&r, RUN));
+}
+
+#[test]
+fn a_move_the_record_never_heard_of_is_found_by_its_content() {
+    for (text, found) in [("one", true), ("two", false)] {
+        let r = rig();
+        let staged = fill(&r, &[("A/01.m4a", "one"), ("A/01.lrc", "words")]);
+        let mut j = record(&r, &planned(&staged, &[], false), &staged);
+        std::fs::remove_file(r.dir.path().join(RUN).join("A/01.m4a")).unwrap();
+        write(&r, "lib/A/01.m4a", text);
+        let out = run(&r, &mut j);
+        assert_eq!(read(&r, "lib/A/01.m4a"), text);
+        assert_eq!(out.renamed.len(), if found { 2 } else { 0 });
+        assert_eq!(exists(&r, "lib/A/01.lrc"), found);
+    }
+}
+
+#[test]
+fn a_moved_song_is_recognised_under_another_unicode_form() {
+    let r = rig();
+    let staged = fill(&r, &[("A/Caf\u{e9}.m4a", "one"), ("A/Caf\u{e9}.lrc", "w")]);
+    let mut j = record(&r, &planned(&staged, &[], false), &staged);
+    j.state = RunState::Publishing;
+    for f in &mut j.files {
+        f.started = true;
+    }
+    // As a drive that stores the accent apart would hold it.
+    rename(
+        &r,
+        &format!("{RUN}/A/Caf\u{e9}.m4a"),
+        "lib/A/Cafe\u{301}.m4a",
+    );
+    let out = run(&r, &mut j);
+    assert!(out.left.is_empty(), "{:?}", out.left);
+    assert_eq!(out.renamed.len(), 2);
 }
 
 #[test]
@@ -508,16 +520,16 @@ fn a_duplicates_differing_side_file_is_kept_not_numbered_or_dropped() {
 }
 
 #[test]
-fn an_unchecked_song_never_replaces_and_replacing_songs_is_refused() {
+fn an_unchecked_song_never_replaces_and_replacing_a_song_is_not_done_yet() {
     let r = rig();
     let mut staged = fill(&r, &[("A/01.m4a", "new")]);
     write(&r, "lib/A/01.m4a", "old");
     let mut j = record(&r, &planned(&staged, &["A/01.m4a"], true), &staged);
-    let lock = RunLock::try_take(&r.journals, "run1").unwrap().unwrap();
-    assert!(with_publisher(&r, &GOOD, |p| p.run(&mut j, &lock)).is_err());
+    let out = run(&r, &mut j);
+    assert_eq!(out.left.len(), 1);
     assert_eq!(read(&r, "lib/A/01.m4a"), "old");
-    assert!(j.nothing_moved());
-    drop(lock);
+    assert_eq!(kept(&r, "A/01.m4a"), "new");
+    staged = fill(&r, &[("A/01.m4a", "new")]);
     staged[0].verdict = SavedVerdict::NotFullyChecked;
     let mut j = record(&r, &planned(&staged, &["A/01.m4a"], true), &staged);
     run(&r, &mut j);
@@ -591,7 +603,7 @@ fn one_blocked_file_does_not_stop_the_others() {
     assert_eq!(out.left.len(), 1);
     assert_eq!(read(&r, "lib/A/02.m4a"), "two");
     assert_eq!(kept(&r, "Blocked/01.m4a"), "one");
-    assert_eq!(j.state, RunState::PublishedWithLeft);
+    assert_eq!(j.state, RunState::Publishing, "to be tried again");
 }
 
 #[test]
@@ -610,10 +622,132 @@ fn the_album_record_is_moved_in_or_kept_for_merging_never_dropped() {
             Some(text) => {
                 assert_eq!(read(&r, "lib/A/manifest.meedyadl"), text);
                 assert_eq!(kept(&r, "A/manifest.meedyadl"), "the record");
-                assert_eq!(j.state, RunState::PublishedWithLeft);
+                assert_eq!(j.state, RunState::Updating);
             }
         }
     }
+}
+
+#[test]
+fn a_replacement_that_is_not_supported_leaves_the_other_files_alone() {
+    let r = rig();
+    let staged = fill(&r, &[("A/01.m4a", "new"), ("A/02.m4a", "two")]);
+    write(&r, "lib/A/01.m4a", "old");
+    let mut j = record(&r, &planned(&staged, &["A/01.m4a"], true), &staged);
+    let out = run(&r, &mut j);
+    assert_eq!(out.left.len(), 1);
+    assert_eq!(read(&r, "lib/A/01.m4a"), "old");
+    assert_eq!(read(&r, "lib/A/02.m4a"), "two");
+}
+
+#[test]
+fn an_album_record_waiting_to_be_merged_does_not_hide_a_left_file() {
+    for extra in [false, true] {
+        let r = rig();
+        let staged = fill(&r, &[("A/manifest.meedyadl", "new record")]);
+        write(&r, "lib/A/manifest.meedyadl", "record");
+        let mut j = record(&r, &planned(&staged, &[], false), &staged);
+        if extra {
+            write(&r, &format!("{RUN}/A/late.lrc"), "late");
+        }
+        let out = run(&r, &mut j);
+        assert_eq!(out.to_merge, vec![p("A/manifest.meedyadl")]);
+        assert_eq!(out.left.len(), usize::from(extra));
+        let want = if extra {
+            RunState::PublishedWithLeft
+        } else {
+            RunState::Updating
+        };
+        assert_eq!(j.state, want);
+    }
+}
+
+#[test]
+fn what_failed_for_a_passing_reason_is_tried_again() {
+    let r = rig();
+    let staged = fill(&r, &[("Blocked/01.m4a", "one"), ("Blocked/01.lrc", "w")]);
+    let mut j = record(&r, &planned(&staged, &[], false), &staged);
+    write(&r, "lib/Blocked", "in the way");
+    let out = run(&r, &mut j);
+    assert_eq!(out.left.len(), 2);
+    assert_eq!(j.state, RunState::Publishing);
+    assert_eq!(j.recovery("m"), Recovery::FinishPublishing);
+    std::fs::remove_file(r.dir.path().join("lib/Blocked")).unwrap();
+    let mut again = RunJournal::load(&r.journals, "run1").unwrap().unwrap();
+    let out = run(&r, &mut again);
+    assert!(out.left.is_empty(), "{:?}", out.left);
+    assert_eq!(read(&r, "lib/Blocked/01.m4a"), "one");
+    assert_eq!(again.state, RunState::Published);
+}
+
+#[test]
+fn a_drive_pulled_out_during_a_step_records_nothing_more() {
+    let r = rig();
+    let mut j = mixed(&r);
+    let (lib, away) = (r.dir.path().join("lib"), r.dir.path().join("unplugged"));
+    let (from, to) = (lib.clone(), away.clone());
+    let mut pulled = false;
+    fault::set(move |point| {
+        if matches!(point, Point::Change { after: false, .. }) && !pulled {
+            pulled = true;
+            std::fs::rename(&from, &to).unwrap();
+        }
+        false
+    });
+    let lock = RunLock::try_take(&r.journals, "run1").unwrap().unwrap();
+    let result = with_publisher(&r, &GOOD, |p| p.run(&mut j, &lock)).unwrap();
+    fault::clear();
+    drop(lock);
+    assert_eq!(result, RunResult::Blocked(Blocked::DriveAway));
+    assert!(!lib.exists(), "the library is never made");
+    let mut saved = RunJournal::load(&r.journals, "run1").unwrap().unwrap();
+    assert!(saved.files.iter().all(|f| f.result == FileResult::Waiting));
+    std::fs::rename(&away, &lib).unwrap();
+    run(&r, &mut saved);
+    check_mixed(&r);
+}
+
+#[test]
+fn a_run_is_not_called_published_while_its_drive_is_away() {
+    let r = rig();
+    let staged = fill(&r, &[("A/01.m4a", "one")]);
+    let mut j = record(&r, &planned(&staged, &[], false), &staged);
+    run(&r, &mut j);
+    // A stop after the last file was saved but before the final state.
+    j.state = RunState::Publishing;
+    let (lib, away) = (r.dir.path().join("lib"), r.dir.path().join("unplugged"));
+    std::fs::rename(&lib, &away).unwrap();
+    for empty_folder in [false, true] {
+        if empty_folder {
+            std::fs::create_dir(&lib).unwrap();
+        }
+        let mut again = j.clone();
+        let lock = RunLock::try_take(&r.journals, "run1").unwrap().unwrap();
+        assert_eq!(
+            with_publisher(&r, &GOOD, |p| p.run(&mut again, &lock)).unwrap(),
+            RunResult::Blocked(Blocked::DriveAway)
+        );
+    }
+    std::fs::remove_dir(&lib).unwrap();
+    std::fs::rename(&away, &lib).unwrap();
+    run(&r, &mut j);
+    assert_eq!(j.state, RunState::Published);
+}
+
+#[test]
+fn a_drive_given_another_number_does_not_block_a_run_kept_elsewhere() {
+    let r = rig();
+    write(&r, "elsewhere/run1/A/01.m4a", "one");
+    let staged = vec![StagedFile {
+        rel: p("A/01.m4a"),
+        kind: kind_of("A/01.m4a"),
+        verdict: SavedVerdict::Passed,
+    }];
+    let mut j = record_in(&r, "elsewhere/run1", &planned(&staged, &[], false), &staged);
+    assert!(j.same_drive);
+    j.library_identity.0 = j.library_identity.0.wrapping_add(1);
+    run(&r, &mut j);
+    assert_eq!(read(&r, "lib/A/01.m4a"), "one");
 }
 
 #[test]
@@ -678,4 +812,254 @@ fn a_plan_naming_something_outside_its_folders_is_refused() {
         };
         assert!(set_plan(&mut j, plan, &staged).is_err(), "{wanted}");
     }
+}
+
+// ---- Stops at every record save and every file change. ----
+
+/// Every kind of step: a set, a set numbered because its song's name is taken,
+/// a replaced cover, a duplicate with a side file to add, a song whose side
+/// file is already there, a smaller artist file and two album records.
+fn everything(r: &Rig, staging: &str) -> RunJournal {
+    let files = [
+        ("A/01.m4a", "one"),
+        ("A/01.ttml", "one words"),
+        ("A/02.m4a", "two-new"),
+        ("A/02.lrc", "two words"),
+        ("A/cover.jpg", "big cover"),
+        ("A/dup.m4a", "same, tagged again"),
+        ("A/dup.lrc", "dup words"),
+        ("A/twin.m4a", "twin, tagged again"),
+        ("A/twin.lrc", "twin words"),
+        ("A/notes.txt", "notes"),
+        ("B/manifest.meedyadl", "record"),
+    ];
+    let staged: Vec<StagedFile> = files
+        .iter()
+        .map(|(rel, text)| {
+            write(r, &format!("{staging}/{rel}"), text);
+            StagedFile {
+                rel: p(rel),
+                kind: kind_of(rel),
+                verdict: SavedVerdict::Passed,
+            }
+        })
+        .collect();
+    write(r, "lib/A/02.m4a", "two-old");
+    write(r, "lib/A/cover.jpg", "small cover");
+    write(r, "lib/A/dup.m4a", "same");
+    write(r, "lib/A/twin.m4a", "twin");
+    write(r, "lib/A/twin.lrc", "twin words");
+    write(r, "lib/A/notes.txt", "notes");
+    let library = ["A/cover.jpg", "A/dup.m4a", "A/twin.m4a"];
+    record_in(r, staging, &planned(&staged, &library, false), &staged)
+}
+
+fn check_everything(r: &Rig, staging: &Path, at: &str) {
+    for (rel, text) in [
+        ("A/01.m4a", "one"),
+        ("A/01.ttml", "one words"),
+        ("A/02.m4a", "two-old"),
+        ("A/02 (2).m4a", "two-new"),
+        ("A/02 (2).lrc", "two words"),
+        ("A/cover.jpg", "big cover"),
+        ("A/dup.m4a", "same"),
+        ("A/dup.lrc", "dup words"),
+        ("A/twin.m4a", "twin"),
+        ("A/twin.lrc", "twin words"),
+        ("A/notes.txt", "notes"),
+        ("B/manifest.meedyadl", "record"),
+    ] {
+        assert_eq!(read(r, &format!("lib/{rel}")), text, "{rel}, {at}");
+    }
+    let names = std::fs::read_dir(r.dir.path().join("lib/A"))
+        .unwrap()
+        .count();
+    assert_eq!(names, 11, "nothing extra in the library, {at}");
+    assert!(!staging.exists(), "run folder gone, {at}");
+    assert_eq!(held(r, "cover"), 1, "old cover held once, {at}");
+}
+
+/// What the record on disk must already say at `point`, so that a stop there
+/// can be resumed. `changed` are the files changed so far in this run.
+fn check_record(records: &Path, point: Point<'_>, changed: &mut BTreeSet<usize>) {
+    let load = || RunJournal::load(records, "run1").unwrap().unwrap();
+    let settled = |j: &RunJournal, but: &[usize], changed: &BTreeSet<usize>| {
+        for &i in changed.iter().filter(|i| !but.contains(i)) {
+            assert_ne!(
+                j.files[i].result,
+                FileResult::Waiting,
+                "change to file {i} never saved, at {point:?}"
+            );
+        }
+    };
+    match point {
+        Point::Change {
+            after: false,
+            files,
+            removes,
+        } => {
+            let j = load();
+            for &i in files {
+                assert!(j.files[i].started, "file {i} not marked started");
+                if removes {
+                    assert!(j.files[i].discarding.is_some(), "removal of {i} unmarked");
+                }
+            }
+            settled(&j, files, changed);
+            changed.extend(files);
+        }
+        Point::Tidy { files } if files.iter().any(|i| changed.contains(i)) => {
+            settled(&load(), &[], changed);
+        }
+        Point::Save {
+            after: false,
+            last: true,
+        } => settled(&load(), &[], changed),
+        _ => {}
+    }
+}
+
+/// Runs once to the end, stopping at point number `stop` if given. Returns how
+/// many points there were.
+fn run_to(r: &Rig, journal: &mut RunJournal, stop: Option<usize>) -> usize {
+    let records = r.journals.clone();
+    let count = Rc::new(RefCell::new(0));
+    let seen = count.clone();
+    let mut changed = BTreeSet::new();
+    fault::set(move |point| {
+        check_record(&records, point, &mut changed);
+        let n = *seen.borrow();
+        *seen.borrow_mut() += 1;
+        stop == Some(n)
+    });
+    let lock = RunLock::try_take(&r.journals, "run1").unwrap().unwrap();
+    let result = with_publisher(r, &GOOD, |p| p.run(journal, &lock));
+    fault::clear();
+    match stop {
+        None => assert!(matches!(result, Ok(RunResult::Done(_))), "{result:?}"),
+        Some(_) => assert!(result.is_err(), "{result:?}"),
+    }
+    let points = *count.borrow();
+    points
+}
+
+/// Stops at every point, forgets everything held in memory, recovers as the
+/// app does at start-up and resumes.
+fn stop_everywhere(staging: impl Fn(&Rig) -> String) {
+    let r = rig();
+    let run_folder = staging(&r);
+    let mut journal = everything(&r, &run_folder);
+    journal.save(&r.journals).unwrap();
+    let points = run_to(&r, &mut journal, None);
+    let expected = outcome(&journal).renamed;
+    assert_eq!(expected.len(), 7);
+    assert!(points > 30, "{points}");
+    let on_disk = RunJournal::load(&r.journals, "run1").unwrap().unwrap();
+    assert_eq!(on_disk, journal, "the end of the run is saved");
+    assert_eq!(on_disk.state, RunState::Published);
+    check_everything(&r, &journal.staging_dir, "not stopped");
+    for stop in 0..points {
+        let r = rig();
+        let run_folder = staging(&r);
+        let mut journal = everything(&r, &run_folder);
+        journal.save(&r.journals).unwrap();
+        run_to(&r, &mut journal, Some(stop));
+        let staging_dir = journal.staging_dir.clone();
+        drop(journal);
+        let settings = crate::services::held_files::recovery_settings(&r.store);
+        let save = SaveSettings {
+            journal: Some(&r.links),
+            ..Default::default()
+        };
+        pubs::recover_all(&save, &r.store, &settings).unwrap();
+        let mut journal = RunJournal::load(&r.journals, "run1").unwrap().unwrap();
+        let out = run(&r, &mut journal);
+        let at = format!("stopped at point {stop}");
+        assert!(out.left.is_empty(), "{:?}, {at}", out.left);
+        assert_eq!(journal.state, RunState::Published, "{at}");
+        for rename in &expected {
+            assert!(
+                out.renamed.contains(rename),
+                "{rename:?} not reported, {at}"
+            );
+        }
+        // A file the library had already, byte for byte, may be reported as
+        // moved in under its own name after a stop: both are true of it.
+        for (from, to) in &out.renamed {
+            assert!(
+                expected.contains(&(from.clone(), to.clone())) || from == to,
+                "{from:?} to {to:?}, {at}"
+            );
+        }
+        check_everything(&r, &staging_dir, &at);
+    }
+}
+
+#[test]
+fn a_stop_at_any_save_or_change_is_carried_on_to_the_same_end() {
+    stop_everywhere(|_| RUN.to_string());
+}
+
+/// A run folder on another drive, where files are copied, not renamed.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_stop_anywhere_across_two_drives_is_carried_on_to_the_same_end() {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(other) = tempfile::tempdir_in("/dev/shm") else {
+        return; // No second drive to try with here.
+    };
+    let elsewhere = other.path().metadata().unwrap().dev();
+    if tempfile::tempdir()
+        .unwrap()
+        .path()
+        .metadata()
+        .unwrap()
+        .dev()
+        == elsewhere
+    {
+        return;
+    }
+    let n = RefCell::new(0);
+    stop_everywhere(|_| {
+        // A run folder of its own for each attempt.
+        *n.borrow_mut() += 1;
+        other
+            .path()
+            .join(format!("{}/run1", n.borrow()))
+            .to_string_lossy()
+            .into_owned()
+    });
+}
+
+/// A removal that was marked but never made, followed by a decision to move
+/// the file in: the mark must be gone from disk before it moves.
+#[test]
+fn a_removal_mark_is_cleared_on_disk_before_the_file_is_moved_in() {
+    let r = rig();
+    let staged = fill(&r, &[("A/01.m4a", "new")]);
+    write(&r, "lib/A/01.m4a", "old");
+    let mut j = record(&r, &planned(&staged, &["A/01.m4a"], false), &staged);
+    j.state = RunState::Publishing;
+    j.files[0].started = true;
+    j.files[0].discarding = Some(p("A/01.m4a"));
+    j.save(&r.journals).unwrap();
+    let records = r.journals.clone();
+    let changes = Rc::new(RefCell::new(0));
+    let seen = changes.clone();
+    fault::set(move |point| {
+        if let Point::Change { after: false, .. } = point {
+            let on_disk = RunJournal::load(&records, "run1").unwrap().unwrap();
+            assert_eq!(on_disk.files[0].discarding, None);
+            *seen.borrow_mut() += 1;
+        }
+        false
+    });
+    let other = Answers {
+        same: false,
+        ..GOOD
+    };
+    run_with(&r, &other, &mut j);
+    fault::clear();
+    assert_eq!(*changes.borrow(), 1);
+    assert_eq!(read(&r, "lib/A/01 (2).m4a"), "new");
 }

@@ -11,6 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
+use icu_normalizer::ComposingNormalizerBorrowed;
 use meedya_core::metadata::publish as pubs;
 
 use crate::services::download_queue::staging::journal::{fingerprint, FileProgress};
@@ -64,6 +65,14 @@ pub(super) fn matches_record(path: &Path, len: u64, sha256: &str) -> bool {
         && fingerprint(path).is_ok_and(|f| f == sha256)
 }
 
+/// A name in one Unicode form: some drives store an accented letter as two
+/// code points whatever they were given.
+pub(super) fn composed(name: &str) -> String {
+    ComposingNormalizerBorrowed::new_nfc()
+        .normalize(name)
+        .into_owned()
+}
+
 /// Whether `name` is `stem``suffix`, or `stem (n)``suffix`.
 fn is_form_of(name: &str, stem: &str, suffix: &str) -> bool {
     let Some(middle) = name.strip_prefix(stem).and_then(|r| r.strip_suffix(suffix)) else {
@@ -93,7 +102,7 @@ pub(super) fn locate(
         .filter(|e| {
             e.file_name()
                 .to_str()
-                .is_some_and(|n| is_form_of(n, stem, suffix))
+                .is_some_and(|n| is_form_of(&composed(n), &composed(stem), &composed(suffix)))
         })
         .map(|e| e.path())
         .filter(|p| {

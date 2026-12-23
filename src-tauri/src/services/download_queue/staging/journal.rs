@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::plan::{Kind, PublishPlan, SavedVerdict};
-use crate::utils::atomic_write::atomic_write_json;
+use crate::utils::atomic_write::atomic_write_private_io;
 use crate::utils::working_folders::is_working_folder;
 
 /// The record layout this version writes. Any other is left alone.
@@ -76,8 +76,14 @@ pub enum FileResult {
     Discarded { same_as: PathBuf },
     /// Moved to where kept files are held.
     KeptAside { at: PathBuf },
-    /// Still where it was (or cannot be found), for the reason given.
+    /// Still where it was (or cannot be found), for a reason that trying
+    /// again would not change.
     Left { why: String },
+    /// Something went wrong that may pass (a full disk, a locked file):
+    /// tried again by the next run.
+    Retry { why: String },
+    /// An album record that waits to be merged with the library's own.
+    ToMerge,
 }
 
 /// What is known of one file of a run.
@@ -108,6 +114,10 @@ pub struct FileProgress {
     /// later start look for it in the library.
     #[serde(default)]
     pub started: bool,
+    /// Set, and saved, just before the staged file is removed because the
+    /// library has `discarding` already.
+    #[serde(default)]
+    pub discarding: Option<PathBuf>,
     #[serde(default)]
     pub result: FileResult,
 }
@@ -134,6 +144,10 @@ pub struct RunJournal {
     /// Drive and file number of the library folder; `(0, 0)` when unknown.
     #[serde(default)]
     pub library_identity: (u64, u64),
+    /// Whether the run folder and the library were on one drive when the
+    /// plan was made.
+    #[serde(default)]
+    pub same_drive: bool,
     pub state: RunState,
     #[serde(default)]
     pub plan: Option<PublishPlan>,
@@ -215,34 +229,45 @@ pub fn is_safe_relative(rel: &Path) -> bool {
 ///
 /// A plain message when it can be neither read nor written.
 pub fn machine_id(data_dir: &Path) -> Result<String, String> {
-    use std::io::Write;
     let path = data_dir.join(MACHINE_ID_FILE);
     let fail = |e: std::io::Error| format!("Could not read this computer's staging name: {e}");
     std::fs::create_dir_all(data_dir).map_err(fail)?;
-    match std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-    {
-        Ok(mut file) => {
-            let id = uuid::Uuid::new_v4().to_string();
-            file.write_all(id.as_bytes())
-                .and_then(|()| file.sync_all())
-                .map_err(fail)?;
-            Ok(id)
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            let id = std::fs::read_to_string(&path).map_err(fail)?;
-            let id = id.trim();
-            if id.is_empty() {
-                // Never guess: an empty name would match no record, and a new
-                // one would disown every run of this computer.
-                return Err("This computer's staging name file is empty.".into());
-            }
-            Ok(id.to_string())
-        }
+    let stored = |path: &Path| match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text.trim().to_string())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(fail(e)),
+    };
+    match stored(&path)? {
+        Some(id) if !id.is_empty() => return Ok(id),
+        // An empty file holds no name any record could have been given, so it
+        // is written again.
+        Some(_) => {
+            atomic_write_private_io(
+                &path,
+                uuid::Uuid::new_v4().to_string().as_bytes(),
+                "staging name",
+            )
+            .map_err(fail)?;
+        }
+        None => {
+            // Written whole beside it first, then given the name without
+            // overwriting, so the name never holds half of it.
+            let id = uuid::Uuid::new_v4().to_string();
+            let temp = data_dir.join(format!("{MACHINE_ID_FILE}.{id}"));
+            atomic_write_private_io(&temp, id.as_bytes(), "staging name").map_err(fail)?;
+            let linked = std::fs::hard_link(&temp, &path);
+            if linked.is_err_and(|e| e.kind() != std::io::ErrorKind::AlreadyExists)
+                && path.symlink_metadata().is_err()
+            {
+                // A drive with no hard links.
+                std::fs::rename(&temp, &path).map_err(fail)?;
+            }
+            let _ = std::fs::remove_file(&temp);
+        }
     }
+    stored(&path)?
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| "Could not write this computer's staging name.".into())
 }
 
 /// A short run name that has no record and no folder yet.
@@ -283,7 +308,8 @@ impl RunJournal {
         dir.join(format!("{run_id}.json"))
     }
 
-    /// Writes the record.
+    /// Writes the record, and flushes it to the disk before returning, so a
+    /// power cut cannot keep a moved file and lose the note that says so.
     ///
     /// # Errors
     ///
@@ -291,7 +317,10 @@ impl RunJournal {
     pub fn save(&self, dir: &Path) -> Result<(), String> {
         std::fs::create_dir_all(dir)
             .map_err(|e| format!("Could not create the run-record folder: {e}"))?;
-        atomic_write_json(&Self::path_in(dir, &self.run_id), self, "run record")
+        let fail = |e: String| format!("Could not save the run record: {e}");
+        let text = serde_json::to_vec_pretty(self).map_err(|e| fail(e.to_string()))?;
+        atomic_write_private_io(&Self::path_in(dir, &self.run_id), &text, "run record")
+            .map_err(|e| fail(e.to_string()))
     }
 
     fn parse(text: &str) -> Result<Self, String> {
@@ -379,7 +408,37 @@ impl RunJournal {
         if self.staging_dir.starts_with(&self.library_root) || self.library_identity == (0, 0) {
             return true;
         }
-        identity_or_unknown(&self.library_root) == self.library_identity
+        let now = identity_or_unknown(&self.library_root);
+        if now == self.library_identity {
+            return true;
+        }
+        // For the same reason a run kept elsewhere on the library's drive asks
+        // only that the two still share a drive and that the library folder
+        // is the same one.
+        self.same_drive
+            && now.1 == self.library_identity.1
+            && now.0 == identity_or_unknown(&self.staging_dir).0
+    }
+
+    /// Whether, with the run folder gone, the library still shows that this is
+    /// the drive the run wrote to: every file said to be there is there.
+    pub fn library_vouches(&self) -> bool {
+        if self.staging_dir.symlink_metadata().is_ok() || !self.library_root.is_dir() {
+            return false;
+        }
+        let mut named = self.files.iter().filter_map(|f| match &f.result {
+            FileResult::Moved { to } => Some(to),
+            FileResult::Discarded { same_as } => Some(same_as),
+            _ => None,
+        });
+        let same_folder = self.library_identity != (0, 0)
+            && identity_or_unknown(&self.library_root) == self.library_identity;
+        let mut any = false;
+        same_folder
+            || (named.all(|to| {
+                any = true;
+                self.library_root.join(to).is_file()
+            }) && any)
     }
 }
 
@@ -441,6 +500,7 @@ mod tests {
             staging_dir: PathBuf::from("/lib/.MeedyaDL_temp.nosync/abcd1234"),
             library_root: PathBuf::from("/lib"),
             library_identity: (1, 2),
+            same_drive: true,
             state,
             plan: Some(PublishPlan::default()),
             files: vec![FileProgress {
@@ -453,6 +513,7 @@ mod tests {
                 wanted: "A/x.m4a".into(),
                 replaces: Some((1, "cd".into())),
                 started: true,
+                discarding: None,
                 result: FileResult::Moved {
                     to: "A/x.m4a".into(),
                 },
@@ -571,8 +632,12 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let first = machine_id(tmp.path()).unwrap();
         assert_eq!(machine_id(tmp.path()).unwrap(), first);
+        // Left empty by a stop: written again rather than blocking for ever.
         std::fs::write(tmp.path().join(MACHINE_ID_FILE), "").unwrap();
-        assert!(machine_id(tmp.path()).is_err());
+        let second = machine_id(tmp.path()).unwrap();
+        assert_ne!(second, first);
+        assert_eq!(machine_id(tmp.path()).unwrap(), second);
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
     }
 
     #[test]

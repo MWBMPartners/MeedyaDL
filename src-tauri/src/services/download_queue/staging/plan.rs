@@ -333,7 +333,7 @@ pub fn plan_publish(input: &PlanInput) -> PublishPlan {
                 advisory,
                 format,
             } if !format.is_empty() => input.library.iter().find(|l| {
-                parent_of(&l.rel) == dir
+                key(&parent_of(&l.rel)) == key(&dir)
                     && matches!(&l.kind, Kind::Media { id: Some(lid), advisory: la, format: lf }
                         if lid == id && la == advisory && lf == format)
             }),
@@ -642,6 +642,24 @@ mod tests {
         new.verdict = SavedVerdict::NotFullyChecked;
         let plan = plan_publish(&input(vec![new], library, true));
         assert_eq!(plan.steps, vec![set(0, &[], "A/B/01 S.m4a")]);
+    }
+
+    #[test]
+    fn a_folder_that_differs_only_in_letter_case_is_the_same_folder() {
+        let plan = plan_publish(&input(
+            vec![staged("Artist/Album/01 S.m4a", media("1", "lossless"))],
+            vec![lib("artist/album/01 S.m4a", media("1", "lossless"))],
+            false,
+        ));
+        assert_eq!(
+            plan.steps,
+            vec![duplicate(
+                0,
+                &[],
+                "artist/album/01 S.m4a",
+                "Artist/Album/01 S.m4a"
+            )]
+        );
     }
 
     #[test]
