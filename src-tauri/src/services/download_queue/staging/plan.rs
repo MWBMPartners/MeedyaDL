@@ -5,29 +5,34 @@
 // ======================================
 //
 // PURE: no disk access. Input is the staged files and the facts read once
-// from the library; output is an ordered list of steps plus the rename map.
-// Nothing here moves, replaces or deletes anything.
+// from the library; output is an ordered list of steps. Nothing here moves,
+// replaces or deletes anything. Which number a file gets when its name is
+// taken is decided by the shared library at the moment of publishing, so the
+// final names come from the executor's result, never from this plan.
 //
 // Rules (plan section 1, D-049, D-074, D-075, D-085 to D-088, D-146):
+//   - a song and its side files are one set and keep matching names;
 //   - "the same file" = same song or video ID AND same Clean/Explicit AND same
 //     format. Anything unsure is "different" and kept beside (keep both);
-//   - a replacing file TAKES THE EXISTING NAME, its side files following
-//     (closes #1437 for the staged route);
-//   - with Overwrite off a true duplicate is discarded, but only once the
+//   - with Overwrite off a true duplicate is set aside, but only once the
 //     library copy is known to pass its check, else it is kept numbered;
-//   - anything else at a taken name is kept beside it under the next number
-//     free for the WHOLE set (song and its side files);
+//   - a file that failed its check is not published, and neither are its side
+//     files;
+//   - of two downloaded copies of one song in one folder, one is published and
+//     the other kept;
 //   - an existing artist-level file or cover stays; a bigger cover replaces
 //     and the old one is held (D-074);
 //   - a cloud-only library file is never replaced (D-075): keep both;
-//   - many replacements ask the person once.
+//   - the album record is merged, never thrown away;
+//   - replacing songs (Overwrite on) is planned but not yet carried out, and
+//     many replacements ask the person once.
 //
 // Folder names are compared in lower case. Comparing by Unicode form too
 // needs the caller to pass names already put in one form; this file does not
 // do that.
 
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// More replacements than this in one run ask the person first.
@@ -82,6 +87,8 @@ pub enum Kind {
 pub struct StagedFile {
     pub rel: PathBuf,
     pub kind: Kind,
+    /// What the checks made of it.
+    pub verdict: SavedVerdict,
 }
 
 /// One file already in the library, read once. `rel` is relative to the
@@ -109,52 +116,51 @@ pub struct PlanInput {
     pub overwrite: bool,
 }
 
-/// Why a staged file is not moved in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum DiscardWhy {
-    /// The library already holds this exact file and it checks out.
-    TrueDuplicate,
-    /// The library already holds this artist-level file or cover.
-    AlreadyThere,
-}
-
-/// Why a file was kept beside another under a number.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum BesideWhy {
-    /// A different file has the name.
-    NameTaken,
-    /// The same file is there but could not be replaced or confirmed.
-    SameFileNotConfirmed,
-}
-
-/// One planned step.
+/// One planned step. The numbers are places in [`PlanInput::staged`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Step {
-    /// Move in under a name nothing has.
-    Publish { from: PathBuf, to: PathBuf },
-    /// Move in under a numbered name because the plain one is taken.
-    PublishBeside {
-        from: PathBuf,
+    /// Publish a file and its side files under `wanted_media` and names that
+    /// follow it, never overwriting (all numbered alike if a name is taken).
+    Set {
+        media: usize,
+        sides: Vec<usize>,
+        wanted_media: PathBuf,
+    },
+    /// The library already has this file at `existing`. It is looked at again
+    /// just before the new one is removed; if it does not hold up, the new one
+    /// is published under `wanted_media` instead.
+    Duplicate {
+        file: usize,
+        sides: Vec<usize>,
+        existing: PathBuf,
+        wanted_media: PathBuf,
+    },
+    /// A bigger cover takes the place of the one at `to`, which is held.
+    ReplaceCover { file: usize, to: PathBuf },
+    /// Overwrite: the song at `to` would be replaced. Not carried out yet.
+    ReplaceMedia {
+        file: usize,
+        sides: Vec<usize>,
         to: PathBuf,
-        why: BesideWhy,
     },
-    /// Replace the library file at `to`; the old file goes to the holding
-    /// folder at `hold` first.
-    ReplaceAndHold {
-        from: PathBuf,
-        to: PathBuf,
-        hold: PathBuf,
-    },
-    /// Leave the staged file out.
-    /// `existing` is the library file that makes the staged one unneeded,
-    /// when there is one; the executor looks at it again before throwing the
-    /// staged file away.
-    Discard {
-        from: PathBuf,
-        why: DiscardWhy,
-        #[serde(default)]
-        existing: Option<PathBuf>,
-    },
+    /// The album record: published if there is none, else to be merged.
+    MergeRecord { file: usize, to: PathBuf },
+    /// Kept out of the library.
+    KeepAside { files: Vec<usize>, why: String },
+}
+
+impl Step {
+    /// The staged files the step covers.
+    pub fn files(&self) -> Vec<usize> {
+        match self {
+            Self::Set { media, sides, .. } => [&[*media][..], sides].concat(),
+            Self::Duplicate { file, sides, .. } | Self::ReplaceMedia { file, sides, .. } => {
+                [&[*file][..], sides].concat()
+            }
+            Self::ReplaceCover { file, .. } | Self::MergeRecord { file, .. } => vec![*file],
+            Self::KeepAside { files, .. } => files.clone(),
+        }
+    }
 }
 
 /// Asked once of the person when a run would replace a lot.
@@ -167,8 +173,6 @@ pub struct LargeReplace {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct PublishPlan {
     pub steps: Vec<Step>,
-    /// Staged path → final library path, for every file that is moved in.
-    pub rename_map: Vec<(PathBuf, PathBuf)>,
     /// Set when the person must agree before the steps run.
     pub ask: Option<LargeReplace>,
 }
@@ -191,21 +195,16 @@ fn parent_of(p: &Path) -> PathBuf {
     p.parent().map(Path::to_path_buf).unwrap_or_default()
 }
 
-fn stem_and_ext(name: &str) -> (String, String) {
-    match name.rfind('.') {
-        Some(i) if i > 0 => (name[..i].to_string(), name[i..].to_string()),
-        _ => (name.to_string(), String::new()),
+/// What follows the song's own name in a side file's name (`.ttml`,
+/// `.en.lrc`), when the side file stands beside the song and is named after
+/// it. The same rule the shared library applies to a set.
+pub(crate) fn side_suffix(side: &Path, song: &Path) -> Option<String> {
+    if side.parent() != song.parent() {
+        return None;
     }
-}
-
-/// The part of a side file's name after the song's own stem, e.g. `.ttml`.
-fn side_suffix(side: &Path, song: &Path) -> String {
-    let side_name = side.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    let (song_stem, _) = stem_and_ext(song.file_name().and_then(|n| n.to_str()).unwrap_or(""));
-    side_name
-        .strip_prefix(song_stem.as_str())
-        .map(str::to_string)
-        .unwrap_or_else(|| stem_and_ext(side_name).1)
+    let stem = song.file_stem()?.to_str()?;
+    let rest = side.file_name()?.to_str()?.strip_prefix(stem)?;
+    rest.starts_with('.').then(|| rest.to_string())
 }
 
 /// Where the staged file's folder goes in the library.
@@ -244,207 +243,181 @@ pub fn is_never_published(rel: &Path) -> bool {
         || (name.starts_with(".meedya-") && name.ends_with(".tmp"))
 }
 
+/// The name of the album record (`manifest.meedyadl`).
+const ALBUM_RECORD: &str = "manifest.meedyadl";
+
 /// Plans what happens to every staged file. Pure.
 pub fn plan_publish(input: &PlanInput) -> PublishPlan {
     let mut plan = PublishPlan::default();
-    // Every final name already used: by the library, then by earlier steps.
-    let mut taken: BTreeSet<String> = input.library.iter().map(|f| key(&f.rel)).collect();
     let by_name: BTreeMap<String, &LibraryFile> =
         input.library.iter().map(|f| (key(&f.rel), f)).collect();
-
-    // Media first, then everything else, each in path order.
-    let mut staged: Vec<&StagedFile> = input
-        .staged
-        .iter()
-        .filter(|f| !is_never_published(&f.rel))
-        .collect();
-    staged.sort_by(|a, b| {
-        let rank = |f: &StagedFile| u8::from(!matches!(f.kind, Kind::Media { .. }));
-        rank(a).cmp(&rank(b)).then_with(|| a.rel.cmp(&b.rel))
-    });
-
-    // A side file's final song name, once its song has been placed.
-    let mut song_final: BTreeMap<PathBuf, PathBuf> = BTreeMap::new();
-    // Songs whose sides are to be dropped (true duplicate): staged song path.
-    let mut song_duplicate: BTreeSet<PathBuf> = BTreeSet::new();
-    let mut replacements = 0usize;
-
-    let hold_for = |to: &Path| -> PathBuf {
-        let mut s = to.as_os_str().to_os_string();
-        s.push(format!(".{}", input.run_id));
-        PathBuf::from(s)
+    let destination = |i: usize| {
+        let rel = &input.staged[i].rel;
+        destination_dir(rel, input).join(rel.file_name().unwrap_or_default())
     };
+    let mut order: Vec<usize> = (0..input.staged.len())
+        .filter(|&i| !is_never_published(&input.staged[i].rel))
+        .collect();
+    order.sort_by(|&a, &b| input.staged[a].rel.cmp(&input.staged[b].rel));
+    let (songs, rest): (Vec<usize>, Vec<usize>) = order
+        .into_iter()
+        .partition(|&i| matches!(input.staged[i].kind, Kind::Media { .. }));
 
-    for file in staged {
-        match &file.kind {
+    // Side files go with their song; one with no song here stands alone.
+    let mut sides: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    let mut others = Vec::new();
+    for i in rest {
+        let song = match &input.staged[i].kind {
+            Kind::Side { of } => songs.iter().copied().find(|&s| {
+                &input.staged[s].rel == of && side_suffix(&input.staged[i].rel, of).is_some()
+            }),
+            _ => None,
+        };
+        match song {
+            Some(s) => sides.entry(s).or_default().push(i),
+            None => others.push(i),
+        }
+    }
+
+    // Two downloads of one song in one folder: the better checked one wins.
+    let identity = |i: usize| match &input.staged[i].kind {
+        Kind::Media {
+            id: Some(id),
+            advisory,
+            format,
+        } if !format.is_empty() => Some((
+            key(&parent_of(&destination(i))),
+            id.clone(),
+            *advisory as u8,
+            format.clone(),
+        )),
+        _ => None,
+    };
+    let rank = |i: usize| match input.staged[i].verdict {
+        SavedVerdict::Passed => 0u8,
+        SavedVerdict::NotFullyChecked => 1,
+        SavedVerdict::Failed => 2,
+    };
+    let mut best: BTreeMap<_, usize> = BTreeMap::new();
+    for &i in &songs {
+        if let Some(who) = identity(i) {
+            let held = best.entry(who).or_insert(i);
+            if rank(i) < rank(*held) {
+                *held = i;
+            }
+        }
+    }
+
+    let mut replaced_in: BTreeMap<PathBuf, usize> = BTreeMap::new();
+    for &i in &songs {
+        let file = &input.staged[i];
+        let sides = sides.remove(&i).unwrap_or_default();
+        let aside = |why: &str| Step::KeepAside {
+            files: [&[i][..], &sides].concat(),
+            why: why.into(),
+        };
+        if file.verdict == SavedVerdict::Failed {
+            plan.steps.push(aside("it failed its check"));
+            continue;
+        }
+        if identity(i).is_some_and(|who| best.get(&who) != Some(&i)) {
+            plan.steps
+                .push(aside("another copy of the same song was downloaded"));
+            continue;
+        }
+        let wanted = destination(i);
+        let dir = parent_of(&wanted);
+        let same = match &file.kind {
             Kind::Media {
-                id,
+                id: Some(id),
                 advisory,
                 format,
-            } => {
-                let dir = destination_dir(&file.rel, input);
-                let name = file.rel.file_name().map(PathBuf::from).unwrap_or_default();
-                let plain = dir.join(&name);
-                // The same file already in the destination folder?
-                let same = id.as_ref().and_then(|id| {
-                    input.library.iter().find(|l| {
-                        parent_of(&l.rel) == dir
-                            && matches!(&l.kind, Kind::Media { id: Some(lid), advisory: ladv, format: lf }
-                                if lid == id && ladv == advisory && lf == format && !format.is_empty())
-                    })
-                });
-                match same {
-                    Some(lib) if !lib.cloud_only && input.overwrite => {
-                        plan.steps.push(Step::ReplaceAndHold {
-                            from: file.rel.clone(),
-                            to: lib.rel.clone(),
-                            hold: hold_for(&lib.rel),
-                        });
-                        plan.rename_map.push((file.rel.clone(), lib.rel.clone()));
-                        song_final.insert(file.rel.clone(), lib.rel.clone());
-                        replacements += 1;
-                    }
-                    Some(lib) if !lib.cloud_only && !input.overwrite && lib.passes_check => {
-                        plan.steps.push(Step::Discard {
-                            from: file.rel.clone(),
-                            why: DiscardWhy::TrueDuplicate,
-                            existing: Some(lib.rel.clone()),
-                        });
-                        song_final.insert(file.rel.clone(), lib.rel.clone());
-                        song_duplicate.insert(file.rel.clone());
-                    }
-                    other => {
-                        // A different file has the name, or the same file
-                        // cannot be confirmed or replaced: keep both.
-                        let why = if other.is_some() {
-                            BesideWhy::SameFileNotConfirmed
-                        } else {
-                            BesideWhy::NameTaken
-                        };
-                        let sides: Vec<&StagedFile> = input
-                            .staged
-                            .iter()
-                            .filter(|s| matches!(&s.kind, Kind::Side { of } if of == &file.rel))
-                            .collect();
-                        if other.is_none() && !taken.contains(&key(&plain)) {
-                            taken.insert(key(&plain));
-                            plan.steps.push(Step::Publish {
-                                from: file.rel.clone(),
-                                to: plain.clone(),
-                            });
-                            plan.rename_map.push((file.rel.clone(), plain.clone()));
-                            song_final.insert(file.rel.clone(), plain);
-                        } else {
-                            let to = numbered_set(&plain, &file.rel, &sides, &taken);
-                            taken.insert(key(&to));
-                            plan.steps.push(Step::PublishBeside {
-                                from: file.rel.clone(),
-                                to: to.clone(),
-                                why,
-                            });
-                            plan.rename_map.push((file.rel.clone(), to.clone()));
-                            song_final.insert(file.rel.clone(), to);
-                        }
-                    }
+            } if !format.is_empty() => input.library.iter().find(|l| {
+                parent_of(&l.rel) == dir
+                    && matches!(&l.kind, Kind::Media { id: Some(lid), advisory: la, format: lf }
+                        if lid == id && la == advisory && lf == format)
+            }),
+            _ => None,
+        };
+        plan.steps.push(match same {
+            Some(lib)
+                if !lib.cloud_only && input.overwrite && file.verdict == SavedVerdict::Passed =>
+            {
+                *replaced_in.entry(parent_of(&lib.rel)).or_default() += 1;
+                Step::ReplaceMedia {
+                    file: i,
+                    sides,
+                    to: lib.rel.clone(),
                 }
             }
-            Kind::Side { of } => {
-                let Some(song_to) = song_final.get(of) else {
-                    // The song was not planned (not in the run): treat like
-                    // an unrelated file at its own name.
-                    place_plain(file, input, &by_name, &mut taken, &mut plan);
-                    continue;
-                };
-                let to = parent_of(song_to).join(format!(
-                    "{}{}",
-                    song_to
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or_default(),
-                    side_suffix(&file.rel, of)
-                ));
-                let existing = by_name.get(&key(&to)).copied();
-                if song_duplicate.contains(of) {
-                    // The song is a true duplicate: a side file that is
-                    // missing beside the library copy is added (D-087); one
-                    // that is there is left alone.
-                    if existing.is_some() || taken.contains(&key(&to)) {
-                        plan.steps.push(Step::Discard {
-                            from: file.rel.clone(),
-                            why: DiscardWhy::AlreadyThere,
-                            existing: existing.map(|l| l.rel.clone()),
-                        });
-                    } else {
-                        taken.insert(key(&to));
-                        plan.steps.push(Step::Publish {
-                            from: file.rel.clone(),
-                            to: to.clone(),
-                        });
-                        plan.rename_map.push((file.rel.clone(), to));
-                    }
-                } else if let Some(lib) = existing {
-                    if input.overwrite && !lib.cloud_only {
-                        plan.steps.push(Step::ReplaceAndHold {
-                            from: file.rel.clone(),
-                            to: lib.rel.clone(),
-                            hold: hold_for(&lib.rel),
-                        });
-                        plan.rename_map.push((file.rel.clone(), lib.rel.clone()));
-                        replacements += 1;
-                    } else {
-                        plan.steps.push(Step::Discard {
-                            from: file.rel.clone(),
-                            why: DiscardWhy::AlreadyThere,
-                            existing: Some(lib.rel.clone()),
-                        });
-                    }
-                } else if taken.contains(&key(&to)) {
-                    plan.steps.push(Step::Discard {
-                        from: file.rel.clone(),
-                        why: DiscardWhy::AlreadyThere,
-                        existing: None,
-                    });
-                } else {
-                    taken.insert(key(&to));
-                    plan.steps.push(Step::Publish {
-                        from: file.rel.clone(),
-                        to: to.clone(),
-                    });
-                    plan.rename_map.push((file.rel.clone(), to));
+            Some(lib) if !lib.cloud_only && !input.overwrite && lib.passes_check => {
+                Step::Duplicate {
+                    file: i,
+                    sides,
+                    existing: lib.rel.clone(),
+                    wanted_media: wanted,
                 }
             }
-            Kind::ArtistLevel | Kind::Cover { .. } | Kind::Other => {
-                let dir = destination_dir(&file.rel, input);
-                let to = dir.join(file.rel.file_name().unwrap_or_default());
-                if let (Kind::Cover { pixels }, Some(lib)) =
-                    (&file.kind, by_name.get(&key(&to)).copied())
-                {
-                    if let Kind::Cover { pixels: old } = lib.kind {
-                        if *pixels > old && !lib.cloud_only {
-                            plan.steps.push(Step::ReplaceAndHold {
-                                from: file.rel.clone(),
-                                to: lib.rel.clone(),
-                                hold: hold_for(&lib.rel),
-                            });
-                            plan.rename_map.push((file.rel.clone(), lib.rel.clone()));
-                            replacements += 1;
-                            continue;
-                        }
-                    }
-                }
-                place_plain(file, input, &by_name, &mut taken, &mut plan);
-            }
-        }
+            _ => Step::Set {
+                media: i,
+                sides,
+                wanted_media: wanted,
+            },
+        });
     }
 
-    // Many replacements, or a quarter of one folder: ask once.
-    let mut per_folder: BTreeMap<PathBuf, usize> = BTreeMap::new();
-    for s in &plan.steps {
-        if let Step::ReplaceAndHold { to, .. } = s {
-            *per_folder.entry(parent_of(to)).or_default() += 1;
+    for i in others {
+        let file = &input.staged[i];
+        let to = destination(i);
+        let existing = by_name.get(&key(&to)).copied();
+        let is_record = to
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case(ALBUM_RECORD));
+        if is_record {
+            plan.steps.push(Step::MergeRecord { file: i, to });
+            continue;
         }
+        if file.verdict == SavedVerdict::Failed {
+            plan.steps.push(Step::KeepAside {
+                files: vec![i],
+                why: "it failed its check".into(),
+            });
+            continue;
+        }
+        let same_sort = existing.filter(|l| {
+            !l.cloud_only
+                && matches!(
+                    (&file.kind, &l.kind),
+                    (Kind::Cover { .. }, Kind::Cover { .. })
+                        | (Kind::ArtistLevel, Kind::ArtistLevel)
+                )
+        });
+        plan.steps.push(match (same_sort, &file.kind) {
+            (Some(lib), Kind::Cover { pixels })
+                if matches!(lib.kind, Kind::Cover { pixels: old } if *pixels > old) =>
+            {
+                Step::ReplaceCover {
+                    file: i,
+                    to: lib.rel.clone(),
+                }
+            }
+            (Some(lib), _) => Step::Duplicate {
+                file: i,
+                sides: Vec::new(),
+                existing: lib.rel.clone(),
+                wanted_media: to,
+            },
+            (None, _) => Step::Set {
+                media: i,
+                sides: Vec::new(),
+                wanted_media: to,
+            },
+        });
     }
-    let quarter = per_folder.iter().any(|(dir, n)| {
+
+    // Many replaced songs, or a quarter of one folder: ask once.
+    let replacements: usize = replaced_in.values().sum();
+    let quarter = replaced_in.iter().any(|(dir, n)| {
         let in_folder = input
             .library
             .iter()
@@ -458,80 +431,11 @@ pub fn plan_publish(input: &PlanInput) -> PublishPlan {
     plan
 }
 
-/// A cover, artist-level or other file with no special rule: an existing one
-/// stays and the staged one is left out; a free name is published; a name
-/// taken by something that is not the same kind is kept beside.
-fn place_plain(
-    file: &StagedFile,
-    input: &PlanInput,
-    by_name: &BTreeMap<String, &LibraryFile>,
-    taken: &mut BTreeSet<String>,
-    plan: &mut PublishPlan,
-) {
-    let dir = destination_dir(&file.rel, input);
-    let to = dir.join(file.rel.file_name().unwrap_or_default());
-    let k = key(&to);
-    let same_sort = by_name
-        .get(&k)
-        .is_some_and(|l| std::mem::discriminant(&l.kind) == std::mem::discriminant(&file.kind));
-    if by_name.contains_key(&k) && same_sort {
-        plan.steps.push(Step::Discard {
-            from: file.rel.clone(),
-            why: DiscardWhy::AlreadyThere,
-            existing: by_name.get(&k).map(|l| l.rel.clone()),
-        });
-    } else if taken.contains(&k) {
-        let numbered = numbered_set(&to, &file.rel, &[], taken);
-        taken.insert(key(&numbered));
-        plan.steps.push(Step::PublishBeside {
-            from: file.rel.clone(),
-            to: numbered.clone(),
-            why: BesideWhy::NameTaken,
-        });
-        plan.rename_map.push((file.rel.clone(), numbered));
-    } else {
-        taken.insert(k);
-        plan.steps.push(Step::Publish {
-            from: file.rel.clone(),
-            to: to.clone(),
-        });
-        plan.rename_map.push((file.rel.clone(), to));
-    }
-}
-
-/// `01 Song (2).m4a` for the first number from 2 where the song's name AND
-/// every side file's name are free (D-085, D-086).
-fn numbered_set(
-    plain: &Path,
-    staged_song: &Path,
-    sides: &[&StagedFile],
-    taken: &BTreeSet<String>,
-) -> PathBuf {
-    let dir = parent_of(plain);
-    let name = plain.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    let (stem, ext) = stem_and_ext(name);
-    let suffixes: Vec<String> = sides
-        .iter()
-        .map(|s| side_suffix(&s.rel, staged_song))
-        .collect();
-    (2..)
-        .map(|n| format!("{stem} ({n})"))
-        .find(|new_stem| {
-            let song = dir.join(format!("{new_stem}{ext}"));
-            !taken.contains(&key(&song))
-                && suffixes
-                    .iter()
-                    .all(|sfx| !taken.contains(&key(&dir.join(format!("{new_stem}{sfx}")))))
-        })
-        .map(|new_stem| dir.join(format!("{new_stem}{ext}")))
-        .unwrap_or_else(|| plain.to_path_buf())
-}
-
 /// Rewrites a playlist file's text so each staged path becomes its final
 /// path (D-146 plan: GAMDL's playlist files name staged paths). Whole lines
 /// are replaced only where the line equals a staged path; other lines stay.
-pub fn rewrite_playlist(text: &str, rename_map: &[(PathBuf, PathBuf)]) -> String {
-    let map: BTreeMap<String, String> = rename_map
+pub fn rewrite_playlist(text: &str, renamed: &[(PathBuf, PathBuf)]) -> String {
+    let map: BTreeMap<String, String> = renamed
         .iter()
         .map(|(a, b)| {
             (
@@ -562,15 +466,22 @@ mod tests {
     fn p(s: &str) -> PathBuf {
         PathBuf::from(s)
     }
-    fn media(id: &str, fmt: &str) -> Kind {
+    fn song(id: &str, advisory: Advisory, format: &str) -> Kind {
         Kind::Media {
             id: Some(id.into()),
-            advisory: Advisory::None,
-            format: fmt.into(),
+            advisory,
+            format: format.into(),
         }
     }
+    fn media(id: &str, fmt: &str) -> Kind {
+        song(id, Advisory::None, fmt)
+    }
     fn staged(rel: &str, kind: Kind) -> StagedFile {
-        StagedFile { rel: p(rel), kind }
+        StagedFile {
+            rel: p(rel),
+            kind,
+            verdict: SavedVerdict::Passed,
+        }
     }
     fn side(rel: &str, of: &str) -> StagedFile {
         staged(rel, Kind::Side { of: p(of) })
@@ -592,258 +503,240 @@ mod tests {
             overwrite,
         }
     }
-    fn final_of(plan: &PublishPlan, from: &str) -> Option<PathBuf> {
-        plan.rename_map
-            .iter()
-            .find(|(a, _)| a == &p(from))
-            .map(|(_, b)| b.clone())
+    fn set(media: usize, sides: &[usize], wanted: &str) -> Step {
+        Step::Set {
+            media,
+            sides: sides.to_vec(),
+            wanted_media: p(wanted),
+        }
+    }
+    fn duplicate(file: usize, sides: &[usize], existing: &str, wanted: &str) -> Step {
+        Step::Duplicate {
+            file,
+            sides: sides.to_vec(),
+            existing: p(existing),
+            wanted_media: p(wanted),
+        }
     }
 
     #[test]
-    fn an_empty_library_publishes_everything_under_its_own_names() {
+    fn a_song_and_its_side_files_are_one_set() {
         let plan = plan_publish(&input(
             vec![
-                staged("A/B/01 S.m4a", media("1", "lossless")),
                 side("A/B/01 S.ttml", "A/B/01 S.m4a"),
+                staged("A/B/01 S.m4a", media("1", "lossless")),
+                side("A/B/01 S.en.lrc", "A/B/01 S.m4a"),
                 staged("A/B/Cover.jpg", Kind::Cover { pixels: 100 }),
                 staged("A/artist.mp4", Kind::ArtistLevel),
             ],
             vec![],
             false,
         ));
-        assert_eq!(plan.steps.len(), 4);
-        assert!(plan.steps.iter().all(|s| matches!(s, Step::Publish { .. })));
-        for (a, b) in &plan.rename_map {
-            assert_eq!(a, b);
-        }
+        assert_eq!(
+            plan.steps,
+            vec![
+                set(1, &[2, 0], "A/B/01 S.m4a"),
+                set(3, &[], "A/B/Cover.jpg"),
+                set(4, &[], "A/artist.mp4"),
+            ]
+        );
         assert_eq!(plan.ask, None);
     }
 
-    // The three #1437 cases.
     #[test]
-    fn replacing_a_labelled_name_takes_the_existing_name_and_sides_follow() {
+    fn a_side_file_not_named_after_its_song_stands_alone() {
         let plan = plan_publish(&input(
             vec![
                 staged("A/B/01 S.m4a", media("1", "lossless")),
-                side("A/B/01 S.ttml", "A/B/01 S.m4a"),
+                side("A/B/01 S [x].lrc", "A/B/01 S.m4a"),
+                side("A/B/gone.lrc", "A/B/gone.m4a"),
             ],
-            vec![
-                lib("A/B/01 S [Lossless].m4a", media("1", "lossless")),
-                lib("A/B/01 S [Lossless].ttml", Kind::Side { of: p("x") }),
-            ],
-            true,
-        ));
-        assert_eq!(
-            final_of(&plan, "A/B/01 S.m4a"),
-            Some(p("A/B/01 S [Lossless].m4a"))
-        );
-        assert_eq!(
-            final_of(&plan, "A/B/01 S.ttml"),
-            Some(p("A/B/01 S [Lossless].ttml"))
-        );
-        assert!(plan
-            .steps
-            .iter()
-            .all(|s| matches!(s, Step::ReplaceAndHold { .. })));
-        // The old files go to the holding folder under the run's name.
-        assert!(matches!(&plan.steps[0], Step::ReplaceAndHold { hold, .. }
-            if hold == &p("A/B/01 S [Lossless].m4a.run1")));
-    }
-
-    #[test]
-    fn replacing_an_older_named_file_takes_the_older_name() {
-        let plan = plan_publish(&input(
-            vec![staged("A/B/01 S.m4a", media("1", "lossless"))],
-            vec![lib("A/B/1-01 S.m4a", media("1", "lossless"))],
-            true,
-        ));
-        assert_eq!(final_of(&plan, "A/B/01 S.m4a"), Some(p("A/B/1-01 S.m4a")));
-    }
-
-    #[test]
-    fn a_true_duplicate_with_overwrite_off_is_discarded_not_copied_again() {
-        let plan = plan_publish(&input(
-            vec![
-                staged("A/B/01 S.m4a", media("1", "lossless")),
-                side("A/B/01 S.ttml", "A/B/01 S.m4a"),
-            ],
-            vec![
-                lib("A/B/01 S [Lossless].m4a", media("1", "lossless")),
-                lib("A/B/01 S [Lossless].ttml", Kind::Side { of: p("x") }),
-            ],
+            vec![],
             false,
         ));
-        assert!(plan.rename_map.is_empty());
-        assert!(plan.steps.iter().all(|s| matches!(s, Step::Discard { .. })));
+        assert_eq!(
+            plan.steps,
+            vec![
+                set(0, &[], "A/B/01 S.m4a"),
+                set(1, &[], "A/B/01 S [x].lrc"),
+                set(2, &[], "A/B/gone.lrc"),
+            ]
+        );
     }
 
     #[test]
-    fn a_missing_side_file_beside_a_duplicate_is_added() {
+    fn a_true_duplicate_with_overwrite_off_is_looked_at_again_not_copied() {
         let plan = plan_publish(&input(
             vec![
                 staged("A/B/01 S.m4a", media("1", "lossless")),
-                side("A/B/01 S.lrc", "A/B/01 S.m4a"),
+                side("A/B/01 S.ttml", "A/B/01 S.m4a"),
             ],
             vec![lib("A/B/01 S [Lossless].m4a", media("1", "lossless"))],
             false,
         ));
         assert_eq!(
-            final_of(&plan, "A/B/01 S.lrc"),
-            Some(p("A/B/01 S [Lossless].lrc"))
+            plan.steps,
+            vec![duplicate(
+                0,
+                &[1],
+                "A/B/01 S [Lossless].m4a",
+                "A/B/01 S.m4a"
+            )]
         );
     }
 
     #[test]
-    fn a_duplicate_whose_library_copy_fails_its_check_is_kept_numbered() {
-        let mut bad = lib("A/B/01 S.m4a", media("1", "lossless"));
+    fn anything_unsure_is_published_beside_not_judged_the_same() {
+        let mut bad = lib("A/B/x.m4a", media("1", "lossless"));
         bad.passes_check = false;
-        let plan = plan_publish(&input(
-            vec![staged("A/B/01 S.m4a", media("1", "lossless"))],
-            vec![bad],
-            false,
-        ));
-        assert_eq!(final_of(&plan, "A/B/01 S.m4a"), Some(p("A/B/01 S (2).m4a")));
-        assert!(matches!(
-            &plan.steps[0],
-            Step::PublishBeside {
-                why: BesideWhy::SameFileNotConfirmed,
-                ..
-            }
-        ));
-    }
-
-    #[test]
-    fn a_different_file_at_the_name_is_kept_beside_with_the_whole_set_numbered() {
-        let plan = plan_publish(&input(
-            vec![
-                staged("A/B/01 S.m4a", media("9", "lossless")),
-                side("A/B/01 S.ttml", "A/B/01 S.m4a"),
-                side("A/B/01 S.lrc", "A/B/01 S.m4a"),
-            ],
-            vec![
-                lib("A/B/01 S.m4a", media("1", "lossless")),
-                // "(2)" is free for the song but taken for a side file.
-                lib("A/B/01 S (2).lrc", Kind::Side { of: p("x") }),
-            ],
-            true,
-        ));
-        assert_eq!(final_of(&plan, "A/B/01 S.m4a"), Some(p("A/B/01 S (3).m4a")));
-        assert_eq!(
-            final_of(&plan, "A/B/01 S.ttml"),
-            Some(p("A/B/01 S (3).ttml"))
-        );
-        assert_eq!(final_of(&plan, "A/B/01 S.lrc"), Some(p("A/B/01 S (3).lrc")));
-    }
-
-    #[test]
-    fn a_different_format_or_advisory_is_never_the_same_file() {
-        let explicit = Kind::Media {
-            id: Some("1".into()),
-            advisory: Advisory::Explicit,
+        let mut cloud = lib("A/B/x.m4a", media("1", "lossless"));
+        cloud.cloud_only = true;
+        let no_id = Kind::Media {
+            id: None,
+            advisory: Advisory::None,
             format: "lossless".into(),
         };
-        for (staged_kind, label) in [
-            (media("1", "lossless"), "advisory differs"),
-            (media("1", "aac"), "format differs"),
+        for (new, old, why) in [
+            (media("1", "lossless"), bad, "library copy fails its check"),
+            (media("1", "lossless"), cloud, "cloud only"),
+            (
+                media("1", "lossless"),
+                lib("A/B/x.m4a", media("1", "aac")),
+                "format",
+            ),
+            (
+                media("1", "lossless"),
+                lib("A/B/x.m4a", song("1", Advisory::Explicit, "lossless")),
+                "advisory",
+            ),
+            (no_id.clone(), lib("A/B/x.m4a", no_id), "no id"),
         ] {
-            let plan = plan_publish(&input(
-                vec![staged("A/B/01 S.m4a", staged_kind)],
-                vec![lib("A/B/01 S.m4a", explicit.clone())],
-                true,
-            ));
-            assert_eq!(
-                final_of(&plan, "A/B/01 S.m4a"),
-                Some(p("A/B/01 S (2).m4a")),
-                "{label}"
-            );
+            for overwrite in [false, true] {
+                // A failing library copy may still be overwritten on request.
+                if overwrite && why == "library copy fails its check" {
+                    continue;
+                }
+                let plan = plan_publish(&input(
+                    vec![staged("A/B/x.m4a", new.clone())],
+                    vec![old.clone()],
+                    overwrite,
+                ));
+                assert_eq!(plan.steps, vec![set(0, &[], "A/B/x.m4a")], "{why}");
+            }
         }
     }
 
     #[test]
-    fn a_lossy_library_copy_is_not_replaced_by_a_lossless_one() {
-        let plan = plan_publish(&input(
-            vec![staged("A/B/01 S.m4a", media("1", "lossless"))],
-            vec![lib("A/B/01 S.m4a", media("1", "aac"))],
-            true,
-        ));
-        assert!(!plan
-            .steps
-            .iter()
-            .any(|s| matches!(s, Step::ReplaceAndHold { .. })));
-        assert_eq!(final_of(&plan, "A/B/01 S.m4a"), Some(p("A/B/01 S (2).m4a")));
+    fn overwrite_replaces_only_a_checked_song_and_keeps_the_existing_name() {
+        let library = vec![lib("A/B/1-01 S.m4a", media("1", "lossless"))];
+        let mut new = staged("A/B/01 S.m4a", media("1", "lossless"));
+        let plan = plan_publish(&input(vec![new.clone()], library.clone(), true));
+        assert_eq!(
+            plan.steps,
+            vec![Step::ReplaceMedia {
+                file: 0,
+                sides: vec![],
+                to: p("A/B/1-01 S.m4a")
+            }]
+        );
+        new.verdict = SavedVerdict::NotFullyChecked;
+        let plan = plan_publish(&input(vec![new], library, true));
+        assert_eq!(plan.steps, vec![set(0, &[], "A/B/01 S.m4a")]);
     }
 
     #[test]
-    fn a_song_with_no_id_is_never_judged_the_same() {
+    fn a_failed_song_and_its_side_files_stay_out() {
+        let mut bad = staged("A/B/01 S.m4a", media("1", "lossless"));
+        bad.verdict = SavedVerdict::Failed;
         let plan = plan_publish(&input(
-            vec![staged(
-                "A/B/01 S.m4a",
-                Kind::Media {
-                    id: None,
-                    advisory: Advisory::None,
-                    format: "lossless".into(),
-                },
-            )],
-            vec![lib(
-                "A/B/01 S.m4a",
-                Kind::Media {
-                    id: None,
-                    advisory: Advisory::None,
-                    format: "lossless".into(),
-                },
-            )],
-            true,
-        ));
-        assert_eq!(final_of(&plan, "A/B/01 S.m4a"), Some(p("A/B/01 S (2).m4a")));
-    }
-
-    #[test]
-    fn a_cloud_only_library_file_is_never_replaced() {
-        let mut cloud = lib("A/B/01 S.m4a", media("1", "lossless"));
-        cloud.cloud_only = true;
-        let plan = plan_publish(&input(
-            vec![staged("A/B/01 S.m4a", media("1", "lossless"))],
-            vec![cloud],
-            true,
-        ));
-        assert!(!plan
-            .steps
-            .iter()
-            .any(|s| matches!(s, Step::ReplaceAndHold { .. })));
-        assert_eq!(final_of(&plan, "A/B/01 S.m4a"), Some(p("A/B/01 S (2).m4a")));
-    }
-
-    #[test]
-    fn existing_artist_level_files_and_covers_stay() {
-        let plan = plan_publish(&input(
-            vec![
-                staged("A/artist.mp4", Kind::ArtistLevel),
-                staged("A/B/Cover.jpg", Kind::Cover { pixels: 100 }),
-            ],
-            vec![
-                lib("A/artist.mp4", Kind::ArtistLevel),
-                lib("A/B/Cover.jpg", Kind::Cover { pixels: 100 }),
-            ],
-            true,
-        ));
-        assert!(plan.steps.iter().all(|s| matches!(
-            s,
-            Step::Discard {
-                why: DiscardWhy::AlreadyThere,
-                ..
-            }
-        )));
-    }
-
-    #[test]
-    fn a_bigger_cover_replaces_and_the_old_one_is_held() {
-        let plan = plan_publish(&input(
-            vec![staged("A/B/Cover.jpg", Kind::Cover { pixels: 900 })],
-            vec![lib("A/B/Cover.jpg", Kind::Cover { pixels: 100 })],
+            vec![bad, side("A/B/01 S.ttml", "A/B/01 S.m4a")],
+            vec![],
             false,
         ));
-        assert!(matches!(&plan.steps[0], Step::ReplaceAndHold { to, .. }
-            if to == &p("A/B/Cover.jpg")));
+        assert!(matches!(&plan.steps[..], [Step::KeepAside { files, .. }] if files == &[0, 1]));
+    }
+
+    #[test]
+    fn of_two_copies_of_one_song_the_checked_one_is_published() {
+        let mut first = staged("A/B/01 S.m4a", media("1", "lossless"));
+        first.verdict = SavedVerdict::NotFullyChecked;
+        let plan = plan_publish(&input(
+            vec![
+                first,
+                staged("A/B/01 S again.m4a", media("1", "lossless")),
+                // Another format of the same song is its own file.
+                staged("A/B/01 S [AAC].m4a", media("1", "aac")),
+            ],
+            vec![],
+            false,
+        ));
+        assert!(plan.steps.contains(&set(1, &[], "A/B/01 S again.m4a")));
+        assert!(plan.steps.contains(&set(2, &[], "A/B/01 S [AAC].m4a")));
+        assert!(plan
+            .steps
+            .iter()
+            .any(|s| matches!(s, Step::KeepAside { files, .. } if files == &[0])));
+    }
+
+    #[test]
+    fn an_existing_cover_or_artist_file_stays_and_a_bigger_cover_replaces() {
+        let library = vec![
+            lib("A/artist.mp4", Kind::ArtistLevel),
+            lib("A/B/Cover.jpg", Kind::Cover { pixels: 100 }),
+        ];
+        let plan = plan_publish(&input(
+            vec![
+                staged("A/B/Cover.jpg", Kind::Cover { pixels: 100 }),
+                staged("A/artist.mp4", Kind::ArtistLevel),
+            ],
+            library.clone(),
+            false,
+        ));
+        assert_eq!(
+            plan.steps,
+            vec![
+                duplicate(0, &[], "A/B/Cover.jpg", "A/B/Cover.jpg"),
+                duplicate(1, &[], "A/artist.mp4", "A/artist.mp4"),
+            ]
+        );
+        let plan = plan_publish(&input(
+            vec![staged("A/B/cover.jpg", Kind::Cover { pixels: 900 })],
+            library,
+            false,
+        ));
+        assert_eq!(
+            plan.steps,
+            vec![Step::ReplaceCover {
+                file: 0,
+                to: p("A/B/Cover.jpg")
+            }]
+        );
+        assert_eq!(plan.ask, None, "a cover never asks");
+    }
+
+    #[test]
+    fn other_files_are_never_planned_away_and_the_record_is_merged() {
+        let plan = plan_publish(&input(
+            vec![
+                staged("A/B/notes.txt", Kind::Other),
+                staged("A/B/manifest.meedyadl", Kind::Other),
+            ],
+            vec![
+                lib("A/B/notes.txt", Kind::Other),
+                lib("A/B/manifest.meedyadl", Kind::Other),
+            ],
+            false,
+        ));
+        assert_eq!(
+            plan.steps,
+            vec![
+                Step::MergeRecord {
+                    file: 1,
+                    to: p("A/B/manifest.meedyadl")
+                },
+                set(0, &[], "A/B/notes.txt"),
+            ]
+        );
     }
 
     #[test]
@@ -854,10 +747,9 @@ mod tests {
             false,
         );
         inp.existing_folders.insert(p("A/B"), p("A/B (Deluxe)"));
-        let plan = plan_publish(&inp);
         assert_eq!(
-            final_of(&plan, "A/B/01 S.m4a"),
-            Some(p("A/B (Deluxe)/01 S.m4a"))
+            plan_publish(&inp).steps,
+            vec![set(0, &[], "A/B (Deluxe)/01 S.m4a")]
         );
     }
 
@@ -878,30 +770,6 @@ mod tests {
             key(Path::new("A\\B\\Cover.jpg")),
             key(Path::new("A/B/Cover.jpg"))
         );
-    }
-
-    #[test]
-    fn names_are_compared_without_regard_to_letter_case() {
-        let plan = plan_publish(&input(
-            vec![staged("A/B/01 s.m4a", media("9", "lossless"))],
-            vec![lib("A/B/01 S.M4A", media("1", "lossless"))],
-            true,
-        ));
-        assert_eq!(final_of(&plan, "A/B/01 s.m4a"), Some(p("A/B/01 s (2).m4a")));
-    }
-
-    #[test]
-    fn two_staged_files_wanting_one_name_do_not_collide() {
-        let plan = plan_publish(&input(
-            vec![
-                staged("A/B/01 S.m4a", media("1", "lossless")),
-                staged("A/B/01 s.m4a", media("2", "lossless")),
-            ],
-            vec![],
-            false,
-        ));
-        let finals: BTreeSet<String> = plan.rename_map.iter().map(|(_, b)| key(b)).collect();
-        assert_eq!(finals.len(), 2);
     }
 
     #[test]
@@ -965,7 +833,7 @@ mod tests {
     }
 
     #[test]
-    fn marker_lock_and_temporary_files_are_never_planned() {
+    fn markers_locks_and_temporaries_are_never_planned() {
         let names = [
             ".run.lock",
             ".plexignore",
@@ -983,28 +851,26 @@ mod tests {
     }
 
     #[test]
-    fn planning_never_loses_a_staged_file() {
-        // Every staged file ends up in exactly one step.
+    fn every_staged_file_is_in_exactly_one_step() {
+        let mut bad = staged("A/B/03 U.m4a", media("3", "lossless"));
+        bad.verdict = SavedVerdict::Failed;
+        let files = vec![
+            staged("A/B/01 S.m4a", media("1", "lossless")),
+            side("A/B/01 S.ttml", "A/B/01 S.m4a"),
+            staged("A/B/02 T.m4a", media("2", "lossless")),
+            side("A/B/02 T.lrc", "A/B/02 T.m4a"),
+            bad,
+            staged("A/B/Cover.jpg", Kind::Cover { pixels: 5 }),
+            staged("A/B/manifest.meedyadl", Kind::Other),
+        ];
+        let n = files.len();
         let plan = plan_publish(&input(
-            vec![
-                staged("A/B/01 S.m4a", media("1", "lossless")),
-                side("A/B/01 S.ttml", "A/B/01 S.m4a"),
-                staged("A/B/Cover.jpg", Kind::Cover { pixels: 5 }),
-            ],
-            vec![lib("A/B/01 S.m4a", media("9", "lossless"))],
-            true,
+            files,
+            vec![lib("A/B/02 T.m4a", media("2", "lossless"))],
+            false,
         ));
-        let from = |s: &Step| match s {
-            Step::Publish { from, .. }
-            | Step::PublishBeside { from, .. }
-            | Step::ReplaceAndHold { from, .. }
-            | Step::Discard { from, .. } => from.clone(),
-        };
-        let mut seen: Vec<PathBuf> = plan.steps.iter().map(from).collect();
-        seen.sort();
-        assert_eq!(
-            seen,
-            vec![p("A/B/01 S.m4a"), p("A/B/01 S.ttml"), p("A/B/Cover.jpg")]
-        );
+        let mut seen: Vec<usize> = plan.steps.iter().flat_map(Step::files).collect();
+        seen.sort_unstable();
+        assert_eq!(seen, (0..n).collect::<Vec<_>>());
     }
 }
