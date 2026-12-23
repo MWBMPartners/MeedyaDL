@@ -61,12 +61,22 @@ impl Rig {
         }
     }
 
-    fn keep_files(&self, files: Vec<Source>) -> Vec<Result<PathBuf, String>> {
+    fn keep_files(&self, files: Vec<Source>) -> Vec<Result<PathBuf, Refused>> {
+        self.keep_recording(&self.store, files)
+    }
+
+    fn keep_recording(
+        &self,
+        records: &dyn pubs::WriteJournal,
+        files: Vec<Source>,
+    ) -> Vec<Result<PathBuf, Refused>> {
         keep(&Keep {
             data_dir: &self.at("data"),
             locks_dir: &self.at("records"),
             staging_root: &self.at(STAGING),
+            records,
             id: "run1-0011".into(),
+            run_id: "run1".into(),
             library_root: &self.at("lib"),
             link: "https://music.apple.com/x".into(),
             song_id: Some("42".into()),
@@ -187,9 +197,9 @@ fn keeping_carries_on_after_a_stop_part_way() {
 #[test]
 fn a_song_that_cannot_be_moved_leaves_its_sides_and_nothing_is_listed() {
     let r = Rig::new();
-    let mut song = r.source(SONG, "broken");
+    let song = r.source(SONG, "broken");
     std::fs::remove_file(&song.path).unwrap();
-    song.len = 6;
+    std::fs::create_dir(&song.path).unwrap();
     let answers = r.keep_files(vec![song, r.source(WORDS, "words")]);
     assert!(answers.iter().all(Result::is_err));
     assert_eq!(r.read(&format!("{STAGING}/run1/{WORDS}")), "words");
@@ -303,9 +313,9 @@ fn a_name_taken_since_numbers_the_song_and_its_sides_together() {
     assert!(r.songs().is_empty());
 }
 
-#[test]
-fn a_move_into_the_library_that_stopped_is_finished_without_checking_again() {
-    let r = Rig::new();
+/// Keeps a song and leaves a record of a move into the library that had
+/// not yet moved anything, as a stop would.
+fn with_a_move_planned(r: &Rig) -> KeptSong {
     r.keep_song();
     let song = r.songs()[0].clone();
     let staged: Vec<StagedFile> = song
@@ -343,6 +353,15 @@ fn a_move_into_the_library_that_stopped_is_finished_without_checking_again() {
     };
     set_plan(&mut record, PublishPlan { steps, ask: None }, &staged).unwrap();
     record.save(&r.at("records")).unwrap();
+    song
+}
+
+#[test]
+fn a_move_into_the_library_that_stopped_after_the_song_is_finished_without_a_check() {
+    let r = Rig::new();
+    let song = with_a_move_planned(&r);
+    std::fs::create_dir_all(r.at("lib/A/B")).unwrap();
+    std::fs::rename(song.folder.join(SONG), r.at(&format!("lib/{SONG}"))).unwrap();
     let report = r.start_with(
         DAY,
         &|_, _| panic!("checked again"),
@@ -350,20 +369,48 @@ fn a_move_into_the_library_that_stopped_is_finished_without_checking_again() {
         true,
     );
     assert_eq!(report.published, vec![PathBuf::from(SONG)]);
+    assert_eq!(r.read(&format!("lib/{WORDS}")), "words");
     assert!(r.songs().is_empty());
 }
 
 #[test]
-fn it_goes_to_the_trash_after_its_tries_and_thirty_days_and_not_before() {
+fn a_song_that_now_fails_is_never_published_from_an_old_plan() {
+    let r = Rig::new();
+    let song = with_a_move_planned(&r);
+    for left in [2, 1] {
+        let report = r.start(DAY, Check::Failed);
+        assert!(report.published.is_empty());
+        assert_eq!(r.songs()[0].runs_left, left);
+    }
+    assert!(!r.at(&format!("lib/{SONG}")).exists());
+    assert!(!RunJournal::path_in(&r.at("records"), &song.id).exists());
+}
+
+#[test]
+fn a_move_that_does_not_happen_leaves_no_plan_behind() {
+    let r = Rig::new();
+    r.keep_song();
+    let id = r.songs()[0].id.clone();
+    // A file where the album's folder should go.
+    r.write("lib/A", "in the way");
+    let report = r.start(DAY, Check::Passed);
+    assert!(report.published.is_empty());
+    assert_eq!(r.songs()[0].files.len(), 2);
+    assert!(!RunJournal::path_in(&r.at("records"), &id).exists());
+}
+
+#[test]
+fn the_thirty_days_run_from_the_third_failed_try() {
     let r = Rig::new();
     let kept = r.keep_song();
-    // Old enough, but not yet tried three times.
-    r.start(40 * DAY, Check::Failed);
-    r.start(40 * DAY, Check::Failed);
-    assert!(kept[0].is_file());
-    let report = r.start(29 * DAY, Check::Failed);
+    // Seldom opened: kept long before the tries are over.
+    for day in [10, 20, 40] {
+        let report = r.start(day * DAY, Check::Failed);
+        assert!(report.trashed.is_empty(), "day {day}");
+    }
+    let report = r.start(69 * DAY, Check::Failed);
     assert!(report.trashed.is_empty() && kept[0].is_file());
-    let report = r.start(30 * DAY, Check::Failed);
+    let report = r.start(70 * DAY, Check::Failed);
     assert_eq!(report.trashed, kept);
     assert!(!kept[0].exists() && !kept[1].exists());
     assert!(r.at("bin/01 S.m4a").is_file(), "moved, not deleted");
@@ -400,7 +447,9 @@ fn a_list_that_cannot_be_read_is_never_written_over() {
         data_dir: &r.at("data"),
         locks_dir: &r.at("records"),
         staging_root: &r.at(STAGING),
+        records: &r.store,
         id: "run1-0011".into(),
+        run_id: "run1".into(),
         library_root: &r.at("lib"),
         link: String::new(),
         song_id: None,
@@ -513,4 +562,301 @@ fn a_list_naming_something_outside_its_folders_is_not_acted_on() {
     r.write("data/failed-songs.json", &text);
     assert!(list(&r.at("data")).is_err());
     assert!(outside.is_file());
+}
+
+/// Records the publishes asked for, and keeps them like any record store.
+struct Spy<'a>(&'a WriteStore, Cell<usize>);
+
+impl pubs::WriteJournal for Spy<'_> {
+    fn save(&self, record: &pubs::WriteRecord) -> io::Result<()> {
+        self.1.set(self.1.get() + 1);
+        self.0.save(record)
+    }
+    fn remove(&self, id: &str) -> io::Result<()> {
+        self.0.remove(id)
+    }
+    fn records(&self) -> io::Result<Vec<pubs::WriteRecord>> {
+        self.0.records()
+    }
+}
+
+#[test]
+fn keeping_is_given_the_record_store_a_limited_drive_needs() {
+    let r = Rig::new();
+    let spy = Spy(&r.store, Cell::new(0));
+    let files = vec![r.source(SONG, "broken")];
+    assert!(r.keep_recording(&spy, files)[0].is_ok());
+    assert_eq!(spy.1.get(), 1);
+}
+
+#[test]
+fn another_song_is_never_added_to_an_entry() {
+    let r = Rig::new();
+    r.keep_song();
+    let other = r.source("A/B/02 T.m4a", "broken");
+    let path = other.path.clone();
+    let result = keep(&Keep {
+        data_dir: &r.at("data"),
+        locks_dir: &r.at("records"),
+        staging_root: &r.at(STAGING),
+        records: &r.store,
+        id: "run1-0011".into(),
+        run_id: "run1".into(),
+        library_root: &r.at("lib"),
+        link: String::new(),
+        song_id: None,
+        now: 0,
+        files: vec![other],
+    });
+    assert!(result.is_err());
+    assert!(path.is_file());
+    assert_eq!(r.songs()[0].files.len(), 2);
+}
+
+#[test]
+fn a_second_song_in_an_entry_is_never_published() {
+    let r = Rig::new();
+    r.keep_song();
+    let folder = r.songs()[0].folder.clone();
+    std::fs::write(folder.join("A/B/02 T.m4a"), "not checked").unwrap();
+    change_list(&r.at("data"), |songs| {
+        songs[0].files.push(KeptFile {
+            rel: "A/B/02 T.m4a".into(),
+            len: 11,
+            sha256: String::new(),
+        });
+    })
+    .unwrap();
+    let report = r.start(DAY, Check::Passed);
+    assert!(report.published.is_empty());
+    assert!(!r.at("lib/A/B/02 T.m4a").exists());
+    assert_eq!(r.songs()[0].files.len(), 3);
+}
+
+#[test]
+fn keeping_again_never_delists_a_kept_file_that_changed_or_has_no_fingerprint() {
+    for blank in [false, true] {
+        let r = Rig::new();
+        let mut files = vec![r.source(SONG, "broken"), r.source(WORDS, "words")];
+        if blank {
+            files[0].sha256 = String::new();
+        }
+        let first = r.keep_files(files.clone());
+        if !blank {
+            // A repair changed it where it is kept.
+            std::fs::write(first[0].as_ref().unwrap(), "repaired").unwrap();
+        }
+        let again = r.keep_files(files);
+        assert_eq!(again, first, "blank: {blank}");
+        assert_eq!(r.songs()[0].files.len(), 2, "blank: {blank}");
+    }
+}
+
+#[test]
+fn what_is_listed_follows_a_repair() {
+    let r = Rig::new();
+    r.keep_song();
+    r.start_with(
+        DAY,
+        &|_, path| {
+            std::fs::write(path, "half repaired").unwrap();
+            Check::Failed
+        },
+        pubs::TrashKind::Available,
+        true,
+    );
+    let song = r.songs()[0].clone();
+    assert_eq!(song.files[0].len, 13);
+    assert_eq!(
+        song.files[0].sha256,
+        fingerprint(&song.folder.join(SONG)).unwrap()
+    );
+}
+
+#[test]
+fn side_files_are_still_kept_after_their_song_has_left_the_run_folder() {
+    let r = Rig::new();
+    let song = r.source(SONG, "broken");
+    assert!(r.keep_files(vec![song.clone()])[0].is_ok());
+    // It goes into the library before its side file was handed over.
+    r.start(DAY, Check::Passed);
+    assert!(r.songs().is_empty());
+    let words = r.source(WORDS, "words");
+    let answers = r.keep_files(vec![song, words]);
+    assert!(answers[0].is_err());
+    assert_eq!(
+        std::fs::read_to_string(answers[1].as_ref().unwrap()).unwrap(),
+        "words"
+    );
+    assert_eq!(r.songs()[0].files.len(), 1);
+}
+
+#[test]
+fn a_refusal_that_would_not_change_is_left_and_not_tried_for_ever() {
+    let r = Rig::new();
+    let mut record = run_with_a_failed_song(&r);
+    // The song's lyrics can never take their kept name.
+    let data = r.at("data");
+    let theirs: String = "another file".into();
+    let lock = RunLock::try_take(&r.at("records"), "run1")
+        .unwrap()
+        .unwrap();
+    let id = {
+        use sha2::{Digest, Sha256};
+        let hex: String = Sha256::digest(SONG.as_bytes())
+            .iter()
+            .take(4)
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        format!("run1-{hex}")
+    };
+    r.write(&format!("{STAGING}/kept/{id}/{WORDS}"), &theirs);
+    r.publisher(Some(&data), |p| p.run(&mut record, &lock).unwrap());
+    assert!(
+        matches!(record.files[1].result, FileResult::Left { .. }),
+        "{:?}",
+        record.files[1].result
+    );
+    assert_eq!(record.state, RunState::PublishedWithLeft);
+    assert_eq!(r.read(&format!("{STAGING}/kept/{id}/{WORDS}")), theirs);
+    assert_eq!(r.read(&format!("{STAGING}/run1/{WORDS}")), "words");
+}
+
+#[test]
+fn a_kept_song_waits_while_its_download_is_still_handing_files_over() {
+    let r = Rig::new();
+    r.keep_song();
+    let mut run = run_with_a_failed_song_record(&r);
+    run.state = RunState::Publishing;
+    run.save(&r.at("records")).unwrap();
+    let report = r.start_with(
+        DAY,
+        &|_, _| panic!("looked at too soon"),
+        pubs::TrashKind::Available,
+        true,
+    );
+    assert_eq!(report.lines.len(), 1);
+    assert!(!r.at(&format!("lib/{SONG}")).exists());
+    run.state = RunState::PublishedWithLeft;
+    run.save(&r.at("records")).unwrap();
+    assert_eq!(r.start(DAY, Check::Passed).published.len(), 1);
+}
+
+/// A bare record of the run the kept song came from.
+fn run_with_a_failed_song_record(r: &Rig) -> RunJournal {
+    RunJournal {
+        version: RUN_JOURNAL_VERSION,
+        run_id: "run1".into(),
+        machine_id: "m".into(),
+        download_id: String::new(),
+        links: Vec::new(),
+        history_id: None,
+        first_started_at: SystemTime::UNIX_EPOCH,
+        staging_dir: r.at(&format!("{STAGING}/run1")),
+        library_identity: identity_or_unknown(&r.at("lib")),
+        same_drive: false,
+        library_root: r.at("lib"),
+        state: RunState::Processing,
+        plan: None,
+        files: Vec::new(),
+        records_updated: false,
+    }
+}
+
+#[test]
+fn two_failed_songs_with_the_same_bytes_are_kept_and_checked_apart() {
+    let r = Rig::new();
+    let songs = ["A/B/01 S.m4a", "A/B/02 T.m4a"];
+    let staged: Vec<StagedFile> = songs
+        .iter()
+        .map(|rel| {
+            r.write(&format!("{STAGING}/run1/{rel}"), "same damage");
+            StagedFile {
+                rel: rel.into(),
+                kind: Kind::Media {
+                    id: Some((*rel).to_string()),
+                    advisory: crate::services::download_queue::staging::plan::Advisory::None,
+                    format: "lossless".into(),
+                },
+                verdict: SavedVerdict::Failed,
+            }
+        })
+        .collect();
+    let steps = (0..2)
+        .map(|i| Step::KeepAside {
+            files: vec![i],
+            why: "it failed its check".into(),
+        })
+        .collect();
+    let mut record = run_with_a_failed_song_record(&r);
+    set_plan(&mut record, PublishPlan { steps, ask: None }, &staged).unwrap();
+    let data = r.at("data");
+    let lock = RunLock::try_take(&r.at("records"), "run1")
+        .unwrap()
+        .unwrap();
+    r.publisher(Some(&data), |p| p.run(&mut record, &lock).unwrap());
+    assert_eq!(r.songs().len(), 2);
+    r.start_with(
+        DAY,
+        &|song, _| {
+            if song.media == Path::new(songs[0]) {
+                Check::Passed
+            } else {
+                Check::Failed
+            }
+        },
+        pubs::TrashKind::Available,
+        true,
+    );
+    assert!(r.at(&format!("lib/{}", songs[0])).is_file());
+    assert!(!r.at(&format!("lib/{}", songs[1])).exists());
+    assert_eq!(r.songs().len(), 1);
+}
+
+#[test]
+fn a_move_stopped_before_it_moved_anything_leaves_no_plan_behind() {
+    let r = Rig::new();
+    r.keep_song();
+    let id = r.songs()[0].id.clone();
+    crate::services::download_queue::staging::publish::stop_before_changes(true);
+    let report = r.start(DAY, Check::Passed);
+    crate::services::download_queue::staging::publish::stop_before_changes(false);
+    assert!(report.published.is_empty());
+    assert_eq!(r.songs()[0].files.len(), 2);
+    assert!(!RunJournal::path_in(&r.at("records"), &id).exists());
+}
+
+#[test]
+fn a_file_listed_earlier_stays_listed_even_when_nothing_is_found() {
+    let r = Rig::new();
+    let files = vec![r.source(SONG, "broken"), r.source(WORDS, "words")];
+    for kept in r.keep_files(files.clone()) {
+        std::fs::remove_file(kept.unwrap()).unwrap();
+    }
+    assert!(r.keep_files(files).iter().all(Result::is_err));
+    assert_eq!(r.songs()[0].files.len(), 2);
+}
+
+#[test]
+fn a_side_file_already_moved_does_not_carry_the_song_in_unchecked() {
+    let r = Rig::new();
+    let song = with_a_move_planned(&r);
+    let mut record = RunJournal::load(&r.at("records"), &song.id)
+        .unwrap()
+        .unwrap();
+    record.state = RunState::Publishing;
+    let words = record
+        .files
+        .iter_mut()
+        .find(|f| f.staged == Path::new(WORDS))
+        .unwrap();
+    words.result = FileResult::Moved { to: WORDS.into() };
+    record.save(&r.at("records")).unwrap();
+    std::fs::create_dir_all(r.at("lib/A/B")).unwrap();
+    std::fs::rename(song.folder.join(WORDS), r.at(&format!("lib/{WORDS}"))).unwrap();
+    let report = r.start(DAY, Check::Failed);
+    assert!(report.published.is_empty());
+    assert!(!r.at(&format!("lib/{SONG}")).exists());
+    assert_eq!(r.songs()[0].files.len(), 1);
+    assert_eq!(r.songs()[0].runs_left, 2);
 }

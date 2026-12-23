@@ -35,6 +35,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use meedya_core::metadata::publish as pubs;
 use meedya_core::metadata::SaveSettings;
+use sha2::{Digest, Sha256};
 
 use super::failed_keep;
 use super::journal::{
@@ -56,6 +57,16 @@ use locate::{
 
 #[cfg(test)]
 mod fault;
+
+/// Lets tests outside this module stop a run before its first file change.
+#[cfg(test)]
+pub(super) fn stop_before_changes(on: bool) {
+    if on {
+        fault::set(|point| matches!(point, Point::Change { after: false, .. }));
+    } else {
+        fault::clear();
+    }
+}
 
 /// Where a test can stop the run, as a crash would. Nothing in the app.
 #[cfg(not(test))]
@@ -573,15 +584,20 @@ impl Publisher<'_> {
             self.save_record(journal, false)?;
         }
         let song = &journal.files[ids[0]];
-        let mark = song
-            .sha256
-            .get(..8)
-            .map_or_else(|| ids[0].to_string(), str::to_string);
+        // From the song's place in the run, never its content: two failed
+        // files can hold the same bytes.
+        let mark: String = Sha256::digest(song.staged.to_string_lossy().as_bytes())
+            .iter()
+            .take(4)
+            .map(|b| format!("{b:02x}"))
+            .collect();
         let request = failed_keep::Keep {
             data_dir,
             locks_dir: self.journal_dir,
             staging_root: &staging_root,
+            records: self.store,
             id: format!("{}-{mark}", journal.run_id),
+            run_id: journal.run_id.clone(),
             library_root: &journal.library_root,
             link: journal.links.first().cloned().unwrap_or_default(),
             song_id: match &song.kind {
@@ -628,7 +644,8 @@ impl Publisher<'_> {
                                 "it is no longer in the working folder, and where it went is not known",
                             );
                         }
-                        Err(why) => set_retry(journal, i, &why),
+                        Err(no) if no.lasting => set_left(journal, i, &no.why),
+                        Err(no) => set_retry(journal, i, &no.why),
                     }
                 }
             }

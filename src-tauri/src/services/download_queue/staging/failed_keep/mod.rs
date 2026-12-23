@@ -9,7 +9,9 @@
 // `<staging folder>/kept/<entry>/` (hidden, laid out as in the library), and
 // listed in the app data folder. The next three starts check (and repair) it
 // again; one that passes is moved in through the publisher, like any download.
-// One that still fails is kept 30 days and then goes to the Trash.
+// One that still fails is kept 30 days from the last of those tries and then
+// goes to the Trash. A move into the library that did not move the song is
+// forgotten, so it never goes in without being checked again.
 //
 // Keeping the person's file is always the fallback:
 //   - nothing is overwritten, and nothing is deleted here (expiry is the
@@ -40,7 +42,7 @@ use super::journal::{
     fingerprint, identity_or_unknown, is_safe_relative, FileResult, RunJournal, RunLock, RunState,
     RUN_JOURNAL_VERSION,
 };
-use super::plan::{plan_publish, PlanInput, SavedVerdict};
+use super::plan::{plan_publish, Kind, PlanInput, SavedVerdict};
 use super::publish::{set_plan, Publisher, RunResult};
 use crate::services::library_check::read::AlbumSearch;
 use crate::utils::atomic_write::atomic_write_private_io;
@@ -73,6 +75,9 @@ pub struct KeptFile {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeptSong {
     pub id: String,
+    /// The download run it came from; empty when not known.
+    #[serde(default)]
+    pub run_id: String,
     /// The entry's own folder.
     pub folder: PathBuf,
     pub library_root: PathBuf,
@@ -88,6 +93,9 @@ pub struct KeptSong {
     pub runs_left: u32,
     /// Seconds since 1 January 1970.
     pub kept_at: i64,
+    /// When there was nothing left to try: the 30 days count from here.
+    #[serde(default)]
+    pub tries_over_at: Option<i64>,
     /// The song itself has gone into the library; only side files that could
     /// not follow it are left here.
     #[serde(default)]
@@ -200,17 +208,42 @@ pub struct Source {
     pub sha256: String,
 }
 
+/// Why [`keep`] did not move a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused {
+    pub why: String,
+    /// Trying again would not change it.
+    pub lasting: bool,
+}
+
+fn passing(why: String) -> Refused {
+    Refused {
+        why,
+        lasting: false,
+    }
+}
+
+fn lasting(why: &str) -> Refused {
+    Refused {
+        why: why.into(),
+        lasting: true,
+    }
+}
+
 /// What [`keep`] is given.
-#[derive(Debug)]
 pub struct Keep<'a> {
     pub data_dir: &'a Path,
     /// Where the run records and locks live.
     pub locks_dir: &'a Path,
     /// The staging folder the download was put together in.
     pub staging_root: &'a Path,
+    /// Records moves in progress; needed on a drive that can give a name
+    /// without overwriting only by reserving it first.
+    pub records: &'a dyn pubs::WriteJournal,
     /// The same for the same song of the same run, so that keeping can be
     /// carried on after a stop.
     pub id: String,
+    pub run_id: String,
     pub library_root: &'a Path,
     pub link: String,
     pub song_id: Option<String>,
@@ -223,16 +256,18 @@ pub struct Keep<'a> {
 /// Moves a song and its side files into their own hidden folder and lists
 /// them. The list is written FIRST, so a stop part-way never leaves a file
 /// there that nothing lists. Nothing that is already there is overwritten.
-/// Calling again after a stop carries on.
+/// Calling again after a stop carries on; a file listed by an earlier call
+/// is never taken off the list here.
 ///
 /// Answers one entry per file, in order: where it is kept now, or why it was
-/// not moved (it is then where it was). Side files stay when the song does.
+/// not moved (it is then where it was). Side files stay when the song stays in
+/// the run folder; when the song has already left it, they are still kept.
 ///
 /// # Errors
 ///
 /// A plain message when nothing at all could be done; every file is then
 /// where it was.
-pub fn keep(req: &Keep<'_>) -> Result<Vec<Result<PathBuf, String>>, String> {
+pub fn keep(req: &Keep<'_>) -> Result<Vec<Result<PathBuf, Refused>>, String> {
     let Some(media) = req.files.first() else {
         return Ok(Vec::new());
     };
@@ -249,22 +284,30 @@ pub fn keep(req: &Keep<'_>) -> Result<Vec<Result<PathBuf, String>>, String> {
     // files never arrived is taken off the list at the next start.
     std::fs::create_dir_all(&folder)
         .map_err(|e| format!("Could not make the folder for kept songs: {e}"))?;
-    change_list(req.data_dir, |songs| {
+    // The files an earlier call listed.
+    let before = change_list(req.data_dir, |songs| {
         let listed = |f: &Source| KeptFile {
             rel: f.rel.clone(),
             len: f.len,
             sha256: f.sha256.clone(),
         };
         if let Some(old) = songs.iter_mut().find(|s| s.id == req.id) {
+            // Never two songs in one entry: only its own song is checked.
+            if old.media != media.rel || old.library_root != req.library_root {
+                return Err("The kept folder for this song holds another one.".to_string());
+            }
             folder.clone_from(&old.folder);
+            let before: Vec<PathBuf> = old.files.iter().map(|k| k.rel.clone()).collect();
             for f in &req.files {
-                if !old.files.iter().any(|k| k.rel == f.rel) {
+                if !before.contains(&f.rel) {
                     old.files.push(listed(f));
                 }
             }
+            Ok(before)
         } else {
             songs.push(KeptSong {
                 id: req.id.clone(),
+                run_id: req.run_id.clone(),
                 folder: folder.clone(),
                 library_root: req.library_root.to_path_buf(),
                 media: media.rel.clone(),
@@ -273,21 +316,34 @@ pub fn keep(req: &Keep<'_>) -> Result<Vec<Result<PathBuf, String>>, String> {
                 song_id: req.song_id.clone(),
                 runs_left: RETRIES,
                 kept_at: req.now,
+                tries_over_at: None,
                 published: false,
             });
+            Ok(Vec::new())
         }
-    })?;
-    let mut done: Vec<Result<PathBuf, String>> = Vec::new();
+    })??;
+    let mut done: Vec<Result<PathBuf, Refused>> = Vec::new();
     for file in &req.files {
-        let song_stayed = done.first().is_some_and(Result::is_err);
-        done.push(if song_stayed {
-            Err("its song could not be kept aside".into())
-        } else {
-            move_one(file, &folder.join(&file.rel))
+        // Side files follow their song unless it is staying where it was.
+        let song_stayed = match done.first() {
+            Some(Err(song)) if !gone(&media.path) => Some(song.lasting),
+            _ => None,
+        };
+        done.push(match song_stayed {
+            Some(lasting) => Err(Refused {
+                why: "its song could not be kept aside".into(),
+                lasting,
+            }),
+            None => move_one(
+                file,
+                &folder.join(&file.rel),
+                before.contains(&file.rel),
+                req.records,
+            ),
         });
     }
-    // What did not move is not listed. A file that is at its kept name, even
-    // beside the original, stays listed.
+    // Only what this call listed, did not move and left nothing at the kept
+    // name is taken off again. Anything unsure stays listed.
     change_list(req.data_dir, |songs| {
         if let Some(song) = songs.iter_mut().find(|s| s.id == req.id) {
             song.files.retain(|k| {
@@ -296,12 +352,19 @@ pub fn keep(req: &Keep<'_>) -> Result<Vec<Result<PathBuf, String>>, String> {
                     .iter()
                     .zip(&done)
                     .any(|(f, d)| f.rel == k.rel && d.is_err());
-                !failed || holds(&folder.join(&k.rel), k.len, &k.sha256)
+                !failed
+                    || before.contains(&k.rel)
+                    || !(gone(&folder.join(&k.rel)) && readable(&folder))
             });
         }
         songs.retain(|s| !s.files.is_empty());
     })?;
     Ok(done)
+}
+
+/// Whether nothing at all stands at `path`.
+fn gone(path: &Path) -> bool {
+    matches!(stat(path), Err(e) if e.kind() == io::ErrorKind::NotFound)
 }
 
 /// Whether the ordinary file at `path` has this size and fingerprint.
@@ -314,19 +377,28 @@ fn holds(path: &Path, len: u64, sha256: &str) -> bool {
 }
 
 /// Moves one file to `target` without ever overwriting. Across drives the
-/// original is removed only once the copy is shown to be the same.
-fn move_one(file: &Source, target: &Path) -> Result<PathBuf, String> {
-    let fail = |e: io::Error| format!("it could not be kept aside: {e}");
+/// original is removed only once the copy is shown to be the same. `ours`:
+/// an earlier call listed this file, so what stands at its kept name once it
+/// has left the run folder is it (a repair may have changed it since).
+fn move_one(
+    file: &Source,
+    target: &Path,
+    ours: bool,
+    records: &dyn pubs::WriteJournal,
+) -> Result<PathBuf, Refused> {
+    let fail = |e: io::Error| passing(format!("it could not be kept aside: {e}"));
+    let taken = || lasting("another file is where it would have been kept");
     let there = target.symlink_metadata().is_ok();
     match file.path.symlink_metadata() {
         Ok(m) if m.is_file() => {}
-        Ok(_) => return Err("it is not an ordinary file".into()),
+        Ok(_) => return Err(lasting("it is not an ordinary file")),
         // Moved by an earlier call that was stopped.
         Err(e) if e.kind() == io::ErrorKind::NotFound && there => {
-            return if holds(target, file.len, &file.sha256) {
+            let is_file = target.symlink_metadata().is_ok_and(|m| m.is_file());
+            return if (ours && is_file) || holds(target, file.len, &file.sha256) {
                 Ok(target.to_path_buf())
             } else {
-                Err("another file is where it would have been kept".into())
+                Err(taken())
             };
         }
         Err(e) => return Err(fail(e)),
@@ -340,8 +412,15 @@ fn move_one(file: &Source, target: &Path) -> Result<PathBuf, String> {
         }
         let mut settings = pubs::PublishSettings::default();
         settings.space_margin = 64 << 20;
+        settings.journal = Some(records);
         pubs::publish_one(&file.path, target, &settings)
-            .map_err(|e| format!("it could not be kept aside: {e}"))?
+            .map_err(|e| Refused {
+                lasting: matches!(
+                    e,
+                    pubs::PublishError::NameTaken { .. } | pubs::PublishError::Refused { .. }
+                ),
+                why: format!("it could not be kept aside: {e}"),
+            })?
             .copied_across_drives
     };
     if copied {
@@ -351,7 +430,7 @@ fn move_one(file: &Source, target: &Path) -> Result<PathBuf, String> {
                 .and_then(|a| Ok(a == fingerprint(target)?))
                 .map_err(fail)?;
         if !same {
-            return Err("another file is where it would have been kept".into());
+            return Err(taken());
         }
         std::fs::remove_file(&file.path).map_err(fail)?;
     }
@@ -407,6 +486,14 @@ pub fn at_start(data_dir: &Path, now: i64, deps: &AtStart<'_>) -> Result<StartRe
         let Some(mut song) = list(data_dir)?.into_iter().find(|s| s.id == listed.id) else {
             continue;
         };
+        // A download that has not finished handing its files over goes first.
+        if unfinished(deps.publisher.journal_dir, &song.run_id) {
+            report.lines.push(format!(
+                "{} is kept until its download has been finished off.",
+                song.media.display()
+            ));
+            continue;
+        }
         look_at(&mut song, &lock, now, deps, &mut report);
         store(data_dir, &song)?;
         if song.files.is_empty() {
@@ -414,6 +501,39 @@ pub fn at_start(data_dir: &Path, now: i64, deps: &AtStart<'_>) -> Result<StartRe
         }
     }
     Ok(report)
+}
+
+/// Whether the run `run_id` may still be moving files; unsure counts as yes.
+fn unfinished(journal_dir: &Path, run_id: &str) -> bool {
+    if run_id.is_empty() {
+        return false;
+    }
+    match RunJournal::load(journal_dir, run_id) {
+        Ok(None) => false,
+        Ok(Some(run)) => matches!(run.state, RunState::ReadyToPublish | RunState::Publishing),
+        Err(_) => true,
+    }
+}
+
+/// Forgets a move into the library that has not moved the song, so that no
+/// later start carries it out without checking the song again. Only the
+/// record of the move is removed.
+fn retire(journal_dir: &Path, id: &str) -> io::Result<()> {
+    match std::fs::remove_file(RunJournal::path_in(journal_dir, id)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// Whether a record shows the song itself already in the library.
+fn song_moved(record: &RunJournal, media: &Path) -> bool {
+    record.files.iter().any(|f| {
+        f.staged == media
+            && matches!(
+                f.result,
+                FileResult::Moved { .. } | FileResult::Discarded { .. }
+            )
+    })
 }
 
 fn look_at(
@@ -434,18 +554,11 @@ fn look_at(
         }
     };
     if let Some(mut record) = record {
-        let moved = record.files.iter().any(|f| {
-            matches!(
-                f.result,
-                FileResult::Moved { .. } | FileResult::Discarded { .. }
-            )
-        });
-        if moved
-            || matches!(
-                record.state,
-                RunState::ReadyToPublish | RunState::Publishing
-            )
-        {
+        // Carried on only when the song may already have moved. While it is
+        // still here and not shown to be in the library, the old plan is
+        // dropped and the song checked again.
+        let song_here = stat(&song.folder.join(&song.media)).is_ok();
+        if song_moved(&record, &song.media) || !song_here {
             let ran = deps.publisher.run(&mut record, lock);
             settle(song, &record, report);
             if !matches!(ran, Ok(RunResult::Done(_))) {
@@ -454,9 +567,18 @@ fn look_at(
                     .push(format!("{name} could not be moved into your library yet."));
                 return;
             }
-            if song.files.is_empty() {
+        } else {
+            // Side files it did move are taken off the list first.
+            settle(song, &record, report);
+            if let Err(e) = retire(deps.publisher.journal_dir, &song.id) {
+                report
+                    .lines
+                    .push(format!("{name} is still kept. Its old record stays: {e}"));
                 return;
             }
+        }
+        if song.files.is_empty() {
+            return;
         }
     }
 
@@ -491,7 +613,10 @@ fn look_at(
         if !song.library_root.is_dir() {
             return;
         }
-        match (deps.check)(song, &song.folder.join(&song.media)) {
+        let found = (deps.check)(song, &song.folder.join(&song.media));
+        // A repair may have changed the file: what is listed is what is there.
+        refresh(song);
+        match found {
             Check::Passed => {
                 if let Err(why) = publish_kept(song, lock, deps, report) {
                     report.lines.push(format!(
@@ -510,9 +635,23 @@ fn look_at(
         }
     }
 
-    let tries_over = song.runs_left == 0 || song.published || !has_song;
-    if tries_over && now - song.kept_at >= KEEP_DAYS * 86_400 {
-        expire(song, deps, report);
+    if song.runs_left == 0 || song.published || !has_song {
+        let since = *song.tries_over_at.get_or_insert(now);
+        if now - since >= KEEP_DAYS * 86_400 {
+            expire(song, deps, report);
+        }
+    }
+}
+
+/// Takes the size and fingerprint of what is there now; a file that cannot be
+/// read keeps what was recorded.
+fn refresh(song: &mut KeptSong) {
+    for file in &mut song.files {
+        let path = song.folder.join(&file.rel);
+        if let (Ok(found), Ok(sha256)) = (path.symlink_metadata(), fingerprint(&path)) {
+            file.len = found.len();
+            file.sha256 = sha256;
+        }
     }
 }
 
@@ -553,6 +692,13 @@ fn publish_kept(
     let mut staged = facts::staged_files(&song.folder, &verdicts, deps.stop)
         .map_err(|e| format!("the kept folder could not be read: {e}"))?;
     staged.retain(|s| song.files.iter().any(|f| f.rel == s.rel));
+    // Only the song that was checked goes in as a song.
+    if staged
+        .iter()
+        .any(|s| matches!(s.kind, Kind::Media { .. }) && s.rel != song.media)
+    {
+        return Err("its folder holds another song, which was not checked".into());
+    }
     let library = facts::library_files(
         &song.library_root,
         &song.folder,
@@ -590,6 +736,10 @@ fn publish_kept(
     record.save(deps.publisher.journal_dir)?;
     let ran = deps.publisher.run(&mut record, lock);
     settle(song, &record, report);
+    if !song_moved(&record, &song.media) && stat(&song.folder.join(&song.media)).is_ok() {
+        retire(deps.publisher.journal_dir, &song.id)
+            .map_err(|e| format!("the record of the move could not be removed: {e}"))?;
+    }
     match ran? {
         RunResult::Done(out) => {
             report.lines.extend(out.left);
