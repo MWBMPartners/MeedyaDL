@@ -1323,24 +1323,20 @@ fn a_cloud_only_cover_is_kept_and_the_run_settles() {
 }
 
 #[test]
-fn a_changed_drive_number_is_settled_by_a_file_found_by_its_content() {
-    for (text, found) in [("one", true), ("two", false)] {
-        let r = rig();
-        let staged = fill(&r, &[("A/01.m4a", "one")]);
-        let mut j = record(&r, &planned(&staged, &[], false), &staged);
-        j.state = RunState::Publishing;
-        j.library_identity.0 = j.library_identity.0.wrapping_add(1);
-        std::fs::remove_dir_all(r.dir.path().join(RUN)).unwrap();
-        write(&r, "lib/A/01.m4a", text);
-        let lock = RunLock::try_take(&r.journals, "run1").unwrap().unwrap();
-        let result = with_publisher(&r, &GOOD, |p| p.run(&mut j, &lock)).unwrap();
-        if found {
-            assert!(matches!(result, RunResult::Done(_)), "{result:?}");
-            assert_eq!(j.state, RunState::Published);
-        } else {
-            assert_eq!(result, RunResult::Blocked(Blocked::DriveAway));
-        }
-    }
+fn a_matching_file_alone_does_not_vouch_for_a_drive() {
+    // A mirror copy of the library holds the same cover from before; the run
+    // folder is not there. Nothing may be settled.
+    let r = rig();
+    let staged = fill(&r, &[("A/01.m4a", "one")]);
+    let mut j = record(&r, &planned(&staged, &[], false), &staged);
+    j.state = RunState::Publishing;
+    j.library_identity.0 = j.library_identity.0.wrapping_add(1);
+    j.library_identity.1 = j.library_identity.1.wrapping_add(1);
+    std::fs::remove_dir_all(r.dir.path().join(RUN)).unwrap();
+    write(&r, "lib/A/01.m4a", "one");
+    let lock = RunLock::try_take(&r.journals, "run1").unwrap().unwrap();
+    let result = with_publisher(&r, &GOOD, |p| p.run(&mut j, &lock)).unwrap();
+    assert_eq!(result, RunResult::Blocked(Blocked::DriveAway));
 }
 
 #[test]
