@@ -8,8 +8,9 @@
 // Music album or song, with Overwrite off. Anything else keeps the ordinary
 // route, and [`WhyNot`] says why in a sentence for the activity log.
 //
-// Pure: the facts about the folders are passed in. Nothing here reads a disk,
-// and nothing calls it from the download path yet.
+// Pure: the facts about the folders are passed in, and nothing here reads a
+// disk. The download path asks through `live::begin`, which returns before it
+// looks at anything while `STAGING_ROUTE_READY` is false.
 
 use std::path::PathBuf;
 
@@ -19,8 +20,8 @@ use crate::models::settings::AppSettings;
 use crate::services::apple_music_api::parse_apple_music_url;
 use crate::utils::working_folders::{staged_path_fits_windows, StagingPlace};
 
-/// The staged route is not finished (nothing moves the files in yet from the
-/// download path). Until this is true the setting alone does nothing, so a
+/// The staged route is not finished (nothing picks up an unfinished run at the
+/// next start yet). Until this is true the setting alone does nothing, so a
 /// settings file edited by hand cannot use a half-built route.
 pub(crate) const STAGING_ROUTE_READY: bool = false;
 
@@ -83,20 +84,9 @@ impl WhyNot {
 }
 
 /// Whether this download may be put together in a working folder first, and
-/// where. `options` are the merged options the download will run with.
-#[allow(dead_code)] // Called by the download path once it is wired in.
+/// where. `options` are the merged options the download will run with; `ready`
+/// is [`STAGING_ROUTE_READY`], which only tests pass as anything else.
 pub(crate) fn staging_choice(
-    settings: &AppSettings,
-    options: &GamdlOptions,
-    service: Option<&MediaServiceId>,
-    urls: &[String],
-    facts: &PlaceFacts,
-) -> Result<RunPlace, WhyNot> {
-    choice_when(STAGING_ROUTE_READY, settings, options, service, urls, facts)
-}
-
-/// [`staging_choice`] with "is the route ready?" passed in, for tests.
-fn choice_when(
     ready: bool,
     settings: &AppSettings,
     options: &GamdlOptions,
@@ -190,7 +180,7 @@ mod tests {
     }
 
     fn ask(case: &Case) -> Result<RunPlace, WhyNot> {
-        choice_when(
+        staging_choice(
             true,
             &case.settings,
             &case.options,
@@ -311,6 +301,7 @@ mod tests {
         let case = good();
         const { assert!(!STAGING_ROUTE_READY) };
         let answer = staging_choice(
+            STAGING_ROUTE_READY,
             &case.settings,
             &case.options,
             case.service.as_ref(),

@@ -1,0 +1,961 @@
+// Copyright (c) 2024-2026 MeedyaSuite
+// Licensed under the MIT License. See LICENSE file in the project root.
+//
+// Paths are compared as paths, never as text: Windows joins with "\".
+
+use super::*;
+use crate::models::download::{DownloadRequest, DownloadState};
+use crate::services::download_queue::staging::journal::Recovery;
+use crate::services::download_queue::{new_queue_handle, QueueItem};
+use crate::services::held_files::RECORDS_FILE;
+use meedya_core::metadata::{publish as pubs, SaveSettings};
+
+const URL: &str = "https://music.apple.com/us/album/x/1";
+const SHORT: Duration = Duration::from_millis(80);
+
+struct Rig {
+    dir: tempfile::TempDir,
+    queue: QueueHandle,
+    shutdown: ShutdownSignal,
+    settings: AppSettings,
+    said: Arc<Mutex<Vec<String>>>,
+    store: &'static WriteStore,
+    notes: &'static Store,
+}
+
+/// What a download that has begun holds.
+struct Begun {
+    attempt: Attempt,
+    options: GamdlOptions,
+    companions: GamdlOptions,
+    folder: RunFolder,
+    run: Option<Arc<Run>>,
+}
+
+impl Begun {
+    fn run(&self) -> &Arc<Run> {
+        self.run.as_ref().expect("staged")
+    }
+    fn id(&self) -> String {
+        self.run().run_id.clone()
+    }
+    fn dir(&self) -> PathBuf {
+        self.run().run_dir.clone()
+    }
+}
+
+impl Rig {
+    async fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        for d in ["lib", "data"] {
+            std::fs::create_dir_all(dir.path().join(d)).unwrap();
+        }
+        let store: &'static WriteStore = Box::leak(Box::new(WriteStore::new(
+            dir.path().join("data").join(RECORDS_FILE),
+        )));
+        // The shared library insists on recovery before the first publish.
+        let _ = pubs::recover_all(
+            &SaveSettings::default(),
+            store,
+            &held_files::recovery_settings(store),
+        );
+        let notes = Box::leak(Box::new(Store::at(&dir.path().join("notes"))));
+        let rig = Self {
+            queue: new_queue_handle(),
+            shutdown: ShutdownSignal::new(),
+            settings: AppSettings {
+                staging_enabled: true,
+                ..Default::default()
+            },
+            said: Arc::default(),
+            store,
+            notes,
+            dir,
+        };
+        {
+            let mut q = rig.queue.lock().await;
+            // The slots are not what these tests are about.
+            q.max_concurrent = 10;
+            q.enqueue(
+                DownloadRequest {
+                    urls: vec![URL.to_string()],
+                    ..Default::default()
+                },
+                &rig.saved_settings(),
+            );
+        }
+        rig
+    }
+
+    fn lib(&self) -> PathBuf {
+        self.dir.path().join("lib")
+    }
+    fn data(&self) -> PathBuf {
+        self.dir.path().join("data")
+    }
+    fn records(&self) -> PathBuf {
+        records_dir(&self.data())
+    }
+    fn saved_settings(&self) -> AppSettings {
+        AppSettings {
+            output_path: self.lib().to_string_lossy().into_owned(),
+            ..Default::default()
+        }
+    }
+
+    fn tools(&self) -> Tools {
+        let said = self.said.clone();
+        Tools {
+            data_dir: self.data(),
+            store: self.store,
+            notes: self.notes,
+            say: Box::new(move |line| locked(&said).push(line.to_string())),
+            still_busy: Box::new(|| {}),
+            check: Box::new(|_| SavedVerdict::Passed),
+        }
+    }
+
+    fn said(&self, line: &str) -> bool {
+        locked(&self.said).iter().any(|l| l.contains(line))
+    }
+
+    /// Starts the next waiting item, as the queue does.
+    async fn begin(&self) -> Begun {
+        self.begin_when(true).await
+    }
+
+    async fn begin_when(&self, ready: bool) -> Begun {
+        let (attempt, mut options) = {
+            let mut q = self.queue.lock().await;
+            let attempt = q.next_pending().expect("an item waits").attempt;
+            (attempt, q.items[0].merged_options.clone())
+        };
+        let mut companions = options.clone();
+        let lib = self.lib();
+        let folder = RunFolder::choose(options.output_path.as_deref(), lib.to_str(), || None);
+        let (folder, run) = begin_with(
+            ready,
+            self.tools(),
+            &self.settings,
+            Start {
+                queue: &self.queue,
+                attempt: &attempt,
+                shutdown: &self.shutdown,
+                apple_music: true,
+                urls: &[URL.to_string()],
+                options: &mut options,
+                companions: &mut companions,
+            },
+            folder,
+            |_| RunFolder::choose(None, lib.to_str(), || None),
+        )
+        .await;
+        Begun {
+            attempt,
+            options,
+            companions,
+            folder: folder.unwrap(),
+            run,
+        }
+    }
+
+    async fn item<T>(&self, read: impl FnOnce(&QueueItem) -> T) -> T {
+        read(&self.queue.lock().await.items[0])
+    }
+
+    async fn processing(&self, begun: &Begun) {
+        self.queue.lock().await.set_processing(&begun.attempt);
+        begun.run().mark_processing(Some("h1"));
+    }
+
+    fn record(&self, run_id: &str) -> Option<RunJournal> {
+        RunJournal::load(&self.records(), run_id).unwrap()
+    }
+
+    /// Waits until the background end of a dropped run has let go of it.
+    async fn settled(&self, run_id: &str) {
+        // It holds the lock from the moment the run is dropped.
+        let lock = take_lock(&self.records(), run_id, &ShutdownSignal::new()).await;
+        assert!(lock.unwrap().is_some());
+    }
+}
+
+fn put(dir: &Path, rel: &str, text: &str) -> PathBuf {
+    let path = rel
+        .split('/')
+        .fold(dir.to_path_buf(), |p, part| p.join(part));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+fn passed(paths: &[&PathBuf]) -> HashMap<PathBuf, SavedVerdict> {
+    paths
+        .iter()
+        .map(|p| ((*p).clone(), SavedVerdict::Passed))
+        .collect()
+}
+
+/// Every file under `dir`.
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if entry.path().is_dir() {
+            out.extend(walk(&entry.path()));
+        } else {
+            out.push(entry.path());
+        }
+    }
+    out
+}
+
+// ------------------------------------------------------------
+// Start
+// ------------------------------------------------------------
+
+#[tokio::test]
+async fn with_the_route_off_nothing_changes_and_nothing_is_written() {
+    // The setting is on; only "ready" is not. That is what the app passes.
+    const { assert!(!STAGING_ROUTE_READY) };
+    let rig = Rig::new().await;
+    let plain = rig.item(|i| i.merged_options.to_cli_args()).await;
+    let begun = rig.begin_when(STAGING_ROUTE_READY).await;
+    assert!(begun.run.is_none());
+    assert!(!begun.folder.is_staged());
+    assert_eq!(begun.folder.dir, rig.lib());
+    assert_eq!(begun.options.to_cli_args(), plain);
+    assert_eq!(begun.companions.to_cli_args(), plain);
+    let marks = rig
+        .item(|i| (i.staging_run.clone(), i.run_output.clone()))
+        .await;
+    assert_eq!(marks, (None, None));
+    assert!(!rig.records().exists());
+    assert_eq!(std::fs::read_dir(rig.lib()).unwrap().count(), 0);
+    assert!(locked(&rig.said).is_empty());
+
+    // Ready but switched off is the same.
+    let mut rig = Rig::new().await;
+    rig.settings.staging_enabled = false;
+    assert!(rig.begin().await.run.is_none());
+    assert!(!rig.records().exists());
+    assert!(locked(&rig.said).is_empty());
+}
+
+/// The app itself asks nothing and reads nothing while the route is off.
+#[test]
+fn the_apps_own_start_returns_before_it_looks_at_anything() {
+    let live = include_str!("../live.rs");
+    let body = live.split("pub(crate) async fn begin(").nth(1).unwrap();
+    let gate = body.find("if !STAGING_ROUTE_READY {").expect("the gate");
+    for later in ["load_settings_for_queue", "Tools::of", "begin_with("] {
+        assert!(gate < body.find(later).unwrap(), "{later}");
+    }
+}
+
+#[tokio::test]
+async fn a_staged_download_points_everything_at_its_working_folder() {
+    let rig = Rig::new().await;
+    let begun = rig.begin().await;
+    let dir = begun.dir();
+    assert!(dir.is_dir());
+    assert_eq!(dir.parent().unwrap(), rig.lib().join(STAGING_DIR_NAME));
+    assert!(dir.with_file_name(".plexignore").exists());
+
+    let names_it = |path: &Option<String>| path.as_deref().map(Path::new) == Some(dir.as_path());
+    assert!(names_it(&begun.options.output_path));
+    assert!(names_it(&begun.companions.output_path));
+    assert!(rig.item(|i| names_it(&i.merged_options.output_path)).await);
+    assert!(begun.folder.is_staged());
+    assert_eq!(begun.folder.dir, dir);
+    assert_eq!(begun.folder.library_side().dir, rig.lib());
+
+    let id = begun.id();
+    assert_eq!(rig.item(|i| i.staging_run.clone()).await, Some(id.clone()));
+    let record = rig.record(&id).unwrap();
+    assert_eq!(record.state, RunState::Downloading);
+    assert_eq!(record.library_root, rig.lib());
+    assert_eq!(record.staging_dir, dir);
+    let files = begun.run().run_files();
+    assert!(names_it(&files.folder));
+    assert!(files.music_before.unwrap().is_empty());
+    assert!(files.videos_before.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_download_that_cannot_be_staged_goes_the_usual_way_and_says_why() {
+    let rig = Rig::new().await;
+    rig.queue.lock().await.items[0].merged_options.overwrite = Some(true);
+    let begun = rig.begin().await;
+    assert!(begun.run.is_none());
+    assert_eq!(begun.folder.dir, rig.lib());
+    assert!(!rig.records().exists());
+    assert!(rig.said("goes straight into your music folder"));
+}
+
+/// A shortcut in the place of the working folder is not followed.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_shortcut_instead_of_the_working_folder_is_refused() {
+    let rig = Rig::new().await;
+    let elsewhere = rig.dir.path().join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, rig.lib().join(STAGING_DIR_NAME)).unwrap();
+    let begun = rig.begin().await;
+    assert!(begun.run.is_none());
+    assert_eq!(begun.folder.dir, rig.lib());
+    let (records, _) = RunJournal::load_all(&rig.records());
+    assert!(records.is_empty());
+}
+
+#[tokio::test]
+async fn the_working_folder_is_never_shown() {
+    let rig = Rig::new().await;
+    let begun = rig.begin().await;
+    let song = put(&begun.dir(), "A/01.m4a", "x");
+    let event = GamdlOutputEvent::Complete {
+        path: song.to_string_lossy().into_owned(),
+    };
+    let shown = {
+        let mut q = rig.queue.lock().await;
+        q.update_item_progress(&begun.attempt, &event);
+        serde_json::to_string(&q.get_status()).unwrap()
+    };
+    assert!(!shown.contains(STAGING_DIR_NAME), "{shown}");
+    let work = rig.item(QueueItem::work_path).await;
+    assert_eq!(work.map(PathBuf::from), Some(song));
+    assert!(matches!(for_the_page(event), GamdlOutputEvent::Complete { path } if path.is_empty()));
+    // Other files keep their path.
+    let other = GamdlOutputEvent::Complete {
+        path: "/music/A/01.m4a".into(),
+    };
+    assert!(
+        matches!(for_the_page(other), GamdlOutputEvent::Complete { path } if path == "/music/A/01.m4a")
+    );
+}
+
+#[tokio::test]
+async fn files_found_on_disk_are_not_shown_either() {
+    let rig = Rig::new().await;
+    let begun = rig.begin().await;
+    put(&begun.dir(), "A/B/01.m4a", "x");
+    let mut q = rig.queue.lock().await;
+    assert!(
+        crate::services::download_queue::processing::recover_clean_exit_output(
+            &mut q,
+            &begun.attempt.id,
+            false,
+            false,
+            begun.dir().to_str(),
+            0,
+        )
+    );
+    assert_eq!(q.items[0].status.output_path, None);
+    assert!(q.items[0].work_path().unwrap().contains(STAGING_DIR_NAME));
+}
+
+// ------------------------------------------------------------
+// Finish
+// ------------------------------------------------------------
+
+#[tokio::test]
+async fn a_finished_download_is_moved_in_and_named_there() {
+    let rig = Rig::new().await;
+    let begun = rig.begin().await;
+    let a = put(&begun.dir(), "A/B/01.m4a", "one");
+    let b = put(&begun.dir(), "A/B/02.m4a", "two");
+    rig.processing(&begun).await;
+    let run = begun.run();
+    let left = run
+        .wait_for_writers(&new_in_flight_writes(), false, SHORT)
+        .await;
+    assert_eq!(left, None);
+    let end = run.finish(passed(&[&a, &b])).await;
+    assert_eq!(end, StagedEnd::plain(End::Moved));
+    let album = rig.lib().join("A").join("B");
+    for (name, text) in [("01.m4a", "one"), ("02.m4a", "two")] {
+        assert_eq!(std::fs::read_to_string(album.join(name)).unwrap(), text);
+    }
+    assert!(!begun.dir().exists());
+    let q = rig.queue.lock().await;
+    let item = &q.items[0];
+    assert_eq!(
+        item.status.output_path.as_deref().map(Path::new),
+        Some(album.as_path())
+    );
+    assert!(item.status.output_is_directory);
+    assert_eq!((&item.staging_run, &item.run_output), (&None, &None));
+}
+
+#[tokio::test]
+async fn a_song_that_failed_its_check_is_kept_out_of_the_library() {
+    let rig = Rig::new().await;
+    let begun = rig.begin().await;
+    let good = put(&begun.dir(), "A/01.m4a", "good");
+    let bad = put(&begun.dir(), "A/02.m4a", "bad");
+    rig.processing(&begun).await;
+    let mut verdicts = passed(&[&good]);
+    verdicts.insert(bad, SavedVerdict::Failed);
+    let end = begun.run().finish(verdicts).await;
+    assert_eq!(end.end, End::Moved);
+    assert!(!end.warnings.is_empty());
+    assert!(rig.lib().join("A").join("01.m4a").exists());
+    assert!(!rig.lib().join("A").join("02.m4a").exists());
+    // Kept, not deleted.
+    let kept = walk(rig.dir.path())
+        .into_iter()
+        .any(|p| std::fs::read(p).is_ok_and(|t| t == b"bad"));
+    assert!(kept);
+}
+
+/// The run stays `Processing`, nothing moves, and the item keeps a warning, so
+/// that it never ends as an ordinary "complete".
+#[tokio::test]
+async fn left_for_later_moves_nothing_and_leaves_a_warning() {
+    let rig = Rig::new().await;
+    let begun = rig.begin().await;
+    let song = put(&begun.dir(), "A/01.m4a", "x");
+    rig.processing(&begun).await;
+    let writing = writers::begin(&begun.attempt);
+    let end = begun
+        .run()
+        .wait_for_writers(&new_in_flight_writes(), false, SHORT)
+        .await
+        .expect("left");
+    assert_eq!(end.end, End::Later);
+    assert_eq!(end.warnings, [LATER_WRITING]);
+    let id = begun.id();
+    {
+        // The same steps the completion task takes with those lines.
+        let mut q = rig.queue.lock().await;
+        assert!(crate::services::download_queue::add_check_warnings(
+            &mut q,
+            &begun.attempt,
+            &end.warnings
+        ));
+        let told = crate::services::download_queue::finish_item(&mut q, &begun.attempt, None, true);
+        assert_eq!(
+            told,
+            Some(crate::services::notification_service::NotifyKind::DownloadWarnings)
+        );
+    }
+    drop(writing);
+    drop(begun);
+    rig.settled(&id).await;
+    assert!(song.exists());
+    assert_eq!(rig.record(&id).unwrap().state, RunState::Processing);
+    assert!(!rig.lib().join("A").exists());
+}
+
+/// The completion step skips the check when the run is left, and closing the
+/// app leaves the item alone.
+#[test]
+fn the_download_code_branches_on_a_run_that_is_left() {
+    let text = include_str!("../../processing.rs");
+    let at = |what: &str| text.find(what).unwrap_or_else(|| panic!("missing: {what}"));
+    let wait = at(".wait_for_writers(");
+    let skip = at("if staged_end.is_some() {");
+    let check = at("super::checking::check_and_repair(");
+    let problems = at("take_problems_under(&save_roots)");
+    let finish = at("None => run.finish(verdicts).await,");
+    let ended = at("stop_if_ended_outside(&mut q, &completion_attempt)");
+    let done = at("\"All downloads and processing complete\"");
+    let order = [wait, skip, check, problems, finish, ended, done];
+    assert!(order.is_sorted(), "{order:?}");
+    assert!(text[finish..ended].contains("End::Quitting"));
+    assert!(text[ended..done].contains("if !files_left_behind {"));
+    // A failed download goes the same way, on both of its paths.
+    assert_eq!(text.matches("staging::live::finish_failed(").count(), 2);
+}
+
+#[tokio::test]
+async fn closing_the_app_moves_and_deletes_nothing() {
+    let rig = Rig::new().await;
+    let begun = rig.begin().await;
+    let song = put(&begun.dir(), "A/01.m4a", "x");
+    rig.processing(&begun).await;
+    rig.shutdown.trigger();
+    let left = begun
+        .run()
+        .wait_for_writers(&new_in_flight_writes(), false, SHORT)
+        .await;
+    assert_eq!(left, Some(StagedEnd::plain(End::Quitting)));
+    let end = begun.run().finish(passed(&[&song])).await;
+    assert_eq!(end.end, End::Quitting);
+    let id = begun.id();
+    // Even for a cancelled item.
+    rig.queue.lock().await.cancel(&begun.attempt.id);
+    drop(begun);
+    rig.settled(&id).await;
+    assert!(song.exists());
+    assert_eq!(rig.record(&id).unwrap().state, RunState::Processing);
+}
+
+#[tokio::test]
+async fn a_run_marked_stuck_is_planned_but_not_moved() {
+    let rig = Rig::new().await;
+    let begun = rig.begin().await;
+    let song = put(&begun.dir(), "A/01.m4a", "x");
+    rig.processing(&begun).await;
+    let stuck = rig
+        .queue
+        .lock()
+        .await
+        .fail_stalled_attempt(&begun.attempt, "stuck");
+    assert!(stuck);
+    let end = begun.run().finish(passed(&[&song])).await;
+    assert_eq!(end.end, End::Later);
+    assert!(rig.said(LATER_STUCK));
+    let id = begun.id();
+    drop(begun);
+    rig.settled(&id).await;
+    assert!(song.exists());
+    assert_eq!(rig.record(&id).unwrap().state, RunState::ReadyToPublish);
+}
+
+#[tokio::test]
+async fn a_library_that_went_away_leaves_the_files() {
+    let rig = Rig::new().await;
+    let begun = rig.begin().await;
+    let song = put(&begun.dir(), "A/01.m4a", "x");
+    rig.processing(&begun).await;
+    let run = begun.run();
+    run.prepare(&passed(&[&song]), &AtomicBool::new(false))
+        .unwrap();
+    let away = rig.dir.path().join("away");
+    std::fs::rename(rig.lib(), &away).unwrap();
+    let end = run.move_in().unwrap();
+    assert_eq!(end.end, End::Later);
+    assert_eq!(end.warnings, [LATER_DRIVE]);
+    let songs = walk(&away).iter().filter(|p| p.ends_with("01.m4a")).count();
+    assert_eq!(songs, 1);
+}
+
+// ------------------------------------------------------------
+// Failed downloads
+// ------------------------------------------------------------
+
+/// How [`Run::after_failure`] ended, and whether it asked for a check.
+async fn failed(begun: &Begun, cut_short: bool) -> (StagedEnd, bool) {
+    let checked = AtomicBool::new(false);
+    let end = begun
+        .run()
+        .after_failure(cut_short, SHORT, |files| {
+            checked.store(true, Ordering::SeqCst);
+            let found = crate::services::download_queue::checking::new_files(&files, &|| false)
+                .unwrap_or_default();
+            async move { passed(&found.iter().collect::<Vec<_>>()) }
+        })
+        .await;
+    (end, checked.load(Ordering::SeqCst))
+}
+
+#[tokio::test]
+async fn a_failed_download_still_moves_in_what_arrived() {
+    let rig = Rig::new().await;
+    let begun = rig.begin().await;
+    put(&begun.dir(), "A/01.m4a", "x");
+    rig.queue.lock().await.set_error(&begun.attempt, "network");
+    let (end, checked) = failed(&begun, false).await;
+    assert!(checked);
+    assert_eq!(end.end, End::Moved);
+    assert!(rig.lib().join("A").join("01.m4a").exists());
+    assert!(rig.said(FAILED_BUT_MOVED));
+    let state = rig.item(|i| i.status.state.clone()).await;
+    assert_eq!(state, DownloadState::Error);
+}
+
+#[tokio::test]
+async fn a_failed_download_waits_for_its_writers_too() {
+    let rig = Rig::new().await;
+    let begun = rig.begin().await;
+    let song = put(&begun.dir(), "A/01.m4a", "x");
+    rig.queue.lock().await.set_error(&begun.attempt, "network");
+    let writing = writers::begin(&begun.attempt);
+    let (end, checked) = failed(&begun, false).await;
+    assert_eq!((end.end, checked), (End::Later, false));
+    assert!(song.exists());
+    assert!(!rig.lib().join("A").exists());
+    assert_eq!(rig.record(&begun.id()).unwrap().state, RunState::Processing);
+    drop(writing);
+
+    // Extra copies that were stopped part-way count as cut short.
+    let (end, checked) = failed(&begun, true).await;
+    assert_eq!((end.end, checked), (End::Later, false));
+    assert!(song.exists());
+}
+
+#[tokio::test]
+async fn a_failed_download_with_no_files_leaves_nothing_behind() {
+    let rig = Rig::new().await;
+    let begun = rig.begin().await;
+    std::fs::create_dir_all(begun.dir().join("A").join("B")).unwrap();
+    rig.queue.lock().await.set_error(&begun.attempt, "network");
+    let (_, checked) = failed(&begun, false).await;
+    assert!(!checked);
+    let (id, dir) = (begun.id(), begun.dir());
+    drop(begun);
+    rig.settled(&id).await;
+    assert!(!dir.exists());
+    assert_eq!(rig.record(&id), None);
+    assert!(!rig.said(THROWN_AWAY));
+}
+
+// ------------------------------------------------------------
+// Retries
+// ------------------------------------------------------------
+
+#[tokio::test]
+async fn an_automatic_retry_goes_on_in_the_same_folder() {
+    let rig = Rig::new().await;
+    let begun = rig.begin().await;
+    let song = put(&begun.dir(), "A/01.m4a", "x");
+    let (id, started) = (begun.id(), begun.run().first_started_at);
+    let again = rig.queue.lock().await.try_network_retry(&begun.attempt);
+    assert!(again.is_some());
+    // The earlier attempt lets go only while the next one waits for it.
+    let let_go = async {
+        tokio::time::sleep(SHORT).await;
+        drop(begun);
+    };
+    let (next, ()) = tokio::join!(rig.begin(), let_go);
+    assert_eq!(next.id(), id);
+    assert_eq!(next.run().first_started_at, started);
+    assert!(song.exists());
+    assert_eq!(next.folder.library_side().dir, rig.lib());
+    assert_eq!(
+        next.options.output_path.as_deref().map(Path::new),
+        Some(next.dir().as_path())
+    );
+    // Its events still leave the folder out, though the earlier run is gone.
+    let event = GamdlOutputEvent::Complete {
+        path: song.to_string_lossy().into_owned(),
+    };
+    assert!(matches!(for_the_page(event), GamdlOutputEvent::Complete { path } if path.is_empty()));
+}
+
+#[tokio::test]
+async fn an_automatic_retry_after_the_tidying_up_began_gets_a_new_folder() {
+    let rig = Rig::new().await;
+    let begun = rig.begin().await;
+    let song = put(&begun.dir(), "A/01.m4a", "x");
+    let id = begun.id();
+    begun.run().mark_processing(None);
+    let _ = rig.queue.lock().await.try_network_retry(&begun.attempt);
+    drop(begun);
+    let next = rig.begin().await;
+    assert_ne!(next.id(), id);
+    // The library is still the library, not the earlier working folder.
+    assert_eq!(next.folder.library_side().dir, rig.lib());
+    assert!(song.exists());
+    assert!(rig.said(LEFT_BEHIND));
+}
+
+#[tokio::test]
+async fn the_persons_retry_gets_a_folder_of_its_own() {
+    let rig = Rig::new().await;
+    let begun = rig.begin().await;
+    let song = put(&begun.dir(), "A/01.m4a", "x");
+    let id = begun.id();
+    {
+        let mut q = rig.queue.lock().await;
+        q.set_error(&begun.attempt, "failed");
+        assert!(q.retry(&begun.attempt.id, &rig.saved_settings()));
+        assert_eq!(q.items[0].staging_run, None);
+    }
+    drop(begun);
+    rig.settled(&id).await;
+    let next = rig.begin().await;
+    assert_ne!(next.id(), id);
+    assert!(song.exists(), "the earlier files are kept");
+    assert!(rig.record(&id).is_some());
+}
+
+#[tokio::test]
+async fn retrying_without_the_wrapper_keeps_the_folder_only_when_automatic() {
+    for automatic in [true, false] {
+        let rig = Rig::new().await;
+        let begun = rig.begin().await;
+        let id = begun.id();
+        {
+            let mut q = rig.queue.lock().await;
+            q.items[0].status.used_wrapper = true;
+            q.set_error(&begun.attempt, "wrapper");
+            let settings = rig.saved_settings();
+            assert!(if automatic {
+                q.retry_without_wrapper_auto(&begun.attempt, &settings)
+            } else {
+                q.retry_without_wrapper(&begun.attempt.id, &settings)
+            });
+        }
+        drop(begun);
+        assert_eq!(rig.begin().await.id() == id, automatic);
+    }
+}
+
+// ------------------------------------------------------------
+// Cancelled and removed
+// ------------------------------------------------------------
+
+#[tokio::test]
+async fn cancelling_before_the_move_throws_the_folder_away() {
+    let rig = Rig::new().await;
+    let begun = rig.begin().await;
+    let song = put(&begun.dir(), "A/01.m4a", "x");
+    let outside = put(&rig.lib(), "Mine/01.m4a", "mine");
+    let (id, dir) = (begun.id(), begun.dir());
+    let writing = writers::begin(&begun.attempt);
+    assert!(rig.queue.lock().await.cancel(&begun.attempt.id));
+    let end = begun.run().finish(passed(&[&song])).await;
+    assert_eq!(end.end, End::EndedOutside);
+    drop(begun);
+    // Not while something still writes there.
+    tokio::time::sleep(SHORT * 4).await;
+    assert!(song.exists());
+    drop(writing);
+    rig.settled(&id).await;
+    assert!(!dir.exists());
+    assert_eq!(rig.record(&id), None);
+    assert!(rig.said(THROWN_AWAY));
+    assert!(outside.exists());
+}
+
+#[tokio::test]
+async fn removing_a_cancelled_item_still_throws_the_folder_away() {
+    let rig = Rig::new().await;
+    let begun = rig.begin().await;
+    put(&begun.dir(), "A/01.m4a", "x");
+    let (id, dir) = (begun.id(), begun.dir());
+    {
+        let mut q = rig.queue.lock().await;
+        q.cancel(&begun.attempt.id);
+        q.clear_finished();
+        assert!(q.items.is_empty());
+    }
+    drop(begun);
+    rig.settled(&id).await;
+    assert!(!dir.exists());
+}
+
+#[tokio::test]
+async fn a_waiting_retry_that_is_stopped_is_thrown_away_too() {
+    for stop in ["cancel", "delete", "clear", "abort"] {
+        let rig = Rig::new().await;
+        let begun = rig.begin().await;
+        put(&begun.dir(), "A/01.m4a", "x");
+        let (id, dir) = (begun.id(), begun.dir());
+        let _ = rig.queue.lock().await.try_network_retry(&begun.attempt);
+        let item = begun.attempt.id.clone();
+        drop(begun);
+        rig.settled(&id).await;
+        assert!(dir.exists(), "{stop}: the retry still needs it");
+        let dropped = {
+            let mut q = rig.queue.lock().await;
+            match stop {
+                "cancel" => assert!(q.cancel(&item)),
+                "delete" => assert!(q.delete(&item).unwrap()),
+                "clear" => assert_eq!(q.clear_all(), 1),
+                _ => assert_eq!(q.abort_all().queued_cancelled, 1),
+            }
+            std::mem::take(&mut q.dropped_runs)
+        };
+        assert_eq!(dropped, std::slice::from_ref(&id), "{stop}");
+        discard_all(&rig.data(), dropped, &rig.shutdown).await;
+        assert!(!dir.exists(), "{stop}");
+        assert_eq!(rig.record(&id), None, "{stop}");
+    }
+}
+
+#[tokio::test]
+async fn cancelling_during_the_move_finishes_it_and_keeps_the_files() {
+    let rig = Rig::new().await;
+    let begun = rig.begin().await;
+    let song = put(&begun.dir(), "A/01.m4a", "x");
+    rig.processing(&begun).await;
+    let run = begun.run().clone();
+    run.prepare(&passed(&[&song]), &AtomicBool::new(false))
+        .unwrap();
+    assert!(run.may_start_moving().await);
+    rig.queue.lock().await.cancel(&begun.attempt.id);
+    let end = run.move_in_showing_progress().await.unwrap().unwrap();
+    assert_eq!(end.end, End::Moved);
+    let id = begun.id();
+    drop((run, begun));
+    rig.settled(&id).await;
+    assert!(rig.lib().join("A").join("01.m4a").exists());
+    let (state, path) = rig
+        .item(|i| (i.status.state.clone(), i.status.output_path.clone()))
+        .await;
+    assert_eq!(state, DownloadState::Cancelled);
+    assert!(path.is_some());
+}
+
+#[tokio::test]
+async fn a_cancel_between_planning_and_moving_still_counts() {
+    let rig = Rig::new().await;
+    let begun = rig.begin().await;
+    rig.processing(&begun).await;
+    rig.queue.lock().await.cancel(&begun.attempt.id);
+    assert!(!begun.run().may_start_moving().await);
+    assert!(!begun.run().kept.load(Ordering::SeqCst));
+}
+
+// ------------------------------------------------------------
+// What may be thrown away
+// ------------------------------------------------------------
+
+/// Changes a run's record with `change`, then asks for it to be thrown away.
+/// Answers with the song in its folder and whether that was done.
+async fn discard_after(change: impl FnOnce(&Rig, &mut RunJournal)) -> (Rig, PathBuf, bool) {
+    let rig = Rig::new().await;
+    let begun = rig.begin().await;
+    let song = put(&begun.dir(), "A/01.m4a", "x");
+    let id = begun.id();
+    let mut record = rig.record(&id).unwrap();
+    begun.run().kept.store(true, Ordering::SeqCst);
+    drop(begun);
+    change(&rig, &mut record);
+    record.save(&rig.records()).unwrap();
+    let lock = RunLock::try_take(&rig.records(), &id).unwrap().unwrap();
+    let done = discard_run(&rig.data(), &rig.records(), &lock).is_ok();
+    assert_eq!(rig.record(&id).is_none(), done);
+    (rig, song, done)
+}
+
+#[tokio::test]
+async fn only_an_unmoved_run_of_ours_is_thrown_away() {
+    let (_rig, song, done) = discard_after(|_, _| {}).await;
+    assert!(done && !song.exists());
+    // Carrying on after a stop.
+    let (_rig, song, done) = discard_after(|_, j| j.state = RunState::Discarding).await;
+    assert!(done && !song.exists());
+
+    let (_rig, song, done) = discard_after(|_, j| j.machine_id = "other".into()).await;
+    assert!(!done && song.exists());
+    for state in [
+        RunState::Publishing,
+        RunState::Updating,
+        RunState::PublishedWithLeft,
+    ] {
+        let (_rig, song, done) = discard_after(|_, j| j.state = state).await;
+        assert!(!done && song.exists(), "{state:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_folder_that_is_not_a_working_folder_is_never_thrown_away() {
+    // Not directly inside a known working folder.
+    let (rig, _, done) = discard_after(|rig, j| {
+        put(&rig.lib(), &format!("Music/{}/01.m4a", j.run_id), "mine");
+        j.staging_dir = rig.lib().join("Music").join(&j.run_id);
+    })
+    .await;
+    assert!(!done);
+    assert_eq!(walk(&rig.lib().join("Music")).len(), 1);
+    // Another run's folder.
+    let (_rig, song, done) = discard_after(|_, j| {
+        j.staging_dir = j.staging_dir.with_file_name("other000");
+        std::fs::create_dir(&j.staging_dir).unwrap();
+    })
+    .await;
+    assert!(!done && song.exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_shortcut_is_never_followed_when_throwing_away() {
+    let (rig, _, done) = discard_after(|rig, j| {
+        put(rig.dir.path(), "mine/01.m4a", "mine");
+        std::fs::remove_dir_all(&j.staging_dir).unwrap();
+        std::os::unix::fs::symlink(rig.dir.path().join("mine"), &j.staging_dir).unwrap();
+    })
+    .await;
+    assert!(!done);
+    assert!(rig.dir.path().join("mine/01.m4a").exists());
+}
+
+// ------------------------------------------------------------
+// What the next start will read, and source checks
+// ------------------------------------------------------------
+
+#[tokio::test]
+async fn the_records_left_behind_are_ones_the_next_start_can_read() {
+    let rig = Rig::new().await;
+    let begun = rig.begin().await;
+    let id = begun.id();
+    let machine = machine_id(&rig.data()).unwrap();
+    let recovery = || rig.record(&id).unwrap().recovery(&machine);
+    assert_eq!(recovery(), Recovery::RunAgain);
+    begun.run().mark_processing(None);
+    assert_eq!(recovery(), Recovery::RunAgain);
+}
+
+/// Only the publishing code changes the real library of a staged run: nothing
+/// else names it, apart from where it is chosen and looked at.
+#[test]
+fn only_publishing_writes_to_the_library() {
+    let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/services/download_queue");
+    let mut naming: Vec<String> = Vec::new();
+    for path in walk(&here) {
+        let rel = path.strip_prefix(&here).unwrap();
+        let parts: Vec<_> = rel.iter().map(|p| p.to_string_lossy()).collect();
+        let rel = parts.join("/");
+        if rel.contains("tests") || !rel.ends_with(".rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let live = text.split("#[cfg(test)]\nmod tests").next().unwrap();
+        if live.contains(".library_root") || live.contains("library.0") {
+            naming.push(rel);
+        }
+    }
+    naming.sort();
+    assert_eq!(
+        naming,
+        [
+            "run_folder.rs",
+            "staging/after_publish.rs",
+            // Keeps a list; its songs go in through `publish`.
+            "staging/failed_keep/mod.rs",
+            "staging/journal.rs",
+            "staging/live.rs",
+            "staging/publish/mod.rs",
+        ]
+    );
+    let live = include_str!("../live.rs");
+    for call in ["fs::rename", "fs::copy", "fs::write", "remove_dir("] {
+        assert!(!live.contains(call), "{call}");
+    }
+    assert_eq!(live.matches("remove_dir_all(").count(), 1);
+}
+
+/// The events a download sends, in the order the code sends them. The staged
+/// route adds none and moves none (#1448).
+#[test]
+fn the_download_code_sends_the_same_events() {
+    let text = include_str!("../../processing.rs");
+    let sent: Vec<&str> = text
+        .split(".emit(")
+        .skip(1)
+        .filter_map(|rest| rest.trim_start().strip_prefix('"')?.split('"').next())
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            "preflight-warning",
+            "preflight-cleared",
+            "download-queued",
+            "download-started",
+            "download-queued",
+            "download-error",
+            "download-error",
+            "download-complete",
+            "queue-rate-limited",
+            "download-queued",
+            "download-queued",
+            "download-error",
+            "download-complete",
+            "gamdl-output",
+            "gamdl-output",
+        ]
+    );
+}

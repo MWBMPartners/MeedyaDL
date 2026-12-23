@@ -16,17 +16,19 @@
 // blocking jobs of the tidying-up are covered by `InFlightWrites`. Anything
 // else a stopped task may have left (a helper program it started, say) cannot
 // be followed, so a run whose tidying-up was cut short is never called
-// finished: its folder is left for later.
+// finished: its folder is left for later. A part that stopped with a fault
+// (a panic) counts as cut short too ([`note_a_fault`]), and so does MeedyaDL
+// closing: nothing is moved while the app is on its way out.
 //
 // Only a staged run waits here. The counting itself changes nothing.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::Duration;
 
 use super::super::lyrics_steps::InFlightWrites;
-use super::super::{Attempt, QueueHandle};
+use super::super::{Attempt, QueueHandle, ShutdownSignal};
 
 /// How long a finished download waits for its late writers.
 pub(crate) const WRITERS_WAIT: Duration = Duration::from_secs(15 * 60);
@@ -74,6 +76,38 @@ pub(crate) fn writers_of(attempt: &Attempt) -> usize {
     running().get(&key(attempt)).copied().unwrap_or(0)
 }
 
+/// The attempts part of whose tidying-up stopped with a fault. Read only for a
+/// staged run; for any other download the note changes nothing.
+static FAULTS: LazyLock<Mutex<HashSet<(String, u64)>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+
+fn faults() -> MutexGuard<'static, HashSet<(String, u64)>> {
+    FAULTS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Notes a fault when it is dropped by one (see [`note_a_fault`]).
+pub(crate) struct FaultNote((String, u64));
+
+impl Drop for FaultNote {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            faults().insert(self.0.clone());
+        }
+    }
+}
+
+/// Keep the result for as long as a background task of `attempt` runs. If the
+/// task stops with a fault, the attempt is remembered as cut short. Waiting on
+/// such a task says only that it ended, not how.
+pub(crate) fn note_a_fault(attempt: &Attempt) -> FaultNote {
+    FaultNote(key(attempt))
+}
+
+/// Whether a background task of `attempt` stopped with a fault.
+fn had_a_fault(attempt: &Attempt) -> bool {
+    faults().contains(&key(attempt))
+}
+
 /// `tokio::spawn`, counted as a writer of `attempt` from before the task
 /// starts until it ends, however it ends.
 pub(crate) fn spawn_tracked<F>(attempt: &Attempt, task: F) -> tokio::task::JoinHandle<F::Output>
@@ -101,13 +135,15 @@ pub(crate) enum Writers {
 ///
 /// `cut_short` says part of the tidying-up was stopped before it ended: what
 /// it left running cannot all be followed, so the answer is to leave the run
-/// without waiting. So is the answer when the item is cancelled, retried or
-/// removed meanwhile.
+/// without waiting. So is the answer when part of it stopped with a fault,
+/// when MeedyaDL is closing, and when the item is cancelled, retried or removed
+/// meanwhile.
 pub(crate) async fn wait_for_writers(
     queue: &QueueHandle,
     attempt: &Attempt,
     in_flight: &InFlightWrites,
     cut_short: bool,
+    shutdown: &ShutdownSignal,
     limit: Duration,
 ) -> Writers {
     if cut_short {
@@ -115,7 +151,10 @@ pub(crate) async fn wait_for_writers(
     }
     let deadline = tokio::time::Instant::now() + limit;
     loop {
-        if !queue.lock().await.should_keep_running(attempt) {
+        if shutdown.is_triggered()
+            || had_a_fault(attempt)
+            || !queue.lock().await.should_keep_running(attempt)
+        {
             return Writers::LeaveForLater;
         }
         // The exclusive hold is had only when no tracked job holds a shared
@@ -141,6 +180,11 @@ mod tests {
     const SHORT: Duration = Duration::from_millis(300);
     const LONG: Duration = Duration::from_secs(30);
 
+    /// The app is not closing.
+    fn open() -> ShutdownSignal {
+        ShutdownSignal::new()
+    }
+
     async fn started() -> (QueueHandle, Attempt) {
         let queue = new_queue_handle();
         let attempt = {
@@ -161,8 +205,15 @@ mod tests {
     async fn with_no_writers_the_files_may_move_at_once() {
         let (queue, attempt) = started().await;
         assert_eq!(writers_of(&attempt), 0);
-        let answer =
-            wait_for_writers(&queue, &attempt, &new_in_flight_writes(), false, SHORT).await;
+        let answer = wait_for_writers(
+            &queue,
+            &attempt,
+            &new_in_flight_writes(),
+            false,
+            &open(),
+            SHORT,
+        )
+        .await;
         assert_eq!(answer, Writers::Finished);
     }
 
@@ -176,10 +227,11 @@ mod tests {
         });
         // Counted before the task has had a chance to run.
         assert_eq!(writers_of(&attempt), 1);
-        let answer = wait_for_writers(&queue, &attempt, &in_flight, false, SHORT).await;
+        let answer = wait_for_writers(&queue, &attempt, &in_flight, false, &open(), SHORT).await;
         assert_eq!(answer, Writers::LeaveForLater);
 
-        let waiting = wait_for_writers(&queue, &attempt, &in_flight, false, LONG);
+        let open = open();
+        let waiting = wait_for_writers(&queue, &attempt, &in_flight, false, &open, LONG);
         let finish = async {
             tokio::time::sleep(SHORT).await;
             end.send(()).unwrap();
@@ -195,10 +247,10 @@ mod tests {
         let (queue, attempt) = started().await;
         let in_flight = new_in_flight_writes();
         let held = in_flight.clone().read_owned().await;
-        let answer = wait_for_writers(&queue, &attempt, &in_flight, false, SHORT).await;
+        let answer = wait_for_writers(&queue, &attempt, &in_flight, false, &open(), SHORT).await;
         assert_eq!(answer, Writers::LeaveForLater);
         drop(held);
-        let answer = wait_for_writers(&queue, &attempt, &in_flight, false, SHORT).await;
+        let answer = wait_for_writers(&queue, &attempt, &in_flight, false, &open(), SHORT).await;
         assert_eq!(answer, Writers::Finished);
     }
 
@@ -206,17 +258,90 @@ mod tests {
     async fn a_cut_short_or_cancelled_run_is_left() {
         let (queue, attempt) = started().await;
         let in_flight = new_in_flight_writes();
-        let answer = wait_for_writers(&queue, &attempt, &in_flight, true, LONG).await;
+        let answer = wait_for_writers(&queue, &attempt, &in_flight, true, &open(), LONG).await;
         assert_eq!(answer, Writers::LeaveForLater);
 
         let _writing = begin(&attempt);
-        let waiting = wait_for_writers(&queue, &attempt, &in_flight, false, LONG);
+        let open = open();
+        let waiting = wait_for_writers(&queue, &attempt, &in_flight, false, &open, LONG);
         let cancel = async {
             tokio::time::sleep(SHORT).await;
             queue.lock().await.cancel(&attempt.id);
         };
         let (answer, ()) = tokio::join!(waiting, cancel);
         assert_eq!(answer, Writers::LeaveForLater);
+    }
+
+    #[tokio::test]
+    async fn nothing_may_move_while_the_app_is_closing() {
+        let (queue, attempt) = started().await;
+        let in_flight = new_in_flight_writes();
+        // Even with nothing writing.
+        let closing = ShutdownSignal::new();
+        closing.trigger();
+        let answer = wait_for_writers(&queue, &attempt, &in_flight, false, &closing, LONG).await;
+        assert_eq!(answer, Writers::LeaveForLater);
+
+        // And when it starts closing during the wait.
+        let closing = ShutdownSignal::new();
+        let _writing = begin(&attempt);
+        let began = std::time::Instant::now();
+        let waiting = wait_for_writers(&queue, &attempt, &in_flight, false, &closing, LONG);
+        let close = async {
+            tokio::time::sleep(SHORT).await;
+            closing.trigger();
+        };
+        let (answer, ()) = tokio::join!(waiting, close);
+        assert_eq!(answer, Writers::LeaveForLater);
+        assert!(began.elapsed() < LONG / 2);
+    }
+
+    #[tokio::test]
+    async fn a_task_that_stops_with_a_fault_counts_as_cut_short() {
+        let (queue, attempt) = started().await;
+        let in_flight = new_in_flight_writes();
+        // One that ends normally changes nothing, even across a wait.
+        let note = note_a_fault(&attempt);
+        tokio::spawn(async move {
+            let _note = note;
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        })
+        .await
+        .unwrap();
+        let answer = wait_for_writers(&queue, &attempt, &in_flight, false, &open(), SHORT).await;
+        assert_eq!(answer, Writers::Finished);
+
+        let note = note_a_fault(&attempt);
+        let task = tokio::spawn(async move {
+            let _note = note;
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            panic!("a fault in the tidying-up");
+        });
+        assert!(task.await.is_err());
+        let answer = wait_for_writers(&queue, &attempt, &in_flight, false, &open(), SHORT).await;
+        assert_eq!(answer, Writers::LeaveForLater);
+    }
+
+    /// Both background tasks of a download carry the note.
+    #[test]
+    fn the_tidying_up_and_the_extra_copies_note_a_fault() {
+        for (name, source, start) in [
+            (
+                "tidying-up",
+                include_str!("../enrichment/mod.rs"),
+                "pub(super) async fn run(ctx: EnrichCtx) {",
+            ),
+            (
+                "extra copies",
+                include_str!("../companions.rs"),
+                "let fault = super::staging::writers::note_a_fault(attempt);",
+            ),
+        ] {
+            let from = source.find(start).unwrap_or_else(|| panic!("{name}"));
+            let body: String = source[from..].lines().take(60).collect();
+            assert!(body.contains("note_a_fault("), "{name}");
+            assert!(body.contains("let _fault = "), "{name}");
+        }
     }
 
     #[test]

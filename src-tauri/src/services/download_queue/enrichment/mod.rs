@@ -119,6 +119,8 @@ pub(super) async fn run(ctx: EnrichCtx) {
         enrich_music_before,
         output_dir,
     } = ctx;
+    // A staged download is not moved after a fault in here (#1448).
+    let _fault = super::staging::writers::note_a_fault(&enrich_attempt);
     // Owned by this task from its first line, so any
     // return, panic or abort below drops it and lets
     // the companions start.

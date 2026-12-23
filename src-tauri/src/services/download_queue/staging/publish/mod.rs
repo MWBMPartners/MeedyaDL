@@ -26,9 +26,8 @@
 //     and the others carry on;
 //   - the run counts as published only when nothing stayed behind.
 //
-// NOT CALLED by the live download path yet: the download route still writes
-// straight into the library (`RunFolder::resolve` is always in place), see
-// decision D-155. Tested on temporary folders.
+// Called through `live`, which no download reaches yet: the download route
+// still writes straight into the library, see decision D-155.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};

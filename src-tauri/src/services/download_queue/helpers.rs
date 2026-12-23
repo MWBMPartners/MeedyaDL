@@ -423,6 +423,17 @@ pub(crate) async fn hold_slot_for_copies(
     attempt: &Attempt,
     handle: &mut CompanionTaskHandle,
 ) -> AttemptWait {
+    let waited = wait_for_copies(queue, attempt, handle).await;
+    queue.lock().await.release_slot(attempt);
+    waited
+}
+
+/// [`hold_slot_for_copies`] without giving the slot back.
+pub(crate) async fn wait_for_copies(
+    queue: &QueueHandle,
+    attempt: &Attempt,
+    handle: &mut CompanionTaskHandle,
+) -> AttemptWait {
     {
         // Same time budget the finished-download path gives its copies,
         // sized from the files already in the item's folder.
@@ -431,7 +442,7 @@ pub(crate) async fn hold_slot_for_copies(
             q.items
                 .iter()
                 .find(|i| i.status.id == attempt.id)
-                .and_then(|i| i.status.output_path.clone())
+                .and_then(QueueItem::work_path)
         };
         let track_count = output
             .as_deref()
@@ -454,7 +465,6 @@ pub(crate) async fn hold_slot_for_copies(
             handle.abort();
             let _ = (&mut handle.handle).await;
         }
-        queue.lock().await.release_slot(attempt);
         waited
     }
 }

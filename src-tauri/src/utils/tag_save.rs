@@ -443,7 +443,6 @@ impl SaveConfig {
 
 /// The person's save settings, as publishing new files uses them (#1448): a
 /// file with several names that is replaced is found in their folders.
-#[allow(dead_code)] // the staged download route is not wired in yet
 pub(crate) fn with_publish_save_settings<R>(f: impl FnOnce(&mm::SaveSettings<'_>) -> R) -> R {
     let config = current_config();
     f(&config.library_settings(None, &STORE.journal, None))

@@ -47,6 +47,7 @@ pub(crate) fn decide_drain(idle: bool, ran: bool, was_aborted: bool) -> DrainAct
 /// call straight after a Cancel, Delete, Clear or Abort (#1432). The normal
 /// queue loop uses the same function when it finds nothing left to start.
 pub(crate) async fn finish_queue_if_drained(app: &AppHandle, queue: &QueueHandle) {
+    super::staging::live::discard_dropped(app, queue).await;
     let app = app.clone();
     let (is_idle, was_aborted, ran, still_running_stalled) = {
         let mut q = queue.lock().await;
@@ -1116,6 +1117,23 @@ pub fn process_queue(
             // the extra-format copies are pointed at that folder too.
             let primary_gamdl_version = gamdl_capabilities::detected_version();
             let run_folder = RunFolder::resolve(&app_clone, &download_options);
+            // Always `None`, and nothing is looked at, while the staged route
+            // is not ready (#1448). Otherwise the files are put together in a
+            // working folder, and `staged` lets go of it when dropped.
+            let (run_folder, staged) = super::staging::live::begin(
+                &app_clone,
+                super::staging::live::Start {
+                    queue: &queue_clone,
+                    attempt: &attempt,
+                    shutdown: &shutdown_clone,
+                    apple_music: is_apple_music,
+                    urls: &urls,
+                    options: &mut download_options,
+                    companions: &mut companion_base_options,
+                },
+                run_folder,
+            )
+            .await;
             if let Ok(folder) = &run_folder {
                 if let Some(line) =
                     folder.old_default_folder_note(gamdl_capabilities::detected_cli_generation())
@@ -1166,7 +1184,10 @@ pub fn process_queue(
                 usize,
                 FileSet,
                 Option<Arc<std::collections::HashSet<std::path::PathBuf>>>,
-            ) = if same_folder {
+            ) = if staged.is_some() {
+                // Everything in a working folder is this download's own.
+                (0, Some(Default::default()), Some(Arc::default()))
+            } else if same_folder {
                 let folder = primary_download_folder.clone().unwrap_or_default();
                 match tokio::task::spawn_blocking(move || {
                     super::lyrics_pass::files_before_run(std::path::Path::new(&folder))
@@ -1220,8 +1241,8 @@ pub fn process_queue(
             let check_root = run_folder
                 .as_ref()
                 .ok()
-                .and_then(RunFolder::folder_for_installed_gamdl)
-                .map(PathBuf::from)
+                .map(RunFolder::library_side)
+                .and_then(|f| f.folder_for_installed_gamdl().map(PathBuf::from))
                 .filter(|_| download_options.overwrite != Some(true));
             let check_search = crate::services::library_check::AlbumSearch::from_templates(&[
                 download_options.album_folder_template.as_deref(),
@@ -1230,7 +1251,9 @@ pub fn process_queue(
             let mut library_check_beside = None;
             let library_check_started = match (check_mode, check_root) {
                 (LibraryCheckMode::Shadow, Some(root)) => {
-                    if let Some(before) = music_before_run.clone() {
+                    // Nothing to compare for a staged run: GAMDL never sees
+                    // the library, so it skips nothing.
+                    if let Some(before) = music_before_run.clone().filter(|_| staged.is_none()) {
                         library_check_beside = Some(tokio::spawn(look_for_attempt(
                             app_clone.clone(),
                             queue_clone.clone(),
@@ -1267,7 +1290,7 @@ pub fn process_queue(
                         &attempt,
                         picture,
                         &mut download_options,
-                        folder,
+                        &folder.library_side(),
                     )
                     .await,
                 ),
@@ -1399,7 +1422,8 @@ pub fn process_queue(
             let ran_as_given = request
                 .as_ref()
                 .is_none_or(|p| p.links == Links::All && p.existing_folder.is_none());
-            if let (Some(picture), true, true) = (library_picture, ran_as_given, result.is_ok()) {
+            let comparable = ran_as_given && staged.is_none();
+            if let (Some(picture), true, true) = (library_picture, comparable, result.is_ok()) {
                 compare_library_check(&app_clone, &queue_clone, &attempt, picture).await;
             }
 
@@ -2015,6 +2039,15 @@ pub fn process_queue(
                                 // The slot is held until those copies end
                                 // (#1432), then given back and the queue moves
                                 // on. With no copies, that happens at once.
+                                if let Some(run) = staged {
+                                    super::staging::live::finish_failed(
+                                        app_clone.clone(),
+                                        run,
+                                        slot_guard.take(),
+                                        companions,
+                                    );
+                                    return;
+                                }
                                 finish_failed_attempt(
                                     app_clone.clone(),
                                     queue_clone.clone(),
@@ -2049,6 +2082,9 @@ pub fn process_queue(
                         // The item stays in Processing state until all background
                         // tasks complete, keeping the progress bar active.
                         q.set_processing(&attempt);
+                        if let Some(run) = &staged {
+                            run.mark_processing(Some(&history_entry_id));
+                        }
                         let mut all_warnings = warnings.clone();
                         if warnings.iter().any(|w| process::is_io_error(w)) {
                             all_warnings.push(
@@ -2077,8 +2113,13 @@ pub fn process_queue(
                         // Extract output_path, codec_used, and history metadata while we have the lock
                         let status = q.get_status();
                         let item = status.iter().find(|s| s.id == dl_id);
+                        let saved_to = q
+                            .items
+                            .iter()
+                            .find(|i| i.status.id == dl_id)
+                            .and_then(QueueItem::work_path);
                         let result = (
-                            item.and_then(|s| s.output_path.clone()),
+                            saved_to,
                             item.and_then(|s| s.codec_used.clone()),
                             item.and_then(|s| s.current_track.clone()),
                             item.map(|s| s.created_at.clone()),
@@ -2123,7 +2164,9 @@ pub fn process_queue(
                             artist: None,
                             album: None,
                             codec: completed_codec.clone(),
-                            file_path: output_path_for_artwork.clone(),
+                            // Set once the files are in the library, when
+                            // they are put together elsewhere first (#1448).
+                            file_path: output_path_for_artwork.clone().filter(|_| staged.is_none()),
                             started_at: history_created_at.unwrap_or_default(),
                             completed_at: crate::utils::time_compat::now_rfc3339(),
                             status: "success".to_string(),
@@ -2208,7 +2251,9 @@ pub fn process_queue(
                             let enrich_native_priority = uses_native_priority;
                             let enrich_is_apple_music = is_apple_music;
                             let enrich_queue = queue_clone.clone();
-                            let enrich_started_at = download_started_at.clone();
+                            let enrich_started_at = staged
+                                .as_ref()
+                                .map_or_else(|| download_started_at.clone(), |r| r.started_at());
                             // Phase 5e (#717): per-item music-video-companion override
                             // captured at spawn time so the enrichment task doesn't
                             // need a fresh queue-lock acquisition just to read one
@@ -2357,11 +2402,14 @@ pub fn process_queue(
                                 .map(std::time::SystemTime::from),
                             overwrite: download_options.overwrite == Some(true),
                         };
+                        let completion_run_files = staged
+                            .as_ref()
+                            .map_or(completion_run_files, |run| run.run_files());
                         let completion_folder_root = completion_run_files.folder.clone();
                         let completion_advisory_scope = advisory_scope.clone();
                         let completion_pending_main = pending_main_lyrics.clone();
                         let completion_in_flight = in_flight_writes.clone();
-                        let completion_staged = run_folder.is_staged();
+                        let completion_staged = staged;
                         let completion_shutdown = shutdown_clone.clone();
                         tokio::spawn(async move {
                             // Wait for enrichment to finish with a timeout (#461).
@@ -2384,7 +2432,7 @@ pub fn process_queue(
                             let (output_path_for_timeout, content_label) = {
                                 let q = completion_queue.lock().await;
                                 let item = q.items.iter().find(|i| i.status.id == completion_dl_id);
-                                let path = item.and_then(|i| i.status.output_path.clone());
+                                let path = item.and_then(QueueItem::work_path);
                                 let label = item
                                     .map(|i| format_content_label(&i.status))
                                     .unwrap_or_else(|| "unknown content".to_string());
@@ -2838,27 +2886,19 @@ pub fn process_queue(
                                 }
                             }
 
-                            // A staged run's files are moved only once nothing
-                            // is writing them (#1448). No download is staged
-                            // yet, so no download waits here.
-                            if completion_staged
-                                && super::staging::writers::wait_for_writers(
-                                    &completion_queue,
-                                    &completion_attempt,
-                                    &completion_in_flight,
-                                    tidy_up_cut_short,
-                                    super::staging::writers::WRITERS_WAIT,
-                                )
-                                .await
-                                    == super::staging::writers::Writers::LeaveForLater
-                            {
-                                tidy_up_cut_short = true;
-                                emit_download_log(
-                                    &completion_app,
-                                    &completion_dl_id,
-                                    "Some files may still be being written, so this download stays \
-                                     in its working folder to be finished later",
-                                );
+                            // A staged run's files are checked and moved only
+                            // once nothing is writing them (#1448); `Some`
+                            // when they stay where they are. `None` for every
+                            // other download.
+                            let mut staged_end = None;
+                            if let Some(run) = &completion_staged {
+                                staged_end = run
+                                    .wait_for_writers(
+                                        &completion_in_flight,
+                                        tidy_up_cut_short,
+                                        super::staging::writers::WRITERS_WAIT,
+                                    )
+                                    .await;
                             }
 
                             // Check the files this run wrote (#1508), after
@@ -2873,7 +2913,10 @@ pub fn process_queue(
                             // (#1431).
                             let mut check_failure: Option<String> = None;
                             let mut check_lines: Vec<String> = Vec::new();
-                            if completion_is_apple_music {
+                            let mut verdicts = Default::default();
+                            if staged_end.is_some() {
+                                // Something may still be writing them.
+                            } else if completion_is_apple_music {
                                 let outcome = super::checking::check_and_repair(
                                     &completion_app,
                                     &completion_queue,
@@ -2884,6 +2927,7 @@ pub fn process_queue(
                                 .await;
                                 check_failure = outcome.failure;
                                 check_lines = outcome.warnings;
+                                verdicts = outcome.verdicts;
                                 for line in &check_lines {
                                     emit_download_warn(&completion_app, &completion_dl_id, line);
                                 }
@@ -2896,6 +2940,7 @@ pub fn process_queue(
                                 .await;
                             }
                             let mut finished_with_warnings = false;
+                            let mut files_left_behind = false;
 
                             // Changes that could not be saved into this
                             // download's files: the item finishes with
@@ -2925,6 +2970,26 @@ pub fn process_queue(
                                     &completion_dl_id,
                                     &problem.detail,
                                 );
+                            }
+
+                            // Move a staged run's files into the library.
+                            if let Some(run) = &completion_staged {
+                                use super::staging::live::End;
+                                let end = match staged_end {
+                                    Some(end) => end,
+                                    None => run.finish(verdicts).await,
+                                };
+                                if end.end == End::Quitting {
+                                    // As after a crash: the item, its slot and
+                                    // the working folder stay as they are.
+                                    if let Some(guard) = active_guard {
+                                        guard.disarm();
+                                    }
+                                    return;
+                                }
+                                tidy_up_cut_short |= end.end == End::Later;
+                                files_left_behind = end.end == End::Later;
+                                check_lines.extend(end.warnings);
                             }
 
                             // What to announce once the lock is released
@@ -3040,11 +3105,13 @@ pub fn process_queue(
                                 // Only when the item really finished just now
                                 // (#1431): not one the watchdog failed or the
                                 // person cancelled during post-processing.
-                                emit_download_log(
-                                    &completion_app,
-                                    &completion_dl_id,
-                                    "All downloads and processing complete",
-                                );
+                                if !files_left_behind {
+                                    emit_download_log(
+                                        &completion_app,
+                                        &completion_dl_id,
+                                        "All downloads and processing complete",
+                                    );
+                                }
                                 let _ = completion_app.emit("download-complete", &completion_dl_id);
 
                                 // The notification comes AFTER all work finishes,
@@ -3819,6 +3886,15 @@ pub fn process_queue(
                         // Cascade on error path (#455): the slot is held until
                         // the extra-format copies end (#1432), then given back
                         // and the next item started.
+                        if let Some(run) = staged {
+                            super::staging::live::finish_failed(
+                                app_clone.clone(),
+                                run,
+                                slot_guard.take(),
+                                companions,
+                            );
+                            return;
+                        }
                         finish_failed_attempt(
                             app_clone.clone(),
                             queue_clone.clone(),
@@ -3906,8 +3982,11 @@ pub(super) fn recover_clean_exit_output(
         (item.status.output_path, item.status.output_is_directory) = earlier;
         return false;
     }
-    item.status.output_path = Some(found);
-    item.status.output_is_directory = true;
+    let staged = item.staging_run.is_some();
+    item.note_saved_at(found);
+    if !staged {
+        item.status.output_is_directory = true;
+    }
     true
 }
 
@@ -5296,7 +5375,7 @@ pub(crate) async fn run_download_with_events(
                     // Emit parsed event to frontend
                     let progress = gamdl_service::GamdlProgress {
                         download_id: download_id.clone(),
-                        event,
+                        event: super::staging::live::for_the_page(event),
                     };
                     let _ = app.emit("gamdl-output", &progress);
                 }
@@ -5406,7 +5485,7 @@ pub(crate) async fn run_download_with_events(
 
                     let progress = gamdl_service::GamdlProgress {
                         download_id: download_id.clone(),
-                        event,
+                        event: super::staging::live::for_the_page(event),
                     };
                     let _ = app.emit("gamdl-output", &progress);
                 }

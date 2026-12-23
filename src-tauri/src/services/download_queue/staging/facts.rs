@@ -15,7 +15,7 @@
 //   - anything that cannot be told for certain (which song, which format,
 //     which of two album folders) is left unsure, so the planner keeps both.
 //
-// NOT CALLED by the live download path.
+// Called through `live`, which no download reaches yet (D-155).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;

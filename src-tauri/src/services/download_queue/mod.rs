@@ -330,15 +330,15 @@ pub(crate) struct QueueItem {
     /// only; cleared with `reported_paths`.
     pub already_there: Vec<PathBuf>,
     /// Where this run's files are while they are being worked on, when that
-    /// is not `status.output_path` (#1448). Always `None` today, because
-    /// every run writes straight into the library; read it through
+    /// is not `status.output_path` (#1448): set only for a download that is
+    /// put together in a working folder first; read it through
     /// [`QueueItem::work_path`]. In memory only. `status.output_path` stays
     /// the one "Open Folder" and History use.
     pub run_output: Option<String>,
     /// The short name of this item's working folder, while its download is
     /// being put together there (#1448). Saved with the queue, so a later
-    /// start can find the run's record. Always `None` today, because no
-    /// download takes that route yet.
+    /// start can find the run's record. Kept by an automatic retry, cleared by
+    /// the person's own. Always `None` while `STAGING_ROUTE_READY` is false.
     pub staging_run: Option<String>,
     /// The number of the attempt that is allowed to change this item now
     /// (#1432). A new number is given whenever the item starts, is put back
@@ -383,6 +383,16 @@ impl QueueItem {
         self.run_output
             .clone()
             .or_else(|| self.status.output_path.clone())
+    }
+
+    /// Notes where this run saved its files. A working folder is never put in
+    /// the status, which is what the person sees (#1448).
+    pub(crate) fn note_saved_at(&mut self, path: String) {
+        if self.staging_run.is_some() {
+            self.run_output = Some(path);
+        } else {
+            self.status.output_path = Some(path);
+        }
     }
 }
 
@@ -806,6 +816,10 @@ pub struct DownloadQueue {
     /// holds the queue back, so an unattended overnight queue still ends
     /// (and still shuts the computer down, if that was asked for).
     live_stalled_runs: Vec<LiveStalledRun>,
+    /// Working folders (#1448) of waiting items that were cancelled or removed
+    /// before anything ran again: nothing else would throw them away. Emptied
+    /// by `staging::live::discard_dropped`.
+    pub(crate) dropped_runs: Vec<String>,
 }
 
 /// One run the stall check marked failed that has not ended yet (#1432).
@@ -981,6 +995,7 @@ impl DownloadQueue {
             ran_since_drain: false,
             paused: false,
             live_stalled_runs: Vec::new(),
+            dropped_runs: Vec::new(),
         }
     }
 
@@ -1283,6 +1298,7 @@ impl DownloadQueue {
             match item.status.state {
                 DownloadState::Queued => {
                     item.status.state = DownloadState::Cancelled;
+                    self.dropped_runs.extend(item.staging_run.take());
                     // A new attempt number, so nothing from the cancelled
                     // run can act on the item any more (#1432).
                     retire_running_attempt(
@@ -1361,7 +1377,10 @@ impl DownloadQueue {
                 if let Some(n) = self.items[idx].stalled_attempt {
                     self.end_live_stalled_run(n);
                 }
-                if let Some(item) = self.items.remove(idx) {
+                if let Some(mut item) = self.items.remove(idx) {
+                    if item.status.state == DownloadState::Queued {
+                        self.dropped_runs.extend(item.staging_run.take());
+                    }
                     remember_removed_finished(
                         &mut self.removed_finished,
                         &self.extra_lyrics_running,
@@ -1421,8 +1440,11 @@ impl DownloadQueue {
         for n in gone {
             self.end_live_stalled_run(n);
         }
-        for item in &self.items {
+        for item in &mut self.items {
             remember_removed_finished(&mut self.removed_finished, &self.extra_lyrics_running, item);
+            if item.status.state == DownloadState::Queued {
+                self.dropped_runs.extend(item.staging_run.take());
+            }
         }
         self.items.retain(|item| {
             matches!(
@@ -1502,6 +1524,7 @@ impl DownloadQueue {
             match item.status.state {
                 DownloadState::Queued => {
                     item.status.state = DownloadState::Cancelled;
+                    self.dropped_runs.extend(item.staging_run.take());
                     // Same as `cancel`: retire the attempt (#1432).
                     retire_running_attempt(
                         item,
@@ -1761,7 +1784,7 @@ impl DownloadQueue {
                 }
                 process::GamdlOutputEvent::Complete { path } => {
                     // Set the output file/directory path for the "Open" button in the UI
-                    item.status.output_path = Some(path.clone());
+                    item.note_saved_at(path.clone());
                     item.status.progress = 100.0;
                     // This attempt has saved a file (#1432 review). Read only
                     // if the stall check later marks this attempt failed.
@@ -1822,8 +1845,6 @@ impl DownloadQueue {
     /// Points a download at where its files were published (#1448), only while
     /// it names nothing or something inside the working folder they came
     /// from. Not tied to an attempt: publishing may finish at a later start.
-    /// Nothing calls this until the staged route is wired in.
-    #[allow(dead_code)]
     pub(crate) fn set_published_output(
         &mut self,
         download_id: &str,
@@ -3246,6 +3267,10 @@ impl DownloadQueue {
                 // earlier stall failure is no longer this run's to take back
                 // (#1432 review).
                 item.auto_retried_after_stall = false;
+                // It also gets a working folder of its own (#1448); the
+                // earlier one is dealt with by what its own record says.
+                item.staging_run = None;
+                item.run_output = None;
                 item.stall_failure_to_withdraw = false;
 
                 // Apply the smart-retry plan if one was produced. The plan
@@ -3309,6 +3334,9 @@ impl DownloadQueue {
                         .first()
                         .and_then(|u| crate::models::media_service::MediaServiceId::from_url(u)),
                 );
+                // As for Retry: a working folder of its own (#1448).
+                item.staging_run = None;
+                item.run_output = None;
                 // Override wrapper settings: disable wrapper, clear wrapper URLs
                 item.merged_options.use_wrapper = Some(false);
                 item.merged_options.wrapper_account_url = None;
@@ -3345,10 +3373,16 @@ impl DownloadQueue {
         attempt: &Attempt,
         settings: &AppSettings,
     ) -> bool {
-        if find_owned(&mut self.items, attempt).is_none() {
+        let Some(item) = find_owned(&mut self.items, attempt) else {
             return false;
+        };
+        // MeedyaDL's own retry carries on in the same working folder (#1448).
+        let staging_run = item.staging_run.clone();
+        let queued = self.retry_without_wrapper(&attempt.id, settings);
+        if let Some(item) = self.items.iter_mut().find(|i| i.status.id == attempt.id) {
+            item.staging_run = staging_run;
         }
-        self.retry_without_wrapper(&attempt.id, settings)
+        queued
     }
 
     // ==========================================================

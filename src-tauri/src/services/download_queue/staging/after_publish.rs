@@ -26,7 +26,7 @@
 //   - no media file is changed. The only file removed is a staged album
 //     record, after its content is in the library's.
 //
-// NOT CALLED by the live download path yet (decision D-155).
+// Called through `live`, which no download reaches yet (decision D-155).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -293,7 +293,7 @@ fn follow_history(ctx: &Context<'_>, journal: &RunJournal, report: &mut Report) 
 
 /// Where the download is now: the one song's file, else the folder that holds
 /// all of them.
-fn published_place(journal: &RunJournal) -> Option<(PathBuf, bool)> {
+pub(super) fn published_place(journal: &RunJournal) -> Option<(PathBuf, bool)> {
     let at = |media_only: bool| -> Vec<&PathBuf> {
         journal
             .files

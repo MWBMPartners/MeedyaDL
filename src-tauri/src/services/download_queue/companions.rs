@@ -1525,6 +1525,7 @@ pub(crate) async fn emit_companion_stream_line(
         // Drive the progress bar off EVERY segment so the speed/ETA/%
         // stay live even when we suppress earlier segments from the log.
         let event = crate::utils::process::parse_gamdl_output(&clean_line);
+        let event = super::staging::live::for_the_page(event);
         let progress = gamdl_service::GamdlProgress {
             download_id: dl_id.to_string(),
             event,
@@ -3483,6 +3484,8 @@ pub(crate) fn spawn_companion_downloads(
             );
         }
 
+        // A staged download is not moved after a fault in here (#1448).
+        let fault = super::staging::writers::note_a_fault(attempt);
         let handle = tokio::spawn(async move {
             // Held until enrichment has finished its lyrics steps and its
             // renames (16 Nov 2026), so nothing lands beside the primary
@@ -3492,6 +3495,7 @@ pub(crate) fn spawn_companion_downloads(
             // guard before each attempt. The template's suffix is known now;
             // the formats detected in the files (and the suffixes enrichment
             // renamed them with) arrive with the gate.
+            let _fault = fault;
             let mut primary_codecs: Vec<SongCodec> = Vec::new();
             let mut primary_tracks: Vec<(SongCodec, u32, u32)> = Vec::new();
             let mut album_tracks: Vec<(u32, u32, String)> = Vec::new();

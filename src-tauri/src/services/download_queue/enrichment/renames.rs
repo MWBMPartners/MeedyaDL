@@ -107,9 +107,10 @@ pub(super) async fn per_file(
                 let mut q = enrich_queue.lock().await;
                 if let Some(item) = q.items.iter_mut().find(|i| i.status.id == enrich_dl_id) {
                     if item.run_output.is_some() {
-                        item.run_output = Some(new_dir.clone());
+                        item.run_output = Some(new_dir);
+                    } else {
+                        item.status.output_path = Some(new_dir);
                     }
-                    item.status.output_path = Some(new_dir);
                 }
             }
         }

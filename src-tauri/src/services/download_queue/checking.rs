@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
+use super::staging::plan::SavedVerdict;
 use crate::services::download_check;
 use crate::utils::tag_save::{file_facts, FileFacts};
 
@@ -296,6 +297,18 @@ pub(crate) struct ItemOutcome {
     pub failure: Option<String>,
     /// Lines the item keeps as warnings (none when it fails).
     pub warnings: Vec<String>,
+    /// How each file came out, after any repair. Only a staged download reads
+    /// it (#1448); a file not named here was not fully checked.
+    pub verdicts: HashMap<PathBuf, SavedVerdict>,
+}
+
+/// What a check says about moving the file into the library.
+pub(crate) fn verdict_of(report: &CheckReport) -> SavedVerdict {
+    match report.outcome {
+        meedya_core::metadata::check::Outcome::Passed => SavedVerdict::Passed,
+        meedya_core::metadata::check::Outcome::Failed { .. } => SavedVerdict::Failed,
+        _ => SavedVerdict::NotFullyChecked,
+    }
 }
 
 /// Judges a download once its repairs are done.
@@ -306,6 +319,11 @@ pub(crate) fn outcome_of(
     let judged = download_check::judge_item(&handled.reports);
     let mut lines = handled.warnings.clone();
     lines.extend(judged.warnings);
+    let verdicts = handled
+        .reports
+        .iter()
+        .map(|r| (r.path.clone(), verdict_of(r)))
+        .collect();
     if judged.all_failed {
         ItemOutcome {
             failure: Some(format!(
@@ -314,12 +332,14 @@ pub(crate) fn outcome_of(
                 lines.join(" ")
             )),
             warnings: record_warnings,
+            verdicts,
         }
     } else {
         lines.extend(record_warnings);
         ItemOutcome {
             failure: None,
             warnings: lines,
+            verdicts,
         }
     }
 }
@@ -366,6 +386,7 @@ pub(crate) async fn check_and_repair(
         return ItemOutcome {
             failure: None,
             warnings: vec![download_check::NOT_LISTED_LINE.to_string()],
+            verdicts: HashMap::new(),
         };
     };
     emit_download_log(

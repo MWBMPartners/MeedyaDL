@@ -163,7 +163,7 @@ impl HoldWhere {
 }
 
 /// Whether two existing paths are on one drive.
-fn same_drive(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_drive(a: &Path, b: &Path) -> bool {
     match (pubs::identity_at(a), pubs::identity_at(b)) {
         (Ok(x), Ok(y)) => x.0 == y.0,
         _ => false,

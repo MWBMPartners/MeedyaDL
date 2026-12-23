@@ -13,7 +13,8 @@
 //
 // GAMDL 3 and 4 are both always named the folder (#1512).
 //
-// Today every run writes straight into the library (`Route::InPlace`).
+// Every run writes straight into the library (`Route::InPlace`) while
+// `staging::choice::STAGING_ROUTE_READY` is false.
 
 use std::path::{Path, PathBuf};
 
@@ -120,8 +121,7 @@ impl RunFolder {
 
     /// This run sent through the working folder `choice` names, for the run
     /// `run_id`; unchanged when `choice` says why not. The library stays the
-    /// real one. Not called by the download path yet.
-    #[allow(dead_code)]
+    /// real one.
     pub(crate) fn staged(mut self, choice: &Result<RunPlace, WhyNot>, run_id: &str) -> Self {
         if let Ok(place) = choice {
             self.dir = place.staging_dir.join(run_id);
@@ -132,6 +132,20 @@ impl RunFolder {
             self.source = Source::Stated;
         }
         self
+    }
+
+    /// The library side of this run: what it already holds is looked for here.
+    /// The same folder, unless the run is put together elsewhere first.
+    pub(crate) fn library_side(&self) -> Self {
+        if !self.is_staged() {
+            return self.clone();
+        }
+        Self {
+            dir: self.library.0.clone(),
+            library: self.library.clone(),
+            route: Route::InPlace,
+            source: Source::Stated,
+        }
     }
 
     /// Whether this run's files are put together in a working folder first.
