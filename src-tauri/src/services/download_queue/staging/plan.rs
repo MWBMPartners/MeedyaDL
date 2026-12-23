@@ -41,8 +41,20 @@ pub enum Advisory {
     Explicit,
 }
 
+/// What a file's check found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum SavedVerdict {
+    /// Passed at least the default check.
+    Passed,
+    /// The check did not run, or a lowered check ran. It never replaces.
+    #[default]
+    NotFullyChecked,
+    /// The check ran and failed. It is not published.
+    Failed,
+}
+
 /// What a file is.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Kind {
     /// A song or music video. `id` is Apple Music's number when the file
     /// carries one; `format` is the library format name (`lossless`, `atmos`,
@@ -60,6 +72,7 @@ pub enum Kind {
     /// A cover picture, with its size in pixels.
     Cover { pixels: u64 },
     /// Anything else.
+    #[default]
     Other,
 }
 
@@ -213,6 +226,24 @@ fn destination_dir(staged_rel: &Path, input: &PlanInput) -> PathBuf {
     }
 }
 
+/// Whether a file in the run folder is one of MeedyaDL's or the shared
+/// library's own (a marker, a lock, a temporary copy) and so is never moved
+/// into the library. A marker moved to the library's top folder would hide
+/// the whole library from media servers.
+pub fn is_never_published(rel: &Path) -> bool {
+    use crate::utils::working_folders::{is_working_folder, marker_files};
+    if rel.components().any(|c| is_working_folder(c.as_os_str())) {
+        return true;
+    }
+    let name = rel
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    marker_files().iter().any(|(m, _)| name == *m)
+        || name == ".run.lock"
+        || (name.starts_with(".meedya-") && name.ends_with(".tmp"))
+}
+
 /// Plans what happens to every staged file. Pure.
 pub fn plan_publish(input: &PlanInput) -> PublishPlan {
     let mut plan = PublishPlan::default();
@@ -222,7 +253,11 @@ pub fn plan_publish(input: &PlanInput) -> PublishPlan {
         input.library.iter().map(|f| (key(&f.rel), f)).collect();
 
     // Media first, then everything else, each in path order.
-    let mut staged: Vec<&StagedFile> = input.staged.iter().collect();
+    let mut staged: Vec<&StagedFile> = input
+        .staged
+        .iter()
+        .filter(|f| !is_never_published(&f.rel))
+        .collect();
     staged.sort_by(|a, b| {
         let rank = |f: &StagedFile| u8::from(!matches!(f.kind, Kind::Media { .. }));
         rank(a).cmp(&rank(b)).then_with(|| a.rel.cmp(&b.rel))
@@ -927,6 +962,24 @@ mod tests {
             rewrite_playlist(text, &map),
             "#EXTM3U\r\nA/B/01 S [Lossless].m4a\r\nunrelated line\nA/B/02 T.m4a"
         );
+    }
+
+    #[test]
+    fn marker_lock_and_temporary_files_are_never_planned() {
+        let names = [
+            ".run.lock",
+            ".plexignore",
+            ".ignore",
+            ".nomedia",
+            "A/.meedya-new-0123456789abcdef-abcdef.tmp",
+            "A/.MeedyaDL_held.nosync/old.m4a",
+        ];
+        let plan = plan_publish(&input(
+            names.iter().map(|n| staged(n, Kind::Other)).collect(),
+            vec![],
+            false,
+        ));
+        assert_eq!(plan, PublishPlan::default());
     }
 
     #[test]

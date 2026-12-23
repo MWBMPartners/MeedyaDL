@@ -4,74 +4,277 @@
 // The record of one staged run, and its lock (#1448, step S4b).
 // =============================================================
 //
-// One small file per run, `<dir>/<run-id>.json`, written whole and renamed
-// into place (`atomic_write_json`), so a power cut leaves the old record or
-// the new one. It says what state the run reached. After a restart the app
-// finishes or restarts only the runs this machine owns; a record from
-// another machine (a library shared over a network) is never touched.
+// One small file per run, `<app data>/staging-records/<run-id>.json`, written
+// whole and renamed into place (`atomic_write_json`), so a power cut leaves
+// the old record or the new one. The lock sits beside it as `<run-id>.lock`.
+// Neither is inside the run folder: that folder holds only the run's own
+// files, so it can be removed once empty and nothing that lists staged files
+// can mistake a record for one of them.
 //
-// The plan is written in full before the first step runs, so a carried-out
-// plan can always be resumed from the record alone.
+// The record says what state the run reached and, for each file, what the file
+// was (size, file number, fingerprint) and what became of it. After a restart
+// the app recognises a file it moved by those facts, never by its name alone.
+//
+// After a restart the app acts only on the runs this machine owns; a record
+// from another machine (a library shared over a network), or one written by a
+// different version of MeedyaDL, is never touched.
 //
 // Nothing here moves or deletes a person's file.
 
 use std::fs::File;
-use std::path::{Path, PathBuf};
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+use std::time::SystemTime;
 
+use meedya_core::metadata::publish as pubs;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
-use super::plan::PublishPlan;
+use super::plan::{Kind, PublishPlan, SavedVerdict};
 use crate::utils::atomic_write::atomic_write_json;
+use crate::utils::working_folders::is_working_folder;
+
+/// The record layout this version writes. Any other is left alone.
+pub const RUN_JOURNAL_VERSION: u32 = 2;
+
+/// The folder under the app data folder that holds the run records.
+pub const RECORDS_DIR_NAME: &str = "staging-records";
+
+/// The file under the app data folder that names this computer.
+const MACHINE_ID_FILE: &str = "staging-machine-id";
 
 /// How far a run got.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RunState {
     /// GAMDL is writing into the run folder.
     Downloading,
     /// Tagging, lyrics, extra formats, checks and repairs.
     Processing,
-    /// Everything is done; the plan is fixed and nothing has moved yet.
-    ReadyToPublish { plan: PublishPlan },
-    /// Carrying out the plan; `done` steps are finished.
-    Publishing { plan: PublishPlan, done: usize },
-    /// Every step is done; only the record and the run folder are left.
+    /// The plan is fixed and nothing has moved yet.
+    ReadyToPublish,
+    /// Carrying out the plan.
+    Publishing,
+    /// Files are in; records that name them are being brought up to date.
+    Updating,
+    /// Everything left the run folder; only the record is of any use.
     Published,
+    /// The plan was carried out but something stayed behind. The run folder is
+    /// never deleted automatically.
+    PublishedWithLeft,
     /// The run is being thrown away (cancelled).
     Discarding,
+}
+
+/// What became of one file.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum FileResult {
+    #[default]
+    Waiting,
+    /// In the library under `to` (relative to the library folder).
+    Moved { to: PathBuf },
+    /// Removed from the run folder: the library already had `same_as`.
+    Discarded { same_as: PathBuf },
+    /// Moved to where kept files are held.
+    KeptAside { at: PathBuf },
+    /// Still where it was (or cannot be found), for the reason given.
+    Left { why: String },
+}
+
+/// What is known of one file of a run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileProgress {
+    /// Relative to the run folder.
+    pub staged: PathBuf,
+    #[serde(default)]
+    pub len: u64,
+    /// Drive and file number when the plan was made; `(0, 0)` when unknown.
+    #[serde(default)]
+    pub identity: (u64, u64),
+    /// Empty when the file could not be read.
+    #[serde(default)]
+    pub sha256: String,
+    #[serde(default)]
+    pub verdict: SavedVerdict,
+    #[serde(default)]
+    pub kind: Kind,
+    /// Where the plan wants it, relative to the library folder.
+    #[serde(default)]
+    pub wanted: PathBuf,
+    /// Size and fingerprint of the library file the plan means to replace, so
+    /// that nothing else is ever replaced in its place.
+    #[serde(default)]
+    pub replaces: Option<(u64, String)>,
+    /// Set, and saved, before the first change to this file: only then may a
+    /// later start look for it in the library.
+    #[serde(default)]
+    pub started: bool,
+    #[serde(default)]
+    pub result: FileResult,
 }
 
 /// The record of one run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunJournal {
+    pub version: u32,
     pub run_id: String,
     /// Which computer owns the run (a library can be shared).
     pub machine_id: String,
+    #[serde(default)]
+    pub download_id: String,
+    #[serde(default)]
+    pub links: Vec<String>,
+    #[serde(default)]
+    pub history_id: Option<String>,
+    #[serde(default = "epoch")]
+    pub first_started_at: SystemTime,
     /// The run folder inside the staging folder.
     pub staging_dir: PathBuf,
     /// The library the files are going to.
     pub library_root: PathBuf,
-    pub state: RunState,
-    /// Staged path → the name the file really got in the library, written
-    /// after each step that moved a file in. A stop part-way is carried on
-    /// from this, never from a guess that a name in the library is ours.
+    /// Drive and file number of the library folder; `(0, 0)` when unknown.
     #[serde(default)]
-    pub finals: Vec<(PathBuf, PathBuf)>,
+    pub library_identity: (u64, u64),
+    pub state: RunState,
+    #[serde(default)]
+    pub plan: Option<PublishPlan>,
+    #[serde(default)]
+    pub files: Vec<FileProgress>,
+}
+
+fn epoch() -> SystemTime {
+    SystemTime::UNIX_EPOCH
 }
 
 /// What start-up should do with a record.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Recovery {
     /// Carry on moving files in (the plan is in the record).
     FinishPublishing,
-    /// Download again into the same folder with Overwrite off, so finished
-    /// songs are not fetched twice.
+    /// Bring the records that name the files up to date.
+    ApplyUpdates,
+    /// Download again. Only while `Downloading` may the folder be used again.
     RunAgain,
     /// Finish throwing the run away.
     FinishDiscarding,
     /// Only the record and an empty folder are left.
     Tidy,
-    /// Another computer's run: leave it alone and report it once.
+    /// Files stayed in the run folder: tell the person, delete nothing.
+    LeftBehind,
+    /// Another computer's run, or another version's record: leave it alone.
     NotOurs,
+}
+
+/// Why a run cannot be carried on right now. Nothing was changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Blocked {
+    /// The run folder or the library is not there (a drive is away).
+    DriveAway,
+    /// The record belongs to another computer or another version.
+    NotOurs,
+    /// Cancelled before the first file moved.
+    Cancelled,
+}
+
+/// Where the run records live under the app data folder.
+pub fn records_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join(RECORDS_DIR_NAME)
+}
+
+/// The drive and file number of `path`, `(0, 0)` when they cannot be told.
+pub fn identity_or_unknown(path: &Path) -> (u64, u64) {
+    pubs::identity_at(path).unwrap_or((0, 0))
+}
+
+/// A content fingerprint of a whole file, read in pieces of 1 MB.
+pub fn fingerprint(path: &Path) -> std::io::Result<String> {
+    let mut file = File::open(path)?;
+    let mut hash = Sha256::new();
+    let mut buffer = vec![0u8; 1 << 20];
+    loop {
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buffer[..n]);
+    }
+    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Whether `rel` is safe to join to a folder: relative, no `..`, and not
+/// inside one of MeedyaDL's own working folders.
+pub fn is_safe_relative(rel: &Path) -> bool {
+    rel.file_name().is_some()
+        && rel
+            .components()
+            .all(|c| matches!(c, Component::Normal(n) if !is_working_folder(n)))
+}
+
+/// This computer's random name, made the first time it is asked for.
+///
+/// # Errors
+///
+/// A plain message when it can be neither read nor written.
+pub fn machine_id(data_dir: &Path) -> Result<String, String> {
+    use std::io::Write;
+    let path = data_dir.join(MACHINE_ID_FILE);
+    let fail = |e: std::io::Error| format!("Could not read this computer's staging name: {e}");
+    std::fs::create_dir_all(data_dir).map_err(fail)?;
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+    {
+        Ok(mut file) => {
+            let id = uuid::Uuid::new_v4().to_string();
+            file.write_all(id.as_bytes())
+                .and_then(|()| file.sync_all())
+                .map_err(fail)?;
+            Ok(id)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let id = std::fs::read_to_string(&path).map_err(fail)?;
+            let id = id.trim();
+            if id.is_empty() {
+                // Never guess: an empty name would match no record, and a new
+                // one would disown every run of this computer.
+                return Err("This computer's staging name file is empty.".into());
+            }
+            Ok(id.to_string())
+        }
+        Err(e) => Err(fail(e)),
+    }
+}
+
+/// A short run name that has no record and no folder yet.
+///
+/// # Errors
+///
+/// A plain message when none can be found.
+pub fn new_run_id(records: &Path, staging_dir: &Path) -> Result<String, String> {
+    free_run_id(records, staging_dir, || {
+        crate::utils::working_folders::short_run_id(&uuid::Uuid::new_v4().to_string())
+    })
+}
+
+fn free_run_id(
+    records: &Path,
+    staging_dir: &Path,
+    mut candidate: impl FnMut() -> String,
+) -> Result<String, String> {
+    for _ in 0..32 {
+        let id = candidate();
+        let taken = [
+            RunJournal::path_in(records, &id),
+            staging_dir.join(&id),
+            records.join(format!("{id}.lock")),
+        ]
+        .iter()
+        .any(|p| p.symlink_metadata().is_ok());
+        if !taken {
+            return Ok(id);
+        }
+    }
+    Err("Could not find a free name for this download's working folder.".into())
 }
 
 impl RunJournal {
@@ -91,18 +294,28 @@ impl RunJournal {
         atomic_write_json(&Self::path_in(dir, &self.run_id), self, "run record")
     }
 
+    fn parse(text: &str) -> Result<Self, String> {
+        let value: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        // The version is looked at first: a record laid out differently must
+        // not be half understood.
+        match value.get("version").and_then(serde_json::Value::as_u64) {
+            Some(v) if v == u64::from(RUN_JOURNAL_VERSION) => {}
+            _ => return Err("it was written by a different version of MeedyaDL".into()),
+        }
+        serde_json::from_value(value).map_err(|e| e.to_string())
+    }
+
     /// Reads the record of `run_id`; `Ok(None)` when there is none.
     ///
     /// # Errors
     ///
     /// A plain message when a record exists but cannot be read.
     pub fn load(dir: &Path, run_id: &str) -> Result<Option<Self>, String> {
+        let unreadable = |e: String| format!("The run record {run_id} could not be read: {e}");
         match std::fs::read_to_string(Self::path_in(dir, run_id)) {
-            Ok(text) => serde_json::from_str(&text)
-                .map(Some)
-                .map_err(|e| format!("The run record {run_id} could not be read: {e}")),
+            Ok(text) => Self::parse(&text).map(Some).map_err(unreadable),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(format!("The run record {run_id} could not be read: {e}")),
+            Err(e) => Err(unreadable(e.to_string())),
         }
     }
 
@@ -120,7 +333,7 @@ impl RunJournal {
             }
             match std::fs::read_to_string(&path)
                 .ok()
-                .and_then(|t| serde_json::from_str::<Self>(&t).ok())
+                .and_then(|t| Self::parse(&t).ok())
             {
                 Some(j) => found.push(j),
                 None => unreadable += 1,
@@ -132,42 +345,64 @@ impl RunJournal {
 
     /// What start-up does with this record on `machine_id`.
     pub fn recovery(&self, machine_id: &str) -> Recovery {
-        if self.machine_id != machine_id {
+        if self.machine_id != machine_id || self.version != RUN_JOURNAL_VERSION {
             return Recovery::NotOurs;
         }
         match self.state {
-            RunState::ReadyToPublish { .. } | RunState::Publishing { .. } => {
-                Recovery::FinishPublishing
-            }
+            RunState::ReadyToPublish | RunState::Publishing => Recovery::FinishPublishing,
+            RunState::Updating => Recovery::ApplyUpdates,
             RunState::Downloading | RunState::Processing => Recovery::RunAgain,
             RunState::Discarding => Recovery::FinishDiscarding,
             RunState::Published => Recovery::Tidy,
+            RunState::PublishedWithLeft => Recovery::LeftBehind,
         }
+    }
+
+    /// Whether no file has been touched yet, so the plan may be made again
+    /// from fresh library facts.
+    pub fn nothing_moved(&self) -> bool {
+        self.files
+            .iter()
+            .all(|f| !f.started && f.result == FileResult::Waiting)
+    }
+
+    /// Whether the run folder and the library are both where they were. With a
+    /// drive away a missing file means nothing, so nothing may be concluded
+    /// from one and no folder may be created.
+    pub fn drives_present(&self) -> bool {
+        if !self.staging_dir.is_dir() || !self.library_root.is_dir() {
+            return false;
+        }
+        // A run folder inside the library proves the drive by being there (its
+        // name is unique to this run). The drive's number is not compared then:
+        // Linux and macOS may give a drive another number after a restart.
+        if self.staging_dir.starts_with(&self.library_root) || self.library_identity == (0, 0) {
+            return true;
+        }
+        identity_or_unknown(&self.library_root) == self.library_identity
     }
 }
 
-/// Holds a run folder for as long as it lives, so a second copy of the app
-/// (or a second task) cannot act on the same run. The lock is the operating
-/// system's own, so it goes away if the app dies.
+/// Holds a run for as long as it lives, so a second copy of the app (or a
+/// second task) cannot act on it. The lock is the operating system's own, so
+/// it goes away if the app dies.
 #[derive(Debug)]
 pub struct RunLock {
+    run_id: String,
     _file: File,
 }
 
 impl RunLock {
-    /// Name of the lock file inside the run folder.
-    pub const FILE_NAME: &'static str = ".run.lock";
-
-    /// Takes the lock for the run folder `run_dir`, creating the folder if
-    /// needed. `Ok(None)` when someone else holds it.
+    /// Takes the lock of `run_id` in the records folder. `Ok(None)` when
+    /// someone else holds it.
     ///
     /// # Errors
     ///
     /// A plain message when the lock file cannot be made.
-    pub fn try_take(run_dir: &Path) -> Result<Option<Self>, String> {
-        std::fs::create_dir_all(run_dir)
-            .map_err(|e| format!("Could not create the run folder: {e}"))?;
-        let path = run_dir.join(Self::FILE_NAME);
+    pub fn try_take(records: &Path, run_id: &str) -> Result<Option<Self>, String> {
+        std::fs::create_dir_all(records)
+            .map_err(|e| format!("Could not create the run-record folder: {e}"))?;
+        let path = records.join(format!("{run_id}.lock"));
         let file = std::fs::OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -175,54 +410,71 @@ impl RunLock {
             .open(&path)
             .map_err(|e| format!("Could not open the run lock: {e}"))?;
         match fs2::FileExt::try_lock_exclusive(&file) {
-            Ok(()) => Ok(Some(Self { _file: file })),
+            Ok(()) => Ok(Some(Self {
+                run_id: run_id.to_string(),
+                _file: file,
+            })),
             Err(e) if e.kind() == fs2::lock_contended_error().kind() => Ok(None),
-            Err(e) => Err(format!("Could not lock the run folder: {e}")),
+            Err(e) => Err(format!("Could not lock the run: {e}")),
         }
+    }
+
+    /// The run this lock is for.
+    pub fn run_id(&self) -> &str {
+        &self.run_id
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::download_queue::staging::plan::Step;
 
     fn journal(state: RunState, machine: &str) -> RunJournal {
         RunJournal {
-            finals: Vec::new(),
+            version: RUN_JOURNAL_VERSION,
             run_id: "abcd1234".into(),
             machine_id: machine.into(),
+            download_id: "dl".into(),
+            links: vec!["https://music.apple.com/x".into()],
+            history_id: Some("h".into()),
+            first_started_at: SystemTime::UNIX_EPOCH,
             staging_dir: PathBuf::from("/lib/.MeedyaDL_temp.nosync/abcd1234"),
             library_root: PathBuf::from("/lib"),
+            library_identity: (1, 2),
             state,
+            plan: Some(PublishPlan::default()),
+            files: vec![FileProgress {
+                staged: "A/x.m4a".into(),
+                len: 3,
+                identity: (1, 9),
+                sha256: "ab".into(),
+                verdict: SavedVerdict::Passed,
+                kind: Kind::Other,
+                wanted: "A/x.m4a".into(),
+                replaces: Some((1, "cd".into())),
+                started: true,
+                result: FileResult::Moved {
+                    to: "A/x.m4a".into(),
+                },
+            }],
         }
     }
 
-    fn a_plan() -> PublishPlan {
-        PublishPlan {
-            steps: vec![Step::Publish {
-                from: "A/x.m4a".into(),
-                to: "A/x.m4a".into(),
-            }],
-            rename_map: vec![("A/x.m4a".into(), "A/x.m4a".into())],
-            ask: None,
-        }
-    }
+    const STATES: [RunState; 8] = [
+        RunState::Downloading,
+        RunState::Processing,
+        RunState::ReadyToPublish,
+        RunState::Publishing,
+        RunState::Updating,
+        RunState::Published,
+        RunState::PublishedWithLeft,
+        RunState::Discarding,
+    ];
 
     #[test]
     fn every_state_survives_a_write_and_a_read() {
         let tmp = tempfile::tempdir().unwrap();
-        for state in [
-            RunState::Downloading,
-            RunState::Processing,
-            RunState::ReadyToPublish { plan: a_plan() },
-            RunState::Publishing {
-                plan: a_plan(),
-                done: 1,
-            },
-            RunState::Published,
-            RunState::Discarding,
-        ] {
+        for state in STATES {
             let j = journal(state, "m1");
             j.save(tmp.path()).unwrap();
             assert_eq!(RunJournal::load(tmp.path(), "abcd1234").unwrap(), Some(j));
@@ -238,13 +490,34 @@ mod tests {
     }
 
     #[test]
+    fn old_and_unknown_record_versions_are_never_acted_on() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut value = serde_json::to_value(journal(RunState::Publishing, "m1")).unwrap();
+        for version in [None, Some(1), Some(RUN_JOURNAL_VERSION + 1)] {
+            let map = value.as_object_mut().unwrap();
+            match version {
+                Some(v) => map.insert("version".into(), v.into()),
+                None => map.remove("version"),
+            };
+            let path = RunJournal::path_in(tmp.path(), "old");
+            std::fs::write(&path, value.to_string()).unwrap();
+            assert!(RunJournal::load(tmp.path(), "old").is_err(), "{version:?}");
+            assert_eq!(RunJournal::load_all(tmp.path()), (Vec::new(), 1));
+            assert!(path.exists(), "an unreadable record is left where it is");
+        }
+        let mut newer = journal(RunState::Published, "m1");
+        newer.version += 1;
+        assert_eq!(newer.recovery("m1"), Recovery::NotOurs);
+    }
+
+    #[test]
     fn load_all_counts_unreadable_records_and_skips_other_files() {
         let tmp = tempfile::tempdir().unwrap();
         journal(RunState::Processing, "m1")
             .save(tmp.path())
             .unwrap();
         std::fs::write(tmp.path().join("bad.json"), "oops").unwrap();
-        std::fs::write(tmp.path().join("note.txt"), "x").unwrap();
+        std::fs::write(tmp.path().join("abcd1234.lock"), "").unwrap();
         let (found, unreadable) = RunJournal::load_all(tmp.path());
         assert_eq!(found.len(), 1);
         assert_eq!(unreadable, 1);
@@ -252,41 +525,68 @@ mod tests {
 
     #[test]
     fn recovery_follows_the_state_and_ignores_other_machines() {
-        let r = |s: RunState, m: &str| journal(s, m).recovery("m1");
-        assert_eq!(r(RunState::Downloading, "m1"), Recovery::RunAgain);
-        assert_eq!(r(RunState::Processing, "m1"), Recovery::RunAgain);
-        assert_eq!(
-            r(RunState::ReadyToPublish { plan: a_plan() }, "m1"),
-            Recovery::FinishPublishing
-        );
-        assert_eq!(
-            r(
-                RunState::Publishing {
-                    plan: a_plan(),
-                    done: 0
-                },
-                "m1"
-            ),
-            Recovery::FinishPublishing
-        );
-        assert_eq!(r(RunState::Discarding, "m1"), Recovery::FinishDiscarding);
-        assert_eq!(r(RunState::Published, "m1"), Recovery::Tidy);
-        for s in [
-            RunState::Downloading,
-            RunState::Published,
-            RunState::Discarding,
-        ] {
-            assert_eq!(r(s, "other"), Recovery::NotOurs);
+        use Recovery as R;
+        let expected = [
+            R::RunAgain,
+            R::RunAgain,
+            R::FinishPublishing,
+            R::FinishPublishing,
+            R::ApplyUpdates,
+            R::Tidy,
+            R::LeftBehind,
+            R::FinishDiscarding,
+        ];
+        for (state, want) in STATES.into_iter().zip(expected) {
+            assert_eq!(journal(state, "m1").recovery("m1"), want, "{state:?}");
+            assert_eq!(journal(state, "other").recovery("m1"), R::NotOurs);
         }
     }
 
     #[test]
     fn a_second_holder_of_the_lock_is_refused_until_the_first_lets_go() {
         let tmp = tempfile::tempdir().unwrap();
-        let run = tmp.path().join("abcd1234");
-        let first = RunLock::try_take(&run).unwrap().expect("first gets it");
-        assert!(RunLock::try_take(&run).unwrap().is_none());
+        let first = RunLock::try_take(tmp.path(), "abcd1234")
+            .unwrap()
+            .expect("first gets it");
+        assert!(RunLock::try_take(tmp.path(), "abcd1234").unwrap().is_none());
         drop(first);
-        assert!(RunLock::try_take(&run).unwrap().is_some());
+        assert!(RunLock::try_take(tmp.path(), "abcd1234").unwrap().is_some());
+    }
+
+    #[test]
+    fn a_run_name_that_is_in_use_is_not_chosen_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (records, staging) = (tmp.path().join("r"), tmp.path().join("s"));
+        std::fs::create_dir_all(&records).unwrap();
+        std::fs::create_dir_all(staging.join("folder01")).unwrap();
+        std::fs::write(records.join("record01.json"), "x").unwrap();
+        let mut names = ["record01", "folder01", "free0001"].into_iter();
+        let id = free_run_id(&records, &staging, || names.next().unwrap().into()).unwrap();
+        assert_eq!(id, "free0001");
+        assert_eq!(new_run_id(&records, &staging).unwrap().len(), 8);
+    }
+
+    #[test]
+    fn this_computer_keeps_one_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let first = machine_id(tmp.path()).unwrap();
+        assert_eq!(machine_id(tmp.path()).unwrap(), first);
+        std::fs::write(tmp.path().join(MACHINE_ID_FILE), "").unwrap();
+        assert!(machine_id(tmp.path()).is_err());
+    }
+
+    #[test]
+    fn only_plain_relative_names_outside_working_folders_are_safe() {
+        assert!(is_safe_relative(Path::new("A/B/01 S.m4a")));
+        for bad in [
+            "",
+            "/etc/x",
+            "../x",
+            "A/../../x",
+            "./x",
+            "A/.MeedyaDL_held.nosync/x",
+        ] {
+            assert!(!is_safe_relative(Path::new(bad)), "{bad}");
+        }
     }
 }
