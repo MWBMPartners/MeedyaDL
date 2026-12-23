@@ -335,6 +335,11 @@ pub(crate) struct QueueItem {
     /// [`QueueItem::work_path`]. In memory only. `status.output_path` stays
     /// the one "Open Folder" and History use.
     pub run_output: Option<String>,
+    /// The short name of this item's working folder, while its download is
+    /// being put together there (#1448). Saved with the queue, so a later
+    /// start can find the run's record. Always `None` today, because no
+    /// download takes that route yet.
+    pub staging_run: Option<String>,
     /// The number of the attempt that is allowed to change this item now
     /// (#1432). A new number is given whenever the item starts, is put back
     /// in the queue, or is cancelled, so a run that belongs to an earlier
@@ -601,6 +606,10 @@ pub struct PersistedQueueItem {
     /// architecture; older persisted items will have `None` (backwards compat).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service: Option<String>,
+    /// The short name of the item's working folder (#1448). Absent in every
+    /// queue saved so far, and not written while there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staging_run: Option<String>,
 }
 
 /// Top-level schema for a `.meedyadl` export file (JSON content inside).
@@ -1089,6 +1098,7 @@ impl DownloadQueue {
             reported_paths: Vec::new(),
             already_there: Vec::new(),
             run_output: None,
+            staging_run: None,
             // A fresh attempt number for a new item (#1432).
             attempt: take_attempt_number(&mut self.next_attempt),
             stalled_attempt: None,
@@ -3436,6 +3446,7 @@ impl DownloadQueue {
                 created_at: item.status.created_at.clone(),
                 error: item.status.error.clone(),
                 service: item.status.service.clone(),
+                staging_run: item.staging_run.clone(),
             })
             .collect()
     }
@@ -3539,6 +3550,7 @@ impl DownloadQueue {
                 reported_paths: Vec::new(),
                 already_there: Vec::new(),
                 run_output: None,
+                staging_run: p.staging_run,
                 // A fresh attempt number for a restored item (#1432).
                 attempt: take_attempt_number(&mut self.next_attempt),
                 stalled_attempt: None,

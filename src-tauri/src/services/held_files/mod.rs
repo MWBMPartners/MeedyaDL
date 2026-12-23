@@ -33,7 +33,7 @@ use meedya_core::metadata::publish as pubs;
 use tauri::{AppHandle, Manager};
 
 use crate::utils::atomic_write::atomic_write_private_io;
-use crate::utils::working_folders::{write_markers, PlaceKind, StagingPlace};
+use crate::utils::working_folders::{is_working_folder, write_markers, PlaceKind, StagingPlace};
 
 /// Where the library's records of new-file writes are kept.
 pub(crate) const RECORDS_FILE: &str = "write-records.json";
@@ -483,10 +483,22 @@ fn library_of(app: &AppHandle) -> Option<PathBuf> {
     Some(PathBuf::from(folder))
 }
 
+/// Whether `target` is in a folder where a download is still being put
+/// together (or in the kept-files folder): anywhere under one of MeedyaDL's
+/// working folders, or under the staging folder in the app's own data folder
+/// (used when the library is synced). Nothing there is the person's own copy,
+/// so there is no old version worth keeping (#1448).
+fn inside_working_folder(target: &Path, app_data: &Path) -> bool {
+    target
+        .components()
+        .any(|c| is_working_folder(c.as_os_str()))
+        || target.starts_with(app_data.join("staging"))
+}
+
 /// Replaces `target` (which may or may not exist) with `bytes`.
 ///
-/// - Keeping off, or `target` not there yet: `fallback` writes it as it
-///   always did.
+/// - Keeping off, `target` not there yet, or `target` inside a working
+///   folder: `fallback` writes it as it always did.
 /// - Keeping on and `target` there: the old file is kept in the hidden
 ///   folder. If it cannot be kept the file is NOT replaced and the reason is
 ///   returned (changing nothing is the safe answer).
@@ -499,7 +511,10 @@ pub(crate) fn write_or_replace(
         return fallback(target, bytes);
     };
     let settings = crate::services::download_queue::load_settings_for_queue(app);
-    if !settings.hold_replaced_files || target.symlink_metadata().is_err() {
+    if !settings.hold_replaced_files
+        || target.symlink_metadata().is_err()
+        || inside_working_folder(target, &crate::utils::platform::get_app_data_dir(app))
+    {
         return fallback(target, bytes);
     }
     let Some(library) = library_of(app) else {

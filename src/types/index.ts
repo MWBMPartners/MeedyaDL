@@ -629,6 +629,8 @@ export interface AppSettings {
   menu_bar_progress: MenuBarProgress;
   /** Show the small progress panel while downloading, Mac only (#1603). */
   progress_panel: boolean;
+  /** Put a download together in a hidden folder first (#1448). Not shown yet. */
+  staging_enabled: boolean;
   /** Folders, besides the download folder, searched for a file's other names
    * (hard links) before changing it. */
   save_link_folders: string[];

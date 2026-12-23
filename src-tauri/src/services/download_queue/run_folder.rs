@@ -22,6 +22,7 @@ use tauri::AppHandle;
 use crate::models::gamdl_options::GamdlOptions;
 use crate::models::settings::AppSettings;
 use crate::services::config_service;
+use crate::services::download_queue::staging::choice::{RunPlace, WhyNot};
 use crate::services::gamdl_capabilities::GamdlCliGeneration;
 
 /// Set once the old-default-folder line has been shown in this app run.
@@ -36,9 +37,16 @@ pub(crate) struct LibraryRoot(pub PathBuf);
 pub(crate) enum Route {
     /// GAMDL writes straight into the library.
     InPlace,
-    /// GAMDL writes into a folder of its own, moved in afterwards. Nothing
-    /// uses this yet; a repair download uses a folder of its own, from which
-    /// only the checked file is swapped in.
+    /// GAMDL writes into a private folder of MeedyaDL's own and nothing it
+    /// writes there reaches the library by moving: a repair download, from
+    /// which only the checked file is swapped in.
+    Private {
+        #[allow(dead_code)]
+        run_id: String,
+    },
+    /// GAMDL writes into a working folder, and the finished files are moved
+    /// into the library afterwards (#1448). Nothing takes this route while
+    /// `staging::choice::STAGING_ROUTE_READY` is false.
     Staged {
         #[allow(dead_code)]
         run_id: String,
@@ -103,11 +111,33 @@ impl RunFolder {
         Self {
             dir: folder.to_path_buf(),
             library: LibraryRoot(folder.to_path_buf()),
-            route: Route::Staged {
+            route: Route::Private {
                 run_id: run_id.to_string(),
             },
             source: Source::Stated,
         }
+    }
+
+    /// This run sent through the working folder `choice` names, for the run
+    /// `run_id`; unchanged when `choice` says why not. The library stays the
+    /// real one. Not called by the download path yet.
+    #[allow(dead_code)]
+    pub(crate) fn staged(mut self, choice: &Result<RunPlace, WhyNot>, run_id: &str) -> Self {
+        if let Ok(place) = choice {
+            self.dir = place.staging_dir.join(run_id);
+            self.route = Route::Staged {
+                run_id: run_id.to_string(),
+            };
+            // Named to GAMDL whatever it was before.
+            self.source = Source::Stated;
+        }
+        self
+    }
+
+    /// Whether this run's files are put together in a working folder first.
+    #[allow(dead_code)]
+    pub(crate) fn is_staged(&self) -> bool {
+        matches!(self.route, Route::Staged { .. })
     }
 
     /// [`Self::resolve`] with the facts passed in.
@@ -335,6 +365,69 @@ mod tests {
         }
         // A refused saved setting does not matter when the run has its own.
         assert!(RunFolder::choose(Some("/own"), Some("/a/../b"), usual).is_ok());
+    }
+
+    #[test]
+    fn repairs_use_the_private_route_which_is_not_staged() {
+        let f = RunFolder::private(Path::new("/cache/repairs/abc"), "abc");
+        assert_eq!(f.dir, PathBuf::from("/cache/repairs/abc"));
+        assert_eq!(f.library, LibraryRoot(f.dir.clone()));
+        assert_eq!(
+            f.route,
+            Route::Private {
+                run_id: "abc".to_string()
+            }
+        );
+        assert!(!f.is_staged());
+        for generation in [V3, V4] {
+            assert_eq!(f.folder_for_gamdl(generation), Some("/cache/repairs/abc"));
+        }
+    }
+
+    #[test]
+    fn a_refused_choice_leaves_the_run_exactly_as_it_was() {
+        let options = GamdlOptions::default();
+        for plain in [
+            RunFolder::choose(Some("/own"), None, usual).unwrap(),
+            RunFolder::choose(None, None, usual).unwrap(),
+        ] {
+            let after = plain
+                .clone()
+                .staged(&Err(WhyNot::NotSwitchedOn), "ab12cd34");
+            assert_eq!(after, plain);
+            assert!(!after.is_staged());
+            assert_eq!(
+                after.apply(&options, V3).to_cli_args(),
+                plain.apply(&options, V3).to_cli_args()
+            );
+            let urls = vec!["https://music.apple.com/us/album/x/1".to_string()];
+            let v4 = |f: &RunFolder| {
+                crate::services::gamdl_service::gamdl_v4_args(&urls, &f.apply(&options, V4))
+                    .unwrap()
+            };
+            assert_eq!(v4(&after), v4(&plain));
+        }
+    }
+
+    #[test]
+    fn a_staged_run_writes_in_its_own_folder_and_keeps_the_real_library() {
+        let plain = RunFolder::choose(None, Some("/music"), usual).unwrap();
+        let place = RunPlace {
+            staging_dir: PathBuf::from("/music/.MeedyaDL_temp.nosync"),
+            library: PathBuf::from("/music"),
+            note: String::new(),
+        };
+        let staged = plain.clone().staged(&Ok(place), "ab12cd34");
+        assert!(staged.is_staged());
+        assert_eq!(
+            staged.dir,
+            PathBuf::from("/music/.MeedyaDL_temp.nosync/ab12cd34")
+        );
+        assert_eq!(staged.library, plain.library);
+        assert_eq!(
+            staged.folder_for_gamdl(V4),
+            Some("/music/.MeedyaDL_temp.nosync/ab12cd34")
+        );
     }
 
     #[test]

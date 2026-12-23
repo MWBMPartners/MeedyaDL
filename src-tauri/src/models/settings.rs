@@ -1162,6 +1162,14 @@ pub struct AppSettings {
     #[serde(default = "default_hold_days")]
     pub hold_days: u32,
 
+    // --- Putting a download together first (settings v21, #1448) ---
+    /// Put a download together in a hidden folder and move it into the
+    /// library only when it is finished. Default: off. Not shown on the
+    /// Settings page yet, an imported settings file cannot turn it on, and it
+    /// does nothing while `STAGING_ROUTE_READY` is false.
+    #[serde(default)]
+    pub staging_enabled: bool,
+
     // --- Progress outside the window (settings v19, #1603) ---
     /// What to show beside MeedyaDL's menu-bar icon on a Mac: nothing, the
     /// queue's percentage, or the percentage and the items left. Other
@@ -2430,7 +2438,7 @@ const fn default_save_retries_later_runs() -> u32 {
 
 /// Current settings schema version.
 /// Increment this when making backwards-incompatible changes to AppSettings.
-pub const CURRENT_SETTINGS_VERSION: u32 = 20;
+pub const CURRENT_SETTINGS_VERSION: u32 = 21;
 
 impl Default for AppSettings {
     /// Creates default settings that match the project brief requirements.
@@ -2522,6 +2530,7 @@ impl Default for AppSettings {
             repair_damaged_downloads: true,
             hold_replaced_files: false,
             hold_days: default_hold_days(),
+            staging_enabled: false,
             menu_bar_progress: MenuBarProgress::Off,
             progress_panel: false,
             save_link_folders: Vec::new(),

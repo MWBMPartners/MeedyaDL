@@ -5531,6 +5531,7 @@ fn dedupe_persisted_queue_items_keeps_newest_matching_url() {
             created_at: "2026-05-04T10:00:00Z".to_string(),
             error: Some("failed".to_string()),
             service: None,
+            staging_run: None,
         }
     }
 
@@ -9765,4 +9766,30 @@ fn queue_export_keeps_urls_rewritten() {
     let old: ExportedItem =
         serde_json::from_str(r#"{"urls":["https://x"],"options":null}"#).unwrap();
     assert!(!old.urls_rewritten);
+}
+
+#[test]
+fn an_old_queue_file_loads_and_the_working_folder_name_survives_a_save() {
+    // As saved before there was any working folder.
+    let old = r#"[{"id":"a","request":{"urls":["https://music.apple.com/us/album/x/1"]},
+                   "created_at":"2026-05-04T10:00:00Z"}]"#;
+    let items: Vec<PersistedQueueItem> = serde_json::from_str(old).expect("old queue file");
+    assert_eq!(items[0].staging_run, None);
+    // Nothing new is written for an item without one.
+    let written = serde_json::to_string(&items).unwrap();
+    assert!(!written.contains("staging_run"), "{written}");
+
+    let mut with = items;
+    with[0].staging_run = Some("ab12cd34".to_string());
+    let back: Vec<PersistedQueueItem> =
+        serde_json::from_str(&serde_json::to_string(&with).unwrap()).unwrap();
+    assert_eq!(back[0].staging_run.as_deref(), Some("ab12cd34"));
+
+    let mut queue = DownloadQueue::new();
+    queue.restore_items(back, &AppSettings::default());
+    assert_eq!(queue.items[0].staging_run.as_deref(), Some("ab12cd34"));
+    assert_eq!(
+        queue.get_persistable_items()[0].staging_run.as_deref(),
+        Some("ab12cd34")
+    );
 }

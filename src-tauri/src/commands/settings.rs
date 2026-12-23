@@ -249,6 +249,11 @@ fn keep_fields_the_settings_screen_cannot_change(
         Some(cache) => cache.after_queue_once,
         None => previous.and_then(|p| p.after_queue_once),
     };
+
+    // `staging_enabled` (#1448) has no control on the Settings screen yet, so
+    // Save (or Reset then Save) must not undo what the file says. Remove this
+    // line in the change that shows the switch.
+    settings.staging_enabled = previous.is_some_and(|p| p.staging_enabled);
 }
 
 /// Everything the Settings screen's Save does to the incoming settings
@@ -1527,6 +1532,10 @@ pub(crate) fn preserve_local_only_settings(imported: &mut AppSettings, current: 
     // the file, and nothing asks again before it happens.
     imported.after_queue_action = current.after_queue_action;
     imported.after_queue_once = current.after_queue_once;
+    // Putting downloads together in a hidden folder is not offered yet
+    // (#1448): an imported file must not switch on something the person
+    // cannot see on the Settings screen.
+    imported.staging_enabled = current.staging_enabled;
 
     // NOT here: where downloads are saved.
     //
@@ -2670,6 +2679,29 @@ mod tests {
             }
             _ => {}
         }
+    }
+
+    #[test]
+    fn the_hidden_staging_switch_is_not_importable_or_undone_by_save() {
+        use crate::models::settings::AppSettings;
+        let off = AppSettings::default();
+        let on = AppSettings {
+            staging_enabled: true,
+            ..Default::default()
+        };
+        let mut imported = on.clone();
+        preserve_local_only_settings(&mut imported, &off);
+        assert!(!imported.staging_enabled);
+        let mut imported = off.clone();
+        preserve_local_only_settings(&mut imported, &on);
+        assert!(imported.staging_enabled);
+
+        let mut saved = off.clone();
+        keep_fields_the_settings_screen_cannot_change(&mut saved, Some(&on), None);
+        assert!(saved.staging_enabled);
+        let mut saved = on.clone();
+        keep_fields_the_settings_screen_cannot_change(&mut saved, None, None);
+        assert!(!saved.staging_enabled);
     }
 
     #[test]

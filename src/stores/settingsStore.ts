@@ -107,6 +107,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   repair_damaged_downloads: true, // Repair damaged downloads automatically (#1508)
   hold_replaced_files: false, // Replaced files are not kept (#1448)
   hold_days: 30, // Days a kept file stays before the Trash (#1448)
+  staging_enabled: false, // Put downloads together first (#1448); not shown yet
   menu_bar_progress: 'off' as const, // Nothing beside the menu-bar icon (#1603)
   progress_panel: false, // No small progress panel (#1603)
   save_link_folders: [], // No extra folders searched for a file's other names

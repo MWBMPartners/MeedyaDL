@@ -309,3 +309,30 @@ fn only_failures_before_the_old_file_is_touched_count_as_unchanged() {
         why: "x".into(),
     }));
 }
+
+#[test]
+fn files_in_a_working_folder_are_never_held() {
+    let app_data = Path::new("/app");
+    for inside in [
+        "/music/.MeedyaDL_temp.nosync/ab12cd34/Artist/Album/Cover.jpg",
+        "/music/.meedyadl_TEMP.nosync/ab12cd34/Cover.jpg",
+        "/music/.MeedyaDL_held.nosync/Cover.jpg",
+        "/app/staging/ab12cd34/Artist/Album/01 Song.ttml",
+    ] {
+        assert!(
+            inside_working_folder(Path::new(inside), app_data),
+            "{inside}"
+        );
+    }
+    for outside in [
+        "/music/Artist/Album/Cover.jpg",
+        "/music/MeedyaDL_temp/Cover.jpg",
+        "/app/staging-records/ab12cd34.json",
+        "/music/staging/Cover.jpg",
+    ] {
+        assert!(
+            !inside_working_folder(Path::new(outside), app_data),
+            "{outside}"
+        );
+    }
+}

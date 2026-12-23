@@ -408,6 +408,12 @@ fn migrate_settings(settings: &mut AppSettings) {
         settings.settings_version = 20;
     }
 
+    // v20 -> v21: adds `staging_enabled` (#1448). An older file has no entry
+    // and serde fills in the default (off).
+    if settings.settings_version == 20 {
+        settings.settings_version = 21;
+    }
+
     if old_version != settings.settings_version {
         log::info!(
             "Migrated settings from v{old_version} to v{}",
@@ -3317,6 +3323,22 @@ mod tests {
         let back: AppSettings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert!(back.hold_replaced_files);
         assert_eq!(back.hold_days, 0);
+    }
+
+    #[test]
+    fn migrate_v20_to_v21_leaves_staging_off() {
+        let mut old = serde_json::to_value(default_settings()).unwrap();
+        let obj = old.as_object_mut().unwrap();
+        assert!(obj.remove("staging_enabled").is_some());
+        old["settings_version"] = 20.into();
+        let mut s: AppSettings = serde_json::from_value(old).unwrap();
+        migrate_settings(&mut s);
+        assert_eq!(s.settings_version, CURRENT_SETTINGS_VERSION);
+        assert!(!s.staging_enabled);
+        // A choice written by hand survives a round trip.
+        s.staging_enabled = true;
+        let back: AppSettings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert!(back.staging_enabled);
     }
 
     #[test]
