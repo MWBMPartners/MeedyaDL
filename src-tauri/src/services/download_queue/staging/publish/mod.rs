@@ -68,6 +68,18 @@ pub(super) fn stop_before_changes(on: bool) {
     }
 }
 
+/// Stops a run before its first file change, calling `then` first.
+#[cfg(test)]
+pub(super) fn stop_before_a_change(mut then: impl FnMut() + 'static) {
+    fault::set(move |point| {
+        let here = matches!(point, Point::Change { after: false, .. });
+        if here {
+            then();
+        }
+        here
+    });
+}
+
 /// Where a test can stop the run, as a crash would. Nothing in the app.
 #[cfg(not(test))]
 mod fault {
@@ -1427,6 +1439,29 @@ fn find_after_stop(journal: &mut RunJournal, i: usize, wanted: &Path) {
         ),
         Located::Staged | Located::Lost => {}
     }
+}
+
+/// Whether the run's file `staged` may be in the library although the record
+/// does not say so: a stop or a failed save can leave it in both places. Only
+/// looks; not being able to tell counts as yes.
+pub(super) fn may_be_in_library(journal: &RunJournal, staged: &Path) -> bool {
+    let Some(file) = journal.files.iter().find(|f| f.staged == staged) else {
+        return false;
+    };
+    // Saved before the first change to a file: without it nothing was done.
+    if !file.started {
+        return false;
+    }
+    if !journal.can_look() {
+        return true;
+    }
+    let target = journal.library_root.join(&file.wanted);
+    let dir = target.parent().unwrap_or(&journal.library_root);
+    let (stem, suffix) = name_parts(&file.wanted);
+    !matches!(
+        locate(file, &journal.staging_dir.join(staged), dir, &stem, &suffix),
+        Located::Staged | Located::Lost
+    )
 }
 
 /// The name standing where `rel` would go, letter case and Unicode form

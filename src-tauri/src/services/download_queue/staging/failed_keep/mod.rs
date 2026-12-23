@@ -43,7 +43,7 @@ use super::journal::{
     RUN_JOURNAL_VERSION,
 };
 use super::plan::{plan_publish, Kind, PlanInput, SavedVerdict};
-use super::publish::{set_plan, Publisher, RunResult};
+use super::publish::{may_be_in_library, set_plan, Publisher, RunResult};
 use crate::services::library_check::read::AlbumSearch;
 use crate::utils::atomic_write::atomic_write_private_io;
 use crate::utils::working_folders::write_markers;
@@ -342,8 +342,9 @@ pub fn keep(req: &Keep<'_>) -> Result<Vec<Result<PathBuf, Refused>>, String> {
             ),
         });
     }
-    // Only what this call listed, did not move and left nothing at the kept
-    // name is taken off again. Anything unsure stays listed.
+    // Only what this call listed and did not move is taken off again, and only
+    // when nothing is at the kept name, or another file is while ours is still
+    // in the run folder. Anything unsure stays listed.
     change_list(req.data_dir, |songs| {
         if let Some(song) = songs.iter_mut().find(|s| s.id == req.id) {
             song.files.retain(|k| {
@@ -351,10 +352,13 @@ pub fn keep(req: &Keep<'_>) -> Result<Vec<Result<PathBuf, Refused>>, String> {
                     .files
                     .iter()
                     .zip(&done)
-                    .any(|(f, d)| f.rel == k.rel && d.is_err());
-                !failed
-                    || before.contains(&k.rel)
-                    || !(gone(&folder.join(&k.rel)) && readable(&folder))
+                    .find(|(f, d)| f.rel == k.rel && d.is_err());
+                let Some((file, _)) = failed else {
+                    return true;
+                };
+                let kept = folder.join(&k.rel);
+                before.contains(&k.rel)
+                    || !((gone(&kept) && readable(&folder)) || another_file(&file.path, &kept))
             });
         }
         songs.retain(|s| !s.files.is_empty());
@@ -365,6 +369,19 @@ pub fn keep(req: &Keep<'_>) -> Result<Vec<Result<PathBuf, Refused>>, String> {
 /// Whether nothing at all stands at `path`.
 fn gone(path: &Path) -> bool {
     matches!(stat(path), Err(e) if e.kind() == io::ErrorKind::NotFound)
+}
+
+/// Whether something else stands at `kept` while our file is still at
+/// `source`. Not being able to read either is not a difference.
+fn another_file(source: &Path, kept: &Path) -> bool {
+    let plain = |p: &Path| p.symlink_metadata().is_ok_and(|m| m.is_file());
+    plain(source)
+        && kept.symlink_metadata().is_ok()
+        && (!plain(kept)
+            || matches!(
+                (fingerprint(source), fingerprint(kept)),
+                (Ok(a), Ok(b)) if a != b
+            ))
 }
 
 /// Whether the ordinary file at `path` has this size and fingerprint.
@@ -486,8 +503,8 @@ pub fn at_start(data_dir: &Path, now: i64, deps: &AtStart<'_>) -> Result<StartRe
         let Some(mut song) = list(data_dir)?.into_iter().find(|s| s.id == listed.id) else {
             continue;
         };
-        // A download that has not finished handing its files over goes first.
-        if unfinished(deps.publisher.journal_dir, &song.run_id) {
+        // A download still handing these files over goes first.
+        if unfinished(deps.publisher, &song) {
             report.lines.push(format!(
                 "{} is kept until its download has been finished off.",
                 song.media.display()
@@ -503,16 +520,22 @@ pub fn at_start(data_dir: &Path, now: i64, deps: &AtStart<'_>) -> Result<StartRe
     Ok(report)
 }
 
-/// Whether the run `run_id` may still be moving files; unsure counts as yes.
-fn unfinished(journal_dir: &Path, run_id: &str) -> bool {
-    if run_id.is_empty() {
+/// Whether the song's download may still be moving one of this entry's files.
+/// A record that cannot be read, or is another machine's, is not waited for:
+/// it would never change, and side files handed over late are still taken.
+fn unfinished(publisher: &Publisher<'_>, song: &KeptSong) -> bool {
+    if song.run_id.is_empty() {
         return false;
     }
-    match RunJournal::load(journal_dir, run_id) {
-        Ok(None) => false,
-        Ok(Some(run)) => matches!(run.state, RunState::ReadyToPublish | RunState::Publishing),
-        Err(_) => true,
-    }
+    let Ok(Some(run)) = RunJournal::load(publisher.journal_dir, &song.run_id) else {
+        return false;
+    };
+    run.machine_id == publisher.machine_id
+        && matches!(run.state, RunState::ReadyToPublish | RunState::Publishing)
+        && run.files.iter().any(|f| {
+            matches!(f.result, FileResult::Waiting | FileResult::Retry { .. })
+                && song.files.iter().any(|k| k.rel == f.staged)
+        })
 }
 
 /// Forgets a move into the library that has not moved the song, so that no
@@ -555,13 +578,16 @@ fn look_at(
     };
     if let Some(mut record) = record {
         // Carried on only when the song may already have moved. While it is
-        // still here and not shown to be in the library, the old plan is
+        // still here and shown not to be in the library, the old plan is
         // dropped and the song checked again.
         let song_here = stat(&song.folder.join(&song.media)).is_ok();
-        if song_moved(&record, &song.media) || !song_here {
+        if song_moved(&record, &song.media) || !song_here || may_be_in_library(&record, &song.media)
+        {
             let ran = deps.publisher.run(&mut record, lock);
             settle(song, &record, report);
-            if !matches!(ran, Ok(RunResult::Done(_))) {
+            let unsettled =
+                !song_moved(&record, &song.media) && stat(&song.folder.join(&song.media)).is_ok();
+            if unsettled || !matches!(ran, Ok(RunResult::Done(_))) {
                 report
                     .lines
                     .push(format!("{name} could not be moved into your library yet."));
@@ -736,7 +762,10 @@ fn publish_kept(
     record.save(deps.publisher.journal_dir)?;
     let ran = deps.publisher.run(&mut record, lock);
     settle(song, &record, report);
-    if !song_moved(&record, &song.media) && stat(&song.folder.join(&song.media)).is_ok() {
+    if !song_moved(&record, &song.media)
+        && stat(&song.folder.join(&song.media)).is_ok()
+        && !may_be_in_library(&record, &song.media)
+    {
         retire(deps.publisher.journal_dir, &song.id)
             .map_err(|e| format!("the record of the move could not be removed: {e}"))?;
     }

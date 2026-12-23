@@ -726,7 +726,7 @@ fn a_refusal_that_would_not_change_is_left_and_not_tried_for_ever() {
 fn a_kept_song_waits_while_its_download_is_still_handing_files_over() {
     let r = Rig::new();
     r.keep_song();
-    let mut run = run_with_a_failed_song_record(&r);
+    let mut run = waiting_run(&r);
     run.state = RunState::Publishing;
     run.save(&r.at("records")).unwrap();
     let report = r.start_with(
@@ -859,4 +859,126 @@ fn a_side_file_already_moved_does_not_carry_the_song_in_unchecked() {
     assert!(!r.at(&format!("lib/{SONG}")).exists());
     assert_eq!(r.songs()[0].files.len(), 1);
     assert_eq!(r.songs()[0].runs_left, 2);
+}
+
+/// A record of the run in which the kept song's file is still to be handed
+/// over.
+fn waiting_run(r: &Rig) -> RunJournal {
+    let mut run = run_with_a_failed_song_record(r);
+    r.write(&format!("{STAGING}/run1/{SONG}"), "broken");
+    let staged = [StagedFile {
+        rel: SONG.into(),
+        kind: Kind::Other,
+        verdict: SavedVerdict::Failed,
+    }];
+    let steps = vec![Step::KeepAside {
+        files: vec![0],
+        why: "it failed its check".into(),
+    }];
+    set_plan(&mut run, PublishPlan { steps, ask: None }, &staged).unwrap();
+    std::fs::remove_file(r.at(&format!("{STAGING}/run1/{SONG}"))).unwrap();
+    run
+}
+
+#[test]
+fn a_record_that_will_never_change_does_not_hold_a_kept_song_back() {
+    for case in ["damaged", "version", "machine", "settled"] {
+        let r = Rig::new();
+        r.keep_song();
+        let mut run = waiting_run(&r);
+        run.state = RunState::Publishing;
+        match case {
+            "version" => run.version += 1,
+            "machine" => run.machine_id = "another".into(),
+            // Held open by something else; these files are dealt with.
+            "settled" => run.files[0].result = FileResult::KeptAside { at: SONG.into() },
+            _ => {}
+        }
+        run.save(&r.at("records")).unwrap();
+        if case == "damaged" {
+            std::fs::write(RunJournal::path_in(&r.at("records"), "run1"), "{").unwrap();
+        }
+        assert_eq!(r.start(DAY, Check::Passed).published.len(), 1, "{case}");
+    }
+}
+
+/// The record of a planned move, stopped with the song `started` and copied
+/// into the library while still in the kept folder.
+fn with_both_places(r: &Rig) -> KeptSong {
+    let song = with_a_move_planned(r);
+    let mut record = RunJournal::load(&r.at("records"), &song.id)
+        .unwrap()
+        .unwrap();
+    record.state = RunState::Publishing;
+    for file in &mut record.files {
+        file.started = true;
+    }
+    record.save(&r.at("records")).unwrap();
+    std::fs::create_dir_all(r.at("lib/A/B")).unwrap();
+    std::fs::copy(song.folder.join(SONG), r.at(&format!("lib/{SONG}"))).unwrap();
+    song
+}
+
+#[test]
+fn a_song_already_copied_into_the_library_is_not_forgotten() {
+    let r = Rig::new();
+    let song = with_both_places(&r);
+    let report = r.start_with(
+        DAY,
+        &|_, _| panic!("it is already in the library"),
+        pubs::TrashKind::Available,
+        true,
+    );
+    assert_eq!(report.published, vec![PathBuf::from(SONG)]);
+    assert!(!song.folder.join(SONG).exists());
+    assert!(!r.at("lib/A/B/01 S (2).m4a").exists());
+}
+
+#[test]
+fn a_library_that_cannot_be_looked_at_keeps_the_old_record() {
+    let r = Rig::new();
+    let song = with_both_places(&r);
+    // A file where the album's folder was: it cannot be listed.
+    std::fs::remove_dir_all(r.at("lib/A/B")).unwrap();
+    r.write("lib/A/B", "in the way");
+    r.start_with(
+        DAY,
+        &|_, _| panic!("it may be in the library"),
+        pubs::TrashKind::Available,
+        true,
+    );
+    assert!(RunJournal::path_in(&r.at("records"), &song.id).exists());
+    assert_eq!(r.songs()[0].runs_left, 3);
+}
+
+#[test]
+fn a_publish_stopped_with_the_library_unreadable_keeps_its_record() {
+    let r = Rig::new();
+    r.keep_song();
+    let id = r.songs()[0].id.clone();
+    let album = r.at("lib/A/B");
+    // As a failed move with the album folder gone bad: what reached the
+    // library cannot be told.
+    crate::services::download_queue::staging::publish::stop_before_a_change(move || {
+        std::fs::remove_dir_all(&album).unwrap();
+        std::fs::write(&album, "in the way").unwrap();
+    });
+    r.start(DAY, Check::Passed);
+    crate::services::download_queue::staging::publish::stop_before_changes(false);
+    assert!(RunJournal::path_in(&r.at("records"), &id).exists());
+}
+
+#[test]
+fn another_file_at_the_kept_name_is_not_listed_as_ours() {
+    let r = Rig::new();
+    let files = vec![r.source(SONG, "broken"), r.source(WORDS, "words")];
+    let words = format!("{STAGING}/kept/run1-0011/{WORDS}");
+    r.write(&words, "somebody else's");
+    let answers = r.keep_files(files);
+    assert!(answers[1].is_err());
+    assert_eq!(r.songs()[0].files.len(), 1);
+    r.start(DAY, Check::Passed);
+    assert!(!r.at(&format!("lib/{WORDS}")).exists());
+    assert_eq!(r.read(&words), "somebody else's");
+    assert_eq!(r.read(&format!("{STAGING}/run1/{WORDS}")), "words");
 }
