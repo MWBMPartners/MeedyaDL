@@ -121,7 +121,7 @@ fn lower_extension(path: &Path) -> String {
 
 /// Whether a file is a marker, a lock, a temporary copy or the system's own,
 /// and so is not one of the files of anything.
-fn not_a_file_of_ours(path: &Path) -> bool {
+pub(super) fn not_a_file_of_ours(path: &Path) -> bool {
     is_never_published(Path::new(path.file_name().unwrap_or_default()))
         || is_filesystem_sidecar(path)
         || is_temporary_subtitle_file(path)

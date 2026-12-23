@@ -595,12 +595,19 @@ fn set_aside(song: &mut KeptSong, deps: &AtStart<'_>, report: &mut StartReport) 
     }
 }
 
-/// Whether a file holding the kept song's bytes is in the album folder a move
-/// would have put it in, under any name. `None` when that cannot be told.
+/// Whether a music file holding the kept song's bytes is in the album folder a
+/// move would have put it in, under any name. A temporary copy, or a file of
+/// another kind, is not the song. A file only in the cloud is not opened and
+/// not counted (at worst the song goes in a second time). `None` when the
+/// folder cannot be told.
 fn in_library(song: &KeptSong, deps: &AtStart<'_>) -> Option<bool> {
     let listed = song.files.iter().find(|f| f.rel == song.media)?;
     let kept = song.folder.join(&song.media);
     let (len, sha256) = if listed.sha256.is_empty() {
+        // Gone and never fingerprinted: nothing to look for, now or later.
+        if gone(&kept) && readable(&song.folder) {
+            return Some(false);
+        }
         (kept.metadata().ok()?.len(), fingerprint(&kept).ok()?)
     } else {
         (listed.len, listed.sha256.clone())
@@ -634,11 +641,14 @@ fn in_library(song: &KeptSong, deps: &AtStart<'_>) -> Option<bool> {
         };
         for entry in entries {
             let path = entry.ok()?.path();
+            if !could_be_the_song(&path, &song.media) {
+                continue;
+            }
             let found = path.symlink_metadata().ok()?;
             if found.is_file() && found.len() == len {
                 // Never opened while it is only in the cloud.
-                if pubs::is_cloud_only(&path).ok()? {
-                    return None;
+                if only_in_the_cloud(&path).ok()? {
+                    continue;
                 }
                 if fingerprint(&path).ok()? == sha256 {
                     return Some(true);
@@ -648,6 +658,25 @@ fn in_library(song: &KeptSong, deps: &AtStart<'_>) -> Option<bool> {
     }
     Some(false)
 }
+
+/// Whether the name is a finished file of the same kind as the song.
+fn could_be_the_song(path: &Path, media: &Path) -> bool {
+    let kind = |p: &Path| p.extension().map(|e| e.to_string_lossy().to_lowercase());
+    !facts::not_a_file_of_ours(path) && kind(path) == kind(media)
+}
+
+/// [`pubs::is_cloud_only`]; a test can name files that are.
+fn only_in_the_cloud(path: &Path) -> io::Result<bool> {
+    #[cfg(test)]
+    if CLOUD_ONLY.with(|c| c.borrow().iter().any(|p| p == path)) {
+        return Ok(true);
+    }
+    pubs::is_cloud_only(path)
+}
+
+#[cfg(test)]
+thread_local!(static CLOUD_ONLY: std::cell::RefCell<Vec<PathBuf>> =
+    const { std::cell::RefCell::new(Vec::new()) });
 
 fn look_at(
     song: &mut KeptSong,

@@ -1060,3 +1060,53 @@ fn an_unreadable_move_record_waits_while_the_library_cannot_be_looked_at() {
     assert!(RunJournal::path_in(&r.at("records"), &song.id).exists());
     assert_eq!(r.songs()[0].runs_left, 3);
 }
+
+#[test]
+fn a_temporary_copy_or_another_kind_of_file_is_not_the_song() {
+    for name in [".meedya-save-0a1b-2c3d.tmp", "._01 S.m4a", "01 S.m4a.part"] {
+        let r = Rig::new();
+        let song = with_a_move_planned(&r);
+        std::fs::create_dir_all(r.at("lib/A/B")).unwrap();
+        std::fs::copy(song.folder.join(SONG), r.at("lib/A/B").join(name)).unwrap();
+        spoil(&r, &song, false);
+        let report = r.start(DAY, Check::Passed);
+        assert_eq!(report.published.len(), 1, "{name}");
+        assert!(r.at(&format!("lib/{SONG}")).is_file(), "{name}");
+    }
+}
+
+#[test]
+fn a_cloud_only_file_of_the_same_size_does_not_hold_the_song() {
+    for gone_from_kept in [false, true] {
+        let r = Rig::new();
+        let song = with_both_places(&r);
+        spoil(&r, &song, false);
+        if gone_from_kept {
+            std::fs::remove_file(song.folder.join(SONG)).unwrap();
+        }
+        CLOUD_ONLY.with(|c| {
+            c.borrow_mut()
+                .push(r.at("lib").join("A/B").join("01 S.m4a"))
+        });
+        r.start(DAY, Check::Failed);
+        CLOUD_ONLY.with(|c| c.borrow_mut().clear());
+        assert!(
+            !RunJournal::path_in(&r.at("records"), &song.id).exists(),
+            "gone: {gone_from_kept}"
+        );
+        if !gone_from_kept {
+            assert_eq!(r.songs()[0].runs_left, 2);
+        }
+    }
+}
+
+#[test]
+fn a_song_gone_without_a_fingerprint_does_not_wait_on_its_record() {
+    let r = Rig::new();
+    let song = with_a_move_planned(&r);
+    spoil(&r, &song, false);
+    change_list(&r.at("data"), |songs| songs[0].files[0].sha256.clear()).unwrap();
+    std::fs::remove_file(song.folder.join(SONG)).unwrap();
+    r.start(DAY, Check::Failed);
+    assert!(r.songs()[0].files.iter().all(|f| f.rel != Path::new(SONG)));
+}
