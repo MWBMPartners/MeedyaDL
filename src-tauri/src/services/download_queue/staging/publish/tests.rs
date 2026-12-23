@@ -1248,3 +1248,114 @@ fn an_album_record_to_merge_is_not_forgotten_when_something_else_was_left() {
     assert_eq!(j.state, RunState::PublishedWithLeft);
     assert_eq!(j.recovery("m"), Recovery::ApplyUpdates);
 }
+
+fn mark(list: &'static std::thread::LocalKey<RefCell<Vec<PathBuf>>>, r: &Rig, rel: &str) {
+    let path = r.dir.path().join(rel);
+    list.with(|l| l.borrow_mut().push(path));
+}
+
+#[test]
+fn cloud_only_lyrics_at_the_name_are_kept_and_the_run_settles() {
+    let r = rig();
+    let staged = fill(&r, &[("A/01.m4a", "one"), ("A/01.lrc", "words")]);
+    write(&r, "lib/A/01.m4a", "one");
+    write(&r, "lib/A/01.lrc", "cloud");
+    let mut j = record(&r, &planned(&staged, &["A/01.m4a"], false), &staged);
+    mark(&locate::CLOUD_ONLY, &r, "lib/A/01.lrc");
+    run(&r, &mut j);
+    assert_eq!(j.state, RunState::PublishedWithLeft, "not retried for ever");
+    assert_eq!(kept(&r, "A/01.lrc"), "words");
+}
+
+#[test]
+fn a_name_that_cannot_be_looked_at_does_not_hide_our_moved_file() {
+    for list in [&locate::CLOUD_ONLY, &locate::UNREADABLE] {
+        let r = rig();
+        write(&r, "lib/A/01.m4a", "old");
+        let mut j = stopped_inside(&r);
+        rename(&r, &format!("{RUN}/A/01.m4a"), "lib/A/01 (2).m4a");
+        mark(list, &r, "lib/A/01.m4a");
+        let out = run(&r, &mut j);
+        list.with(|l| l.borrow_mut().clear());
+        assert!(out.left.is_empty(), "{:?}", out.left);
+        assert_eq!(read(&r, "lib/A/01 (2).lrc"), "words");
+    }
+}
+
+#[test]
+fn a_song_still_here_goes_in_beside_a_cloud_only_file() {
+    let r = rig();
+    write(&r, "lib/A/01.m4a", "old");
+    // As after a failure that passed: started, and still here.
+    let mut j = stopped_inside(&r);
+    mark(&locate::CLOUD_ONLY, &r, "lib/A/01.m4a");
+    let out = run(&r, &mut j);
+    assert!(out.left.is_empty(), "{:?}", out.left);
+    assert_eq!(read(&r, "lib/A/01 (2).m4a"), "one");
+}
+
+#[test]
+fn a_song_gone_with_only_a_cloud_file_at_its_name_is_left() {
+    let r = rig();
+    let mut j = stopped_inside(&r);
+    std::fs::remove_file(r.dir.path().join(RUN).join("A/01.m4a")).unwrap();
+    write(&r, "lib/A/01.m4a", "old");
+    mark(&locate::CLOUD_ONLY, &r, "lib/A/01.m4a");
+    let out = run(&r, &mut j);
+    assert_eq!(j.state, RunState::PublishedWithLeft);
+    assert!(
+        out.left.iter().any(|l| l.contains("cloud")),
+        "{:?}",
+        out.left
+    );
+}
+
+#[test]
+fn a_cloud_only_cover_is_kept_and_the_run_settles() {
+    let r = rig();
+    let staged = fill(&r, &[("A/cover.jpg", "big cover")]);
+    write(&r, "lib/A/cover.jpg", "small cover");
+    let mut j = record(&r, &planned(&staged, &["A/cover.jpg"], false), &staged);
+    mark(&locate::CLOUD_ONLY, &r, "lib/A/cover.jpg");
+    run(&r, &mut j);
+    assert_eq!(j.state, RunState::PublishedWithLeft);
+    assert_eq!(read(&r, "lib/A/cover.jpg"), "small cover");
+}
+
+#[test]
+fn a_changed_drive_number_is_settled_by_a_file_found_by_its_content() {
+    for (text, found) in [("one", true), ("two", false)] {
+        let r = rig();
+        let staged = fill(&r, &[("A/01.m4a", "one")]);
+        let mut j = record(&r, &planned(&staged, &[], false), &staged);
+        j.state = RunState::Publishing;
+        j.library_identity.0 = j.library_identity.0.wrapping_add(1);
+        std::fs::remove_dir_all(r.dir.path().join(RUN)).unwrap();
+        write(&r, "lib/A/01.m4a", text);
+        let lock = RunLock::try_take(&r.journals, "run1").unwrap().unwrap();
+        let result = with_publisher(&r, &GOOD, |p| p.run(&mut j, &lock)).unwrap();
+        if found {
+            assert!(matches!(result, RunResult::Done(_)), "{result:?}");
+            assert_eq!(j.state, RunState::Published);
+        } else {
+            assert_eq!(result, RunResult::Blocked(Blocked::DriveAway));
+        }
+    }
+}
+
+#[test]
+fn a_staged_file_that_cannot_be_read_for_a_moment_is_tried_again() {
+    let r = rig();
+    let staged = fill(&r, &[("A/01.m4a", "one"), ("A/01.lrc", "words")]);
+    let mut j = record(&r, &planned(&staged, &[], false), &staged);
+    // A file where the folder was: looking inside it fails.
+    rename(&r, &format!("{RUN}/A"), &format!("{RUN}/A.away"));
+    write(&r, &format!("{RUN}/A"), "in the way");
+    run(&r, &mut j);
+    assert_eq!(j.state, RunState::Publishing);
+    std::fs::remove_file(r.dir.path().join(RUN).join("A")).unwrap();
+    rename(&r, &format!("{RUN}/A.away"), &format!("{RUN}/A"));
+    let out = run(&r, &mut j);
+    assert!(out.left.is_empty(), "{:?}", out.left);
+    assert_eq!(read(&r, "lib/A/01.lrc"), "words");
+}

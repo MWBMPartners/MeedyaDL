@@ -46,7 +46,8 @@ use crate::utils::working_folders::marker_files;
 
 mod locate;
 use locate::{
-    composed, identical, is_gone, is_plain_file, locate, matches_record, same_content, Located,
+    composed, identical, is_gone, is_plain_file, locate, matches_record, same_content, Cannot,
+    Located,
 };
 
 #[cfg(test)]
@@ -565,17 +566,24 @@ impl Publisher<'_> {
             if journal.files[i].result != FileResult::Waiting {
                 continue;
             }
-            if is_plain_file(&journal.staging_dir.join(&journal.files[i].staged)) {
-                any |= !journal.files[i].started;
-                journal.files[i].started = true;
-            } else if journal.can_look() {
-                set_left(
+            let path = journal.staging_dir.join(&journal.files[i].staged);
+            match path.symlink_metadata() {
+                Ok(found) if found.is_file() => {
+                    any |= !journal.files[i].started;
+                    journal.files[i].started = true;
+                }
+                Ok(_) => set_left(journal, i, "it is no longer an ordinary file"),
+                Err(_) if !journal.can_look() => return Err(Stop::DriveAway),
+                Err(_) if is_gone(&path) => set_left(
                     journal,
                     i,
                     "it is no longer in the working folder, and where it went is not known",
-                );
-            } else {
-                return Err(Stop::DriveAway);
+                ),
+                Err(e) => set_retry(
+                    journal,
+                    i,
+                    &format!("it could not be read in the working folder: {e}"),
+                ),
             }
         }
         if any {
@@ -758,7 +766,15 @@ impl Publisher<'_> {
                         there.display()
                     ),
                 ),
-                Err(e) => set_retry(
+                Err(Cannot::CloudOnly) => set_left(
+                    journal,
+                    i,
+                    &format!(
+                        "{} is only in the cloud, so both were kept",
+                        there.display()
+                    ),
+                ),
+                Err(Cannot::Read(e)) => set_retry(
                     journal,
                     i,
                     &format!("{} could not be compared with it: {e}", there.display()),
@@ -971,7 +987,15 @@ impl Publisher<'_> {
                 );
                 return Ok(());
             }
-            Err(_) => {
+            Err(Cannot::CloudOnly) => {
+                set_left(
+                    journal,
+                    i,
+                    "the file in your library is only in the cloud, so it was kept",
+                );
+                return Ok(());
+            }
+            Err(Cannot::Read(_)) => {
                 set_retry(journal, i, "the file in your library could not be read");
                 return Ok(());
             }
@@ -1244,6 +1268,11 @@ fn find_after_stop(journal: &mut RunJournal, i: usize, wanted: &Path) {
         }
         // It may be there, so nothing is moved in until that can be told.
         Located::Unknown => set_retry(journal, i, "your library could not be looked at"),
+        Located::CloudOnly => set_left(
+            journal,
+            i,
+            "it may be the file in your library that is only in the cloud",
+        ),
         Located::Staged | Located::Lost => {}
     }
 }

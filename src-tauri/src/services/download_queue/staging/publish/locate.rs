@@ -30,6 +30,9 @@ pub(super) enum Located {
     Lost,
     /// The library could not be looked at, so it may be there.
     Unknown,
+    /// Gone from the run folder; the only file that could be it is only in the
+    /// cloud.
+    CloudOnly,
 }
 
 /// Whether an ordinary file (not a shortcut) stands at `path`.
@@ -56,10 +59,32 @@ pub(super) fn is_gone(path: &Path) -> bool {
     matches!(path.symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound)
 }
 
-/// Refuses to open a cloud-only file: that would download it.
-fn on_this_disk(path: &Path) -> io::Result<()> {
+/// Why a file's content could not be looked at.
+#[derive(Debug)]
+pub(super) enum Cannot {
+    /// Only in the cloud: a lasting state, and opening it would download it.
+    CloudOnly,
+    /// A fault that may pass.
+    Read(io::Error),
+}
+
+impl From<io::Error> for Cannot {
+    fn from(e: io::Error) -> Self {
+        Self::Read(e)
+    }
+}
+
+#[cfg(test)]
+thread_local!(pub(super) static CLOUD_ONLY: std::cell::RefCell<Vec<PathBuf>> =
+    const { std::cell::RefCell::new(Vec::new()) });
+
+fn on_this_disk(path: &Path) -> Result<(), Cannot> {
+    #[cfg(test)]
+    if CLOUD_ONLY.with(|c| c.borrow().iter().any(|p| p == path)) {
+        return Err(Cannot::CloudOnly);
+    }
     if pubs::is_cloud_only(path)? {
-        return Err(io::Error::other("the file is only in the cloud"));
+        return Err(Cannot::CloudOnly);
     }
     Ok(())
 }
@@ -67,7 +92,7 @@ fn on_this_disk(path: &Path) -> io::Result<()> {
 /// Whether two different names both hold the same bytes; an error when that
 /// could not be looked at. A shortcut, or one and the same name reached by two
 /// paths, is never "the same bytes".
-pub(super) fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
+pub(super) fn same_content(a: &Path, b: &Path) -> Result<bool, Cannot> {
     let (x, y) = (a.symlink_metadata()?, b.symlink_metadata()?);
     if !x.is_file() || !y.is_file() || a.canonicalize()? == b.canonicalize()? {
         return Ok(false);
@@ -87,11 +112,11 @@ pub(super) fn identical(a: &Path, b: &Path) -> bool {
 
 /// Whether the file at `path` has the recorded size and fingerprint; an error
 /// when that could not be looked at.
-pub(super) fn matches_record(path: &Path, len: u64, sha256: &str) -> io::Result<bool> {
+pub(super) fn matches_record(path: &Path, len: u64, sha256: &str) -> Result<bool, Cannot> {
     let found = match path.symlink_metadata() {
         Ok(m) => m,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(e) => return Err(e),
+        Err(e) => return Err(e.into()),
     };
     if sha256.is_empty() || !found.is_file() || found.len() != len {
         return Ok(false);
@@ -149,6 +174,8 @@ fn look(
     };
     let (stem, suffix) = (composed(stem), composed(suffix));
     let mut found: Vec<PathBuf> = Vec::new();
+    // A name that could not be looked at does not stop the others being.
+    let (mut unread, mut cloud) = (false, false);
     for entry in entries.into_iter().flatten() {
         let entry = entry?;
         let named = entry
@@ -159,11 +186,15 @@ fn look(
             continue;
         }
         let path = entry.path();
-        if matches_record(&path, file.len, &file.sha256)?
+        let ours = matches_record(&path, file.len, &file.sha256).and_then(|same| {
             // With the staged file there, "found" must mean a second name.
-            && (!here || same_content(staged, &path)?)
-        {
-            found.push(path);
+            Ok(same && (!here || same_content(staged, &path)?))
+        });
+        match ours {
+            Ok(true) => found.push(path),
+            Ok(false) => {}
+            Err(Cannot::CloudOnly) => cloud = true,
+            Err(Cannot::Read(_)) => unread = true,
         }
     }
     // The same file number first: on one drive that is surely the file moved.
@@ -172,7 +203,10 @@ fn look(
     Ok(match (found.into_iter().next(), here) {
         (Some(p), true) => Located::Both(p),
         (Some(p), false) => Located::At(p),
+        (None, _) if unread => Located::Unknown,
+        // Still here, so it goes in under a number beside the cloud file.
         (None, true) => Located::Staged,
+        (None, false) if cloud => Located::CloudOnly,
         (None, false) => Located::Lost,
     })
 }

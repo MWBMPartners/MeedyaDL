@@ -440,7 +440,7 @@ impl RunJournal {
     /// library or on its drive, and only when the library folder is shown to
     /// be the same one: by its drive and file number, or, where the drive's
     /// number has changed, by its file number and every file recorded as moved
-    /// there.
+    /// there, or by one file of the run found there with the same content.
     pub fn run_folder_gone(&self) -> bool {
         let missing = matches!(
             self.staging_dir.symlink_metadata(),
@@ -463,9 +463,31 @@ impl RunJournal {
                 _ => None,
             })
             .collect();
-        now.1 == self.library_identity.1
+        (now.1 == self.library_identity.1
             && !named.is_empty()
-            && named.iter().all(|to| self.library_root.join(to).is_file())
+            && named.iter().all(|to| self.library_root.join(to).is_file()))
+            || self.files.iter().any(|f| {
+                let moved_to = match &f.result {
+                    FileResult::Moved { to } => Some(to),
+                    _ => None,
+                };
+                moved_to
+                    .into_iter()
+                    .chain([&f.wanted])
+                    .any(|name| is_safe_relative(name) && self.holds(name, f))
+            })
+    }
+
+    /// Whether the library has, at `name`, a file of the recorded size and
+    /// fingerprint. A cloud-only file is not opened.
+    fn holds(&self, name: &Path, file: &FileProgress) -> bool {
+        let path = self.library_root.join(name);
+        !file.sha256.is_empty()
+            && path
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_file() && m.len() == file.len)
+            && !pubs::is_cloud_only(&path).unwrap_or(true)
+            && fingerprint(&path).is_ok_and(|f| f == file.sha256)
     }
 
     /// Whether what is seen on disk can be believed.
