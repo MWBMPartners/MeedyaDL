@@ -355,7 +355,6 @@ fn with_a_move_planned(r: &Rig) -> KeptSong {
         check_tries: 0,
         loudness_covered: 0,
         single_song: false,
-        loudness_not_wanted: false,
     };
     set_plan(&mut record, PublishPlan { steps, ask: None }, &staged).unwrap();
     record.save(&r.at("records")).unwrap();
@@ -526,7 +525,6 @@ fn run_with_a_failed_song(r: &Rig) -> RunJournal {
         check_tries: 0,
         loudness_covered: 0,
         single_song: false,
-        loudness_not_wanted: false,
     };
     set_plan(&mut record, PublishPlan { steps, ask: None }, &staged).unwrap();
     record
@@ -775,7 +773,6 @@ fn run_with_a_failed_song_record(r: &Rig) -> RunJournal {
         check_tries: 0,
         loudness_covered: 0,
         single_song: false,
-        loudness_not_wanted: false,
     }
 }
 

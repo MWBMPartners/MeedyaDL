@@ -47,8 +47,9 @@ use super::super::{
 use super::album_loudness::{self, Halt};
 use super::choice::{staging_choice, PlaceFacts, RunPlace, STAGING_ROUTE_READY};
 use super::journal::{
-    forget_cancelled, identity_or_unknown, machine_id, new_run_id, note_cancelled, records_dir,
-    Blocked, FileResult, RunJournal, RunLock, RunState, RUN_JOURNAL_VERSION,
+    forget_cancelled, forget_loudness_unwanted, identity_or_unknown, machine_id, new_run_id,
+    note_cancelled, note_loudness_unwanted, records_dir, Blocked, FileResult, RunJournal, RunLock,
+    RunState, RUN_JOURNAL_VERSION,
 };
 use super::plan::{plan_publish, PlanInput, PublishPlan, SavedVerdict, StagedFile, Step};
 use super::publish::{set_plan, Publisher, RunResult};
@@ -467,7 +468,6 @@ impl NewRun {
             download_id: self.download_id,
             links: self.links,
             single_song: self.single_song,
-            loudness_not_wanted: false,
             history_id: None,
             first_started_at: SystemTime::now(),
             staging_dir: self.staging_dir.join(&run_id),
@@ -889,8 +889,9 @@ impl Run {
         match ended {
             Some(EndedOutside::Cancelled | EndedOutside::Removed) => Halt::Never,
             // A retry of a stuck item does not take back what was asked for.
-            // Accepted limit: after Cancel and then Retry the item reads as
-            // replaced too, so that cancel is not seen.
+            // A cancel that reads as replaced here (of a stuck item, or with a
+            // retry after it) is known by its note, which `album_loudness`
+            // reads.
             Some(EndedOutside::Replaced | EndedOutside::StoppedAsStuck) => Halt::Later,
             None if self.shutdown.is_triggered() => Halt::Later,
             None => Halt::No,
@@ -992,20 +993,6 @@ pub(super) fn make_plan(
 /// Carries out the saved plan, then brings the records that name the files up
 /// to date. Once `cancel` is set no other file is begun. Blocks.
 pub(super) fn carry_out(
-    tools: &Tools,
-    records: &Path,
-    journal: &mut RunJournal,
-    lock: &RunLock,
-    cancel: Option<&AtomicBool>,
-    halt_loudness: &dyn Fn() -> Halt,
-) -> Result<StagedEnd, String> {
-    let end = move_and_update(tools, records, journal, lock, cancel, halt_loudness);
-    // Also when the move did not finish, and so nothing was measured.
-    album_loudness::note_unwanted(records, journal, halt_loudness);
-    end
-}
-
-fn move_and_update(
     tools: &Tools,
     records: &Path,
     journal: &mut RunJournal,
@@ -1237,6 +1224,18 @@ impl StagedRuns {
                 self.write_note(run_id);
             }
         }
+        self.note_no_loudness(item);
+    }
+
+    /// The person cancelled or removed the download of `item`: whatever
+    /// becomes of its files, no older song is measured for it.
+    pub(crate) fn note_no_loudness(&self, item: &QueueItem) {
+        let (Some(records), Some(run_id)) = (&self.records, item.staging_run.as_deref()) else {
+            return;
+        };
+        if let Err(e) = note_loudness_unwanted(records, run_id) {
+            log::warn!("Staged run {run_id}: its cancel could not be noted: {e}");
+        }
     }
 
     fn may_throw_away(&self, run_id: &str) -> bool {
@@ -1255,6 +1254,7 @@ impl StagedRuns {
     /// A cancelled item, or a removed one that had not failed, gives up its
     /// folder. `waiting`: no run of it was going on.
     pub(crate) fn let_go(&mut self, item: &mut QueueItem, waiting: bool) {
+        self.note_no_loudness(item);
         let Some(run_id) = item.staging_run.take() else {
             return;
         };
@@ -1277,6 +1277,8 @@ impl StagedRuns {
         match item.status.state {
             DownloadState::Queued => self.let_go(item, true),
             DownloadState::Cancelled => self.let_go(item, false),
+            // Its run may still be going.
+            DownloadState::Error if item.stalled_attempt.is_some() => self.note_no_loudness(item),
             _ => {}
         }
     }
@@ -1474,6 +1476,7 @@ pub(super) fn discard_run(data_dir: &Path, records: &Path, lock: &RunLock) -> Re
     }
     std::fs::remove_file(RunJournal::path_in(records, run_id)).map_err(|e| e.to_string())?;
     forget_cancelled(records, run_id);
+    forget_loudness_unwanted(records, run_id);
     Ok(())
 }
 

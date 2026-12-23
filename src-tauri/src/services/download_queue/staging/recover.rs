@@ -63,8 +63,8 @@ use super::super::{
 use super::album_loudness::{self, Halt, Outcome};
 use super::failed_keep::{self, AtStart, Check, KeptSong, KEPT_DIR_NAME};
 use super::journal::{
-    fingerprint, forget_cancelled, machine_id, records_dir, FileResult, Recovery, RunJournal,
-    RunLock, RunState,
+    fingerprint, forget_cancelled, forget_loudness_unwanted, machine_id, records_dir, FileResult,
+    Recovery, RunJournal, RunLock, RunState,
 };
 use super::live::{carry_out, check_at, discard_run, holds_no_file, make_plan, End, Tools};
 use super::plan::{PublishPlan, SavedVerdict, StagedFile, Step};
@@ -1223,6 +1223,7 @@ fn forget(records: &Path, lock: RunLock) -> Result<(), String> {
     let id = lock.run_id().to_string();
     std::fs::remove_file(RunJournal::path_in(records, &id)).map_err(|e| e.to_string())?;
     forget_cancelled(records, &id);
+    forget_loudness_unwanted(records, &id);
     drop(lock);
     let _ = std::fs::remove_file(records.join(format!("{id}.lock")));
     Ok(())

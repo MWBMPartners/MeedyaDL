@@ -186,10 +186,6 @@ pub struct RunJournal {
     /// changed for it.
     #[serde(default)]
     pub single_song: bool,
-    /// The download was cancelled or removed: its album loudness is not
-    /// measured, now or at a later start.
-    #[serde(default)]
-    pub loudness_not_wanted: bool,
 }
 
 fn epoch() -> SystemTime {
@@ -251,6 +247,33 @@ pub fn note_cancelled(records: &Path, run_id: &str) -> std::io::Result<()> {
 /// Takes the note back: the files are kept after all, or are gone.
 pub fn forget_cancelled(records: &Path, run_id: &str) {
     let _ = std::fs::remove_file(cancel_note(records, run_id));
+}
+
+/// The note that no older song is to be measured for this run. Apart from
+/// [`note_cancelled`], as a run whose files are kept has it too, and apart from
+/// the record, which the run going on saves whole.
+fn loudness_note(records: &Path, run_id: &str) -> PathBuf {
+    records.join(format!("{run_id}.no-loudness"))
+}
+
+/// Notes, at the moment the person cancels or removes a download, that its
+/// album loudness is not wanted, so that neither closing the app nor an
+/// unfinished move can lose that.
+///
+/// # Errors
+///
+/// When the note cannot be written.
+pub fn note_loudness_unwanted(records: &Path, run_id: &str) -> std::io::Result<()> {
+    File::create(loudness_note(records, run_id))?.sync_all()
+}
+
+pub fn loudness_unwanted(records: &Path, run_id: &str) -> bool {
+    loudness_note(records, run_id).exists()
+}
+
+/// For when the run's record is removed.
+pub fn forget_loudness_unwanted(records: &Path, run_id: &str) {
+    let _ = std::fs::remove_file(loudness_note(records, run_id));
 }
 
 /// The drive and file number of `path`, `(0, 0)` when they cannot be told.
@@ -662,7 +685,6 @@ mod tests {
             check_tries: 0,
             loudness_covered: 0,
             single_song: false,
-            loudness_not_wanted: false,
         }
     }
 

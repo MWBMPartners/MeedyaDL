@@ -121,7 +121,6 @@ impl Rig {
             check_tries: 0,
             loudness_covered: 0,
             single_song: false,
-            loudness_not_wanted: false,
         };
         std::fs::create_dir_all(&run.staging_dir).unwrap();
         for (rel, text) in files {

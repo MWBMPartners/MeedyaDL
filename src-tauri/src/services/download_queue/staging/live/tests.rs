@@ -1440,24 +1440,87 @@ async fn closing_does_not_undo_a_cancel_and_a_retry_is_not_one() {
     }
 }
 
-/// Nothing is measured while files are still to move, and the record must
-/// say so for the start that finishes the move.
+/// Saved as the person asks, not after the move: closing the app may come
+/// first, and a stuck item reads only as replaced.
 #[tokio::test]
-async fn a_cancel_of_a_move_that_did_not_finish_is_remembered() {
-    for cancel in [false, true] {
+async fn a_cancel_or_removal_is_on_disk_at_once() {
+    use crate::services::download_queue::staging::journal::loudness_unwanted;
+    for how in [
+        "nothing",
+        "cancel",
+        "abort",
+        "stuck cancel",
+        "stuck abort",
+        "stuck delete",
+        "stuck clear",
+    ] {
         let rig = Rig::new().await;
         let begun = rig.begin().await;
-        let song = put(&begun.dir(), "A/01.m4a", "x");
         rig.processing(&begun).await;
-        let run = begun.run();
-        run.prepare(&passed(&[&song]), &AtomicBool::new(false))
+        // The files are kept from here on: no `.cancelled` note is written.
+        assert!(begun.run().may_start_moving().await);
+        {
+            let mut q = rig.queue.lock().await;
+            let id = &begun.attempt.id;
+            if how.starts_with("stuck") {
+                assert!(q.fail_stalled_attempt(&begun.attempt, "stuck"));
+            }
+            match how {
+                "cancel" | "stuck cancel" => assert!(q.cancel(id)),
+                "abort" | "stuck abort" => drop(q.abort_all()),
+                "stuck delete" => assert!(q.delete(id).unwrap()),
+                "stuck clear" => assert_eq!(q.clear_all(), 1),
+                _ => {}
+            }
+        }
+        assert_eq!(
+            loudness_unwanted(&rig.records(), &begun.id()),
+            how != "nothing",
+            "{how}"
+        );
+    }
+}
+
+/// The stuck item stays failed, so its run reads as replaced, not cancelled.
+#[tokio::test]
+async fn cancelling_a_stuck_item_during_the_move_leaves_the_older_songs_alone() {
+    for abort in [true, false] {
+        let mut rig = Rig::new().await;
+        let measured = Arc::new(AtomicUsize::new(0));
+        rig.measured = Some(measured.clone());
+        let begun = rig.begin().await;
+        std::fs::create_dir_all(rig.lib().join("A")).unwrap();
+        std::fs::create_dir_all(begun.dir().join("A")).unwrap();
+        let old = rig.lib().join("A").join("01.m4a");
+        let new = begun.dir().join("A").join("02.m4a");
+        for song in [&old, &new] {
+            minimal_alac(song, 16, 44_100);
+            let mut tag = mp4ameta::Tag::read_from_path(song).unwrap();
+            tag.set_data(
+                mp4ameta::FreeformIdent::new_static("MeedyaMeta", "AppleMusicAlbumId"),
+                mp4ameta::Data::Utf8("100".to_string()),
+            );
+            tag.write_to_path(song).unwrap();
+        }
+        rig.processing(&begun).await;
+        let run = begun.run().clone();
+        run.prepare(&passed(&[&new]), &AtomicBool::new(false))
             .unwrap();
         assert!(run.may_start_moving().await);
-        if cancel {
-            rig.queue.lock().await.cancel(&begun.attempt.id);
+        {
+            let mut q = rig.queue.lock().await;
+            assert!(q.fail_stalled_attempt(&begun.attempt, "stuck"));
+            if abort {
+                q.abort_all();
+            } else {
+                q.cancel(&begun.attempt.id);
+            }
         }
-        std::fs::rename(rig.lib(), rig.dir.path().join("away")).unwrap();
-        assert_eq!(run.move_and_tell().await.end, End::Later);
-        assert_eq!(rig.record(&begun.id()).unwrap().loudness_not_wanted, cancel);
+        run.move_in_showing_progress().await.unwrap().unwrap();
+        assert!(rig.lib().join("A").join("02.m4a").exists());
+        assert_eq!(measured.load(Ordering::SeqCst), 0, "abort: {abort}");
+        // Marked as dealt with, so no later start measures it either.
+        let record = rig.record(&begun.id()).unwrap();
+        assert_eq!(record.loudness_covered, 1, "abort: {abort}");
     }
 }

@@ -1292,6 +1292,7 @@ impl DownloadQueue {
         // stays failed, as the stall check left it.
         if let Some(number) = self.live_stuck_run_of(download_id) {
             if let Some(item) = self.items.iter_mut().find(|i| i.status.id == download_id) {
+                self.staged_runs.note_no_loudness(item);
                 retire_running_attempt(item, &mut self.next_attempt, &mut self.live_stalled_runs);
             }
             self.end_live_stalled_run(number);
@@ -1572,6 +1573,7 @@ impl DownloadQueue {
                     // item. The item stays failed (already counted and in
                     // History) and is not counted in the summary.
                     stuck_runs.extend(item.stalled_attempt);
+                    self.staged_runs.note_no_loudness(item);
                     retire_running_attempt(
                         item,
                         &mut self.next_attempt,

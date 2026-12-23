@@ -25,7 +25,6 @@ struct Rig {
     /// Songs measured, by file name.
     measured: Arc<Mutex<Vec<String>>>,
     single_song: bool,
-    not_wanted: bool,
 }
 
 impl Rig {
@@ -80,7 +79,6 @@ impl Rig {
             tools,
             measured,
             single_song: false,
-            not_wanted: false,
         }
     }
 
@@ -155,7 +153,6 @@ impl Rig {
             check_tries: 0,
             loudness_covered: covered,
             single_song: self.single_song,
-            loudness_not_wanted: self.not_wanted,
         };
         let lock = RunLock::try_take(&records, "aaaa1111").unwrap().unwrap();
         let outcome = run(&self.tools, &records, &mut journal, &lock, halt);
@@ -407,10 +404,13 @@ fn a_song_moved_to_the_cloud_while_measuring_is_not_opened() {
 /// As a start that finishes the move of a cancelled download finds it.
 #[test]
 fn a_run_marked_as_not_wanted_is_never_measured() {
-    let mut rig = Rig::new();
+    let rig = Rig::new();
     let old = rig.song("A/01.m4a", ALBUM);
     let new = rig.song("A/02.m4a", ALBUM);
-    rig.not_wanted = true;
+    let records = records_dir(&rig.tools.data_dir);
+    std::fs::create_dir_all(&records).unwrap();
+    crate::services::download_queue::staging::journal::note_loudness_unwanted(&records, "aaaa1111")
+        .unwrap();
     let (lines, _) = rig.run(&[&new], 0);
     assert!(lines.is_empty() && rig.measured.lock().unwrap().is_empty());
     assert_eq!((album_gain(&old), album_gain(&new)), (None, None));
