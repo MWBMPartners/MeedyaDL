@@ -136,6 +136,7 @@ impl Rig {
                     check,
                     library_passes: &|_| false,
                     trash_kind: &|_| kind,
+                    skip: &|_| false,
                     to_trash: &|p| {
                         if trash_works {
                             std::fs::rename(p, bin.join(p.file_name().unwrap()))

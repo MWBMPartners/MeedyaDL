@@ -1146,6 +1146,8 @@ fn only_publishing_writes_to_the_library() {
             "staging/journal.rs",
             "staging/live.rs",
             "staging/publish/mod.rs",
+            // Asks whether it is there; moves go through `publish`.
+            "staging/recover.rs",
         ]
     );
     let live = include_str!("../live.rs");

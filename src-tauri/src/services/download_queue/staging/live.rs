@@ -23,8 +23,8 @@
 // While `choice::STAGING_ROUTE_READY` is false `begin` returns before it looks
 // at anything, so none of the rest is reached.
 //
-// What an unfinished run needs at the next start is NOT built yet: its record
-// and its folder simply stay.
+// What an unfinished run needs at the next start is in `recover`, which shares
+// [`make_plan`], [`carry_out`] and [`discard_run`] with this file.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -32,6 +32,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
+use meedya_core::metadata::check::{CheckDepths, CheckRequest};
 use tauri::AppHandle;
 
 use super::super::checking::{check_and_repair, verdict_of, RunFiles};
@@ -47,7 +48,7 @@ use super::journal::{
     identity_or_unknown, machine_id, new_run_id, records_dir, Blocked, FileResult, RunJournal,
     RunLock, RunState, RUN_JOURNAL_VERSION,
 };
-use super::plan::{plan_publish, PlanInput, SavedVerdict, Step};
+use super::plan::{plan_publish, PlanInput, PublishPlan, SavedVerdict, StagedFile, Step};
 use super::publish::{set_plan, Publisher, RunResult};
 use super::{after_publish, facts, writers};
 use crate::models::download::DownloadState;
@@ -114,7 +115,6 @@ impl Tools {
     fn of(app: &AppHandle, download_id: &str) -> Self {
         let (say_app, say_id) = (app.clone(), download_id.to_string());
         let (busy_app, busy_id) = (app.clone(), download_id.to_string());
-        let checker = crate::services::download_check::ffmpeg_checker(app);
         Self {
             data_dir: crate::utils::platform::get_app_data_dir(app),
             store: held_files::store(app),
@@ -123,20 +123,31 @@ impl Tools {
             still_busy: Box::new(move || {
                 emit_verbose_download_log(&busy_app, &busy_id, "Still moving files…");
             }),
-            check: Box::new(move |path| {
-                let expect = crate::services::download_check::expect_for(path, None);
-                let (Some(checker), Some(expect)) = (&checker, expect) else {
-                    return SavedVerdict::NotFullyChecked;
-                };
-                verdict_of(&checker.check(&meedya_core::metadata::check::CheckRequest {
-                    path,
-                    expect,
-                    depths: meedya_core::metadata::check::CheckDepths::STANDARD,
-                    cancel: None,
-                }))
-            }),
+            check: check_at(app, CheckDepths::STANDARD, None),
         }
     }
+}
+
+/// A check of one file at `depths`. Without FFmpeg nothing is fully checked.
+/// `cancel` ends a check that is going on.
+pub(super) fn check_at(
+    app: &AppHandle,
+    depths: CheckDepths,
+    cancel: Option<Arc<AtomicBool>>,
+) -> Box<dyn Fn(&Path) -> SavedVerdict + Send + Sync> {
+    let checker = crate::services::download_check::ffmpeg_checker(app);
+    Box::new(move |path| {
+        let expect = crate::services::download_check::expect_for(path, None);
+        let (Some(checker), Some(expect)) = (&checker, expect) else {
+            return SavedVerdict::NotFullyChecked;
+        };
+        verdict_of(&checker.check(&CheckRequest {
+            path,
+            expect,
+            depths,
+            cancel: cancel.as_deref(),
+        }))
+    })
 }
 
 /// The folders of the runs being worked on now. Empty while no download is
@@ -763,30 +774,7 @@ impl Run {
             .collect();
         let staged = facts::staged_files(&self.run_dir, &by_rel, stop)
             .map_err(|e| format!("the working folder could not be read: {e}"))?;
-        let library = facts::library_files(
-            &journal.library_root,
-            &self.run_dir,
-            &staged,
-            &self.search,
-            stop,
-            &|path| (self.tools.check)(path) == SavedVerdict::Passed,
-        );
-        if stop.load(Ordering::Relaxed) {
-            return Err("it was stopped".into());
-        }
-        let library = library.unwrap_or_else(|e| {
-            // Not "the library is empty": every file then goes in beside
-            // whatever is there, and nothing is replaced.
-            log::warn!("Staged run {}: {e}", self.run_id);
-            Default::default()
-        });
-        let plan = plan_publish(&PlanInput {
-            run_id: self.run_id.clone(),
-            staged: staged.clone(),
-            library: library.files,
-            existing_folders: library.existing_folders,
-            overwrite: false,
-        });
+        let plan = make_plan(&self.tools, &journal, &staged, &self.search, stop)?;
         set_plan(&mut journal, plan, &staged)?;
         journal.save(&self.records)
     }
@@ -841,78 +829,7 @@ impl Run {
         let mut journal = locked(&self.journal);
         let lock = locked(&self.lock);
         let lock = lock.as_ref().ok_or("its lock is gone")?;
-        let data_dir = self.tools.data_dir.as_path();
-        let hold = HoldWhere::for_library(&journal.library_root, data_dir);
-        let replaces = journal.plan.as_ref().is_some_and(|p| {
-            p.steps
-                .iter()
-                .any(|s| matches!(s, Step::ReplaceCover { .. }))
-        });
-        if replaces {
-            if let Err(e) = hold.make() {
-                // Then the cover is not replaced; everything else goes in.
-                log::warn!("Staged run {}: {e}", self.run_id);
-            }
-        }
-        let machine = machine_id(data_dir)?;
-        let result = tag_save::with_publish_save_settings(|save| {
-            Publisher {
-                store: self.tools.store,
-                hold: &hold,
-                journal_dir: &self.records,
-                machine_id: &machine,
-                save,
-                cancel: None,
-                same_song: &facts::same_song,
-                check_now: &|path| (self.tools.check)(path),
-                keep_failed: Some(data_dir),
-            }
-            .run(&mut journal, lock)
-        })?;
-        let done = match result {
-            RunResult::Done(done) => done,
-            RunResult::Blocked(Blocked::DriveAway) => return Ok(later(LATER_DRIVE)),
-            RunResult::Blocked(why) => return Err(format!("it could not be carried on ({why:?})")),
-        };
-        let context = after_publish::Context {
-            data_dir,
-            journal_dir: &self.records,
-            machine_id: &machine,
-            notes: self.tools.notes,
-        };
-        let mut warnings = done.kept;
-        match after_publish::run(&context, &mut journal, lock) {
-            Ok(report) => {
-                warnings.extend(report.left);
-                warnings.extend(report.notes);
-                if !report.retry.is_empty() || report.blocked.is_some() {
-                    log::warn!("Staged run {}: {:?}", self.run_id, report.retry);
-                    warnings.push(
-                        "The files are in your library, but some of MeedyaDL's own records \
-                         about them could not be brought up to date."
-                            .to_string(),
-                    );
-                }
-            }
-            Err(e) => {
-                warnings.extend(done.left);
-                warnings.push(format!(
-                    "The files are in your library, but MeedyaDL's own records about them could \
-                     not be brought up to date: {e}"
-                ));
-            }
-        }
-        if journal.state == RunState::Publishing {
-            warnings.push(
-                "Some files could not be moved into your library yet. They are kept in this \
-                 download's working folder."
-                    .to_string(),
-            );
-        }
-        Ok(StagedEnd {
-            end: End::Moved,
-            warnings,
-        })
+        carry_out(&self.tools, &self.records, &mut journal, lock, None)
     }
 
     /// Points the queue item at the published files, if it is still this run's
@@ -971,6 +888,124 @@ impl Run {
         }
         end
     }
+}
+
+/// The plan for `staged`, from fresh facts of the library. Blocks.
+pub(super) fn make_plan(
+    tools: &Tools,
+    journal: &RunJournal,
+    staged: &[StagedFile],
+    search: &AlbumSearch,
+    stop: &AtomicBool,
+) -> Result<PublishPlan, String> {
+    let library = facts::library_files(
+        &journal.library_root,
+        &journal.staging_dir,
+        staged,
+        search,
+        stop,
+        &|path| (tools.check)(path) == SavedVerdict::Passed,
+    );
+    if stop.load(Ordering::Relaxed) {
+        return Err("it was stopped".into());
+    }
+    let library = library.unwrap_or_else(|e| {
+        // Not "the library is empty": every file then goes in beside
+        // whatever is there, and nothing is replaced.
+        log::warn!("Staged run {}: {e}", journal.run_id);
+        Default::default()
+    });
+    Ok(plan_publish(&PlanInput {
+        run_id: journal.run_id.clone(),
+        staged: staged.to_vec(),
+        library: library.files,
+        existing_folders: library.existing_folders,
+        overwrite: false,
+    }))
+}
+
+/// Carries out the saved plan, then brings the records that name the files up
+/// to date. `cancel` is looked at before the first file only. Blocks.
+pub(super) fn carry_out(
+    tools: &Tools,
+    records: &Path,
+    journal: &mut RunJournal,
+    lock: &RunLock,
+    cancel: Option<&AtomicBool>,
+) -> Result<StagedEnd, String> {
+    let data_dir = tools.data_dir.as_path();
+    let hold = HoldWhere::for_library(&journal.library_root, data_dir);
+    let replaces = journal.plan.as_ref().is_some_and(|p| {
+        p.steps
+            .iter()
+            .any(|s| matches!(s, Step::ReplaceCover { .. }))
+    });
+    if replaces {
+        if let Err(e) = hold.make() {
+            // Then the cover is not replaced; everything else goes in.
+            log::warn!("Staged run {}: {e}", journal.run_id);
+        }
+    }
+    let machine = machine_id(data_dir)?;
+    let result = tag_save::with_publish_save_settings(|save| {
+        Publisher {
+            store: tools.store,
+            hold: &hold,
+            journal_dir: records,
+            machine_id: &machine,
+            save,
+            cancel,
+            same_song: &facts::same_song,
+            check_now: &|path| (tools.check)(path),
+            keep_failed: Some(data_dir),
+        }
+        .run(journal, lock)
+    })?;
+    let done = match result {
+        RunResult::Done(done) => done,
+        RunResult::Blocked(Blocked::DriveAway) => return Ok(later(LATER_DRIVE)),
+        RunResult::Blocked(Blocked::Cancelled) => return Ok(StagedEnd::plain(End::Quitting)),
+        RunResult::Blocked(why) => return Err(format!("it could not be carried on ({why:?})")),
+    };
+    let context = after_publish::Context {
+        data_dir,
+        journal_dir: records,
+        machine_id: &machine,
+        notes: tools.notes,
+    };
+    let mut warnings = done.kept;
+    match after_publish::run(&context, journal, lock) {
+        Ok(report) => {
+            warnings.extend(report.left);
+            warnings.extend(report.notes);
+            if !report.retry.is_empty() || report.blocked.is_some() {
+                log::warn!("Staged run {}: {:?}", journal.run_id, report.retry);
+                warnings.push(
+                    "The files are in your library, but some of MeedyaDL's own records \
+                     about them could not be brought up to date."
+                        .to_string(),
+                );
+            }
+        }
+        Err(e) => {
+            warnings.extend(done.left);
+            warnings.push(format!(
+                "The files are in your library, but MeedyaDL's own records about them could \
+                 not be brought up to date: {e}"
+            ));
+        }
+    }
+    if journal.state == RunState::Publishing {
+        warnings.push(
+            "Some files could not be moved into your library yet. They are kept in this \
+             download's working folder."
+                .to_string(),
+        );
+    }
+    Ok(StagedEnd {
+        end: End::Moved,
+        warnings,
+    })
 }
 
 fn later(why: &str) -> StagedEnd {
@@ -1085,6 +1120,9 @@ pub(crate) struct StagedRuns {
     cancelled: HashSet<String>,
     /// Runs nothing holds, or will hold again.
     dropped: Vec<LetGo>,
+    /// The runs the saved queue named for its items at this start, whether or
+    /// not the items go on in them.
+    from_last_time: HashSet<String>,
 }
 
 /// One entry of [`StagedRuns::dropped`].
@@ -1140,9 +1178,15 @@ impl StagedRuns {
     }
 
     fn restored_when(&mut self, ready: bool, run_id: Option<String>) -> Option<String> {
+        self.from_last_time.extend(run_id.clone());
         let run_id = run_id.filter(|_| ready);
         self.failed.extend(run_id.clone());
         run_id
+    }
+
+    /// Whether the saved queue named this run for one of its items.
+    pub(super) fn was_named_last_time(&self, run_id: &str) -> bool {
+        self.from_last_time.contains(run_id)
     }
 }
 
@@ -1235,7 +1279,7 @@ fn could_not_discard(tools: &Tools, run_id: &str, why: &str) {
 
 /// Whether `dir` holds no file at all. A folder that cannot be read counts as
 /// holding one; one that is not there does not.
-fn holds_no_file(dir: &Path) -> bool {
+pub(super) fn holds_no_file(dir: &Path) -> bool {
     match facts::list_staged(dir, &AtomicBool::new(false)) {
         Ok(files) => files.is_empty(),
         Err(_) => matches!(
@@ -1258,7 +1302,7 @@ async fn holds_no_file_now(dir: &Path) -> bool {
 /// computer's, nothing has been moved yet, and the folder is a real folder
 /// (not a shortcut) standing directly in one of MeedyaDL's working folders
 /// under the run's own name. Can be done again after a stop. Blocks.
-fn discard_run(data_dir: &Path, records: &Path, lock: &RunLock) -> Result<(), String> {
+pub(super) fn discard_run(data_dir: &Path, records: &Path, lock: &RunLock) -> Result<(), String> {
     let run_id = lock.run_id();
     let Some(mut journal) = RunJournal::load(records, run_id)? else {
         return Ok(());

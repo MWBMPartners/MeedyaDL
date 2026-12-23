@@ -132,6 +132,13 @@ pub struct FileProgress {
     pub result: FileResult,
 }
 
+impl FileProgress {
+    /// Whether it is a song or music video.
+    pub fn kind_is_song(&self) -> bool {
+        matches!(self.kind, Kind::Media { .. })
+    }
+}
+
 /// The record of one run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunJournal {

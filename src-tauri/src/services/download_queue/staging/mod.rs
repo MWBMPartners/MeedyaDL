@@ -29,9 +29,11 @@
 //     throws it away. The download code calls only this and `writers`.
 //
 // `live::begin` returns at once while `STAGING_ROUTE_READY` is false (D-155),
-// so no download takes this route yet; the rest is reached by tests only.
-// Not built: picking up an unfinished run at the next start (step 9 of
-// `docs/plans/2026-12-23-1448-s4e-s4g-brief.md`).
+// so no download takes this route yet.
+//
+//   - `recover` — at start-up, finishes what an earlier session left. It runs
+//     whenever there are records, also with the route off, and does nothing at
+//     all when there are none.
 //
 // The parts that move files
 // (`publish`, `failed_keep`) are built on the shared library's publishing code
@@ -48,4 +50,5 @@ pub(crate) mod journal;
 pub(crate) mod live;
 pub(crate) mod plan;
 pub(crate) mod publish;
+pub(crate) mod recover;
 pub(crate) mod writers;

@@ -26,8 +26,8 @@
 //     and the others carry on;
 //   - the run counts as published only when nothing stayed behind.
 //
-// Called through `live`, which no download reaches yet: the download route
-// still writes straight into the library, see decision D-155.
+// Called through `live` and `recover`. No download takes this route yet: they
+// still write straight into the library, see decision D-155.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};

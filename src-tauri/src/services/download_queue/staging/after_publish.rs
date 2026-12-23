@@ -26,7 +26,7 @@
 //   - no media file is changed. The only file removed is a staged album
 //     record, after its content is in the library's.
 //
-// Called through `live`, which no download reaches yet (decision D-155).
+// Called through `live` and `recover`; no download takes this route yet (decision D-155).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;

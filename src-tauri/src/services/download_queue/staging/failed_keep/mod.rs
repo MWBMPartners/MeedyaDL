@@ -23,15 +23,16 @@
 // The list is changed only under its own lock and written whole. Each entry is
 // also locked while it is worked on.
 //
-// NOT CALLED by the live download path (the download route is not staged, see
-// D-155). The check-and-repair step and the real Trash are supplied by the
-// caller, which does not exist yet.
+// [`at_start`] is called by `recover`, after unfinished downloads have been
+// dealt with and only when there is a list. Nothing adds to the list while the
+// download route is not staged (D-155). `recover` checks a kept song again; it
+// does not repair it yet.
 
 use std::collections::HashMap;
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 use meedya_core::metadata::publish as pubs;
@@ -56,7 +57,7 @@ pub const KEEP_DAYS: i64 = 30;
 /// have eight-character names, so this is never one of them.
 pub const KEPT_DIR_NAME: &str = "kept";
 
-const LIST_FILE: &str = "failed-songs.json";
+pub(super) const LIST_FILE: &str = "failed-songs.json";
 const LOCK_FILE: &str = "failed-songs.lock";
 const LIST_VERSION: u32 = 1;
 
@@ -475,6 +476,9 @@ pub struct AtStart<'a> {
     pub library_passes: &'a dyn Fn(&Path) -> bool,
     pub trash_kind: &'a dyn Fn(&Path) -> pubs::TrashKind,
     pub to_trash: &'a dyn Fn(&Path) -> io::Result<()>,
+    /// Songs not to be looked at at all this time: their drive does not
+    /// answer.
+    pub skip: &'a dyn Fn(&KeptSong) -> bool,
 }
 
 /// What one start did.
@@ -496,6 +500,9 @@ pub struct StartReport {
 pub fn at_start(data_dir: &Path, now: i64, deps: &AtStart<'_>) -> Result<StartReport, String> {
     let mut report = StartReport::default();
     for listed in list(data_dir)? {
+        if (deps.skip)(&listed) || deps.stop.load(Ordering::Relaxed) {
+            continue;
+        }
         let Some(lock) = RunLock::try_take(deps.publisher.journal_dir, &listed.id)? else {
             continue;
         };

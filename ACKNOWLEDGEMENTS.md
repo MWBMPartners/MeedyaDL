@@ -100,6 +100,7 @@ exact number.
 | tracing | 0.1 | MIT | Structured logging |
 | tracing-appender | 0.2 | MIT | Daily-rotating file output for `tracing` logs |
 | tracing-subscriber | 0.3 | MIT | `tracing` event collector and formatter (stderr + file) |
+| trash | 5.4 | MIT | Moves a file to the system Trash (a kept song that failed its check and ran out of time). Already part of the dependency tree through `meedya-core`; listed because the app calls it directly |
 | url | 2.5 | MIT/Apache-2.0 | URL parsing |
 | icu_normalizer | 2.4 | Unicode-3.0 | Comparing folder names with accented letters (library check) |
 | uuid | 1.29 | MIT/Apache-2.0 | UUID generation |

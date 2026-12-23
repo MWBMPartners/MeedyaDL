@@ -2147,6 +2147,17 @@ fn wait_for_gate(closing: &AtomicBool) -> bool {
     true
 }
 
+/// Waits until earlier saves have been finished off, so that saving and
+/// publishing may begin. `false` when MeedyaDL is closing or saving never
+/// started.
+pub(crate) async fn wait_until_open() -> bool {
+    tauri::async_runtime::spawn_blocking(|| {
+        APP.get().is_some_and(|(_, closing)| wait_for_gate(closing))
+    })
+    .await
+    .unwrap_or(false)
+}
+
 /// Tries again each change that could not be saved. Local files only, so it
 /// works offline. Runs on a blocking thread, one file at a time, each under
 /// its own write lock and never two at once.

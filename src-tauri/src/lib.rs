@@ -1984,6 +1984,18 @@ pub fn run() {
             // nothing waits for it.
             services::engine_env::migrate::start(app.handle());
 
+            // Did an earlier session leave a download part-way through moving
+            // into the library (#1448)? Only looks. When there is nothing,
+            // which is every start while no download takes that route, nothing
+            // below changes; when there is, no restored download starts until
+            // it has been dealt with.
+            let unfinished = {
+                use tauri::Manager;
+                let queue: tauri::State<'_, services::download_queue::QueueHandle> =
+                    app.state();
+                services::download_queue::staging::recover::look(app.handle(), queue.inner())
+            };
+
             // Restore any persisted queue items and schedule delayed processing
             setup_queue_recovery(app, &startup_settings.clone().unwrap_or_default());
 
@@ -1998,7 +2010,24 @@ pub fn run() {
                     app.handle().clone(),
                     queue.inner().clone(),
                 );
-                tauri::async_runtime::spawn(repairs);
+                match unfinished {
+                    None => {
+                        tauri::async_runtime::spawn(repairs);
+                    }
+                    // Repairs and saves come after it: it brings the places
+                    // they are noted for up to date.
+                    Some(found) => {
+                        let finish = services::download_queue::staging::recover::run_at_start(
+                            app.handle().clone(),
+                            queue.inner().clone(),
+                            found,
+                        );
+                        tauri::async_runtime::spawn(async move {
+                            finish.await;
+                            repairs.await;
+                        });
+                    }
+                }
             }
 
             // Spawn the external queue watchdog (#818). Runs on its own

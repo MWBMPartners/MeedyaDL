@@ -728,6 +728,13 @@ fs2 = "0.4.3"
 # @see https://v2.tauri.app/plugin/opener/
 tauri-plugin-opener = "2"
 
+# trash -- Moves a file to the system's Trash (Recycle Bin). Used for one
+# thing: a song that failed its check and was kept for 30 days without being
+# put right (#1448, D-146). The shared meedya-core library already brings the
+# same version in; listed because the app now calls it directly.
+# @see https://docs.rs/trash/
+trash = "5"
+
 # ============================================================
 # [dev-dependencies] -- Dependencies used only during testing
 # ============================================================
