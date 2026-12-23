@@ -1344,13 +1344,12 @@ fn a_staged_file_that_cannot_be_read_for_a_moment_is_tried_again() {
     let r = rig();
     let staged = fill(&r, &[("A/01.m4a", "one"), ("A/01.lrc", "words")]);
     let mut j = record(&r, &planned(&staged, &[], false), &staged);
-    // A file where the folder was: looking inside it fails.
-    rename(&r, &format!("{RUN}/A"), &format!("{RUN}/A.away"));
-    write(&r, &format!("{RUN}/A"), "in the way");
+    // Marked as unreadable rather than blocked on disk: Windows reports a
+    // path through a file as "not there", which is a different thing.
+    mark(&locate::UNREADABLE, &r, &format!("{RUN}/A/01.m4a"));
     run(&r, &mut j);
     assert_eq!(j.state, RunState::Publishing);
-    std::fs::remove_file(r.dir.path().join(RUN).join("A")).unwrap();
-    rename(&r, &format!("{RUN}/A.away"), &format!("{RUN}/A"));
+    locate::UNREADABLE.with(|u| u.borrow_mut().clear());
     let out = run(&r, &mut j);
     assert!(out.left.is_empty(), "{:?}", out.left);
     assert_eq!(read(&r, "lib/A/01.lrc"), "words");

@@ -53,6 +53,16 @@ fn read_fingerprint(path: &Path) -> io::Result<String> {
 thread_local!(pub(super) static UNREADABLE: std::cell::RefCell<Vec<PathBuf>> =
     const { std::cell::RefCell::new(Vec::new()) });
 
+/// What stands at `path`, without following a shortcut. Tests can make this
+/// fail for a path, which no real disk does the same way on every system.
+pub(super) fn stat(path: &Path) -> io::Result<std::fs::Metadata> {
+    #[cfg(test)]
+    if UNREADABLE.with(|u| u.borrow().iter().any(|p| p == path)) {
+        return Err(io::Error::other("made unreadable by a test"));
+    }
+    path.symlink_metadata()
+}
+
 /// Whether nothing at all stands at `path`. Not being able to look is not
 /// the same thing.
 pub(super) fn is_gone(path: &Path) -> bool {

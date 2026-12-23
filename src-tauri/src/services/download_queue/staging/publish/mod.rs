@@ -46,8 +46,8 @@ use crate::utils::working_folders::marker_files;
 
 mod locate;
 use locate::{
-    composed, identical, is_gone, is_plain_file, locate, matches_record, same_content, Cannot,
-    Located,
+    composed, identical, is_gone, is_plain_file, locate, matches_record, same_content, stat,
+    Cannot, Located,
 };
 
 #[cfg(test)]
@@ -567,7 +567,7 @@ impl Publisher<'_> {
                 continue;
             }
             let path = journal.staging_dir.join(&journal.files[i].staged);
-            match path.symlink_metadata() {
+            match stat(&path) {
                 Ok(found) if found.is_file() => {
                     any |= !journal.files[i].started;
                     journal.files[i].started = true;
