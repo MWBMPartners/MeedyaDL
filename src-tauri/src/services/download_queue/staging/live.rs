@@ -1371,17 +1371,26 @@ impl Drop for Run {
             let data_dir = tools.data_dir.clone();
             let only_if_empty = what == AtEnd::Leave;
             let done = tokio::task::spawn_blocking(move || {
-                if only_if_empty && !holds_no_file(&run_dir) {
-                    return Err("a file appeared in it".to_string());
-                }
-                discard_run(&data_dir, &records, &lock)
+                let done = if only_if_empty && !holds_no_file(&run_dir) {
+                    Err("a file appeared in it".to_string())
+                } else {
+                    discard_run(&data_dir, &records, &lock)
+                };
+                // Handed back, so the outcome is said before the run is let go.
+                (done, lock)
             })
             .await;
+            let (done, lock) = match done {
+                Ok((done, lock)) => (Ok(done), Some(lock)),
+                Err(e) => (Err(e), None),
+            };
             match done {
                 Ok(Ok(())) => {
                     if !empty {
                         (tools.say)(THROWN_AWAY);
                     }
+                    // Never held while waiting for the queue.
+                    drop(lock);
                     let mut q = queue.lock().await;
                     if let Some(item) = q.items.iter_mut().find(|i| {
                         i.status.id == attempt.id && i.staging_run.as_deref() == Some(&*run_id)
