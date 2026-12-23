@@ -275,7 +275,8 @@ async fn without_a_list_the_person_is_asked_and_only_a_yes_installs() {
     let ask = |accept| Request {
         engine: "votify",
         package: "votify",
-        version: Some("1.9.9"),
+        // A version no list is kept for.
+        version: Some("1.9.8"),
         accept_unchecked: accept,
     };
     match plan(&fake, &ask(false), "macos").await.unwrap() {

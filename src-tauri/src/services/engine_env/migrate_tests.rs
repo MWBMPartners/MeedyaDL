@@ -22,7 +22,8 @@ async fn an_engine_in_the_shared_python_gets_its_own_environment_first() {
         MACOS,
         "votify",
         "votify",
-        Some("1.9.9"),
+        // A tested version no list is kept for.
+        Some("1.9.7"),
     )
     .await
     .unwrap();
@@ -33,6 +34,27 @@ async fn an_engine_in_the_shared_python_gets_its_own_environment_first() {
     // Moving out only builds; taking it out of the shared Python is a
     // separate step the caller takes afterwards.
     assert!(pip_calls(&fake, "uninstall").is_empty());
+}
+
+#[tokio::test]
+async fn a_listed_tested_version_is_taken_over_an_unlisted_shared_one() {
+    let (dir, mut fake) = setup();
+    fake.managed_version = Some("1.9.8");
+    // What the new environment reports: the version from the committed list.
+    fake.installed_version = "1.9.9";
+    let moved = move_out(
+        &fake,
+        the_env(&fake),
+        dir.path(),
+        MACOS,
+        "votify",
+        "votify",
+        Some("1.9.9"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(moved, Some(("1.9.9".to_string(), true)));
+    assert!(read_record(dir.path(), "votify").unwrap().checked);
 }
 
 #[tokio::test]
