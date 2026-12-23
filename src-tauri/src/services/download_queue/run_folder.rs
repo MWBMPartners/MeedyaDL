@@ -423,9 +423,12 @@ mod tests {
             PathBuf::from("/music/.MeedyaDL_temp.nosync/ab12cd34")
         );
         assert_eq!(staged.library, plain.library);
+        // By its parts: Windows joins folder names with a backslash.
         assert_eq!(
-            staged.folder_for_gamdl(V4),
-            Some("/music/.MeedyaDL_temp.nosync/ab12cd34")
+            staged.folder_for_gamdl(V4).map(std::path::Path::new),
+            Some(std::path::Path::new(
+                "/music/.MeedyaDL_temp.nosync/ab12cd34"
+            ))
         );
     }
 
