@@ -11,6 +11,8 @@
 //   - `plan` — the PURE planner: from the staged files and the facts read
 //     once from the library it says what happens to each file. It reads no
 //     disk and moves nothing.
+//   - `facts` — reads what the planner is given: the files of a run folder
+//     and what the library holds where they are going. Read only.
 //
 // Also here: `publish` (carries a plan out) and `failed_keep` (S4d, S4f), tested
 // on temporary folders and not yet called by the live path (decision D-155).
@@ -23,6 +25,7 @@
 
 #![allow(dead_code)]
 
+pub(crate) mod facts;
 pub(crate) mod failed_keep;
 pub(crate) mod journal;
 pub(crate) mod plan;
