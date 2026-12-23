@@ -18,6 +18,10 @@ struct Rig {
     queue: QueueHandle,
     shutdown: ShutdownSignal,
     settings: AppSettings,
+    /// Whether Windows' limits on the length of a path apply. Off on every
+    /// computer: the temporary folder of a Windows test computer is itself too
+    /// long for them.
+    windows: bool,
     said: Arc<Mutex<Vec<String>>>,
     store: &'static WriteStore,
     notes: &'static Store,
@@ -46,7 +50,10 @@ impl Begun {
 
 impl Rig {
     async fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
+        Self::new_in(tempfile::tempdir().unwrap()).await
+    }
+
+    async fn new_in(dir: tempfile::TempDir) -> Self {
         for d in ["lib", "data"] {
             std::fs::create_dir_all(dir.path().join(d)).unwrap();
         }
@@ -67,6 +74,7 @@ impl Rig {
                 staging_enabled: true,
                 ..Default::default()
             },
+            windows: false,
             said: Arc::default(),
             store,
             notes,
@@ -135,6 +143,7 @@ impl Rig {
         let folder = RunFolder::choose(options.output_path.as_deref(), lib.to_str(), || None);
         let (folder, run) = begin_with(
             ready,
+            self.windows,
             self.tools(),
             &self.settings,
             Start {
@@ -245,6 +254,32 @@ async fn with_the_route_off_nothing_changes_and_nothing_is_written() {
     assert!(rig.begin().await.run.is_none());
     assert!(!rig.records().exists());
     assert!(locked(&rig.said).is_empty());
+}
+
+/// A library whose folder names leave too little room keeps the ordinary route
+/// on Windows, and only there.
+#[tokio::test]
+async fn a_long_library_folder_is_not_staged_on_windows() {
+    for windows in [true, false] {
+        let long = tempfile::Builder::new().prefix(&"m".repeat(60)).tempdir();
+        let mut rig = Rig::new_in(long.unwrap()).await;
+        rig.windows = windows;
+        let begun = rig.begin().await;
+        assert_eq!(begun.run.is_none(), windows);
+        assert_eq!(rig.said("too long for Windows"), windows);
+        if windows {
+            assert_eq!(begun.folder.dir, rig.lib());
+            assert!(!rig.lib().join(STAGING_DIR_NAME).exists());
+        }
+    }
+}
+
+/// The app applies the rule on Windows.
+#[test]
+fn the_app_passes_in_whether_it_runs_on_windows() {
+    let live = include_str!("../live.rs");
+    let body = live.split("pub(crate) async fn begin(").nth(1).unwrap();
+    assert!(body.contains("let windows = cfg!(windows);\n    begin_with(true, windows, "));
 }
 
 /// The app itself asks nothing and reads nothing while the route is off.

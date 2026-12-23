@@ -202,17 +202,20 @@ pub(crate) async fn begin(
     }
     let settings = load_settings_for_queue(app);
     let tools = Tools::of(app, &start.attempt.id);
-    begin_with(true, tools, &settings, start, folder, |asked| {
+    let windows = cfg!(windows);
+    begin_with(true, windows, tools, &settings, start, folder, |asked| {
         RunFolder::resolve(app, asked)
     })
     .await
 }
 
-/// [`begin`] with "is the route ready?" and the app's side passed in.
+/// [`begin`] with "is the route ready?", "do Windows' limits on the length of
+/// a path apply?" and the app's side passed in.
 /// `resolve` works out the folder for the options a download was asked for
 /// with.
 pub(super) async fn begin_with(
     ready: bool,
+    windows: bool,
     tools: Tools,
     settings: &AppSettings,
     start: Start<'_>,
@@ -260,7 +263,7 @@ pub(super) async fn begin_with(
             held_files::same_drive,
         )),
         library,
-        windows: cfg!(windows),
+        windows,
     })
     .await;
     let service = start.apple_music.then_some(MediaServiceId::AppleMusic);
