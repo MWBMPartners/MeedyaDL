@@ -202,6 +202,7 @@ fn with_publisher<T>(r: &Rig, answers: &Answers, f: impl FnOnce(&Publisher<'_>) 
         cancel: None,
         same_song: &same,
         check_now: &check,
+        keep_failed: None,
     })
 }
 
@@ -1354,4 +1355,60 @@ fn a_staged_file_that_cannot_be_read_for_a_moment_is_tried_again() {
     let out = run(&r, &mut j);
     assert!(out.left.is_empty(), "{:?}", out.left);
     assert_eq!(read(&r, "lib/A/01.lrc"), "words");
+}
+
+#[test]
+fn a_stop_anywhere_while_keeping_a_failed_song_is_carried_on_to_the_same_end() {
+    use crate::services::download_queue::staging::failed_keep;
+    for stop in 0.. {
+        let r = rig();
+        let mut staged = fill(&r, &[("A/01.m4a", "broken"), ("A/01.lrc", "words")]);
+        staged[0].verdict = SavedVerdict::Failed;
+        let mut journal = record(&r, &planned(&staged, &[], false), &staged);
+        let data = r.dir.path().join("data");
+        let carry = |journal: &mut RunJournal| {
+            let lock = RunLock::try_take(&r.journals, "run1").unwrap().unwrap();
+            with_publisher(&r, &GOOD, |p| {
+                Publisher {
+                    keep_failed: Some(&data),
+                    ..*p
+                }
+                .run(journal, &lock)
+            })
+        };
+        let seen = Rc::new(RefCell::new(0));
+        let count = seen.clone();
+        fault::set(move |_| {
+            let n = *count.borrow();
+            *count.borrow_mut() += 1;
+            n == stop
+        });
+        let first = carry(&mut journal);
+        fault::clear();
+        if first.is_err() {
+            // As after a restart: from the saved record, if one was saved.
+            if let Some(saved) = RunJournal::load(&r.journals, "run1").unwrap() {
+                journal = saved;
+            }
+            carry(&mut journal).unwrap();
+        }
+        let songs = failed_keep::list(&data).unwrap();
+        assert_eq!(songs.len(), 1, "point {stop}");
+        assert_eq!(songs[0].files.len(), 2, "point {stop}");
+        let held = |rel: &str| std::fs::read_to_string(songs[0].folder.join(rel)).unwrap();
+        assert_eq!(held("A/01.m4a"), "broken", "point {stop}");
+        assert_eq!(held("A/01.lrc"), "words", "point {stop}");
+        assert!(
+            journal
+                .files
+                .iter()
+                .all(|f| matches!(f.result, FileResult::KeptAside { .. })),
+            "point {stop}: {:?}",
+            journal.files
+        );
+        assert!(!exists(&r, "lib/A/01.m4a"), "point {stop}");
+        if first.is_ok() {
+            break;
+        }
+    }
 }

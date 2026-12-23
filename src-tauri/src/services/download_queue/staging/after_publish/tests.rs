@@ -149,6 +149,7 @@ impl Rig {
             cancel: None,
             same_song: &|_, _| false,
             check_now: &|_| SavedVerdict::Passed,
+            keep_failed: None,
         }
         .run(&mut journal, &lock)
         .unwrap();

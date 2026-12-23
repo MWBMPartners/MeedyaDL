@@ -15,13 +15,13 @@
 //     and what the library holds where they are going. Read only.
 //
 // Also here: `publish` (carries a plan out), `after_publish` (S4e: brings the
-// records that name the files up to date) and `failed_keep` (S4f), tested
-// on temporary folders and not yet called by the live path (decision D-155).
+// records that name the files up to date) and `failed_keep` (S4f: the list of
+// songs that failed their check, which `publish` hands them to), tested on
+// temporary folders and not yet called by the live path (decision D-155).
 //
-// Nothing here is called by the live download path, and nothing here moves or
-// deletes a person's file. The part that carries a plan out (`publish`) is
-// built on the shared library's publishing code (MeedyaSuite-core #125) but is
-// not called yet. Where the folders live and their marker files are in
+// Nothing here is called by the live download path. The parts that move files
+// (`publish`, `failed_keep`) are built on the shared library's publishing code
+// (MeedyaSuite-core #125), and never overwrite. Where the folders live and their marker files are in
 // `utils::working_folders`.
 
 #![allow(dead_code)]

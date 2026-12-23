@@ -20,6 +20,8 @@
 //   - a failure that may pass is tried again by a later run;
 //   - a file is replaced only while it is still the one the plan was made for,
 //     and replacing songs is not supported yet;
+//   - a song that failed its check is handed, with its side files, to the
+//     kept-songs list (`failed_keep`) when the caller gives one, else left;
 //   - one file that cannot be handled is left where it is, with the reason,
 //     and the others carry on;
 //   - the run counts as published only when nothing stayed behind.
@@ -34,6 +36,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use meedya_core::metadata::publish as pubs;
 use meedya_core::metadata::SaveSettings;
 
+use super::failed_keep;
 use super::journal::{
     fingerprint, identity_or_unknown, is_safe_relative, Blocked, FileProgress, FileResult,
     RunJournal, RunLock, RunState, RUN_JOURNAL_VERSION,
@@ -107,6 +110,8 @@ pub struct Outcome {
     pub renamed: Vec<(PathBuf, PathBuf)>,
     /// Plain-English lines for things left where they were.
     pub left: Vec<String>,
+    /// Plain-English lines for songs that failed their check and are kept.
+    pub kept: Vec<String>,
     /// Album records still to be merged, kept apart so they never hide a real
     /// file left behind.
     pub to_merge: Vec<PathBuf>,
@@ -137,6 +142,9 @@ pub struct Publisher<'a> {
     pub same_song: &'a dyn Fn(&Path, &Path) -> bool,
     /// Checks a library file now.
     pub check_now: &'a dyn Fn(&Path) -> SavedVerdict,
+    /// The app data folder, where songs that failed their check are listed
+    /// when they are kept aside; `None` leaves them in the run folder.
+    pub keep_failed: Option<&'a Path>,
 }
 
 /// `wanted`'s name with `suffix` in place of its extension, in its folder.
@@ -508,8 +516,17 @@ impl Publisher<'_> {
             Step::ReplaceCover { file, to } => self.cover(journal, *file, to, hold_place),
             Step::MergeRecord { file, to } => self.record(journal, *file, to, hold_place),
             Step::KeepAside { files, why } => {
+                let failed_song = files.first().is_some_and(|&i| {
+                    let file = &journal.files[i];
+                    file.verdict == SavedVerdict::Failed && matches!(file.kind, Kind::Media { .. })
+                });
+                if let (Some(data_dir), true) = (self.keep_failed, failed_song) {
+                    return self.keep_aside(journal, data_dir, files);
+                }
                 for &i in files {
-                    set_left(journal, i, why);
+                    if journal.files[i].result == FileResult::Waiting {
+                        set_left(journal, i, why);
+                    }
                 }
                 Ok(())
             }
@@ -525,6 +542,105 @@ impl Publisher<'_> {
                 Ok(())
             }
         }
+    }
+
+    /// Hands a song that failed its check, and its side files, to the
+    /// kept-songs list. After a stop part-way the same call carries on. What
+    /// cannot be moved stays in the run folder.
+    fn keep_aside(
+        &self,
+        journal: &mut RunJournal,
+        data_dir: &Path,
+        ids: &[usize],
+    ) -> Result<(), Stop> {
+        let Some(staging_root) = journal.staging_dir.parent().map(Path::to_path_buf) else {
+            for &i in ids {
+                set_left(journal, i, "it failed its check");
+            }
+            return Ok(());
+        };
+        let mut any = false;
+        for &i in ids {
+            let file = &journal.files[i];
+            if file.result == FileResult::Waiting
+                && is_plain_file(&journal.staging_dir.join(&file.staged))
+            {
+                any |= !file.started;
+                journal.files[i].started = true;
+            }
+        }
+        if any {
+            self.save_record(journal, false)?;
+        }
+        let song = &journal.files[ids[0]];
+        let mark = song
+            .sha256
+            .get(..8)
+            .map_or_else(|| ids[0].to_string(), str::to_string);
+        let request = failed_keep::Keep {
+            data_dir,
+            locks_dir: self.journal_dir,
+            staging_root: &staging_root,
+            id: format!("{}-{mark}", journal.run_id),
+            library_root: &journal.library_root,
+            link: journal.links.first().cloned().unwrap_or_default(),
+            song_id: match &song.kind {
+                Kind::Media { id, .. } => id.clone(),
+                _ => None,
+            },
+            now: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX)),
+            files: ids
+                .iter()
+                .map(|&i| {
+                    let file = &journal.files[i];
+                    failed_keep::Source {
+                        path: journal.staging_dir.join(&file.staged),
+                        rel: file.staged.clone(),
+                        len: file.len,
+                        sha256: file.sha256.clone(),
+                    }
+                })
+                .collect(),
+        };
+        fault::at(Point::Change {
+            after: false,
+            files: ids,
+            removes: false,
+        })?;
+        let answers = failed_keep::keep(&request);
+        if !journal.can_look() {
+            return Err(Stop::DriveAway);
+        }
+        match answers {
+            Ok(answers) => {
+                for (&i, answer) in ids.iter().zip(answers) {
+                    if journal.files[i].result != FileResult::Waiting {
+                        continue;
+                    }
+                    match answer {
+                        Ok(at) => journal.files[i].result = FileResult::KeptAside { at },
+                        Err(_) if is_gone(&journal.staging_dir.join(&journal.files[i].staged)) => {
+                            set_left(
+                                journal,
+                                i,
+                                "it is no longer in the working folder, and where it went is not known",
+                            );
+                        }
+                        Err(why) => set_retry(journal, i, &why),
+                    }
+                }
+            }
+            Err(why) => {
+                for &i in ids {
+                    if journal.files[i].result == FileResult::Waiting {
+                        set_retry(journal, i, &why);
+                    }
+                }
+            }
+        }
+        self.changed(journal, ids, false)
     }
 
     /// Before the first change to any of `ids`: says so in the record, and
@@ -1332,6 +1448,10 @@ pub(super) fn outcome(journal: &RunJournal) -> Outcome {
                 file.staged.display()
             )),
             FileResult::ToMerge => out.to_merge.push(file.staged.clone()),
+            FileResult::KeptAside { .. } => out.kept.push(format!(
+                "{} failed its check and was kept, not put in your library.",
+                file.staged.display()
+            )),
             _ => {}
         }
     }
