@@ -11,7 +11,25 @@ Read top-to-bottom before continuing. **This is the single canonical handoff.** 
 
 ---
 
-## ★★★★★★★★★★★★★★★★★★★★★★★★★ LATEST — 2026-12-23: the staging steps of #1448, units 1-4 built (not wired in) — START HERE
+## ★★★★★★★★★★★★★★★★★★★★★★★★★ LATEST — 2026-12-23: the staging steps of #1448, units 1-10 built, the route switched OFF — START HERE
+
+**Asked by the maintainer:** build the staging steps. Build order and audit: `docs/plans/2026-12-23-1448-s4e-s4g-brief.md` (11 units). Units 1 to 10 are built; `STAGING_ROUTE_READY` is false and the setting (`staging_enabled`, settings v21) is hidden, so no download uses any of it.
+
+**What is new since units 1-4:** 5 kept failed songs (`staging/failed_keep`), 6 the hidden setting and route choice, 7 waiting for late writers, 8 the download steps (`staging/live.rs`), 9 finishing an interrupted run at start-up (`staging/recover.rs`), 10 album loudness across old and new songs (`staging/album_loudness.rs`; a real single-song link is left alone, D-139/D-156). Each was reviewed by fresh Claude Opus agents until a round found nothing that matters (Codex not available); the last commit is a comment only and unreviewed.
+
+**Live code that did change for everyone:** settings v21; repair runs use `Route::Private`; kept copies skip MeedyaDL's own working folders; `staging_run` in the queue file; a late-writer counter; the history lock; ReplayGain's album sums moved into shared functions (same values); start-up looks for leftover run records and does nothing when there are none; new direct dependency `trash` (already in the build).
+
+**Before the switch is shown (unit 11):** a real-machine pass on each system (moving files, unplugging a drive part-way, Trash, long Windows paths, cloud folders, real FFmpeg loudness). Then remove the line in `commands/settings.rs` that makes Save keep `staging_enabled` from the file.
+
+**Owner questions open:** (1) what counts as a large replacement (brief, part 4); until answered, Overwrite on uses today's route. (2) Should album loudness be worked out per sound format (today's whole-album run mixes Atmos and lossless copies into one figure)?
+
+**Known limits:** kept songs are only re-checked, never repaired (D-146 not fully met); a single file move, copy or check already under way cannot be interrupted; a cancel made right after a restart, before any staged download, writes no note; working folders with no record are left alone.
+
+**Also:** `claude/vibrant-fermat-gkld6e` and `work-in-progress` carry all of it. No pull request is open.
+
+---
+
+## ★★★★★★★★★★★★★★★★★★★★★★★★★ Previous — 2026-12-23: the staging steps of #1448, units 1-4 built (not wired in)
 
 **Asked by the maintainer:** build the staging steps (#1448 S4e to S4g). Build order and audit: `docs/plans/2026-12-23-1448-s4e-s4g-brief.md` (11 units).
 
