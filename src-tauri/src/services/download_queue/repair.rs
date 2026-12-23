@@ -39,6 +39,7 @@
 
 use super::*;
 
+use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -654,6 +655,10 @@ fn json_of(value: &impl Serialize) -> Result<serde_json::Value, String> {
 /// the facts the file had before the move; otherwise the file is looked at
 /// again. Fields this build does not know are kept. Safe to repeat.
 ///
+/// Notes already under a new place are dealt with as `take_over` does: one
+/// that describes the file there now stays and ours is left where it was;
+/// older ones are removed, and another download that owned one stays failed.
+///
 /// # Errors
 ///
 /// The record cannot be read or written; it is then left as it is.
@@ -675,15 +680,53 @@ pub(crate) fn relocate(
     let mut value: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|e| fail(e.to_string()))?;
     let mut any = false;
+    // Older notes to take away, by their place in each list, and the
+    // downloads that lose a file by it.
+    let mut old_repairs = BTreeSet::new();
+    let mut old_checks = BTreeSet::new();
+    let mut old_subtitles = BTreeSet::new();
+    let mut lost = BTreeSet::new();
     for moved in moves {
         let to = json_of(&moved.to).map_err(fail)?;
+        let now = crate::utils::tag_save::file_facts(&moved.to).ok();
+        let moving: BTreeSet<&str> = (known.repairs.iter().map(|r| (&r.path, &r.download)))
+            .chain(known.checks.iter().map(|c| (&c.path, &c.download)))
+            .filter(|(path, _)| **path == moved.from)
+            .map(|(_, download)| download.as_str())
+            .collect();
+        let current = (known.repairs.iter().map(|r| (&r.path, &r.facts)))
+            .chain(known.checks.iter().map(|c| (&c.path, &c.facts)))
+            .any(|(path, facts)| *path == moved.to && now.as_ref() == Some(facts));
+        let follows = !moving.is_empty() && !current;
+        if follows {
+            for (i, repair) in known.repairs.iter().enumerate() {
+                if repair.path == moved.to {
+                    old_repairs.insert(i);
+                    if !moving.contains(repair.download.as_str()) {
+                        lost.insert(repair.download.clone());
+                    }
+                }
+            }
+            for (i, check) in known.checks.iter().enumerate() {
+                if check.path == moved.to {
+                    old_checks.insert(i);
+                    if !moving.contains(check.download.as_str()) {
+                        lost.insert(check.download.clone());
+                    }
+                }
+            }
+        }
+        if known.subtitles.iter().any(|s| s.video == moved.from) {
+            let older = known.subtitles.iter().enumerate();
+            old_subtitles.extend(older.filter(|(_, s)| s.video == moved.to).map(|(i, _)| i));
+        }
         let new_facts = |stored: &FileFacts| {
             moved
                 .after
                 .filter(|_| moved.before.as_ref() == Some(stored))
         };
         for (i, repair) in known.repairs.iter().enumerate() {
-            if repair.path != moved.from {
+            if !follows || repair.path != moved.from {
                 continue;
             }
             let entry = &mut value["repairs"][i];
@@ -698,7 +741,7 @@ pub(crate) fn relocate(
             any = true;
         }
         for (i, check) in known.checks.iter().enumerate() {
-            if check.path != moved.from {
+            if !follows || check.path != moved.from {
                 continue;
             }
             let entry = &mut value["checks"][i];
@@ -718,6 +761,21 @@ pub(crate) fn relocate(
     }
     if !any {
         return Ok(());
+    }
+    for (list, gone) in [
+        ("repairs", old_repairs),
+        ("checks", old_checks),
+        ("subtitles", old_subtitles),
+    ] {
+        if let Some(entries) = value.get_mut(list).and_then(|v| v.as_array_mut()) {
+            // From the end, so the places still to go do not shift.
+            for i in gone.into_iter().rev() {
+                entries.remove(i);
+            }
+        }
+    }
+    if let Some(items) = value.get_mut("failed_items").and_then(|v| v.as_array_mut()) {
+        items.retain(|f| !f["download"].as_str().is_some_and(|d| lost.contains(d)));
     }
     let bytes = serde_json::to_vec_pretty(&value).map_err(|e| fail(e.to_string()))?;
     crate::utils::atomic_write::atomic_write_private(

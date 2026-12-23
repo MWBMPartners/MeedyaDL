@@ -180,7 +180,7 @@ fn dedupe_history_entries(mut entries: Vec<HistoryEntry>) -> Vec<HistoryEntry> {
 /// published download's path up to date cannot drop another writer's change.
 static HISTORY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn hold_history() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn hold_history() -> std::sync::MutexGuard<'static, ()> {
     // The write is atomic, so the lock is still good after a panic.
     HISTORY_LOCK
         .lock()

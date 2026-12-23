@@ -1061,6 +1061,10 @@ impl Store {
     /// follows the file but keeps its old facts, so nothing is written to a
     /// file that could not be shown to be the one moved.
     ///
+    /// A note already under the new place that describes the file there now
+    /// stays, and ours is left where it was; an older one is removed with its
+    /// change.
+    ///
     /// # Errors
     ///
     /// The notes cannot be read or written; they are then left as they are.
@@ -1079,6 +1083,13 @@ impl Store {
         let Some(before) = moved.before.filter(|f| f.changed.is_some()) else {
             return Ok(());
         };
+        let now = file_facts(&moved.to).ok();
+        if known
+            .iter()
+            .any(|n| n.pending.path == moved.to && now.is_some() && n.facts == now)
+        {
+            return Ok(());
+        }
         let mut any = false;
         for (note, value) in known.iter().zip(&mut list) {
             if note.pending.path != moved.from || note.facts != Some(before) {
@@ -1092,8 +1103,15 @@ impl Store {
             any = true;
         }
         if any {
+            let older: Vec<bool> = known.iter().map(|n| n.pending.path == moved.to).collect();
+            let mut next = older.iter();
+            list.retain(|_| !next.next().copied().unwrap_or(false));
             write_json(&self.retries, &list, "the files to save again")
                 .map_err(|e| fail(e.to_string()))?;
+            let gone = known.iter().zip(&older).filter(|(_, older)| **older);
+            for name in gone.filter_map(|(n, _)| n.change_file.as_deref()) {
+                self.delete_change(name);
+            }
         }
         Ok(())
     }

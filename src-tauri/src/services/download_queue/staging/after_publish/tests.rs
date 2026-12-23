@@ -462,8 +462,8 @@ fn a_new_album_record_is_merged_without_forgetting_the_old_one() {
     assert_eq!(journal.state, RunState::Published);
     assert!(!r.staged("A/manifest.meedyadl").exists());
 
-    // A stop after the write but before the staged one was removed: the merge
-    // is repeated to the same effect.
+    // A stop after the write but before the staged one was removed: only the
+    // removal is done.
     r.write(&format!("{RUN}/A/manifest.meedyadl"), &staged);
     journal.files[1].result = FileResult::ToMerge;
     journal.state = RunState::Updating;
@@ -615,4 +615,181 @@ fn a_run_still_publishing_keeps_its_album_record_and_history_waiting() {
     );
     assert_eq!(journal.state, RunState::Publishing);
     assert!(!journal.records_updated);
+}
+
+/// The library's record says lyrics are done for `01.m4a`; a new run of the
+/// same link and format names only a file that does not go in.
+#[test]
+fn a_step_whose_files_all_stayed_out_does_not_empty_the_librarys_list() {
+    let r = Rig::new();
+    r.write(
+        "lib/A/manifest.meedyadl",
+        &manifest("alac", "a", &["01.m4a"], vec![]),
+    );
+    r.write(&format!("{RUN}/A/02.m4a"), "kept");
+    r.write(
+        &format!("{RUN}/A/manifest.meedyadl"),
+        &manifest("alac", "b", &["02.m4a"], vec![]),
+    );
+    let mut journal = r.publish("run1", &["A/02.m4a", "A/manifest.meedyadl"], &["A/02.m4a"]);
+    assert_eq!(r.apply(&mut journal).retry, Vec::<String>::new());
+    let m = parsed(&r.read("lib/A/manifest.meedyadl"));
+    assert_eq!(stage_files(&m, "alac"), ["01.m4a"]);
+
+    // The same for a step that only named failures.
+    let mut staged = parsed(&manifest("alac", "b", &[], vec![]));
+    let stages = staged.sources[0].enrichment.as_mut().unwrap();
+    stages.get_mut("lyrics").unwrap().failed_files = vec!["02.m4a".into()];
+    let gone = Named {
+        fate: Fate::Gone,
+        len: 4,
+    };
+    rename_in(&mut staged, &BTreeMap::from([("02.m4a".to_string(), gone)]));
+    assert!(staged.sources[0].enrichment.as_ref().unwrap().is_empty());
+}
+
+#[test]
+fn doing_it_again_leaves_a_later_downloads_album_record_alone() {
+    let r = Rig::new();
+    r.write("lib/A/01.m4a", "another song already here");
+    r.write(&format!("{RUN}/A/01.m4a"), "song");
+    r.write(
+        &format!("{RUN}/A/manifest.meedyadl"),
+        &manifest("alac", "a", &["01.m4a"], vec![]),
+    );
+    let mut journal = r.publish("run1", &["A/01.m4a", "A/manifest.meedyadl"], &[]);
+    assert_eq!(r.apply(&mut journal).retry, Vec::<String>::new());
+
+    // A later download records the library's own `01.m4a`.
+    let later = manifest("alac", "b", &["01.m4a"], vec![check("01.m4a", 4)]);
+    r.write("lib/A/manifest.meedyadl", &later);
+    journal.records_updated = false;
+    journal.state = RunState::Updating;
+    assert_eq!(r.apply(&mut journal).retry, Vec::<String>::new());
+    assert_eq!(r.read("lib/A/manifest.meedyadl"), later);
+}
+
+#[test]
+fn a_finished_merge_is_not_done_again() {
+    let r = Rig::new();
+    r.write(
+        "lib/A/manifest.meedyadl",
+        &manifest("aac", "a", &[], vec![]),
+    );
+    r.write(&format!("{RUN}/A/01.m4a"), "song");
+    let staged = manifest("alac", "b", &["01.m4a"], vec![check("01.m4a", 4)]);
+    r.write(&format!("{RUN}/A/manifest.meedyadl"), &staged);
+    let mut journal = r.publish("run1", &["A/01.m4a", "A/manifest.meedyadl"], &[]);
+    assert_eq!(r.apply(&mut journal).retry, Vec::<String>::new());
+
+    // A repair clears the check, then the run is applied again after a stop
+    // before the staged record was removed: with the mark saved, and without.
+    for marked in [true, false] {
+        let mut cleared = parsed(&r.read("lib/A/manifest.meedyadl"));
+        cleared.checks.clear();
+        // With the mark, a later download has been recorded since: only the
+        // mark can tell that the staged record was merged already.
+        for source in &mut cleared.sources {
+            if source.codec.as_deref() == Some("alac") {
+                source.downloaded_at = if marked { "c" } else { "b" }.into();
+            }
+        }
+        let cleared = serde_json::to_string(&cleared).unwrap();
+        r.write("lib/A/manifest.meedyadl", &cleared);
+        r.write(&format!("{RUN}/A/manifest.meedyadl"), &staged);
+        if !marked {
+            journal.files[1].discarding = None;
+        }
+        journal.files[1].result = FileResult::ToMerge;
+        journal.state = RunState::Updating;
+        assert_eq!(r.apply(&mut journal).retry, Vec::<String>::new());
+        assert_eq!(r.read("lib/A/manifest.meedyadl"), cleared, "{marked}");
+        assert!(!r.staged("A/manifest.meedyadl").exists());
+        assert_eq!(journal.state, RunState::Published);
+    }
+}
+
+#[test]
+fn a_record_that_has_to_be_tried_again_does_not_block_the_run_for_good() {
+    let r = Rig::new();
+    r.write(&format!("{RUN}/A/01.m4a"), "song");
+    let mut journal = r.publish("run1", &["A/01.m4a"], &[]);
+    journal.library_identity = (0, 0);
+    assert!(!journal.staging_dir.exists());
+    r.write("data/history.json", "{ not json");
+    assert_eq!(r.apply(&mut journal).retry.len(), 1);
+    assert_eq!(journal.state, RunState::Updating);
+
+    std::fs::remove_file(r.at("data/history.json")).unwrap();
+    let report = r.apply(&mut journal);
+    assert_eq!(report.blocked, None);
+    assert_eq!(journal.state, RunState::Published);
+}
+
+/// Adds notes about an earlier file at `lib/A/01.m4a`, made by another
+/// download, with `facts`. The new entries go first, as older ones would be.
+fn add_notes_at_the_new_place(r: &Rig, facts: &Value) {
+    let to = r.at("lib/A/01.m4a");
+    let mut pending = r.json("data/pending-repairs.json");
+    let mut other = pending["checks"][0].clone();
+    other["download"] = json!("earlier");
+    other["path"] = json!(to);
+    other["facts"] = facts.clone();
+    pending["checks"].as_array_mut().unwrap().insert(0, other);
+    pending["subtitles"]
+        .as_array_mut()
+        .unwrap()
+        .insert(0, json!({ "video": to, "runs_left": 1 }));
+    pending["failed_items"] = json!([{ "download": "earlier", "history_id": null,
+        "url": "u", "output": null }]);
+    r.write("data/pending-repairs.json", &pending.to_string());
+    let mut notes = r.json("notes/retries.json");
+    let mut other = notes[0].clone();
+    other["pending"]["path"] = json!(to);
+    other["facts"] = facts.clone();
+    other["change_file"] = json!("earlier.json");
+    notes.as_array_mut().unwrap().insert(0, other);
+    r.write("notes/retries.json", &notes.to_string());
+    r.write("notes/changes/earlier.json", "{}");
+}
+
+#[test]
+fn an_older_note_at_the_new_place_is_replaced_by_the_one_that_moves() {
+    let r = Rig::new();
+    r.write(&format!("{RUN}/A/01.m4a"), "song");
+    r.records_about("A/01.m4a");
+    r.write("earlier", "the file that was here before");
+    let mut journal = r.publish("run1", &["A/01.m4a"], &[]);
+    add_notes_at_the_new_place(&r, &json!(file_facts(&r.at("earlier")).unwrap()));
+
+    assert_eq!(r.apply(&mut journal).retry, Vec::<String>::new());
+    r.assert_records_at("lib/A/01.m4a");
+    let pending = r.json("data/pending-repairs.json");
+    assert_eq!(pending["checks"].as_array().unwrap().len(), 1);
+    assert_eq!(pending["checks"][0]["download"], "dl");
+    assert_eq!(pending["subtitles"].as_array().unwrap().len(), 1);
+    assert_eq!(pending["failed_items"], json!([]));
+    assert_eq!(r.json("notes/retries.json").as_array().unwrap().len(), 1);
+    assert!(!r.at("notes/changes/earlier.json").exists());
+}
+
+#[test]
+fn a_note_about_the_file_there_now_is_kept() {
+    let r = Rig::new();
+    r.write(&format!("{RUN}/A/01.m4a"), "song");
+    r.records_about("A/01.m4a");
+    let mut journal = r.publish("run1", &["A/01.m4a"], &[]);
+    let now = json!(file_facts(&r.at("lib/A/01.m4a")).unwrap());
+    add_notes_at_the_new_place(&r, &now);
+
+    assert_eq!(r.apply(&mut journal).retry, Vec::<String>::new());
+    let pending = r.json("data/pending-repairs.json");
+    // Both are still there: the library's own, and ours where it was.
+    assert_eq!(pending["checks"][0]["download"], "earlier");
+    assert_eq!(path_in(&pending["checks"][1]["path"]), r.staged("A/01.m4a"));
+    assert_eq!(pending["failed_items"].as_array().unwrap().len(), 1);
+    let notes = r.json("notes/retries.json");
+    assert_eq!(notes[0]["change_file"], "earlier.json");
+    assert_eq!(path_in(&notes[1]["pending"]["path"]), r.staged("A/01.m4a"));
+    assert!(r.at("notes/changes/earlier.json").exists());
 }

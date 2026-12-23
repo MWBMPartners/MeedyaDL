@@ -188,8 +188,8 @@ pub fn restore_from_backup(app: &AppHandle, snapshot_dir: &Path) -> Result<Resto
         }
         let dest = app_data.join(name);
         let tmp = app_data.join(format!("{name}.restore.tmp"));
-        match fs::copy(&source, &tmp).and_then(|_| fs::rename(&tmp, &dest)) {
-            Ok(_) => restored.push((*name).to_string()),
+        match restore_one(name, &source, &tmp, &dest) {
+            Ok(()) => restored.push((*name).to_string()),
             Err(e) => {
                 let _ = fs::remove_file(&tmp);
                 log::warn!("Restore: failed to write {name}: {e}");
@@ -203,6 +203,15 @@ pub fn restore_from_backup(app: &AppHandle, snapshot_dir: &Path) -> Result<Resto
         restored,
         skipped,
     })
+}
+
+/// Copies one snapshot file over the live one, by way of `tmp`. The history
+/// is replaced under its lock, so a change being made to it at that moment
+/// cannot put the old list back over the restored one.
+fn restore_one(name: &str, source: &Path, tmp: &Path, dest: &Path) -> std::io::Result<()> {
+    let _held = (name == "history.json").then(crate::services::history_service::hold_history);
+    fs::copy(source, tmp)?;
+    fs::rename(tmp, dest)
 }
 
 /// Enumerate every snapshot directory under `{app_data_dir}/backups/`.
@@ -362,6 +371,23 @@ mod tests {
         }
     }
     use std::fs::write;
+
+    #[test]
+    fn the_history_is_restored_only_under_its_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let [source, tmp, dest] = ["from", "tmp", "history.json"].map(|n| dir.path().join(n));
+        fs::write(&source, "restored").unwrap();
+        fs::write(&dest, "live").unwrap();
+        let held = crate::services::history_service::hold_history();
+        std::thread::scope(|scope| {
+            let restore = scope.spawn(|| restore_one("history.json", &source, &tmp, &dest));
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            assert_eq!(fs::read_to_string(&dest).unwrap(), "live");
+            drop(held);
+            restore.join().unwrap().unwrap();
+        });
+        assert_eq!(fs::read_to_string(&dest).unwrap(), "restored");
+    }
 
     fn touch(p: &Path, content: &str) {
         let _ = std::fs::create_dir_all(p.parent().unwrap());

@@ -168,7 +168,9 @@ pub(crate) fn apply_to_queue(queue: &mut DownloadQueue, journal: &RunJournal, re
 }
 
 /// Whether what is on disk can be believed. An emptied run folder is removed
-/// by publishing itself, so a `Published` run asks only for its library.
+/// by publishing itself, so a `Published` run, or one only waiting to try a
+/// record again (`Updating` with no album record left to merge), asks only for
+/// its library.
 fn can_apply(journal: &RunJournal) -> bool {
     if journal.can_look() {
         return true;
@@ -177,7 +179,15 @@ fn can_apply(journal: &RunJournal) -> bool {
         journal.staging_dir.symlink_metadata(),
         Err(e) if e.kind() == io::ErrorKind::NotFound
     );
-    journal.state == RunState::Published
+    let emptied = match journal.state {
+        RunState::Published => true,
+        RunState::Updating => journal
+            .files
+            .iter()
+            .all(|f| f.result != FileResult::ToMerge),
+        _ => false,
+    };
+    emptied
         && gone
         && journal.library_root.is_dir()
         && (journal.library_identity == (0, 0)
@@ -380,6 +390,9 @@ fn fates(journal: &RunJournal, i: usize) -> BTreeMap<String, Named> {
 }
 
 /// Gives `manifest` (made in the staged folder) the names the files have now.
+/// A step whose named files all went drops out of the staged record, so that
+/// merging keeps what the library's record says about that step: an empty
+/// list would read as "every file", which nothing here showed.
 /// Returns the check results that have to go to the app's list instead.
 fn rename_in(manifest: &mut ManifestFile, names: &BTreeMap<String, Named>) -> Vec<AppCheckRecord> {
     let mut elsewhere = Vec::new();
@@ -421,10 +434,19 @@ fn rename_in(manifest: &mut ManifestFile, names: &BTreeMap<String, Named>) -> Ve
             .collect();
     };
     for source in &mut manifest.sources {
-        for record in source.enrichment.iter_mut().flat_map(BTreeMap::values_mut) {
+        let Some(stages) = source.enrichment.as_mut() else {
+            continue;
+        };
+        stages.retain(|_, record| {
+            let named_done = !record.files.is_empty();
+            let named_failed = !record.failed_files.is_empty();
             rename(&mut record.files);
             rename(&mut record.failed_files);
-        }
+            let emptied_done = named_done && record.files.is_empty();
+            let emptied_all =
+                named_failed && record.files.is_empty() && record.failed_files.is_empty();
+            !(emptied_done || emptied_all)
+        });
     }
     elsewhere
 }
@@ -523,6 +545,21 @@ fn keep_earlier_files(new: &mut ManifestSource, old: &ManifestSource) {
     }
 }
 
+/// Whether every source of `staged` is in `manifest` already, from the same
+/// download: a stop fell after the merge was written. Merging again would put
+/// back a check result that has been cleared since.
+fn already_merged(manifest: &ManifestFile, staged: &ManifestFile) -> bool {
+    !staged.sources.is_empty()
+        && staged.sources.iter().all(|new| {
+            manifest.sources.iter().any(|old| {
+                old.platform == new.platform
+                    && old.url == new.url
+                    && old.codec == new.codec
+                    && old.downloaded_at == new.downloaded_at
+            })
+        })
+}
+
 /// Adds `staged` to the library's `manifest`.
 fn merge_into(manifest: &mut ManifestFile, staged: ManifestFile) {
     for mut source in staged.sources {
@@ -559,8 +596,8 @@ fn albums(ctx: &Context<'_>, journal: &mut RunJournal, report: &mut Report) -> R
             FileResult::ToMerge => merge_record(ctx, journal, i, report)?,
             FileResult::Moved { to } => {
                 let names = fates(journal, i);
-                if let Err(why) = rename_moved(ctx, &journal.library_root.join(to), &names, report)
-                {
+                let path = journal.library_root.join(to);
+                if let Err(why) = rename_moved(ctx, &path, &journal.files[i], &names) {
                     report.retry.push(why);
                 }
             }
@@ -571,25 +608,29 @@ fn albums(ctx: &Context<'_>, journal: &mut RunJournal, report: &mut Report) -> R
 }
 
 /// An album record that was moved in as it was: give it the files' real names.
+///
+/// Only while it still holds exactly what was moved in. Once this has changed
+/// it, or a later download has written to it, its names are not this run's to
+/// change, so doing this again does nothing.
 fn rename_moved(
     ctx: &Context<'_>,
     path: &Path,
+    moved: &FileProgress,
     names: &BTreeMap<String, Named>,
-    report: &mut Report,
 ) -> Result<(), String> {
+    let fail = |e: String| {
+        format!(
+            "The album record {} could not be looked at: {e}",
+            path.display()
+        )
+    };
     if matches!(path.symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound) {
         return Ok(());
     }
-    // A new name that is also another file's old name could not be told from
-    // it when this is done again, so such a record keeps its names.
-    let chained = names.iter().any(
-        |(old, n)| matches!(&n.fate, Fate::Here(new) if new != old && names.contains_key(new)),
-    );
-    if chained {
-        report.notes.push(format!(
-            "The file names in {} were left as downloaded.",
-            path.display()
-        ));
+    if pubs::is_cloud_only(path).map_err(|e| fail(e.to_string()))? {
+        return Err(fail("it is not stored on this computer".into()));
+    }
+    if fingerprint(path).map_err(|e| fail(e.to_string()))? != moved.sha256 {
         return Ok(());
     }
     let mut manifest = read_manifest(path)?;
@@ -603,7 +644,8 @@ fn rename_moved(
 }
 
 /// Merges the staged album record at `i` into the library's, then removes the
-/// staged one. The run record says so first, so a stop in between is known.
+/// staged one. The run record says so first, so a stop in between is known and
+/// only the removal is left to do.
 fn merge_record(
     ctx: &Context<'_>,
     journal: &mut RunJournal,
@@ -648,12 +690,19 @@ fn merge_record(
         };
         return Ok(());
     }
+    // Marked already: the merge was written, and only the removal is left.
     let merged = (|| -> Result<(), String> {
+        if journal.files[i].discarding.is_some() && target.is_file() {
+            return Ok(());
+        }
         let mut staged = read_manifest(&source)?;
         let elsewhere = rename_in(&mut staged, &fates(journal, i));
         let library = match target.symlink_metadata() {
             Ok(_) => {
                 let mut library = read_manifest(&target)?;
+                if already_merged(&library, &staged) {
+                    return Ok(());
+                }
                 merge_into(&mut library, staged);
                 library
             }

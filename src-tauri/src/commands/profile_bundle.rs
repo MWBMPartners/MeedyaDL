@@ -932,7 +932,7 @@ pub async fn import_profile(
             .read_entry(entry::HISTORY)
             .map_err(|e| format!("Failed to read history.json: {e}"))?
         {
-            std::fs::write(app_data_dir.join("history.json"), &bytes)
+            write_history(&app_data_dir, &bytes)
                 .map_err(|e| format!("Failed to write history.json: {e}"))?;
             result.history_restored = true;
         }
@@ -1119,6 +1119,13 @@ pub async fn import_profile(
 /// contains any `..` component (either of which escapes `base`). Callers
 /// must skip `None` entries. Only `Normal` and `CurDir` components are
 /// permitted; `ParentDir`, `RootDir`, and `Prefix` are all rejected.
+/// Replaces the history with a bundle's, under the history's lock, so a
+/// change being made to it at that moment cannot put the old list back.
+fn write_history(app_data_dir: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let _held = crate::services::history_service::hold_history();
+    std::fs::write(app_data_dir.join("history.json"), bytes)
+}
+
 fn safe_bundle_dest(base: &std::path::Path, rel: &str) -> Option<std::path::PathBuf> {
     let rel_path = std::path::Path::new(rel);
     for component in rel_path.components() {
@@ -1154,6 +1161,22 @@ fn collect_archive_entries_with_prefix(reader: &mut BundleReader, prefix: &str) 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_bundles_history_is_written_only_under_the_historys_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("history.json");
+        std::fs::write(&file, "live").unwrap();
+        let held = crate::services::history_service::hold_history();
+        std::thread::scope(|scope| {
+            let import = scope.spawn(|| write_history(dir.path(), b"imported"));
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), "live");
+            drop(held);
+            import.join().unwrap().unwrap();
+        });
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "imported");
+    }
+
     #[test]
     fn only_manifest_files_may_be_restored_from_a_bundle() {
         use super::is_manifest_file_name;
