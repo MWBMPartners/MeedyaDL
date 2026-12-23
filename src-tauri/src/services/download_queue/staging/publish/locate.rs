@@ -9,6 +9,7 @@
 // meant to use. Only the wanted name and its numbered forms are looked at, and
 // a cloud-only file is never opened.
 
+use std::io;
 use std::path::{Path, PathBuf};
 
 use icu_normalizer::ComposingNormalizerBorrowed;
@@ -27,6 +28,8 @@ pub(super) enum Located {
     Both(PathBuf),
     /// In neither. Nothing may be concluded from this.
     Lost,
+    /// The library could not be looked at, so it may be there.
+    Unknown,
 }
 
 /// Whether an ordinary file (not a shortcut) stands at `path`.
@@ -34,35 +37,67 @@ pub(super) fn is_plain_file(path: &Path) -> bool {
     path.symlink_metadata().is_ok_and(|m| m.is_file())
 }
 
-/// Whether two different names both hold the same bytes. False whenever that
-/// cannot be shown: a shortcut, a cloud-only file, an unreadable one, or one
-/// and the same name reached by two paths.
-pub(super) fn identical(a: &Path, b: &Path) -> bool {
-    if !is_plain_file(a) || !is_plain_file(b) {
-        return false;
+/// A file's fingerprint. A test can name files that must fail to be read.
+fn read_fingerprint(path: &Path) -> io::Result<String> {
+    #[cfg(test)]
+    if UNREADABLE.with(|u| u.borrow().iter().any(|p| p == path)) {
+        return Err(io::Error::other("unreadable for a test"));
     }
-    // Unreadable canonical paths count as "may be the same name".
-    match (a.canonicalize(), b.canonicalize()) {
-        (Ok(x), Ok(y)) if x != y => {}
-        _ => return false,
-    }
-    if pubs::is_cloud_only(a).unwrap_or(true) || pubs::is_cloud_only(b).unwrap_or(true) {
-        return false;
-    }
-    let same_length = matches!(
-        (a.metadata(), b.metadata()),
-        (Ok(x), Ok(y)) if x.len() == y.len()
-    );
-    same_length && matches!((fingerprint(a), fingerprint(b)), (Ok(x), Ok(y)) if x == y)
+    fingerprint(path)
 }
 
-/// Whether the file at `path` has the recorded size and fingerprint.
-pub(super) fn matches_record(path: &Path, len: u64, sha256: &str) -> bool {
-    !sha256.is_empty()
-        && is_plain_file(path)
-        && !pubs::is_cloud_only(path).unwrap_or(true)
-        && path.metadata().is_ok_and(|m| m.len() == len)
-        && fingerprint(path).is_ok_and(|f| f == sha256)
+#[cfg(test)]
+thread_local!(pub(super) static UNREADABLE: std::cell::RefCell<Vec<PathBuf>> =
+    const { std::cell::RefCell::new(Vec::new()) });
+
+/// Whether nothing at all stands at `path`. Not being able to look is not
+/// the same thing.
+pub(super) fn is_gone(path: &Path) -> bool {
+    matches!(path.symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound)
+}
+
+/// Refuses to open a cloud-only file: that would download it.
+fn on_this_disk(path: &Path) -> io::Result<()> {
+    if pubs::is_cloud_only(path)? {
+        return Err(io::Error::other("the file is only in the cloud"));
+    }
+    Ok(())
+}
+
+/// Whether two different names both hold the same bytes; an error when that
+/// could not be looked at. A shortcut, or one and the same name reached by two
+/// paths, is never "the same bytes".
+pub(super) fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
+    let (x, y) = (a.symlink_metadata()?, b.symlink_metadata()?);
+    if !x.is_file() || !y.is_file() || a.canonicalize()? == b.canonicalize()? {
+        return Ok(false);
+    }
+    if x.len() != y.len() {
+        return Ok(false);
+    }
+    on_this_disk(a)?;
+    on_this_disk(b)?;
+    Ok(read_fingerprint(a)? == read_fingerprint(b)?)
+}
+
+/// [`same_content`], false whenever it cannot be shown.
+pub(super) fn identical(a: &Path, b: &Path) -> bool {
+    same_content(a, b).unwrap_or(false)
+}
+
+/// Whether the file at `path` has the recorded size and fingerprint; an error
+/// when that could not be looked at.
+pub(super) fn matches_record(path: &Path, len: u64, sha256: &str) -> io::Result<bool> {
+    let found = match path.symlink_metadata() {
+        Ok(m) => m,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    if sha256.is_empty() || !found.is_file() || found.len() != len {
+        return Ok(false);
+    }
+    on_this_disk(path)?;
+    Ok(read_fingerprint(path)? == sha256)
 }
 
 /// A name in one Unicode form: some drives store an accented letter as two
@@ -94,31 +129,52 @@ pub(super) fn locate(
     stem: &str,
     suffix: &str,
 ) -> Located {
-    let here = is_plain_file(staged);
-    let mut found: Vec<PathBuf> = std::fs::read_dir(target_dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| {
-            e.file_name()
-                .to_str()
-                .is_some_and(|n| is_form_of(&composed(n), &composed(stem), &composed(suffix)))
-        })
-        .map(|e| e.path())
-        .filter(|p| {
+    let here = !is_gone(staged);
+    look(file, staged, target_dir, stem, suffix, here).unwrap_or(Located::Unknown)
+}
+
+fn look(
+    file: &FileProgress,
+    staged: &Path,
+    target_dir: &Path,
+    stem: &str,
+    suffix: &str,
+    here: bool,
+) -> io::Result<Located> {
+    let entries = match std::fs::read_dir(target_dir) {
+        Ok(entries) => Some(entries),
+        // No such folder: nothing can be in it.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    let (stem, suffix) = (composed(stem), composed(suffix));
+    let mut found: Vec<PathBuf> = Vec::new();
+    for entry in entries.into_iter().flatten() {
+        let entry = entry?;
+        let named = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|n| is_form_of(&composed(n), &stem, &suffix));
+        if !named {
+            continue;
+        }
+        let path = entry.path();
+        if matches_record(&path, file.len, &file.sha256)?
             // With the staged file there, "found" must mean a second name.
-            (!here || identical(staged, p)) && matches_record(p, file.len, &file.sha256)
-        })
-        .collect();
+            && (!here || same_content(staged, &path)?)
+        {
+            found.push(path);
+        }
+    }
     // The same file number first: on one drive that is surely the file moved.
     // It is not required, because some drives renumber a file when renaming it.
     found.sort_by_key(|p| (pubs::identity_at(p).ok() != Some(file.identity), p.clone()));
-    match (found.into_iter().next(), here) {
+    Ok(match (found.into_iter().next(), here) {
         (Some(p), true) => Located::Both(p),
         (Some(p), false) => Located::At(p),
         (None, true) => Located::Staged,
         (None, false) => Located::Lost,
-    }
+    })
 }
 
 #[cfg(test)]

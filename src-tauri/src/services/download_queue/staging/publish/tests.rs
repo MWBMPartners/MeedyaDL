@@ -1063,3 +1063,188 @@ fn a_removal_mark_is_cleared_on_disk_before_the_file_is_moved_in() {
     assert_eq!(*changes.borrow(), 1);
     assert_eq!(read(&r, "lib/A/01 (2).m4a"), "new");
 }
+
+/// A song and its lyrics as a stop just after the song moved leaves them.
+fn stopped_after_the_song(r: &Rig) -> RunJournal {
+    let j = stopped_inside(r);
+    rename(r, &format!("{RUN}/A/01.m4a"), "lib/A/01.m4a");
+    j.save(&r.journals).unwrap();
+    j
+}
+
+#[test]
+fn a_library_that_cannot_be_looked_at_is_asked_again_later() {
+    let r = rig();
+    let mut j = stopped_after_the_song(&r);
+    // A file where the album folder should be: looking in it fails.
+    rename(&r, "lib/A", "lib/A.away");
+    write(&r, "lib/A", "in the way");
+    run(&r, &mut j);
+    assert_eq!(j.state, RunState::Publishing, "not given up on");
+    assert!(j
+        .files
+        .iter()
+        .all(|f| matches!(f.result, FileResult::Retry { .. })));
+    std::fs::remove_file(r.dir.path().join("lib/A")).unwrap();
+    rename(&r, "lib/A.away", "lib/A");
+    let out = run(&r, &mut j);
+    assert!(out.left.is_empty(), "{:?}", out.left);
+    assert_eq!(read(&r, "lib/A/01.lrc"), "words");
+}
+
+#[test]
+fn side_files_left_because_of_their_song_are_looked_at_again_with_it() {
+    let r = rig();
+    let mut j = stopped_after_the_song(&r);
+    // Gone from both places for now.
+    rename(&r, "lib/A/01.m4a", "elsewhere.m4a");
+    run(&r, &mut j);
+    assert_eq!(j.state, RunState::PublishedWithLeft);
+    rename(&r, "elsewhere.m4a", "lib/A/01.m4a");
+    let out = run(&r, &mut j);
+    assert!(out.left.is_empty(), "{:?}", out.left);
+    assert_eq!(read(&r, "lib/A/01.lrc"), "words");
+}
+
+#[test]
+fn lyrics_that_cannot_be_compared_are_tried_again() {
+    let r = rig();
+    let staged = fill(&r, &[("A/01.m4a", "one"), ("A/01.lrc", "words")]);
+    write(&r, "lib/A/01.m4a", "one");
+    write(&r, "lib/A/01.lrc", "words");
+    let mut j = record(&r, &planned(&staged, &["A/01.m4a"], false), &staged);
+    let lyrics = r.dir.path().join("lib/A/01.lrc");
+    locate::UNREADABLE.with(|u| u.borrow_mut().push(lyrics));
+    run(&r, &mut j);
+    assert_eq!(j.state, RunState::Publishing);
+    locate::UNREADABLE.with(|u| u.borrow_mut().clear());
+    run(&r, &mut j);
+    assert_eq!(j.state, RunState::Published);
+}
+
+#[test]
+fn a_run_folder_on_another_drive_that_is_away_is_not_called_gone() {
+    let r = rig();
+    write(&r, "elsewhere/run1/A/01.m4a", "one");
+    let staged = vec![StagedFile {
+        rel: p("A/01.m4a"),
+        kind: kind_of("A/01.m4a"),
+        verdict: SavedVerdict::Passed,
+    }];
+    let mut j = record_in(&r, "elsewhere/run1", &planned(&staged, &[], false), &staged);
+    run(&r, &mut j);
+    j.state = RunState::Publishing;
+    j.same_drive = false;
+    let _ = std::fs::remove_dir_all(r.dir.path().join("elsewhere"));
+    let lock = RunLock::try_take(&r.journals, "run1").unwrap().unwrap();
+    assert_eq!(
+        with_publisher(&r, &GOOD, |p| p.run(&mut j, &lock)).unwrap(),
+        RunResult::Blocked(Blocked::DriveAway)
+    );
+}
+
+#[test]
+fn a_deleted_run_folder_is_settled_after_looking_for_each_file() {
+    for staging in [RUN, "elsewhere/run1"] {
+        let r = rig();
+        for (name, text) in [("01", "one"), ("02", "two")] {
+            write(&r, &format!("{staging}/A/{name}.m4a"), text);
+        }
+        let staged: Vec<StagedFile> = ["A/01.m4a", "A/02.m4a"]
+            .iter()
+            .map(|rel| StagedFile {
+                rel: p(rel),
+                kind: kind_of(rel),
+                verdict: SavedVerdict::Passed,
+            })
+            .collect();
+        let mut j = record_in(&r, staging, &planned(&staged, &[], false), &staged);
+        j.state = RunState::Publishing;
+        // The first moved but was not yet recorded; then the folder was
+        // deleted.
+        rename(&r, &format!("{staging}/A/01.m4a"), "lib/A/01.m4a");
+        std::fs::remove_dir_all(r.dir.path().join(staging)).unwrap();
+        let out = run(&r, &mut j);
+        assert_eq!(out.renamed, vec![(p("A/01.m4a"), p("A/01.m4a"))]);
+        assert_eq!(out.left.len(), 1);
+        assert_eq!(j.state, RunState::PublishedWithLeft, "record kept");
+    }
+}
+
+#[test]
+fn cancel_is_honoured_until_a_file_has_really_moved() {
+    for moved in [false, true] {
+        let r = rig();
+        let staged = fill(&r, &[("Blocked/01.m4a", "one"), ("Blocked/02.m4a", "two")]);
+        let mut j = record(&r, &planned(&staged, &[], false), &staged);
+        write(&r, "lib/Blocked", "in the way");
+        run(&r, &mut j);
+        std::fs::remove_file(r.dir.path().join("lib/Blocked")).unwrap();
+        if moved {
+            std::fs::create_dir(r.dir.path().join("lib/Blocked")).unwrap();
+            rename(&r, &format!("{RUN}/Blocked/01.m4a"), "lib/Blocked/01.m4a");
+        }
+        let cancel = AtomicBool::new(true);
+        let lock = RunLock::try_take(&r.journals, "run1").unwrap().unwrap();
+        let before = j.clone();
+        let result = with_publisher(&r, &GOOD, |p| {
+            Publisher {
+                cancel: Some(&cancel),
+                ..*p
+            }
+            .run(&mut j, &lock)
+        })
+        .unwrap();
+        if moved {
+            assert!(matches!(result, RunResult::Done(_)), "{result:?}");
+            assert_eq!(read(&r, "lib/Blocked/02.m4a"), "two");
+        } else {
+            assert_eq!(result, RunResult::Blocked(Blocked::Cancelled));
+            assert_eq!(j, before);
+            assert!(!exists(&r, "lib/Blocked"));
+        }
+    }
+}
+
+#[test]
+fn system_and_marker_files_do_not_make_a_clean_run_look_unfinished() {
+    use crate::utils::working_folders::write_markers;
+    let r = rig();
+    let mut staged = fill(&r, &[("A/01.m4a", "one"), ("A/.DS_Store", "finder")]);
+    staged[1].kind = Kind::Other;
+    let mut j = record(&r, &planned(&staged, &[], false), &staged);
+    write_markers(&r.dir.path().join(RUN)).unwrap();
+    write(&r, &format!("{RUN}/A/Thumbs.db"), "windows");
+    write(&r, &format!("{RUN}/A/desktop.ini"), "windows");
+    let out = run(&r, &mut j);
+    assert!(out.left.is_empty(), "{:?}", out.left);
+    assert_eq!(j.state, RunState::Published);
+    assert!(!exists(&r, RUN));
+    assert!(!exists(&r, "lib/A/.DS_Store"));
+}
+
+#[test]
+fn a_marker_name_holding_something_else_is_kept_and_reported() {
+    let r = rig();
+    let staged = fill(&r, &[("A/01.m4a", "one")]);
+    let mut j = record(&r, &planned(&staged, &[], false), &staged);
+    write(&r, &format!("{RUN}/.plexignore"), "someone's own rules");
+    let out = run(&r, &mut j);
+    assert_eq!(out.left.len(), 1);
+    assert_eq!(kept(&r, ".plexignore"), "someone's own rules");
+}
+
+#[test]
+fn an_album_record_to_merge_is_not_forgotten_when_something_else_was_left() {
+    let r = rig();
+    let mut staged = fill(
+        &r,
+        &[("A/manifest.meedyadl", "new record"), ("A/01.m4a", "bad")],
+    );
+    staged[1].verdict = SavedVerdict::Failed;
+    write(&r, "lib/A/manifest.meedyadl", "record");
+    let mut j = record(&r, &planned(&staged, &[], false), &staged);
+    run(&r, &mut j);
+    assert_eq!(j.state, RunState::PublishedWithLeft);
+    assert_eq!(j.recovery("m"), Recovery::ApplyUpdates);
+}

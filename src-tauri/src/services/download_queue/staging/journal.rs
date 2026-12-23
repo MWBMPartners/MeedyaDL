@@ -79,6 +79,11 @@ pub enum FileResult {
     /// Still where it was (or cannot be found), for a reason that trying
     /// again would not change.
     Left { why: String },
+    /// A side file left only because its song was: looked at again whenever
+    /// the song is.
+    WithSong { why: String },
+    /// A file the system or MeedyaDL put in the run folder; never moved in.
+    Ignored,
     /// Something went wrong that may pass (a full disk, a locked file):
     /// tried again by the next run.
     Retry { why: String },
@@ -372,10 +377,20 @@ impl RunJournal {
         (found, unreadable)
     }
 
-    /// What start-up does with this record on `machine_id`.
+    /// What start-up does with this record on `machine_id`. An album record
+    /// still to be merged is applied even when other files were left behind.
     pub fn recovery(&self, machine_id: &str) -> Recovery {
         if self.machine_id != machine_id || self.version != RUN_JOURNAL_VERSION {
             return Recovery::NotOurs;
+        }
+        let to_merge = self.files.iter().any(|f| f.result == FileResult::ToMerge);
+        if to_merge
+            && matches!(
+                self.state,
+                RunState::Published | RunState::PublishedWithLeft
+            )
+        {
+            return Recovery::ApplyUpdates;
         }
         match self.state {
             RunState::ReadyToPublish | RunState::Publishing => Recovery::FinishPublishing,
@@ -420,25 +435,42 @@ impl RunJournal {
             && now.0 == identity_or_unknown(&self.staging_dir).0
     }
 
-    /// Whether, with the run folder gone, the library still shows that this is
-    /// the drive the run wrote to: every file said to be there is there.
-    pub fn library_vouches(&self) -> bool {
-        if self.staging_dir.symlink_metadata().is_ok() || !self.library_root.is_dir() {
+    /// Whether the run folder has really gone (deleted), as opposed to being
+    /// on a drive that is away. Said only of a folder that was inside the
+    /// library or on its drive, and only when the library folder is shown to
+    /// be the same one: by its drive and file number, or, where the drive's
+    /// number has changed, by its file number and every file recorded as moved
+    /// there.
+    pub fn run_folder_gone(&self) -> bool {
+        let missing = matches!(
+            self.staging_dir.symlink_metadata(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound
+        );
+        let near = self.same_drive || self.staging_dir.starts_with(&self.library_root);
+        if !missing || !near || !self.library_root.is_dir() || self.library_identity == (0, 0) {
             return false;
         }
-        let mut named = self.files.iter().filter_map(|f| match &f.result {
-            FileResult::Moved { to } => Some(to),
-            FileResult::Discarded { same_as } => Some(same_as),
-            _ => None,
-        });
-        let same_folder = self.library_identity != (0, 0)
-            && identity_or_unknown(&self.library_root) == self.library_identity;
-        let mut any = false;
-        same_folder
-            || (named.all(|to| {
-                any = true;
-                self.library_root.join(to).is_file()
-            }) && any)
+        let now = identity_or_unknown(&self.library_root);
+        if now == self.library_identity {
+            return true;
+        }
+        let named: Vec<&PathBuf> = self
+            .files
+            .iter()
+            .filter_map(|f| match &f.result {
+                FileResult::Moved { to } => Some(to),
+                FileResult::Discarded { same_as } => Some(same_as),
+                _ => None,
+            })
+            .collect();
+        now.1 == self.library_identity.1
+            && !named.is_empty()
+            && named.iter().all(|to| self.library_root.join(to).is_file())
+    }
+
+    /// Whether what is seen on disk can be believed.
+    pub fn can_look(&self) -> bool {
+        self.drives_present() || self.run_folder_gone()
     }
 }
 

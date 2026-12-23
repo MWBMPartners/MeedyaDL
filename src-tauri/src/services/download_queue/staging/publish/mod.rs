@@ -38,11 +38,16 @@ use super::journal::{
     fingerprint, identity_or_unknown, is_safe_relative, Blocked, FileProgress, FileResult,
     RunJournal, RunLock, RunState, RUN_JOURNAL_VERSION,
 };
-use super::plan::{side_suffix, Kind, PublishPlan, SavedVerdict, StagedFile, Step};
+use super::plan::{
+    is_never_published, side_suffix, Kind, PublishPlan, SavedVerdict, StagedFile, Step,
+};
 use crate::services::held_files::{HoldWhere, WriteStore};
+use crate::utils::working_folders::marker_files;
 
 mod locate;
-use locate::{composed, identical, is_plain_file, locate, matches_record, Located};
+use locate::{
+    composed, identical, is_gone, is_plain_file, locate, matches_record, same_content, Located,
+};
 
 #[cfg(test)]
 mod fault;
@@ -174,9 +179,7 @@ pub fn set_plan(
                 started: false,
                 // Until a step claims it.
                 discarding: None,
-                result: FileResult::Left {
-                    why: "nothing was planned for it".into(),
-                },
+                result: unplanned(&s.rel),
             }
         })
         .collect();
@@ -388,37 +391,27 @@ impl Publisher<'_> {
                 "This download's record does not fit its folders or its plan.".into(),
             ));
         }
-        let drives = journal.drives_present();
-        if !drives {
-            // With every file settled and only the run folder gone, the
-            // library can still show that nothing is missing.
-            let settled = !journal
-                .files
-                .iter()
-                .any(|f| matches!(f.result, FileResult::Waiting | FileResult::Retry { .. }));
-            if !(settled && journal.library_vouches()) {
-                return Ok(RunResult::Blocked(Blocked::DriveAway));
-            }
+        if !journal.can_look() {
+            return Ok(RunResult::Blocked(Blocked::DriveAway));
         }
-        if journal.nothing_moved() && self.cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-            return Ok(RunResult::Blocked(Blocked::Cancelled));
-        }
-        if drives {
-            // What may pass is tried again; so is a file that is no longer
-            // here, which may turn out to be in the library after all.
-            for file in &mut journal.files {
-                let again = match file.result {
-                    FileResult::Retry { .. } => true,
-                    FileResult::Left { .. } => journal
-                        .staging_dir
-                        .join(&file.staged)
-                        .symlink_metadata()
-                        .is_err(),
-                    _ => false,
-                };
-                if again {
-                    file.result = FileResult::Waiting;
-                }
+        let before = journal.clone();
+        look_again(journal, &plan);
+        if self.cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            // Looked for first: a file may have moved just before a stop. A
+            // library that could not be looked at counts as "may have".
+            find_all(journal, &plan);
+            let untouched = !journal.files.iter().any(|f| {
+                matches!(
+                    f.result,
+                    FileResult::Moved { .. }
+                        | FileResult::Discarded { .. }
+                        | FileResult::KeptAside { .. }
+                        | FileResult::Retry { .. }
+                )
+            });
+            if untouched {
+                *journal = before;
+                return Ok(RunResult::Blocked(Blocked::Cancelled));
             }
         }
         journal.state = RunState::Publishing;
@@ -430,7 +423,7 @@ impl Publisher<'_> {
                 .iter()
                 .any(|&i| journal.files[i].result == FileResult::Waiting)
             {
-                if !journal.drives_present() {
+                if !journal.can_look() {
                     return Err(Stop::DriveAway);
                 }
                 self.one_step(journal, step, &hold_place)?;
@@ -438,7 +431,7 @@ impl Publisher<'_> {
             // Only now, with each result saved, may a copied source go. Also
             // finishes this for a run stopped just after saving.
             fault::at(Point::Tidy { files: &ids })?;
-            if drives {
+            if journal.drives_present() {
                 for i in ids {
                     self.remove_copied_source(journal, i)?;
                 }
@@ -451,8 +444,11 @@ impl Publisher<'_> {
                 };
             }
         }
-        if !journal.drives_present() && !journal.library_vouches() {
+        if !journal.can_look() {
             return Err(Stop::DriveAway);
+        }
+        if journal.drives_present() {
+            tidy_system_files(&journal.staging_dir);
         }
         let mut remaining = Vec::new();
         files_left(&journal.staging_dir, &journal.staging_dir, &mut remaining);
@@ -465,7 +461,7 @@ impl Publisher<'_> {
         let has = |want: fn(&FileResult) -> bool| journal.files.iter().any(|f| want(&f.result));
         journal.state = if has(|r| matches!(r, FileResult::Retry { .. })) {
             RunState::Publishing
-        } else if has(|r| matches!(r, FileResult::Left { .. }))
+        } else if has(|r| matches!(r, FileResult::Left { .. } | FileResult::WithSong { .. }))
             || remaining.iter().any(|p| !merging(p))
         {
             RunState::PublishedWithLeft
@@ -487,7 +483,9 @@ impl Publisher<'_> {
                 f.staged == path
                     && matches!(
                         f.result,
-                        FileResult::Moved { .. } | FileResult::Discarded { .. }
+                        FileResult::Moved { .. }
+                            | FileResult::Discarded { .. }
+                            | FileResult::Ignored
                     )
             }) {
                 out.left.push(format!(
@@ -516,7 +514,7 @@ impl Publisher<'_> {
             files: ids,
             removes,
         })?;
-        if !journal.drives_present() {
+        if !journal.can_look() {
             return Err(Stop::DriveAway);
         }
         self.save_record(journal, false)
@@ -570,7 +568,7 @@ impl Publisher<'_> {
             if is_plain_file(&journal.staging_dir.join(&journal.files[i].staged)) {
                 any |= !journal.files[i].started;
                 journal.files[i].started = true;
-            } else if journal.drives_present() {
+            } else if journal.can_look() {
                 set_left(
                     journal,
                     i,
@@ -626,17 +624,7 @@ impl Publisher<'_> {
                 self.add_sides(journal, &song, sides, &to, hold_place)
             }
             (result, _) => {
-                for &i in sides {
-                    if journal.files[i].result != FileResult::Waiting {
-                        continue;
-                    }
-                    let why = "its song could not be moved in";
-                    if matches!(result, FileResult::Retry { .. }) {
-                        journal.files[i].result = FileResult::Retry { why: why.into() };
-                    } else {
-                        set_left(journal, i, why);
-                    }
-                }
+                stay_with_song(journal, sides, &result, "its song could not be moved in");
                 Ok(())
             }
         }
@@ -756,11 +744,13 @@ impl Publisher<'_> {
             let suffix = side_suffix(&journal.files[i].staged, staged_song).unwrap_or_default();
             let to = beside(song_to, &suffix);
             let src = journal.staging_dir.join(&journal.files[i].staged);
-            match existing_name(&journal.library_root, &to) {
-                Some(there) if identical(&src, &journal.library_root.join(&there)) => {
-                    self.discard_same(journal, i, &src, &there)?;
-                }
-                Some(there) => set_left(
+            let Some(there) = existing_name(&journal.library_root, &to) else {
+                self.publish(journal, i, &to, hold_place)?;
+                continue;
+            };
+            match same_content(&src, &journal.library_root.join(&there)) {
+                Ok(true) => self.discard_same(journal, i, &src, &there)?,
+                Ok(false) => set_left(
                     journal,
                     i,
                     &format!(
@@ -768,7 +758,11 @@ impl Publisher<'_> {
                         there.display()
                     ),
                 ),
-                None => self.publish(journal, i, &to, hold_place)?,
+                Err(e) => set_retry(
+                    journal,
+                    i,
+                    &format!("{} could not be compared with it: {e}", there.display()),
+                ),
             }
         }
         Ok(())
@@ -809,17 +803,7 @@ impl Publisher<'_> {
                 self.set(journal, file, sides, hold_place)
             }
             result => {
-                for &i in sides {
-                    if journal.files[i].result != FileResult::Waiting {
-                        continue;
-                    }
-                    let why = "its song could not be matched up";
-                    if matches!(result, FileResult::Retry { .. }) {
-                        journal.files[i].result = FileResult::Retry { why: why.into() };
-                    } else {
-                        set_left(journal, i, why);
-                    }
-                }
+                stay_with_song(journal, sides, &result, "its song could not be matched up");
                 Ok(())
             }
         }
@@ -977,17 +961,20 @@ impl Publisher<'_> {
             return Ok(());
         }
         let meant = journal.files[i].replaces.clone();
-        if meant.is_some() && is_plain_file(&target) && fingerprint(&target).is_err() {
-            set_retry(journal, i, "the file in your library could not be read");
-            return Ok(());
-        }
-        if !meant.is_some_and(|(len, sha)| matches_record(&target, len, &sha)) {
-            set_left(
-                journal,
-                i,
-                "the file in your library is not the one it was meant to replace",
-            );
-            return Ok(());
+        match meant.map_or(Ok(false), |(len, sha)| matches_record(&target, len, &sha)) {
+            Ok(true) => {}
+            Ok(false) => {
+                set_left(
+                    journal,
+                    i,
+                    "the file in your library is not the one it was meant to replace",
+                );
+                return Ok(());
+            }
+            Err(_) => {
+                set_retry(journal, i, "the file in your library could not be read");
+                return Ok(());
+            }
         }
         if let Err(why) = self.hold.make() {
             set_retry(journal, i, &why);
@@ -1066,6 +1053,112 @@ impl Publisher<'_> {
     }
 }
 
+/// Leaves the side files still waiting where their song stayed.
+fn stay_with_song(journal: &mut RunJournal, sides: &[usize], song: &FileResult, why: &str) {
+    for &i in sides {
+        if journal.files[i].result != FileResult::Waiting {
+            continue;
+        }
+        let why = why.to_string();
+        journal.files[i].result = if matches!(song, FileResult::Retry { .. }) {
+            FileResult::Retry { why }
+        } else {
+            FileResult::WithSong { why }
+        };
+    }
+}
+
+/// Makes waiting again what may have passed, and any file no longer in the
+/// run folder (it may turn out to be in the library), with the side files that
+/// were left only because of their song.
+fn look_again(journal: &mut RunJournal, plan: &PublishPlan) {
+    for file in &mut journal.files {
+        let again = match file.result {
+            FileResult::Retry { .. } => true,
+            FileResult::Left { .. } => is_gone(&journal.staging_dir.join(&file.staged)),
+            _ => false,
+        };
+        if again {
+            file.result = FileResult::Waiting;
+        }
+    }
+    for step in &plan.steps {
+        let ids = step.files();
+        if ids
+            .first()
+            .is_some_and(|&i| journal.files[i].result == FileResult::Waiting)
+        {
+            for &i in &ids[1..] {
+                if matches!(journal.files[i].result, FileResult::WithSong { .. }) {
+                    journal.files[i].result = FileResult::Waiting;
+                }
+            }
+        }
+    }
+}
+
+/// Settles whatever a stopped run had already done, changing nothing on disk.
+fn find_all(journal: &mut RunJournal, plan: &PublishPlan) {
+    for step in &plan.steps {
+        let ids = step.files();
+        let Some(&first) = ids.first() else {
+            continue;
+        };
+        let wanted = journal.files[first].wanted.clone();
+        find_after_stop(journal, first, &wanted);
+        let song_at = match &journal.files[first].result {
+            FileResult::Moved { to } => to.clone(),
+            FileResult::Discarded { same_as } => same_as.clone(),
+            _ => wanted,
+        };
+        let song = journal.files[first].staged.clone();
+        if matches!(step, Step::KeepAside { .. }) {
+            continue;
+        }
+        find_sides(journal, &song, &ids[1..], &song_at);
+    }
+}
+
+/// What a file no step names starts as.
+fn unplanned(rel: &Path) -> FileResult {
+    if is_never_published(rel) {
+        FileResult::Ignored
+    } else {
+        FileResult::Left {
+            why: "nothing was planned for it".into(),
+        }
+    }
+}
+
+/// Removes, from the run folder only, the few files the system and MeedyaDL
+/// are known to drop into folders, matched by exact name (our own markers by
+/// their exact content too). Anything else stays and is reported.
+fn tidy_system_files(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let path = entry.path();
+        if kind.is_dir() {
+            tidy_system_files(&path);
+            continue;
+        }
+        let name = entry.file_name();
+        let ours = marker_files().iter().any(|(marker, content)| {
+            name == *marker && std::fs::read(&path).is_ok_and(|b| b == content.as_bytes())
+        });
+        let system = [".DS_Store", "Thumbs.db", "desktop.ini"]
+            .iter()
+            .any(|n| name == *n);
+        if kind.is_file() && (ours || system) {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
 fn set_left(journal: &mut RunJournal, i: usize, why: &str) {
     journal.files[i].result = FileResult::Left { why: why.into() };
 }
@@ -1126,7 +1219,7 @@ fn find_after_stop(journal: &mut RunJournal, i: usize, wanted: &Path) {
         return;
     }
     let src = journal.staging_dir.join(&file.staged);
-    let gone = src.symlink_metadata().is_err();
+    let gone = is_gone(&src);
     if !gone && !file.started {
         return;
     }
@@ -1143,10 +1236,15 @@ fn find_after_stop(journal: &mut RunJournal, i: usize, wanted: &Path) {
     let target = journal.library_root.join(wanted);
     let dir = target.parent().unwrap_or(&journal.library_root);
     let (stem, suffix) = name_parts(wanted);
-    if let Located::At(found) | Located::Both(found) = locate(file, &src, dir, &stem, &suffix) {
-        journal.files[i].result = FileResult::Moved {
-            to: relative(&journal.library_root, &found),
-        };
+    match locate(file, &src, dir, &stem, &suffix) {
+        Located::At(found) | Located::Both(found) => {
+            journal.files[i].result = FileResult::Moved {
+                to: relative(&journal.library_root, &found),
+            };
+        }
+        // It may be there, so nothing is moved in until that can be told.
+        Located::Unknown => set_retry(journal, i, "your library could not be looked at"),
+        Located::Staged | Located::Lost => {}
     }
 }
 
@@ -1177,7 +1275,7 @@ fn outcome(journal: &RunJournal) -> Outcome {
     for file in &journal.files {
         match &file.result {
             FileResult::Moved { to } => out.renamed.push((file.staged.clone(), to.clone())),
-            FileResult::Left { why } => out.left.push(format!(
+            FileResult::Left { why } | FileResult::WithSong { why } => out.left.push(format!(
                 "{} was left in the working folder: {why}.",
                 file.staged.display()
             )),

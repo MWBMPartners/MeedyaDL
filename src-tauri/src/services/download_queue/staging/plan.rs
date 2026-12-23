@@ -240,6 +240,7 @@ pub fn is_never_published(rel: &Path) -> bool {
         .unwrap_or_default();
     marker_files().iter().any(|(m, _)| name == *m)
         || name == ".run.lock"
+        || matches!(name.as_str(), ".ds_store" | "thumbs.db" | "desktop.ini")
         || (name.starts_with(".meedya-") && name.ends_with(".tmp"))
 }
 
