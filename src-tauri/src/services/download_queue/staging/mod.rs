@@ -28,6 +28,9 @@
 //     its working folder, and at the end moves it in, leaves it for later or
 //     throws it away. The download code calls only this and `writers`.
 //
+//   - `album_loudness` — after songs were moved into an album that was already
+//     there, measures the whole album again (D-146); tags only.
+//
 // `live::begin` returns at once while `STAGING_ROUTE_READY` is false (D-155),
 // so no download takes this route yet.
 //
@@ -43,6 +46,7 @@
 #![allow(dead_code)]
 
 pub(crate) mod after_publish;
+pub(crate) mod album_loudness;
 pub(crate) mod choice;
 pub(crate) mod facts;
 pub(crate) mod failed_keep;

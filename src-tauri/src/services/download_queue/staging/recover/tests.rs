@@ -55,6 +55,7 @@ impl Rig {
             say: Box::new(move |line| lines.lock().unwrap().push(line.to_string())),
             still_busy: Box::new(|| {}),
             check: Box::new(|_| SavedVerdict::Passed),
+            loudness: None,
         };
         let queue_changed: Arc<AtomicBool> = Arc::default();
         let changed = queue_changed.clone();
@@ -118,6 +119,7 @@ impl Rig {
             files: Vec::new(),
             records_updated: false,
             check_tries: 0,
+            loudness_covered: 0,
         };
         std::fs::create_dir_all(&run.staging_dir).unwrap();
         for (rel, text) in files {

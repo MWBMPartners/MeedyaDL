@@ -178,6 +178,10 @@ pub struct RunJournal {
     /// not finish have been checked again.
     #[serde(default)]
     pub check_tries: u32,
+    /// How many of the songs moved in have had their album's loudness looked
+    /// at (`album_loudness`).
+    #[serde(default)]
+    pub loudness_covered: u32,
 }
 
 fn epoch() -> SystemTime {
@@ -648,6 +652,7 @@ mod tests {
             }],
             records_updated: true,
             check_tries: 0,
+            loudness_covered: 0,
         }
     }
 

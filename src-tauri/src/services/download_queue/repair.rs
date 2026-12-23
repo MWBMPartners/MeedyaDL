@@ -785,6 +785,20 @@ pub(crate) fn relocate(
     )
 }
 
+/// Whether a repair or a check of the file at `path` is still waiting.
+///
+/// # Errors
+///
+/// When the record cannot be read.
+pub(crate) fn is_waiting(data_dir: &Path, path: &Path) -> Result<bool, String> {
+    let _held = STORE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let pending = load(data_dir)?;
+    Ok(pending.repairs.iter().any(|r| r.path == path)
+        || pending.checks.iter().any(|c| c.path == path))
+}
+
 /// Puts `target` in the record, in place of any entry for the same file.
 fn note_repair(data_dir: &Path, target: &RepairTarget) {
     let mut told = None;

@@ -120,6 +120,7 @@ impl Rig {
             say: Box::new(move |line| locked(&said).push(line.to_string())),
             still_busy: Box::new(|| {}),
             check: Box::new(|_| SavedVerdict::Passed),
+            loudness: None,
         }
     }
 
@@ -1289,6 +1290,8 @@ fn only_publishing_writes_to_the_library() {
         [
             "run_folder.rs",
             "staging/after_publish.rs",
+            // Changes two loudness tags of songs already there (D-146).
+            "staging/album_loudness.rs",
             // Keeps a list; its songs go in through `publish`.
             "staging/failed_keep/mod.rs",
             "staging/journal.rs",

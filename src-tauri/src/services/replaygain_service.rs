@@ -201,29 +201,11 @@ pub async fn process_replaygain_for_scope(
     // Formula: -0.691 + 10*log10(mean(10^((Li+0.691)/10))) for each track loudness Li
     // Simplified: average the linear power, convert back to LUFS
     let (album_gain_db, album_peak) = if include_album_gain {
-        let album_loudness = {
-            let sum: f64 = track_results
-                .iter()
-                .map(|(_, r)| 10.0_f64.powf(r.integrated_loudness / 10.0))
-                .sum();
-            let mean = sum / track_results.len() as f64;
-            10.0 * mean.log10()
-        };
-        let mut gain = reference_level - album_loudness;
-
-        // Album peak = highest true peak across all tracks
-        let peak = track_results
+        let tracks: Vec<(f64, f64)> = track_results
             .iter()
-            .map(|(_, r)| r.true_peak)
-            .fold(0.0_f64, f64::max);
-
-        // Clipping prevention for album gain
-        if prevent_clipping && peak > 0.0 {
-            let max_album_gain = -20.0 * peak.log10();
-            if gain > max_album_gain {
-                gain = max_album_gain;
-            }
-        }
+            .map(|(_, r)| (r.integrated_loudness, r.true_peak))
+            .collect();
+        let (gain, peak) = album_values(&tracks, reference_level, prevent_clipping);
 
         log::info!(
             "ReplayGain album: {:.2} dB gain, {:.6} peak ({} tracks, ref={:.1} LUFS)",
@@ -299,6 +281,58 @@ pub async fn process_replaygain_for_scope(
 }
 
 // ============================================================
+// The album-wide figures
+// ============================================================
+
+/// The album gain (dB) and album peak of an album whose songs measured
+/// `tracks` (integrated loudness in LUFS and true peak of each). The loudness
+/// is the mean in the linear power domain; the peak is the highest.
+pub(crate) fn album_values(
+    tracks: &[(f64, f64)],
+    reference_level: f64,
+    prevent_clipping: bool,
+) -> (f64, f64) {
+    let sum: f64 = tracks
+        .iter()
+        .map(|(loudness, _)| 10.0_f64.powf(loudness / 10.0))
+        .sum();
+    let album_loudness = 10.0 * (sum / tracks.len() as f64).log10();
+    let mut gain = reference_level - album_loudness;
+
+    // Album peak = highest true peak across all tracks
+    let peak = tracks.iter().map(|(_, peak)| *peak).fold(0.0_f64, f64::max);
+
+    // Clipping prevention for album gain
+    if prevent_clipping && peak > 0.0 {
+        let max_album_gain = -20.0 * peak.log10();
+        if gain > max_album_gain {
+            gain = max_album_gain;
+        }
+    }
+    (gain, peak)
+}
+
+/// The two album-wide loudness values as they are saved.
+pub(crate) fn album_tags(gain: f64, peak: f64) -> [(CommonTag, String); 2] {
+    [
+        (CommonTag::ReplayGainAlbumGain, format!("{gain:.2} dB")),
+        (CommonTag::ReplayGainAlbumPeak, format!("{peak:.6}")),
+    ]
+}
+
+/// One song's integrated loudness and true peak, with the managed FFmpeg.
+/// Changes nothing.
+pub(crate) async fn measure_song(
+    app: &AppHandle,
+    file: &Path,
+    reference_level: f64,
+) -> Result<(f64, f64), String> {
+    let ffmpeg = get_ffmpeg_path(app)?;
+    let result = analyse_track_loudness(&ffmpeg, file, reference_level).await?;
+    Ok((result.integrated_loudness, result.true_peak))
+}
+
+// ============================================================
 // Internal: Per-File Analysis and Tagging
 // ============================================================
 
@@ -322,8 +356,7 @@ fn loudness_tags(
         ),
     ];
     if let Some((gain, peak)) = album {
-        tags.push((CommonTag::ReplayGainAlbumGain, format!("{gain:.2} dB")));
-        tags.push((CommonTag::ReplayGainAlbumPeak, format!("{peak:.6}")));
+        tags.extend(album_tags(gain, peak));
     }
     tags
 }

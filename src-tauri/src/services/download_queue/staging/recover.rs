@@ -68,7 +68,7 @@ use super::journal::{
 use super::live::{carry_out, check_at, discard_run, holds_no_file, make_plan, End, Tools};
 use super::plan::{PublishPlan, SavedVerdict, StagedFile, Step};
 use super::publish::{files_left, plan_left_files_again, remove_empty_tree, set_plan, Publisher};
-use super::{after_publish, facts};
+use super::{after_publish, album_loudness, facts};
 use crate::models::download::DownloadState;
 use crate::services::download_check::expect_for;
 use crate::services::held_files::{self, HoldWhere};
@@ -243,6 +243,7 @@ async fn finish_in_app(app: AppHandle, queue: QueueHandle, shutdown: ShutdownSig
             ),
             &signs,
         ),
+        loudness: album_loudness::AlbumGain::of(&app, &settings),
     };
     let depths = repair_depths(settings.download_check_depths);
     let finisher = Finisher {
@@ -733,9 +734,16 @@ impl Finisher {
                 }
             }
         }
+        lines.extend(self.album_loudness(&records, &mut run, &lock));
         self.tell(&mut self.queue.blocking_lock(), &run, &lines);
         tidy(&self.tools.data_dir, &records, &run, machine, lock)?;
         Ok(lines)
+    }
+
+    /// The album loudness still owed for `run`, if its move ended before that
+    /// was looked at.
+    fn album_loudness(&self, records: &Path, run: &mut RunJournal, lock: &RunLock) -> Vec<String> {
+        album_loudness::run(&self.tools, records, run, lock, Some(&self.stop))
     }
 
     /// Carries out the plan of `run`, and answers what to tell the person.
@@ -1139,6 +1147,9 @@ impl Finisher {
             };
             if run.recovery(machine) == Recovery::ApplyUpdates {
                 self.apply(&records, machine, &mut run, &lock)?;
+            }
+            for line in self.album_loudness(&records, &mut run, &lock) {
+                self.say(&run, &line);
             }
             tidy(&self.tools.data_dir, &records, &run, machine, lock)?;
         }

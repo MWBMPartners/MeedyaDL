@@ -50,7 +50,7 @@ use super::journal::{
 };
 use super::plan::{plan_publish, PlanInput, PublishPlan, SavedVerdict, StagedFile, Step};
 use super::publish::{set_plan, Publisher, RunResult};
-use super::{after_publish, facts, writers};
+use super::{after_publish, album_loudness, facts, writers};
 use crate::models::download::DownloadState;
 use crate::models::gamdl_options::GamdlOptions;
 use crate::models::media_service::MediaServiceId;
@@ -109,6 +109,8 @@ pub(super) struct Tools {
     pub still_busy: Box<dyn Fn() + Send + Sync>,
     /// Checks one library file now, at the standard depth.
     pub check: Box<dyn Fn(&Path) -> SavedVerdict + Send + Sync>,
+    /// `None` while album loudness is switched off.
+    pub loudness: Option<album_loudness::AlbumGain>,
 }
 
 impl Tools {
@@ -124,6 +126,7 @@ impl Tools {
                 emit_verbose_download_log(&busy_app, &busy_id, "Still moving files…");
             }),
             check: check_at(app, CheckDepths::STANDARD, None),
+            loudness: album_loudness::AlbumGain::of(app, &load_settings_for_queue(app)),
         }
     }
 }
@@ -465,6 +468,7 @@ impl NewRun {
             files: Vec::new(),
             records_updated: false,
             check_tries: 0,
+            loudness_covered: 0,
             run_id,
         };
         journal.save(&self.records)?;
@@ -1014,6 +1018,7 @@ pub(super) fn carry_out(
             ));
         }
     }
+    warnings.extend(album_loudness::run(tools, records, journal, lock, cancel));
     if journal.state == RunState::Publishing {
         warnings.push(
             "Some files could not be moved into your library yet. They are kept in this \

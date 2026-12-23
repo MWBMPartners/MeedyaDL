@@ -128,6 +128,7 @@ impl Rig {
             files: Vec::new(),
             records_updated: false,
             check_tries: 0,
+            loudness_covered: 0,
         };
         set_plan(&mut journal, PublishPlan { steps, ask: None }, &staged).unwrap();
         let store = WriteStore::new(self.at("data").join(RECORDS_FILE));

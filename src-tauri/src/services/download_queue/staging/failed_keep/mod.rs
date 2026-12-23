@@ -891,6 +891,7 @@ fn publish_kept(
         files: Vec::new(),
         records_updated: false,
         check_tries: 0,
+        loudness_covered: 0,
     };
     set_plan(&mut record, plan, &staged)?;
     record.save(deps.publisher.journal_dir)?;

@@ -458,9 +458,44 @@ fn as_spelled(
     Ok(here)
 }
 
+/// The songs (`.m4a`) of an album folder: those directly in it and in its disc
+/// folders, shortcuts included (not followed), so that the caller can see
+/// there is something it cannot vouch for. Working folders, temporaries and
+/// the system's own files are left out.
+pub(super) fn album_songs(folder: &Path, stop: &AtomicBool) -> Result<Vec<PathBuf>, String> {
+    let mut folders = vec![folder.to_path_buf()];
+    let mut songs = Vec::new();
+    let mut at = 0;
+    // One level of disc folders only.
+    while let Some(dir) = folders.get(at).cloned() {
+        for (path, kind) in library_entries(&dir, stop)? {
+            if kind == Entry::Folder {
+                if at == 0 && is_disc_folder(&path) {
+                    folders.push(path);
+                }
+            } else if lower_extension(&path) == "m4a" && !not_a_file_of_ours(&path) {
+                songs.push(path);
+            }
+        }
+        at += 1;
+    }
+    Ok(songs)
+}
+
+/// The folder of the album a song at `path` is in: above its disc folder, if
+/// it is in one.
+pub(super) fn album_folder_of(path: &Path) -> Option<&Path> {
+    let parent = path.parent()?;
+    if is_disc_folder(parent) {
+        parent.parent()
+    } else {
+        Some(parent)
+    }
+}
+
 /// The album numbers in a file's tags, earlier ones included. `None` when the
 /// file cannot be read.
-fn albums_of(path: &Path) -> Option<BTreeSet<String>> {
+pub(super) fn albums_of(path: &Path) -> Option<BTreeSet<String>> {
     let tag = read_tag_guarded(path)?;
     Some(
         ["AppleMusicAlbumId", "AppleMusicFormerAlbumIds"]
