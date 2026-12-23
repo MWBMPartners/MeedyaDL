@@ -2934,16 +2934,54 @@ pub(crate) mod test_support {
     /// The smallest MP4 file `mp4ameta` will read and write tags in: an
     /// `ftyp` box, a `moov` box holding only an `mvhd`, and an empty `mdat`.
     pub(crate) fn minimal_m4a(path: &Path, track: u16, disc: u16, explicit: bool) {
-        build(path, track, disc, explicit, None);
+        build(path, track, disc, explicit, None, None);
     }
 
     /// [`minimal_m4a`] with one sound track whose sample description says it
     /// is in `codec` (`alac`, `mp4a`, `ec-3`, `ac-3`).
     pub(crate) fn minimal_m4a_with_codec(path: &Path, codec: &[u8; 4]) {
-        build(path, 1, 1, false, Some(codec));
+        build(path, 1, 1, false, Some(codec), None);
     }
 
-    fn build(path: &Path, track: u16, disc: u16, explicit: bool, codec: Option<&[u8; 4]>) {
+    /// An ALAC file of `bits` and `rate`.
+    pub(crate) fn minimal_alac(path: &Path, bits: u8, rate: u32) {
+        build(path, 1, 1, false, Some(b"alac"), Some((bits, rate)));
+    }
+
+    /// A video with `codec` sound and a picture track of this size, holding
+    /// `bytes` of picture.
+    pub(crate) fn minimal_video(path: &Path, codec: &[u8; 4], width: u16, height: u16, bytes: u32) {
+        build_with(
+            path,
+            1,
+            1,
+            false,
+            Some(codec),
+            None,
+            Some((width, height, bytes)),
+        );
+    }
+
+    fn build(
+        path: &Path,
+        track: u16,
+        disc: u16,
+        explicit: bool,
+        codec: Option<&[u8; 4]>,
+        alac: Option<(u8, u32)>,
+    ) {
+        build_with(path, track, disc, explicit, codec, alac, None);
+    }
+
+    fn build_with(
+        path: &Path,
+        track: u16,
+        disc: u16,
+        explicit: bool,
+        codec: Option<&[u8; 4]>,
+        alac: Option<(u8, u32)>,
+        video: Option<(u16, u16, u32)>,
+    ) {
         fn mp4_box(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
             let mut out = u32::try_from(8 + body.len())
                 .unwrap()
@@ -2981,6 +3019,13 @@ pub(crate) mod test_support {
             // box (the tag library insists on one for `mp4a`).
             let mut entry = vec![0u8; 28];
             entry.extend(mp4_box(b"esds", &[0, 0, 0, 0, 3, 3, 0, 0, 0]));
+            if let Some((bits, rate)) = alac {
+                let mut cookie = vec![0u8; 28];
+                cookie[9] = bits;
+                cookie[13] = 2;
+                cookie[24..].copy_from_slice(&rate.to_be_bytes());
+                entry.extend(mp4_box(b"alac", &cookie));
+            }
             stsd.extend(mp4_box(codec, &entry));
             let stbl = mp4_box(b"stbl", &mp4_box(b"stsd", &stsd));
             // mdhd version 0: flags, times, timescale, duration, language.
@@ -2993,6 +3038,33 @@ pub(crate) mod test_support {
             // tkhd version 0 is 84 bytes; the track number is at 12.
             let mut tkhd = vec![0u8; 84];
             tkhd[15] = 1;
+            let mut trak = mp4_box(b"tkhd", &tkhd);
+            trak.extend(mp4_box(b"mdia", &mdia));
+            moov.extend(mp4_box(b"trak", &trak));
+        }
+        if let Some((width, height, size)) = video {
+            let mut hdlr = vec![0u8; 8];
+            hdlr.extend_from_slice(b"vide");
+            hdlr.extend_from_slice(&[0u8; 13]);
+            let mut entry = vec![0u8; 78];
+            entry[24..26].copy_from_slice(&width.to_be_bytes());
+            entry[26..28].copy_from_slice(&height.to_be_bytes());
+            let mut stsd = vec![0u8; 4];
+            stsd.extend_from_slice(&1u32.to_be_bytes());
+            stsd.extend(mp4_box(b"avc1", &entry));
+            let mut stsz = vec![0u8; 4];
+            stsz.extend_from_slice(&size.to_be_bytes());
+            stsz.extend_from_slice(&1u32.to_be_bytes());
+            let mut stbl = mp4_box(b"stsd", &stsd);
+            stbl.extend(mp4_box(b"stsz", &stsz));
+            let mut mdhd = vec![0u8; 12];
+            mdhd.extend_from_slice(&1000u32.to_be_bytes());
+            mdhd.extend_from_slice(&[0u8; 8]);
+            let mut mdia = mp4_box(b"mdhd", &mdhd);
+            mdia.extend(mp4_box(b"hdlr", &hdlr));
+            mdia.extend(mp4_box(b"minf", &mp4_box(b"stbl", &stbl)));
+            let mut tkhd = vec![0u8; 84];
+            tkhd[15] = 2;
             let mut trak = mp4_box(b"tkhd", &tkhd);
             trak.extend(mp4_box(b"mdia", &mdia));
             moov.extend(mp4_box(b"trak", &trak));

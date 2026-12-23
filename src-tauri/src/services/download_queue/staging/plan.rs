@@ -62,8 +62,9 @@ pub enum SavedVerdict {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Kind {
     /// A song or music video. `id` is Apple Music's number when the file
-    /// carries one; `format` is the library format name (`lossless`, `atmos`,
-    /// `aac`, …), empty when it could not be told.
+    /// carries one; `format` names the format AND quality (lossless depth and
+    /// rate, a video's picture), so that equal means "as good as". Empty when
+    /// it could not be told.
     Media {
         id: Option<String>,
         advisory: Advisory,
@@ -99,7 +100,9 @@ pub struct LibraryFile {
     pub kind: Kind,
     /// The file is only a placeholder; its content is in the cloud (D-075).
     pub cloud_only: bool,
-    /// The file passed the default check (only meaningful for media).
+    /// The file passed its check: the download check for a song, video or
+    /// artist video, a whole-file check for a cover. Without it the file makes
+    /// nothing unneeded.
     pub passes_check: bool,
 }
 
@@ -402,13 +405,13 @@ pub fn plan_publish(input: &PlanInput) -> PublishPlan {
                     to: lib.rel.clone(),
                 }
             }
-            (Some(lib), _) => Step::Duplicate {
+            (Some(lib), _) if lib.passes_check => Step::Duplicate {
                 file: i,
                 sides: Vec::new(),
                 existing: lib.rel.clone(),
                 wanted_media: to,
             },
-            (None, _) => Step::Set {
+            _ => Step::Set {
                 media: i,
                 sides: Vec::new(),
                 wanted_media: to,

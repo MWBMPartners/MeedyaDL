@@ -29,13 +29,14 @@ use mp4ameta::{AdvisoryRating, FreeformIdent, Tag};
 use super::plan::{
     is_never_published, side_suffix, Advisory, Kind, LibraryFile, SavedVerdict, StagedFile,
 };
+use crate::services::library_check::codec;
 use crate::services::library_check::judge::Format;
 use crate::services::library_check::read::{
-    self, candidate_album_dirs, AlbumSearch, UNLABELLED_LOSSY,
+    self, candidate_album_dirs, comparable_name, AlbumSearch, UNLABELLED_LOSSY,
 };
 use crate::services::metadata_tag_service::song_id_of;
 use crate::utils::fs_safe::{is_filesystem_sidecar, is_temporary_subtitle_file};
-use crate::utils::image_info::read_image_info_from_file;
+use crate::utils::image_info::{is_complete_picture, read_image_info_from_file};
 use crate::utils::working_folders::is_working_folder;
 
 /// How many folders deep a run folder is read before it is called wrong.
@@ -47,6 +48,8 @@ const PICTURE_EXTENSIONS: [&str; 3] = ["jpg", "jpeg", "png"];
 const MEDIA_EXTENSIONS: [&str; 3] = ["m4a", "m4v", "mp4"];
 /// The names a cover picture is saved under.
 const COVER_STEMS: [&str; 3] = ["cover", "frontcover", "folder"];
+/// Folders that hold more than one album, so are never taken for another one.
+const SHARED_FOLDERS: [&str; 4] = ["music videos", "compilations", "playlists", "unknown album"];
 
 /// What the library holds where a run's files are going. The two parts go
 /// into [`super::plan::PlanInput`].
@@ -198,44 +201,95 @@ fn media_kind(path: &Path, open: bool) -> Kind {
         Some(AdvisoryRating::Clean) => Advisory::Clean,
         Some(AdvisoryRating::Inoffensive) | None => Advisory::None,
     };
-    let format = match read::read_found_file(path).format {
-        Format::Lossless => "lossless".to_string(),
+    Kind::Media {
+        id,
+        advisory,
+        format: quality_of(path),
+    }
+}
+
+/// A file's format and quality, so that two equal answers mean neither is
+/// better. Empty when any part of that cannot be told.
+fn quality_of(path: &Path) -> String {
+    let sound = match read::read_found_file(path).format {
+        // 16-bit and hi-res are both lossless, and are not the same file.
+        Format::Lossless => match codec::lossless_quality(path) {
+            Some(q) => format!("lossless-{}bit-{}-{}ch", q.bits, q.rate, q.channels),
+            None => return String::new(),
+        },
         Format::Atmos => "atmos".to_string(),
         // Which lossy format an unlabelled file is cannot be told, so it is
         // never "the same format" as another.
         Format::Lossy(name) if name != UNLABELLED_LOSSY => name,
-        Format::Lossy(_) | Format::Unknown => String::new(),
+        Format::Lossy(_) | Format::Unknown => return String::new(),
     };
-    Kind::Media {
-        id,
-        advisory,
-        format,
+    match codec::picture_track(path) {
+        Some(None) if lower_extension(path) != "m4v" => sound,
+        Some(Some(v)) => format!(
+            "{sound}+{}-{}x{}-{}-{}",
+            String::from_utf8_lossy(&v.codec),
+            v.width,
+            v.height,
+            v.description,
+            v.bytes
+        ),
+        _ => String::new(),
     }
+}
+
+/// Whether a staged song or video and a library one are the same file as the
+/// planner means it: same Apple Music number, Clean/Explicit, format and
+/// quality, all of them known. For the publisher's last look.
+pub fn same_song(staged: &Path, existing: &Path) -> bool {
+    let of = |p: &Path| media_kind(p, may_open(p, &cloud_only));
+    let (a, b) = (of(staged), of(existing));
+    matches!(&a, Kind::Media { id: Some(_), format, .. } if !format.is_empty()) && a == b
+}
+
+fn visible_name(path: &Path) -> String {
+    lower_name(path).trim_start_matches('.').to_string()
+}
+
+/// Artwork videos are not songs or videos of the album.
+fn is_artwork_video(path: &Path) -> bool {
+    matches!(
+        visible_name(path).as_str(),
+        "frontcover.mp4" | "frontcoverportrait.mp4" | "portraitcover.mp4"
+    )
+}
+
+fn is_artist_video(path: &Path) -> bool {
+    visible_name(path) == "artistspotlightcover.mp4"
+}
+
+/// A song or music video, by its name.
+fn is_media(path: &Path) -> bool {
+    MEDIA_EXTENSIONS.contains(&lower_extension(path).as_str())
+        && !is_artwork_video(path)
+        && !is_artist_video(path)
+}
+
+fn is_cover_picture(path: &Path) -> bool {
+    let stem = path.file_stem().map(|s| s.to_string_lossy().to_lowercase());
+    PICTURE_EXTENSIONS.contains(&lower_extension(path).as_str())
+        && stem.is_some_and(|s| COVER_STEMS.contains(&s.as_str()))
+}
+
+fn picture_is_whole(path: &Path) -> bool {
+    std::fs::read(path).is_ok_and(|bytes| is_complete_picture(&bytes))
 }
 
 /// What each file of one folder is. `paths` are full paths of files beside
 /// each other.
 fn kinds(paths: &[PathBuf], cloud_only: &dyn Fn(&Path) -> bool) -> Vec<Kind> {
-    let visible = |p: &Path| lower_name(p).trim_start_matches('.').to_string();
-    // Artwork videos are not songs or videos of the album.
-    let artwork = |p: &Path| {
-        matches!(
-            visible(p).as_str(),
-            "frontcover.mp4" | "frontcoverportrait.mp4" | "portraitcover.mp4"
-        )
-    };
-    let artist = |p: &Path| visible(p) == "artistspotlightcover.mp4";
-    let is_media = |p: &Path| {
-        MEDIA_EXTENSIONS.contains(&lower_extension(p).as_str()) && !artwork(p) && !artist(p)
-    };
     let media: Vec<&PathBuf> = paths.iter().filter(|p| is_media(p)).collect();
     paths
         .iter()
         .map(|path| {
-            if artist(path) {
+            if is_artist_video(path) {
                 return Kind::ArtistLevel;
             }
-            if artwork(path) {
+            if is_artwork_video(path) {
                 return Kind::Other;
             }
             if is_media(path) {
@@ -243,11 +297,7 @@ fn kinds(paths: &[PathBuf], cloud_only: &dyn Fn(&Path) -> bool) -> Vec<Kind> {
             }
             let extension = lower_extension(path);
             let picture = PICTURE_EXTENSIONS.contains(&extension.as_str());
-            let stem = path
-                .file_stem()
-                .map(|s| s.to_string_lossy().to_lowercase())
-                .unwrap_or_default();
-            if picture && COVER_STEMS.contains(&stem.as_str()) {
+            if is_cover_picture(path) {
                 let info = may_open(path, cloud_only)
                     .then(|| read_image_info_from_file(path))
                     .flatten();
@@ -256,7 +306,8 @@ fn kinds(paths: &[PathBuf], cloud_only: &dyn Fn(&Path) -> bool) -> Vec<Kind> {
             }
             if picture || SIDE_EXTENSIONS.contains(&extension.as_str()) {
                 // The longest song name it is named after. A picture follows a
-                // song only under the song's exact name.
+                // song only under the song's exact name. With a song and a
+                // video of one name, lyrics and subtitles go with the song.
                 let song = media
                     .iter()
                     .filter(|m| {
@@ -264,7 +315,12 @@ fn kinds(paths: &[PathBuf], cloud_only: &dyn Fn(&Path) -> bool) -> Vec<Kind> {
                             !picture || rest.eq_ignore_ascii_case(&format!(".{extension}"))
                         })
                     })
-                    .max_by_key(|m| m.file_stem().map_or(0, |s| s.len()));
+                    .max_by_key(|m| {
+                        (
+                            m.file_stem().map_or(0, |s| s.len()),
+                            !picture && lower_extension(m) == "m4a",
+                        )
+                    });
                 if let Some(song) = song {
                     return Kind::Side {
                         of: (*song).clone(),
@@ -277,7 +333,8 @@ fn kinds(paths: &[PathBuf], cloud_only: &dyn Fn(&Path) -> bool) -> Vec<Kind> {
 }
 
 /// The files of a run and what each is. A file with no verdict in `verdicts`
-/// (keyed by path relative to the run folder) was not fully checked.
+/// (keyed by path relative to the run folder) was not fully checked. Cover
+/// pictures are checked here, as the download check looks at music only.
 ///
 /// # Errors
 ///
@@ -309,7 +366,14 @@ fn staged_files_with(
                 *of = relative(of);
             }
             let rel = relative(path);
-            let verdict = verdicts.get(&rel).copied().unwrap_or_default();
+            let mut verdict = verdicts.get(&rel).copied().unwrap_or_default();
+            if is_cover_picture(path) && may_open(path, cloud_only) {
+                verdict = if verdict != SavedVerdict::Failed && picture_is_whole(path) {
+                    SavedVerdict::Passed
+                } else {
+                    SavedVerdict::Failed
+                };
+            }
             out.push(StagedFile { rel, kind, verdict });
         }
     }
@@ -385,57 +449,79 @@ fn as_spelled(
     Ok(here)
 }
 
-/// The album folders, among `candidate` and the folders in it, that hold a
-/// song with one of `ids`. A disc folder counts as its parent.
-fn albums_holding(
-    candidate: &Path,
-    ids: &BTreeSet<&str>,
-    stop: &AtomicBool,
-    cloud_only: &dyn Fn(&Path) -> bool,
-    found: &mut BTreeSet<PathBuf>,
-) -> Result<(), String> {
-    let mut folders = vec![candidate.to_path_buf()];
-    folders.extend(
-        library_entries(candidate, stop)?
+/// The Apple Music numbers in a file's tags, earlier ones included.
+#[derive(Debug, Default)]
+struct Numbers {
+    songs: BTreeSet<String>,
+    albums: BTreeSet<String>,
+}
+
+/// `None` when the file cannot be read.
+fn numbers_of(path: &Path) -> Option<Numbers> {
+    let tag = Tag::read_from_path(path).ok()?;
+    let ours = |names: [&'static str; 2]| -> BTreeSet<String> {
+        names
             .into_iter()
-            .filter(|(_, kind)| *kind == Entry::Folder)
+            .flat_map(|name| {
+                tag.strings_of(&FreeformIdent::new_static("MeedyaMeta", name))
+                    .map(|v| v.trim().to_string())
+                    .collect::<Vec<_>>()
+            })
+            .filter(|v| !v.is_empty())
+            .collect()
+    };
+    let mut songs = ours(["AppleMusicSongId", "AppleMusicFormerSongIds"]);
+    songs.extend(song_id_of(&tag));
+    Some(Numbers {
+        songs,
+        albums: ours(["AppleMusicAlbumId", "AppleMusicFormerAlbumIds"]),
+    })
+}
+
+/// The songs and videos directly in `folder` and in its disc folders, by the
+/// album folder they belong to. A disc folder counts as its parent.
+fn media_by_album(
+    folder: &Path,
+    deeper: fn(&Path) -> bool,
+    stop: &AtomicBool,
+    found: &mut BTreeMap<PathBuf, BTreeSet<PathBuf>>,
+) -> Result<(), String> {
+    let mut folders = vec![folder.to_path_buf()];
+    folders.extend(
+        library_entries(folder, stop)?
+            .into_iter()
+            .filter(|(path, kind)| *kind == Entry::Folder && deeper(path))
             .map(|(path, _)| path),
     );
     for folder in folders {
+        let album = match folder.parent() {
+            Some(parent) if is_disc_folder(&folder) => parent.to_path_buf(),
+            _ => folder.clone(),
+        };
         for (path, kind) in library_entries(&folder, stop)? {
-            if stop.load(Ordering::Relaxed) {
-                return Err("The look through your library was stopped.".into());
-            }
-            if kind != Entry::File
-                || not_a_file_of_ours(&path)
-                || !MEDIA_EXTENSIONS.contains(&lower_extension(&path).as_str())
-                || !may_open(&path, cloud_only)
-            {
-                continue;
-            }
-            let Kind::Media { id: Some(id), .. } = media_kind(&path, true) else {
-                continue;
-            };
-            if ids.contains(id.as_str()) {
-                let album = match folder.parent() {
-                    Some(parent) if is_disc_folder(&folder) => parent,
-                    _ => &folder,
-                };
-                found.insert(album.to_path_buf());
+            if kind != Entry::Folder && !not_a_file_of_ours(&path) && is_media(&path) {
+                found.entry(album.clone()).or_default().insert(path);
             }
         }
     }
     Ok(())
 }
 
+fn is_shared_folder(path: &Path) -> bool {
+    SHARED_FOLDERS.contains(&lower_name(path).as_str())
+}
+
 /// The folder in the library for the staged album folder `staged`, relative.
-/// An album already there under another name keeps it, when exactly one folder
-/// holds any of its songs (D-049). Looked for by name (as the library check
-/// does) and among the folders beside the one the templates name.
+/// The folder the templates name is kept whenever it already holds music.
+/// Otherwise an album already there under another name keeps that name, when
+/// exactly one folder is proved to be it (D-049): every file in it carries the
+/// album's number, or it is the same name and holds one of the songs. Looked
+/// for by name (as the library check does) and beside the usual folder. Any
+/// file there that cannot be opened or told apart leaves the usual folder.
 fn album_home(
     library: &Path,
     staged: &Path,
-    ids: &BTreeSet<&str>,
+    wanted: &Numbers,
     search: &AlbumSearch,
     stop: &AtomicBool,
     cloud_only: &dyn Fn(&Path) -> bool,
@@ -444,7 +530,12 @@ fn album_home(
     let Some(name) = staged.file_name().and_then(|n| n.to_str()) else {
         return Ok(usual);
     };
-    if ids.is_empty() {
+    if is_shared_folder(staged) || (wanted.songs.is_empty() && wanted.albums.is_empty()) {
+        return Ok(usual);
+    }
+    let mut there = BTreeMap::new();
+    media_by_album(&library.join(&usual), is_disc_folder, stop, &mut there)?;
+    if !there.is_empty() {
         return Ok(usual);
     }
     let (named, complete) = candidate_album_dirs(library, name, search, stop);
@@ -452,7 +543,6 @@ fn album_home(
         return Err("Part of your library could not be read.".into());
     }
     let mut candidates: BTreeSet<PathBuf> = named.into_iter().collect();
-    candidates.insert(library.join(&usual));
     // Never the whole library: only beside a folder that has a parent in it.
     if let Some(parent) = usual.parent().filter(|p| !p.as_os_str().is_empty()) {
         candidates.extend(
@@ -462,13 +552,37 @@ fn album_home(
                 .map(|(path, _)| path),
         );
     }
-    let mut holding = BTreeSet::new();
+    let mut albums = BTreeMap::new();
     for candidate in &candidates {
-        albums_holding(candidate, ids, stop, cloud_only, &mut holding)?;
+        media_by_album(candidate, |_| true, stop, &mut albums)?;
     }
-    let mut holding = holding.into_iter();
-    Ok(match (holding.next(), holding.next()) {
-        (Some(one), None) => match one.strip_prefix(library) {
+    let mut proved = Vec::new();
+    for (album, files) in &albums {
+        let mut all_of_this_album = true;
+        let mut has_a_song = false;
+        for path in files {
+            if stop.load(Ordering::Relaxed) {
+                return Err("The look through your library was stopped.".into());
+            }
+            let numbers = may_open(path, cloud_only)
+                .then(|| numbers_of(path))
+                .flatten()
+                .filter(|n| !n.songs.is_empty() || !n.albums.is_empty());
+            let Some(numbers) = numbers else {
+                return Ok(usual);
+            };
+            all_of_this_album &= !numbers.albums.is_disjoint(&wanted.albums);
+            has_a_song |= !numbers.songs.is_disjoint(&wanted.songs);
+        }
+        let same_name = album
+            .file_name()
+            .is_some_and(|n| comparable_name(&n.to_string_lossy()) == comparable_name(name));
+        if !is_shared_folder(album) && (all_of_this_album || (same_name && has_a_song)) {
+            proved.push(album);
+        }
+    }
+    Ok(match proved.as_slice() {
+        [one] => match one.strip_prefix(library) {
             Ok(rel) if !rel.as_os_str().is_empty() => rel.to_path_buf(),
             _ => usual,
         },
@@ -476,9 +590,11 @@ fn album_home(
     })
 }
 
-/// What the library holds in the folders `staged` is going to, and which of
-/// those folders are there under another name. `passes` checks a library file;
-/// it is asked only about a file that could make a staged one unneeded.
+/// What the library holds in the folders `staged` (the files of `run_dir`) is
+/// going to, and which of those folders are there under another name. `passes`
+/// runs the download check on a library file; it is asked only about a song,
+/// video or artist video that could make a staged one unneeded. Covers are
+/// checked here.
 ///
 /// # Errors
 ///
@@ -488,16 +604,18 @@ fn album_home(
 /// whatever is there.
 pub fn library_files(
     library: &Path,
+    run_dir: &Path,
     staged: &[StagedFile],
     search: &AlbumSearch,
     stop: &AtomicBool,
     passes: &dyn Fn(&Path) -> bool,
 ) -> Result<LibraryFacts, String> {
-    library_files_with(library, staged, search, stop, passes, &cloud_only)
+    library_files_with(library, run_dir, staged, search, stop, passes, &cloud_only)
 }
 
 fn library_files_with(
     library: &Path,
+    run_dir: &Path,
     staged: &[StagedFile],
     search: &AlbumSearch,
     stop: &AtomicBool,
@@ -509,10 +627,11 @@ fn library_files_with(
     }
     // It must be listable even when there is nothing to look for in it.
     entries(library, stop).map_err(|e| format!("Could not read your library folder: {e}"))?;
+    let drive = pubs::identity_at(library).ok();
     let folder_of = |p: &Path| p.parent().unwrap_or(Path::new("")).to_path_buf();
 
-    // The album folders and the songs each is getting.
-    let mut albums: BTreeMap<PathBuf, BTreeSet<&str>> = BTreeMap::new();
+    // The album folders and the numbers of what each is getting.
+    let mut albums: BTreeMap<PathBuf, Numbers> = BTreeMap::new();
     for file in staged {
         if let Kind::Media { id, .. } = &file.kind {
             let mut folder = folder_of(&file.rel);
@@ -520,13 +639,22 @@ fn library_files_with(
                 folder = folder_of(&folder);
             }
             if !folder.as_os_str().is_empty() {
-                albums.entry(folder).or_default().extend(id.as_deref());
+                let album = albums.entry(folder).or_default();
+                album.songs.extend(id.clone());
+                let path = run_dir.join(&file.rel);
+                if let Some(numbers) = may_open(&path, cloud_only)
+                    .then(|| numbers_of(&path))
+                    .flatten()
+                {
+                    album.songs.extend(numbers.songs);
+                    album.albums.extend(numbers.albums);
+                }
             }
         }
     }
     let mut homes: BTreeMap<PathBuf, PathBuf> = BTreeMap::new();
-    for (folder, ids) in &albums {
-        let home = album_home(library, folder, ids, search, stop, cloud_only)?;
+    for (folder, numbers) in &albums {
+        let home = album_home(library, folder, numbers, search, stop, cloud_only)?;
         homes.insert(folder.clone(), home);
     }
 
@@ -570,6 +698,11 @@ fn library_files_with(
             _ => None,
         })
         .collect();
+    let artist_videos: BTreeSet<&Path> = staged
+        .iter()
+        .filter(|f| f.kind == Kind::ArtistLevel)
+        .map(|f| placed[&folder_of(&f.rel)].as_path())
+        .collect();
     let mut files = Vec::new();
     for dir in placed.values().collect::<BTreeSet<_>>() {
         let paths: Vec<PathBuf> = library_entries(&library.join(dir), stop)?
@@ -590,6 +723,12 @@ fn library_files_with(
                     advisory,
                     format,
                 } => wanted.contains(&(dir.as_path(), id, *advisory as u8, format)) && passes(path),
+                Kind::ArtistLevel => {
+                    artist_videos.contains(dir.as_path())
+                        && may_open(path, cloud_only)
+                        && passes(path)
+                }
+                Kind::Cover { .. } => may_open(path, cloud_only) && picture_is_whole(path),
                 _ => false,
             };
             files.push(LibraryFile {
@@ -599,6 +738,11 @@ fn library_files_with(
                 passes_check,
             });
         }
+    }
+    // A folder that was not found counted as empty above, so the library must
+    // still be there, and be the same one.
+    if entries(library, stop).is_err() || pubs::identity_at(library).ok() != drive {
+        return Err("Your library folder went away while it was being read.".into());
     }
     Ok(LibraryFacts {
         files,

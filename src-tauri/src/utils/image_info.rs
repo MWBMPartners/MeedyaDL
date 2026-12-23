@@ -149,6 +149,87 @@ fn read_jpeg(bytes: &[u8]) -> Option<ImageInfo> {
     None
 }
 
+/// Whether a whole PNG or JPEG is all there: a PNG's parts each match their
+/// check number and end with the closing one; a JPEG's header parts fit and
+/// it closes with its end mark (zero padding allowed). The picture itself is
+/// not decoded.
+#[must_use]
+pub fn is_complete_picture(bytes: &[u8]) -> bool {
+    complete_png(bytes) || complete_jpeg(bytes)
+}
+
+fn crc32(bytes: &[u8]) -> u32 {
+    !bytes.iter().fold(!0u32, |mut crc, b| {
+        crc ^= u32::from(*b);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xEDB8_8320 & 0u32.wrapping_sub(crc & 1));
+        }
+        crc
+    })
+}
+
+fn complete_png(bytes: &[u8]) -> bool {
+    if read_png(bytes).is_none() {
+        return false;
+    }
+    let mut at = 8usize;
+    let mut has_data = false;
+    while let Some(head) = bytes.get(at..at + 8) {
+        let length = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
+        let Some(end) = length.checked_add(at + 12).filter(|&e| e <= bytes.len()) else {
+            return false;
+        };
+        let stored = &bytes[end - 4..end];
+        if crc32(&bytes[at + 4..end - 4]).to_be_bytes() != stored {
+            return false;
+        }
+        match &head[4..8] {
+            b"IDAT" => has_data = true,
+            b"IEND" => return has_data && end == bytes.len(),
+            _ => {}
+        }
+        at = end;
+    }
+    false
+}
+
+fn complete_jpeg(bytes: &[u8]) -> bool {
+    if read_jpeg(bytes).is_none() {
+        return false;
+    }
+    let mut at = 2usize;
+    // Each header part must fit, up to the start of the picture data.
+    loop {
+        let Some(&[first, marker]) = bytes.get(at..at + 2) else {
+            return false;
+        };
+        if first != 0xFF {
+            return false;
+        }
+        if marker == 0xFF {
+            at += 1;
+            continue;
+        }
+        if marker == 0x01 || (0xD0..=0xD7).contains(&marker) {
+            at += 2;
+            continue;
+        }
+        let Some(&[high, low]) = bytes.get(at + 2..at + 4) else {
+            return false;
+        };
+        let length = usize::from(u16::from_be_bytes([high, low]));
+        if length < 2 || at + 2 + length > bytes.len() {
+            return false;
+        }
+        at += 2 + length;
+        if marker == 0xDA {
+            break;
+        }
+    }
+    let end = bytes.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1);
+    end >= at + 2 && bytes[end - 2..end] == [0xFF, 0xD9]
+}
+
 /// Reads a picture's size and kind from a file, if it can.
 ///
 /// # Arguments
@@ -195,6 +276,21 @@ mod tests {
         v.extend_from_slice(&width.to_be_bytes());
         v.extend_from_slice(&[3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
         v
+    }
+
+    #[test]
+    fn only_a_whole_picture_is_complete() {
+        let mut jpeg = jpeg_with_leading_segment(10, 10);
+        jpeg.extend_from_slice(&[0xFF, 0xDA, 0x00, 0x02, 0x12, 0x34]);
+        assert!(!is_complete_picture(&jpeg), "no end mark");
+        jpeg.extend_from_slice(&[0xFF, 0xD9]);
+        assert!(is_complete_picture(&jpeg));
+        jpeg.extend_from_slice(&[0, 0]);
+        assert!(is_complete_picture(&jpeg), "zero padding");
+        jpeg.push(7);
+        assert!(!is_complete_picture(&jpeg));
+        assert!(!is_complete_picture(&png_header(10, 10)));
+        assert!(!is_complete_picture(b""));
     }
 
     #[test]

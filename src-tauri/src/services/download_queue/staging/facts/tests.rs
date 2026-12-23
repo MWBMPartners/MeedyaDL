@@ -5,7 +5,9 @@
 
 use super::*;
 use crate::services::download_queue::staging::plan::{plan_publish, PlanInput, Step};
-use crate::services::metadata_tag_service::test_support::minimal_m4a_with_codec;
+use crate::services::metadata_tag_service::test_support::{
+    minimal_alac, minimal_m4a_with_codec, minimal_video,
+};
 use mp4ameta::Data;
 
 fn p(s: &str) -> PathBuf {
@@ -18,26 +20,73 @@ fn put(root: &Path, rel: &str, bytes: &[u8]) {
     std::fs::write(path, bytes).unwrap();
 }
 
-/// A lossless song with Apple Music number `id`.
-fn song(root: &Path, rel: &str, id: &str) {
-    let path = root.join(rel);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    minimal_m4a_with_codec(&path, b"alac");
-    let mut tag = Tag::read_from_path(&path).unwrap();
+const CD: &str = "lossless-16bit-44100-2ch";
+
+fn tag(path: &Path, name: &'static str, value: &str) {
+    let mut tag = Tag::read_from_path(path).unwrap();
     tag.set_data(
-        FreeformIdent::new_static("MeedyaMeta", "AppleMusicSongId"),
-        Data::Utf8(id.to_string()),
+        FreeformIdent::new_static("MeedyaMeta", name),
+        Data::Utf8(value.to_string()),
     );
-    tag.write_to_path(&path).unwrap();
+    tag.write_to_path(path).unwrap();
 }
 
+fn folder_for(root: &Path, rel: &str) -> PathBuf {
+    let path = root.join(rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    path
+}
+
+/// A CD-quality lossless song with Apple Music number `id`.
+fn song(root: &Path, rel: &str, id: &str) {
+    let path = folder_for(root, rel);
+    minimal_alac(&path, 16, 44_100);
+    tag(&path, "AppleMusicSongId", id);
+}
+
+/// [`song`] that also says which album it is from.
+fn song_of(root: &Path, rel: &str, id: &str, album: &str) {
+    song(root, rel, id);
+    tag(&root.join(rel), "AppleMusicAlbumId", album);
+}
+
+/// A video with Atmos sound and a picture of this size.
+fn video(root: &Path, rel: &str, id: &str, width: u16, height: u16) {
+    let path = folder_for(root, rel);
+    minimal_video(&path, b"ec-3", width, height, u32::from(width) * 100);
+    tag(&path, "AppleMusicSongId", id);
+}
+
+/// A whole PNG (header, data, end), each part with its check number.
 fn png(side: u32) -> Vec<u8> {
+    fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], body: &[u8]) {
+        out.extend_from_slice(&u32::try_from(body.len()).unwrap().to_be_bytes());
+        let start = out.len();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(body);
+        let mut crc = !0u32;
+        for b in &out[start..] {
+            crc ^= u32::from(*b);
+            for _ in 0..8 {
+                crc = (crc >> 1) ^ (0xEDB8_8320 & 0u32.wrapping_sub(crc & 1));
+            }
+        }
+        out.extend_from_slice(&(!crc).to_be_bytes());
+    }
     let mut v = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
-    v.extend_from_slice(&13u32.to_be_bytes());
-    v.extend_from_slice(b"IHDR");
-    v.extend_from_slice(&side.to_be_bytes());
-    v.extend_from_slice(&side.to_be_bytes());
-    v.extend_from_slice(&[8, 6, 0, 0, 0]);
+    let mut header = side.to_be_bytes().to_vec();
+    header.extend_from_slice(&side.to_be_bytes());
+    header.extend_from_slice(&[8, 6, 0, 0, 0]);
+    chunk(&mut v, b"IHDR", &header);
+    chunk(&mut v, b"IDAT", &[1, 2, 3, 4]);
+    chunk(&mut v, b"IEND", &[]);
+    v
+}
+
+/// A PNG cut off part-way: its header still gives the size.
+fn cut(side: u32) -> Vec<u8> {
+    let mut v = png(side);
+    v.truncate(v.len() - 15);
     v
 }
 
@@ -49,15 +98,40 @@ fn staged(run: &Path) -> Vec<StagedFile> {
     staged_files(run, &HashMap::new(), &go()).unwrap()
 }
 
-fn facts(library: &Path, staged: &[StagedFile]) -> Result<LibraryFacts, String> {
-    library_files(library, staged, &AlbumSearch::any(2), &go(), &|_| true)
+fn facts(library: &Path, run: &Path, staged: &[StagedFile]) -> Result<LibraryFacts, String> {
+    library_files(library, run, staged, &AlbumSearch::any(2), &go(), &|_| true)
+}
+
+/// What the planner makes of `run` against `library`.
+fn planned(library: &Path, run: &Path, passes: bool) -> (Vec<Step>, Vec<StagedFile>) {
+    let new = staged(run);
+    let found =
+        library_files(library, run, &new, &AlbumSearch::any(2), &go(), &|_| passes).unwrap();
+    let plan = plan_publish(&PlanInput {
+        run_id: "r".into(),
+        staged: new.clone(),
+        library: found.files,
+        existing_folders: found.existing_folders,
+        overwrite: false,
+    });
+    (plan.steps, new)
+}
+
+/// The library folder staged `A/B` is given.
+fn home(library: &Path, run: &Path) -> PathBuf {
+    let found = facts(library, run, &staged(run)).unwrap();
+    found
+        .existing_folders
+        .get(&p("A/B"))
+        .cloned()
+        .unwrap_or_else(|| p("A/B"))
 }
 
 fn media(id: &str) -> Kind {
     Kind::Media {
         id: Some(id.into()),
         advisory: Advisory::None,
-        format: "lossless".into(),
+        format: CD.into(),
     }
 }
 
@@ -118,13 +192,16 @@ fn a_folder_that_cannot_be_read_is_an_error_not_an_empty_list() {
 
     let library = tempfile::tempdir().unwrap();
     let new = staged(run.path());
-    assert!(facts(&library.path().join("gone"), &new).is_err());
+    assert!(facts(&library.path().join("gone"), run.path(), &new).is_err());
     song(library.path(), "A/B/01 S.m4a", "1");
     for locked in ["", "A", "A/B"] {
         let _locked = Locked::new(library.path().join(locked));
-        assert!(facts(library.path(), &new).is_err(), "{locked:?}");
+        assert!(
+            facts(library.path(), run.path(), &new).is_err(),
+            "{locked:?}"
+        );
     }
-    assert!(facts(library.path(), &new).is_ok());
+    assert!(facts(library.path(), run.path(), &new).is_ok());
 }
 
 #[test]
@@ -156,7 +233,8 @@ fn each_file_is_told_apart_and_has_its_verdict() {
     assert_eq!(kind("A/.ArtistSpotlightCover.mp4"), Kind::ArtistLevel);
     assert_eq!(kind("A/B/notes.pdf"), Kind::Other);
     for f in &found {
-        let passed = f.rel == p("A/B/01 S.m4a");
+        // The whole cover passes its own check.
+        let passed = f.rel == p("A/B/01 S.m4a") || f.rel == p("A/B/FrontCover.png");
         assert_eq!(f.verdict == SavedVerdict::Passed, passed, "{:?}", f.rel);
     }
 }
@@ -177,7 +255,7 @@ fn letter_case_and_accent_form_count_as_the_folder_that_is_there() {
     song(run.path(), "Beyonc\u{e9}/ALBUM/01 S.m4a", "1");
     let library = tempfile::tempdir().unwrap();
     put(library.path(), "Beyonce\u{301}/Album/other.txt", b"x");
-    let found = facts(library.path(), &staged(run.path())).unwrap();
+    let found = facts(library.path(), run.path(), &staged(run.path())).unwrap();
     assert_eq!(
         found.existing_folders[&p("Beyonc\u{e9}/ALBUM")],
         p("Beyonce\u{301}/Album")
@@ -188,28 +266,24 @@ fn letter_case_and_accent_form_count_as_the_folder_that_is_there() {
 #[test]
 fn an_album_under_another_name_keeps_it_and_two_of_them_give_the_usual_one() {
     let run = tempfile::tempdir().unwrap();
-    song(run.path(), "A/B/01 S.m4a", "1");
-    let new = staged(run.path());
+    song_of(run.path(), "A/B/01 S.m4a", "1", "900");
     let library = tempfile::tempdir().unwrap();
-    song(library.path(), "A/B (2020)/Disc 1/01 S.m4a", "1");
-    song(library.path(), "A/Unrelated/01 T.m4a", "7");
-    let found = facts(library.path(), &new).unwrap();
-    assert_eq!(found.existing_folders[&p("A/B")], p("A/B (2020)"));
+    song_of(library.path(), "A/B (2020)/Disc 1/01 S.m4a", "1", "900");
+    song_of(library.path(), "A/Unrelated/01 T.m4a", "7", "800");
+    assert_eq!(home(library.path(), run.path()), p("A/B (2020)"));
 
-    song(library.path(), "A/B [Explicit]/01 S.m4a", "1");
-    let found = facts(library.path(), &new).unwrap();
-    assert!(found.existing_folders.is_empty(), "{found:?}");
-    assert!(found.files.is_empty());
+    song_of(library.path(), "A/B [Explicit]/01 S.m4a", "1", "900");
+    assert_eq!(home(library.path(), run.path()), p("A/B"));
 }
 
 #[test]
 fn disc_folders_follow_their_album() {
     let run = tempfile::tempdir().unwrap();
-    song(run.path(), "A/B/Disc 2/01 S.m4a", "1");
+    song_of(run.path(), "A/B/Disc 2/01 S.m4a", "1", "900");
     put(run.path(), "A/B/Cover.png", &png(10));
     let library = tempfile::tempdir().unwrap();
-    song(library.path(), "A/B old/disc 2/01 S.m4a", "1");
-    let found = facts(library.path(), &staged(run.path())).unwrap();
+    song_of(library.path(), "A/B old/disc 2/01 S.m4a", "1", "900");
+    let found = facts(library.path(), run.path(), &staged(run.path())).unwrap();
     assert_eq!(found.existing_folders[&p("A/B")], p("A/B old"));
     assert_eq!(
         found.existing_folders[&p("A/B/Disc 2")],
@@ -219,6 +293,239 @@ fn disc_folders_follow_their_album() {
         .files
         .iter()
         .any(|f| f.rel == p("A/B old/disc 2/01 S.m4a")));
+}
+
+#[test]
+fn a_better_quality_download_is_never_a_duplicate() {
+    let run = tempfile::tempdir().unwrap();
+    let library = tempfile::tempdir().unwrap();
+    let (new, old) = (
+        run.path().join("A/B/01 S.m4a"),
+        library.path().join("A/B/01 S.m4a"),
+    );
+    song(run.path(), "A/B/01 S.m4a", "1");
+    song(library.path(), "A/B/01 S.m4a", "1");
+    assert!(same_song(&new, &old));
+    assert!(matches!(
+        planned(library.path(), run.path(), true).0[0],
+        Step::Duplicate { .. }
+    ));
+    // Hi-res over CD quality, then a file whose quality cannot be read.
+    for hi_res in [true, false] {
+        if hi_res {
+            minimal_alac(&new, 24, 96_000);
+        } else {
+            minimal_m4a_with_codec(&new, b"alac");
+        }
+        tag(&new, "AppleMusicSongId", "1");
+        assert!(!same_song(&new, &old));
+        assert!(matches!(
+            planned(library.path(), run.path(), true).0[0],
+            Step::Set { .. }
+        ));
+    }
+}
+
+#[test]
+fn a_video_with_another_picture_is_never_a_duplicate() {
+    let run = tempfile::tempdir().unwrap();
+    let library = tempfile::tempdir().unwrap();
+    let (new, old) = (
+        run.path().join("A/B/V.m4v"),
+        library.path().join("A/B/V.m4v"),
+    );
+    video(library.path(), "A/B/V.m4v", "1", 1280, 720);
+    video(run.path(), "A/B/V.m4v", "1", 3840, 2160);
+    assert!(!same_song(&new, &old));
+    assert!(matches!(
+        planned(library.path(), run.path(), true).0[0],
+        Step::Set { .. }
+    ));
+    video(run.path(), "A/B/V.m4v", "1", 1280, 720);
+    assert!(same_song(&new, &old));
+    // A video whose picture cannot be read is like no other.
+    minimal_m4a_with_codec(&new, b"ec-3");
+    minimal_m4a_with_codec(&old, b"ec-3");
+    tag(&new, "AppleMusicSongId", "1");
+    tag(&old, "AppleMusicSongId", "1");
+    assert!(!same_song(&new, &old));
+}
+
+#[test]
+fn one_stray_copy_does_not_pull_an_album_into_its_folder() {
+    let run = tempfile::tempdir().unwrap();
+    song_of(run.path(), "A/B/01 S.m4a", "1", "900");
+    song_of(run.path(), "A/B/02 T.m4a", "2", "900");
+
+    // The usual folder has music that cannot be identified.
+    let library = tempfile::tempdir().unwrap();
+    minimal_alac(&folder_for(library.path(), "A/B/09 X.m4a"), 16, 44_100);
+    song_of(library.path(), "A/Favourites/01 S.m4a", "1", "900");
+    assert_eq!(home(library.path(), run.path()), p("A/B"));
+    let (steps, _) = planned(library.path(), run.path(), true);
+    assert!(
+        steps.iter().all(|s| matches!(s, Step::Set { .. })),
+        "{steps:?}"
+    );
+
+    // No usual folder: a copy of one song in a folder of another name, with no
+    // album number, proves nothing.
+    let library = tempfile::tempdir().unwrap();
+    song(library.path(), "A/Favourites/01 S.m4a", "1");
+    assert_eq!(home(library.path(), run.path()), p("A/B"));
+
+    // Nor does a folder that holds other albums' songs too.
+    song_of(library.path(), "A/Favourites/01 S.m4a", "1", "900");
+    song_of(library.path(), "A/Favourites/02 U.m4a", "8", "800");
+    assert_eq!(home(library.path(), run.path()), p("A/B"));
+}
+
+#[test]
+fn a_usual_folder_that_already_holds_music_is_kept() {
+    let run = tempfile::tempdir().unwrap();
+    song_of(run.path(), "A/B/01 S.m4a", "1", "900");
+    let library = tempfile::tempdir().unwrap();
+    song_of(library.path(), "A/B/07 T.m4a", "7", "800");
+    song_of(library.path(), "A/B (2020)/01 S.m4a", "1", "900");
+    assert_eq!(home(library.path(), run.path()), p("A/B"));
+}
+
+#[test]
+fn music_that_cannot_be_told_apart_leaves_the_usual_folder() {
+    let run = tempfile::tempdir().unwrap();
+    song_of(run.path(), "A/B/01 S.m4a", "1", "900");
+    let library = tempfile::tempdir().unwrap();
+    song_of(library.path(), "A/B (2020)/01 S.m4a", "1", "900");
+    assert_eq!(home(library.path(), run.path()), p("A/B (2020)"));
+    // Any candidate might be the album: one that cannot be read leaves doubt.
+    put(library.path(), "A/Other/01 Y.m4a", b"not a song");
+    assert_eq!(home(library.path(), run.path()), p("A/B"));
+
+    // And the same when the files are only in the cloud.
+    std::fs::remove_dir_all(library.path().join("A/Other")).unwrap();
+    let found = library_files_with(
+        library.path(),
+        run.path(),
+        &staged(run.path()),
+        &AlbumSearch::any(2),
+        &go(),
+        &|_| false,
+        &|path| path.starts_with(library.path()),
+    )
+    .unwrap();
+    assert!(found.existing_folders.is_empty());
+}
+
+#[test]
+fn a_shared_folder_is_never_moved() {
+    let run = tempfile::tempdir().unwrap();
+    video(run.path(), "A/Music Videos/V.m4v", "1", 640, 360);
+    video(run.path(), "A/Music Videos/W.m4v", "2", 640, 360);
+    for file in ["V", "W"] {
+        tag(
+            &run.path().join(format!("A/Music Videos/{file}.m4v")),
+            "AppleMusicAlbumId",
+            "900",
+        );
+    }
+    let library = tempfile::tempdir().unwrap();
+    song_of(library.path(), "A/Album X/01 S.m4a", "1", "900");
+    let found = facts(library.path(), run.path(), &staged(run.path())).unwrap();
+    assert!(found.existing_folders.is_empty(), "{found:?}");
+}
+
+#[test]
+fn a_gap_is_filled_in_the_album_folder_that_is_there() {
+    let run = tempfile::tempdir().unwrap();
+    song_of(run.path(), "A/B/02 T.m4a", "2", "900");
+    let library = tempfile::tempdir().unwrap();
+    song_of(library.path(), "A/B [Explicit]/01 S.m4a", "1", "900");
+    assert_eq!(home(library.path(), run.path()), p("A/B [Explicit]"));
+
+    // An earlier album number counts too, under any folder name.
+    let library = tempfile::tempdir().unwrap();
+    song_of(library.path(), "A/Old name/01 S.m4a", "1", "500");
+    assert_eq!(home(library.path(), run.path()), p("A/B"));
+    tag(
+        &library.path().join("A/Old name/01 S.m4a"),
+        "AppleMusicFormerAlbumIds",
+        "900",
+    );
+    assert_eq!(home(library.path(), run.path()), p("A/Old name"));
+}
+
+#[test]
+fn a_whole_cover_passes_and_a_cut_off_one_fails() {
+    let run = tempfile::tempdir().unwrap();
+    put(run.path(), "A/B/Cover.png", &png(400));
+    put(run.path(), "A/C/Cover.png", &cut(400));
+    let found = staged(run.path());
+    assert_eq!(found[0].verdict, SavedVerdict::Passed);
+    assert_eq!(found[1].verdict, SavedVerdict::Failed);
+    // What the download check said still counts.
+    let said = HashMap::from([(p("A/B/Cover.png"), SavedVerdict::Failed)]);
+    let found = staged_files(run.path(), &said, &go()).unwrap();
+    assert_eq!(found[0].verdict, SavedVerdict::Failed);
+}
+
+#[test]
+fn a_damaged_cover_or_artist_video_in_the_library_makes_nothing_unneeded() {
+    let run = tempfile::tempdir().unwrap();
+    put(run.path(), "A/ArtistSpotlightCover.mp4", b"new video");
+    put(run.path(), "A/B/Cover.png", &png(10));
+    let library = tempfile::tempdir().unwrap();
+    put(library.path(), "A/ArtistSpotlightCover.mp4", b"half a vid");
+    put(library.path(), "A/B/Cover.png", &cut(10));
+    let (steps, _) = planned(library.path(), run.path(), false);
+    assert!(
+        steps.iter().all(|s| matches!(s, Step::Set { .. })),
+        "{steps:?}"
+    );
+
+    put(library.path(), "A/B/Cover.png", &png(10));
+    let (steps, _) = planned(library.path(), run.path(), true);
+    assert!(
+        steps.iter().all(|s| matches!(s, Step::Duplicate { .. })),
+        "{steps:?}"
+    );
+}
+
+#[test]
+fn lyrics_go_with_the_song_not_the_video_of_the_same_name() {
+    let run = tempfile::tempdir().unwrap();
+    for name in ["01 S.m4a", "01 S.m4v", "01 S.ttml", "01 S.lrc"] {
+        put(run.path(), name, b"x");
+    }
+    let found = staged(run.path());
+    for side in ["01 S.ttml", "01 S.lrc"] {
+        let file = found.iter().find(|f| f.rel == p(side)).unwrap();
+        assert_eq!(file.kind, Kind::Side { of: p("01 S.m4a") }, "{side}");
+    }
+}
+
+#[test]
+fn a_library_that_goes_away_during_the_look_is_an_error() {
+    let run = tempfile::tempdir().unwrap();
+    song(run.path(), "A/B/01 S.m4a", "1");
+    let new = staged(run.path());
+    let holder = tempfile::tempdir().unwrap();
+    let library = holder.path().join("Music");
+    std::fs::create_dir(&library).unwrap();
+    let away = holder.path().join("away");
+    let found = library_files_with(
+        &library,
+        run.path(),
+        &new,
+        &AlbumSearch::any(2),
+        &go(),
+        &|_| false,
+        // Asked about a staged file first: the drive goes at that moment.
+        &|_| {
+            let _ = std::fs::rename(&library, &away);
+            false
+        },
+    );
+    assert!(found.is_err(), "{found:?}");
 }
 
 #[test]
@@ -233,6 +540,7 @@ fn a_cloud_only_file_is_never_opened_and_its_name_is_taken() {
     let new = staged(run.path());
     let found = library_files_with(
         library.path(),
+        run.path(),
         &new,
         &AlbumSearch::any(2),
         &go(),
@@ -260,10 +568,17 @@ fn only_a_possible_duplicate_is_checked_and_the_plan_follows() {
     let new = staged(run.path());
     for passes in [true, false] {
         let asked = std::cell::RefCell::new(Vec::new());
-        let found = library_files(library.path(), &new, &AlbumSearch::any(2), &go(), &|path| {
-            asked.borrow_mut().push(path.to_path_buf());
-            passes
-        })
+        let found = library_files(
+            library.path(),
+            run.path(),
+            &new,
+            &AlbumSearch::any(2),
+            &go(),
+            &|path| {
+                asked.borrow_mut().push(path.to_path_buf());
+                passes
+            },
+        )
         .unwrap();
         assert_eq!(*asked.borrow(), [library.path().join("A/B/01 S.m4a")]);
         let plan = plan_publish(&PlanInput {
