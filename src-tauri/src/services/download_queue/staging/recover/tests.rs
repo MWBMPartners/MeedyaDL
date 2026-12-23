@@ -24,6 +24,7 @@ const ITEM: &str = "item-1";
 struct Rig {
     dir: tempfile::TempDir,
     said: Arc<Mutex<Vec<String>>>,
+    queue_changed: Arc<AtomicBool>,
     finisher: Finisher,
 }
 
@@ -55,6 +56,8 @@ impl Rig {
             still_busy: Box::new(|| {}),
             check: Box::new(|_| SavedVerdict::Passed),
         };
+        let queue_changed: Arc<AtomicBool> = Arc::default();
+        let changed = queue_changed.clone();
         let finisher = Finisher {
             tools: Arc::new(tools),
             check_fully: Arc::new(|path| match std::fs::read_to_string(path) {
@@ -71,11 +74,14 @@ impl Rig {
             search: Arc::new(AlbumSearch::from_templates(&[])),
             probe: Arc::new(answers),
             probe_limit: PROBE_LIMIT,
-            queue_changed: Arc::default(),
+            started: tokio::time::Instant::now(),
+            said_waiting: Arc::default(),
+            queue_changed: Arc::new(move || changed.store(true, Ordering::SeqCst)),
         };
         Self {
             dir,
             said,
+            queue_changed,
             finisher,
         }
     }
@@ -390,7 +396,7 @@ async fn a_move_that_had_not_begun_is_carried_out() {
 
     // Its item is not downloaded a second time.
     assert_eq!(rig.state().await, DownloadState::Complete);
-    assert!(rig.finisher.queue_changed.load(Ordering::SeqCst));
+    assert!(rig.queue_changed.load(Ordering::SeqCst));
     let q = rig.finisher.queue.lock().await;
     let place = q.items[0].status.output_path.clone().unwrap();
     assert!(Path::new(&place).starts_with(at(&rig.lib(), "Artist/Album")));
@@ -1161,6 +1167,73 @@ async fn slow_work_that_goes_on_is_waited_for() {
     });
     assert_eq!(done.await, Ok(7));
     assert!(rig.quiet());
+}
+
+/// That it is still going on is said once all the same, however many pieces
+/// the work has.
+#[tokio::test]
+async fn slow_work_that_goes_on_is_spoken_of_once() {
+    let mut rig = Rig::new();
+    rig.finisher.quiet = Quiet {
+        say: Duration::from_millis(400),
+        give_up: Duration::from_secs(20),
+        poll: Duration::from_millis(20),
+    };
+    for _ in 0..5 {
+        let signs = rig.finisher.signs.clone();
+        let done = rig.finisher.blocking(move |_| {
+            for _ in 0..10 {
+                std::thread::sleep(Duration::from_millis(25));
+                signs.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+        assert_eq!(done.await, Ok(()));
+    }
+    assert_eq!(*rig.said.lock().unwrap(), [STILL_WAITING]);
+}
+
+/// Given up on, or closed, after the first of two songs.
+#[tokio::test]
+async fn an_item_marked_complete_says_when_songs_are_still_to_come() {
+    let mut rig = Rig::new();
+    let mut run = rig.run("aaaa1111", RunState::Processing, &[]);
+    real_song(&run.staging_dir, SONG, "1");
+    real_song(&run.staging_dir, TWO, "2");
+    // The library has the first, so that one is checked again when its turn
+    // comes. The stop arrives then.
+    real_song(&rig.lib(), SONG, "1");
+    rig.finisher.check_fully = Arc::new(|_| SavedVerdict::Passed);
+    let planned = rig.finisher.plan_again(&rig.records(), &mut run);
+    assert!(matches!(planned, Ok(Planned::Ready)));
+    let (stop, records) = (rig.finisher.stop.clone(), rig.records());
+    let tools = Arc::get_mut(&mut rig.finisher.tools).unwrap();
+    tools.check = Box::new(move |_| {
+        let saved = RunJournal::load(&records, "aaaa1111").unwrap();
+        if saved.is_some_and(|run| run.files.iter().any(|f| f.started)) {
+            stop.store(true, Ordering::SeqCst);
+        }
+        SavedVerdict::Passed
+    });
+    rig.restore(Some("aaaa1111"), None).await;
+    rig.finisher.run().await;
+    assert!(!at(&rig.lib(), TWO).exists());
+    assert!(at(&run.staging_dir, TWO).exists());
+    assert_eq!(rig.state().await, DownloadState::Complete);
+    let warnings = rig.finisher.queue.lock().await.items[0]
+        .status
+        .warnings
+        .clone();
+    assert_eq!(warnings, [REST_LATER]);
+    // Saved also when nobody waits for the work any longer.
+    assert!(rig.queue_changed.load(Ordering::SeqCst));
+
+    // The next start keeps the promise.
+    let tools = Arc::get_mut(&mut rig.finisher.tools).unwrap();
+    tools.check = Box::new(|_| SavedVerdict::Passed);
+    rig.finisher.stop.store(false, Ordering::SeqCst);
+    rig.finisher.run().await;
+    assert!(at(&rig.lib(), TWO).exists());
+    assert!(rig.record("aaaa1111").is_none());
 }
 
 /// Reading files that are already checked, and looking through the library,

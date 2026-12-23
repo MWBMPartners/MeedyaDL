@@ -80,8 +80,8 @@ use crate::utils::tag_save;
 /// How long a drive may take to answer before it is left for the next start.
 const PROBE_LIMIT: Duration = Duration::from_secs(10);
 
-/// Work that shows no sign of life for this long is spoken of, and after the
-/// second time the queue no longer waits for it.
+/// Work that takes longer than `say` is spoken of. Once it shows no sign of
+/// life for `give_up`, the queue no longer waits for it.
 const QUIET: Quiet = Quiet {
     say: Duration::from_secs(60),
     give_up: Duration::from_secs(15 * 60),
@@ -117,7 +117,10 @@ const WAS_IN: &str = "its files were already in your library.";
 const CANCELLED: &str = "it had been cancelled, so its unfinished files were removed.";
 const STILL_WAITING: &str =
     "Still finishing a download of an earlier session. A drive may be slow \
-     to answer. New downloads wait until it is done, for a quarter of an hour at most.";
+     to answer. New downloads wait until it is done, or until it has stood still for a quarter of \
+     an hour.";
+const REST_LATER: &str = "Some of its files are not in your library yet. MeedyaDL will move them \
+     the next time it starts.";
 const NOT_WAITED_FOR: &str = "Finishing a download of an earlier session has stood still for too \
      long, so new downloads no longer wait for it. What is not finished is tried again the next \
      time MeedyaDL starts.";
@@ -257,13 +260,19 @@ async fn finish_in_app(app: AppHandle, queue: QueueHandle, shutdown: ShutdownSig
         ])),
         probe: Arc::new(answers),
         probe_limit: PROBE_LIMIT,
-        queue_changed: Arc::default(),
+        started: tokio::time::Instant::now(),
+        said_waiting: Arc::default(),
+        // Each time, and not once at the end: work that is no longer waited
+        // for may still change the queue.
+        queue_changed: Arc::new(move || {
+            let (app, queue) = (app.clone(), queue.clone());
+            tokio::spawn(async move {
+                save_queue_to_disk(&app, &queue).await;
+                let _ = app.emit("queue-updated", ());
+            });
+        }),
     };
     finisher.run().await;
-    if finisher.queue_changed.load(Ordering::SeqCst) {
-        save_queue_to_disk(&app, &queue).await;
-        let _ = app.emit("queue-updated", ());
-    }
 }
 
 type CheckFn = dyn Fn(&Path) -> SavedVerdict + Send + Sync;
@@ -336,7 +345,11 @@ struct Finisher {
     /// Whether a library folder and a working folder can be looked at.
     probe: Arc<ProbeFn>,
     probe_limit: Duration,
-    queue_changed: Arc<AtomicBool>,
+    queue_changed: Arc<dyn Fn() + Send + Sync>,
+    /// When the work began, and whether the person was told that new downloads
+    /// wait for it.
+    started: tokio::time::Instant,
+    said_waiting: Arc<AtomicBool>,
 }
 
 /// Whether the library is there. Also touches the run's folder, which can be
@@ -503,7 +516,6 @@ impl Finisher {
         let me = self.clone();
         let mut job = tokio::task::spawn_blocking(move || counting(&me.signs, || job(&me)));
         let (mut seen, mut since) = (self.sign_of_life(), tokio::time::Instant::now());
-        let mut said = false;
         loop {
             tokio::select! {
                 done = &mut job => return done.map_err(|e| e.to_string()),
@@ -519,8 +531,11 @@ impl Finisher {
                 self.stop.store(true, Ordering::SeqCst);
                 (self.tools.say)(NOT_WAITED_FOR);
                 return Err("it stood still for too long".into());
-            } else if !said && since.elapsed() >= self.quiet.say {
-                said = true;
+            }
+            // Said once, whether the work goes on slowly or stands still.
+            if self.started.elapsed() >= self.quiet.say
+                && !self.said_waiting.swap(true, Ordering::Relaxed)
+            {
                 (self.tools.say)(STILL_WAITING);
             }
         }
@@ -746,6 +761,10 @@ impl Finisher {
             }
         }
         lines.extend(end.warnings);
+        // Stopped part-way: the item may be marked complete, so it must say so.
+        if end.end == End::Quitting && settled(run, moved) + settled(run, discarded) > 0 {
+            lines.push(REST_LATER.into());
+        }
         Ok(lines)
     }
 
@@ -992,7 +1011,7 @@ impl Finisher {
         if let Some((place, is_dir)) = place {
             q.set_published_output(&run.download_id, &run.staging_dir, &place, is_dir);
         }
-        self.queue_changed.store(true, Ordering::SeqCst);
+        (self.queue_changed)();
     }
 
     /// Looks at each of `songs` once more.
