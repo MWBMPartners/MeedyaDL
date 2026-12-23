@@ -17,6 +17,7 @@ This changelog is automatically generated from [conventional commits](https://ww
 - Update CHANGELOG.md [skip ci]
 - Update CHANGELOG.md [skip ci]
 - Update CHANGELOG.md [skip ci]
+- Update CHANGELOG.md [skip ci]
 
 ### 🔄 CI/CD
 
@@ -70,6 +71,377 @@ Adds `refs/heads/work-in-progress` to the `protected-stable-branches`
   ## Notes
 
   - Merging starts this branch's own build/release workflows.
+
+
+### 🧹 Maintenance
+
+- **(deps-dev)** Bump postcss-selector-parser from 7.1.6 to 7.2.1 in the npm_and_yarn group across 1 directory (#1633)
+
+Bumps the npm_and_yarn group with 1 update in the / directory:
+  [postcss-selector-parser](https://github.com/postcss/postcss-selector-parser).
+
+  Updates `postcss-selector-parser` from 7.1.6 to 7.2.1
+  <details>
+  <summary>Release notes</summary>
+  <p><em>Sourced from <a
+  href="https://github.com/postcss/postcss-selector-parser/releases">postcss-selector-parser's
+  releases</a>.</em></p>
+  <blockquote>
+  <h2>7.2.1</h2>
+  <ul>
+  <li>revert: the class constructor writes <code>value</code> as given
+  again, as it did through 7.1.8. 7.2.0 escaped it, so the names CSS
+  Modules builds (postcss-modules-scope with css-loader) were escaped a
+  second time and their selectors stopped matching (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/issues/362">#362</a>,
+  reported by <a
+  href="https://github.com/denniskigen"><code>@​denniskigen</code></a>)</li>
+  <li>revert: assigning to an id's <code>value</code> writes it as given
+  again, as it did through 7.1.8, for the same reason. Both changes are
+  parked for the next major (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/issues/357">#357</a>)</li>
+  <li>fix(types): spell <code>Selector</code> without a self-referencing
+  type alias, which TypeScript 7.1 previews reject with TS5115, while its
+  children still exclude <code>Selector</code> (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/issues/348">#348</a>,
+  <a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/pull/350">#350</a>
+  by <a
+  href="https://github.com/firefoxic"><code>@​firefoxic</code></a>)</li>
+  <li>docs: state the 7.x contract for <code>className</code> and
+  <code>id</code> values in <code>API.md</code></li>
+  </ul>
+  <h2>7.2.0</h2>
+  <ul>
+  <li>feat: add the opt-in <code>maxInputLength</code> option, which
+  rejects a selector longer than the limit before parsing it</li>
+  <li>feat: support the case-sensitive attribute flag <code>s</code> per
+  Selectors Level 4, on <code>Attribute#sensitive</code> and
+  <code>Attribute#sensitiveFlag</code>. <code>[a=b s]</code> previously
+  left <code>insensitive: false</code> and filed the flag in
+  <code>raws.insensitiveFlag</code> (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/pull/327">#327</a>
+  by <a href="https://github.com/abhu85"><code>@​abhu85</code></a>)</li>
+  <li>docs: add a threat model to <code>SECURITY.md</code>: resource
+  consumption caused by unbounded untrusted input is now handled as a
+  regular bug</li>
+  <li>docs: document the raw-value helpers
+  (<code>stringifyProperty</code>, <code>valueToString</code>,
+  <code>setPropertyAndEscape</code>,
+  <code>appendToPropertyAndEscape</code>,
+  <code>setPropertyWithoutEscape</code>), the seventeen type guards, and
+  the <code>clone()</code> overrides argument (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/issues/231">#231</a>)</li>
+  <li>fix: forward the default options given to the parser factory, so
+  <code>parser(fn, { maxInputLength })</code> and the other options take
+  effect there as documented (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/pull/345">#345</a>
+  by <a
+  href="https://github.com/Aurantium-47"><code>@​Aurantium-47</code></a>)</li>
+  <li>fix: preserve the spaces declared on selector and root containers,
+  through <code>rawSpaceBefore</code> and <code>rawSpaceAfter</code> (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/pull/356">#356</a>
+  by <a
+  href="https://github.com/Aschenbath"><code>@​Aschenbath</code></a>)</li>
+  <li>fix: preserve selector delimiters after an escaped backslash, so
+  <code>.a\\.b</code> parses as two classes (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/pull/354">#354</a>
+  by <a
+  href="https://github.com/wozhenbang2004"><code>@​wozhenbang2004</code></a>)</li>
+  <li>fix: escape class values supplied to the constructor, matching what
+  the <code>value</code> setter already did (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/pull/349">#349</a>
+  by <a href="https://github.com/SAY-5"><code>@​SAY-5</code></a>)</li>
+  <li>fix: escape values assigned to an id through the <code>value</code>
+  setter, and replace a stale <code>raws.value</code> on assignment (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/pull/326">#326</a>
+  by <a
+  href="https://github.com/mahirhir"><code>@​mahirhir</code></a>)</li>
+  <li>fix: keep <code>$</code> in an attribute name inside a preprocessor
+  interpolation, so <code>[#{$attr}]</code> in SCSS and
+  <code>[@{attr}]</code> in Less round-trip (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/pull/336">#336</a>
+  by <a
+  href="https://github.com/theRizwan"><code>@​theRizwan</code></a>)</li>
+  <li>fix: reject an attribute selector with no valid attribute name,
+  instead of throwing a raw <code>TypeError</code> or emitting the literal
+  text <code>undefined</code> (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/pull/335">#335</a>
+  by <a
+  href="https://github.com/theRizwan"><code>@​theRizwan</code></a>)</li>
+  <li>fix: keep the processor's entry points usable when destructured, as
+  in <code>const { process } = parser()</code> (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/issues/145">#145</a>)</li>
+  </ul>
+  <h3>Behaviour notes</h3>
+  <ul>
+  <li><code>className</code> and <code>id</code> values are escaped when
+  passed to a constructor or assigned through <code>value</code>, so an
+  already-escaped value is now escaped twice.
+  <code>setPropertyWithoutEscape()</code> is the escape hatch.</li>
+  <li><code>[a=b s]</code> sets <code>sensitive: true</code> rather than
+  filing the flag in <code>raws.insensitiveFlag</code>. Serialization is
+  byte-identical for <code>i</code>, <code>I</code>, <code>s</code>,
+  <code>S</code> and non-standard flags.</li>
+  <li><code>Selector</code> and <code>Root</code> emit their own
+  <code>rawSpaceBefore</code> and <code>rawSpaceAfter</code>, which
+  changes serialization for ASTs that set them.</li>
+  <li>An attribute selector with no attribute name raises the parser's own
+  error rather than throwing a raw <code>TypeError</code> or serializing
+  the text <code>undefined</code>: <code>[ns|*]</code> and <code>[ *
+  ]</code> are affected. A trailing <code>*</code>, <code>$</code>,
+  <code>^</code>, <code>~</code> or <code>|</code> after a valid name is
+  dropped, as <code>[href=]</code> already was.</li>
+  </ul>
+  <h2>7.1.8</h2>
+  <ul>
+  <li>fix: parse selectors in linear time on four more kinds of crafted
+  input, closing a CPU exhaustion vulnerability (reported by <a
+  href="https://github.com/zachariah-mithani"><code>@​zachariah-mithani</code></a>)</li>
+  <li>chore: replace the <code>cssesc</code> dependency with an internal
+  copy, whose redundant space removal is linear</li>
+  </ul>
+  <h2>7.1.7</h2>
+  <ul>
+  <li>fix: <code>lossless: true</code> preserves trailing whitespace in a
+  selector that ends empty, such as <code>:not(a, )</code>. Note that
+  <code>:not( )</code> now yields a selector holding one empty string node
+  rather than an empty selector (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/pull/337">#337</a>
+  by <a
+  href="https://github.com/theRizwan"><code>@​theRizwan</code></a>)</li>
+  <li>fix: consume the whitespace that terminates a hexadecimal escape, so
+  <code>[x=&quot;\000061 b&quot;]</code> unescapes to <code>ab</code> (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/pull/340">#340</a>
+  by <a
+  href="https://github.com/jakezwang"><code>@​jakezwang</code></a>)</li>
+  <li>fix: set the parent on every node passed to
+  <code>insertBefore</code> and <code>insertAfter</code>, not only the
+  first (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/pull/343">#343</a>
+  by <a
+  href="https://github.com/feritcemkahraman"><code>@​feritcemkahraman</code></a>)</li>
+  <li>fix: assigning <code>combinator.value</code> clears the stale raw
+  spelling instead of being ignored (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/pull/342">#342</a>
+  by <a href="https://github.com/SAY-5"><code>@​SAY-5</code></a>)</li>
+  <li>fix: keep whitespace around the namespace separator in attribute
+  selectors, so <code>[ foo | bar ]</code> round-trips (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/pull/339">#339</a>
+  by <a
+  href="https://github.com/dkryaklin"><code>@​dkryaklin</code></a>)</li>
+  </ul>
+  </blockquote>
+  </details>
+  <details>
+  <summary>Changelog</summary>
+  <p><em>Sourced from <a
+  href="https://github.com/postcss/postcss-selector-parser/blob/main/CHANGELOG.md">postcss-selector-parser's
+  changelog</a>.</em></p>
+  <blockquote>
+  <h2>7.2.1 - 2026-11-10</h2>
+  <ul>
+  <li>revert: the class constructor writes <code>value</code> as given
+  again, as it did through 7.1.8. 7.2.0 escaped it, so the names CSS
+  Modules builds (postcss-modules-scope with css-loader) were escaped a
+  second time and their selectors stopped matching (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/issues/362">#362</a>,
+  reported by <a
+  href="https://github.com/denniskigen"><code>@​denniskigen</code></a>)</li>
+  <li>revert: assigning to an id's <code>value</code> writes it as given
+  again, as it did through 7.1.8, for the same reason. Both changes are
+  parked for the next major (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/issues/357">#357</a>)</li>
+  <li>fix(types): spell <code>Selector</code> without a self-referencing
+  type alias, which TypeScript 7.1 previews reject with TS5115, while its
+  children still exclude <code>Selector</code> (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/issues/348">#348</a>,
+  <a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/pull/350">#350</a>
+  by <a
+  href="https://github.com/firefoxic"><code>@​firefoxic</code></a>)</li>
+  <li>docs: state the 7.x contract for <code>className</code> and
+  <code>id</code> values in <code>API.md</code></li>
+  </ul>
+  <h2>7.2.0 - 2026-11-08</h2>
+  <ul>
+  <li>feat: add the opt-in <code>maxInputLength</code> option, which
+  rejects a selector longer than the limit before parsing it</li>
+  <li>feat: support the case-sensitive attribute flag <code>s</code> per
+  Selectors Level 4, on <code>Attribute#sensitive</code> and
+  <code>Attribute#sensitiveFlag</code>. <code>[a=b s]</code> previously
+  left <code>insensitive: false</code> and filed the flag in
+  <code>raws.insensitiveFlag</code> (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/pull/327">#327</a>
+  by <a href="https://github.com/abhu85"><code>@​abhu85</code></a>)</li>
+  <li>docs: add a threat model to <code>SECURITY.md</code>: resource
+  consumption caused by unbounded untrusted input is now handled as a
+  regular bug</li>
+  <li>docs: document the raw-value helpers
+  (<code>stringifyProperty</code>, <code>valueToString</code>,
+  <code>setPropertyAndEscape</code>,
+  <code>appendToPropertyAndEscape</code>,
+  <code>setPropertyWithoutEscape</code>), the seventeen type guards, and
+  the <code>clone()</code> overrides argument (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/issues/231">#231</a>)</li>
+  <li>fix: forward the default options given to the parser factory, so
+  <code>parser(fn, { maxInputLength })</code> and the other options take
+  effect there as documented (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/pull/345">#345</a>
+  by <a
+  href="https://github.com/Aurantium-47"><code>@​Aurantium-47</code></a>)</li>
+  <li>fix: preserve the spaces declared on selector and root containers,
+  through <code>rawSpaceBefore</code> and <code>rawSpaceAfter</code> (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/pull/356">#356</a>
+  by <a
+  href="https://github.com/Aschenbath"><code>@​Aschenbath</code></a>)</li>
+  <li>fix: preserve selector delimiters after an escaped backslash, so
+  <code>.a\\.b</code> parses as two classes (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/pull/354">#354</a>
+  by <a
+  href="https://github.com/wozhenbang2004"><code>@​wozhenbang2004</code></a>)</li>
+  <li>fix: escape class values supplied to the constructor, matching what
+  the <code>value</code> setter already did (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/pull/349">#349</a>
+  by <a href="https://github.com/SAY-5"><code>@​SAY-5</code></a>)</li>
+  <li>fix: escape values assigned to an id through the <code>value</code>
+  setter, and replace a stale <code>raws.value</code> on assignment (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/pull/326">#326</a>
+  by <a
+  href="https://github.com/mahirhir"><code>@​mahirhir</code></a>)</li>
+  <li>fix: keep <code>$</code> in an attribute name inside a preprocessor
+  interpolation, so <code>[#{$attr}]</code> in SCSS and
+  <code>[@{attr}]</code> in Less round-trip (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/pull/336">#336</a>
+  by <a
+  href="https://github.com/theRizwan"><code>@​theRizwan</code></a>)</li>
+  <li>fix: reject an attribute selector with no valid attribute name,
+  instead of throwing a raw <code>TypeError</code> or emitting the literal
+  text <code>undefined</code> (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/pull/335">#335</a>
+  by <a
+  href="https://github.com/theRizwan"><code>@​theRizwan</code></a>)</li>
+  <li>fix: keep the processor's entry points usable when destructured, as
+  in <code>const { process } = parser()</code> (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/issues/145">#145</a>)</li>
+  </ul>
+  <h3>Behaviour notes</h3>
+  <ul>
+  <li><code>className</code> and <code>id</code> values are escaped when
+  passed to a constructor or assigned through <code>value</code>, so an
+  already-escaped value is now escaped twice.
+  <code>setPropertyWithoutEscape()</code> is the escape hatch. Reverted in
+  7.2.1.</li>
+  <li><code>[a=b s]</code> sets <code>sensitive: true</code> rather than
+  filing the flag in <code>raws.insensitiveFlag</code>. Serialization is
+  byte-identical for <code>i</code>, <code>I</code>, <code>s</code>,
+  <code>S</code> and non-standard flags.</li>
+  <li><code>Selector</code> and <code>Root</code> emit their own
+  <code>rawSpaceBefore</code> and <code>rawSpaceAfter</code>, which
+  changes serialization for ASTs that set them.</li>
+  <li>An attribute selector with no attribute name raises the parser's own
+  error rather than throwing a raw <code>TypeError</code> or serializing
+  the text <code>undefined</code>: <code>[ns|*]</code> and <code>[ *
+  ]</code> are affected. A trailing <code>*</code>, <code>$</code>,
+  <code>^</code>, <code>~</code> or <code>|</code> after a valid name is
+  dropped, as <code>[href=]</code> already was.</li>
+  </ul>
+  <h2>7.1.8 - 2026-11-08</h2>
+  <ul>
+  <li>fix: parse selectors in linear time on four more kinds of crafted
+  input, closing a CPU exhaustion vulnerability (<a
+  href="https://github.com/advisories/GHSA-67xj-gfww-g738">GHSA-67xj-gfww-g738</a>,
+  reported by <a
+  href="https://github.com/zachariah-mithani"><code>@​zachariah-mithani</code></a>)</li>
+  <li>chore: replace the <code>cssesc</code> dependency with an internal
+  copy, whose redundant space removal is linear</li>
+  </ul>
+  <h2>7.1.7 - 2026-10-19</h2>
+  <ul>
+  <li>fix: <code>lossless: true</code> preserves trailing whitespace in a
+  selector that ends empty, such as <code>:not(a, )</code>. Note that
+  <code>:not( )</code> now yields a selector holding one empty string node
+  rather than an empty selector (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/pull/337">#337</a>
+  by <a
+  href="https://github.com/theRizwan"><code>@​theRizwan</code></a>)</li>
+  <li>fix: consume the whitespace that terminates a hexadecimal escape, so
+  <code>[x=&quot;\000061 b&quot;]</code> unescapes to <code>ab</code> (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/pull/340">#340</a>
+  by <a
+  href="https://github.com/jakezwang"><code>@​jakezwang</code></a>)</li>
+  <li>fix: set the parent on every node passed to
+  <code>insertBefore</code> and <code>insertAfter</code>, not only the
+  first (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/pull/343">#343</a>
+  by <a
+  href="https://github.com/feritcemkahraman"><code>@​feritcemkahraman</code></a>)</li>
+  <li>fix: assigning <code>combinator.value</code> clears the stale raw
+  spelling instead of being ignored (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/pull/342">#342</a>
+  by <a href="https://github.com/SAY-5"><code>@​SAY-5</code></a>)</li>
+  <li>fix: keep whitespace around the namespace separator in attribute
+  selectors, so <code>[ foo | bar ]</code> round-trips (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/pull/339">#339</a>
+  by <a
+  href="https://github.com/dkryaklin"><code>@​dkryaklin</code></a>)</li>
+  </ul>
+  </blockquote>
+  </details>
+  <details>
+  <summary>Commits</summary>
+  <ul>
+  <li><a
+  href="https://github.com/postcss/postcss-selector-parser/commit/8d6323abe05e7b9405696e2d679a05f8097dae97"><code>8d6323a</code></a>
+  7.2.1</li>
+  <li><a
+  href="https://github.com/postcss/postcss-selector-parser/commit/a49acbcd893fddd1d925d5eb8d472101aab4a77f"><code>a49acbc</code></a>
+  docs: state the 7.x contract for className and id values</li>
+  <li><a
+  href="https://github.com/postcss/postcss-selector-parser/commit/1cc0156b2b9a095252e83c5ff09d57c94df0dacb"><code>1cc0156</code></a>
+  revert: escape class values supplied to the constructor (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/issues/349">#349</a>)</li>
+  <li><a
+  href="https://github.com/postcss/postcss-selector-parser/commit/ab723838a9225786998bc6c7a31f4c6e8ebce715"><code>ab72383</code></a>
+  revert: escape values assigned to an id through the value setter (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/issues/326">#326</a>)</li>
+  <li><a
+  href="https://github.com/postcss/postcss-selector-parser/commit/e01e908efc89b2f2163cd5d6ac87e0d5033cafea"><code>e01e908</code></a>
+  fix(types): spell Selector without a self-referencing type alias (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/issues/350">#350</a>)</li>
+  <li><a
+  href="https://github.com/postcss/postcss-selector-parser/commit/7591d8d67f42fde79490d5e9c8fac0b8deb43fa2"><code>7591d8d</code></a>
+  7.2.0</li>
+  <li><a
+  href="https://github.com/postcss/postcss-selector-parser/commit/04925df870881f4b9995dfb68a6a71177ffac97a"><code>04925df</code></a>
+  docs: document the raw-value helpers, the type guards and clone
+  overrides</li>
+  <li><a
+  href="https://github.com/postcss/postcss-selector-parser/commit/0d9397f5238213c26228d4521423756a6693632f"><code>0d9397f</code></a>
+  feat: add maxInputLength option and document the threat model</li>
+  <li><a
+  href="https://github.com/postcss/postcss-selector-parser/commit/a9fff88a260f9043875fd36269533ef01b2133b4"><code>a9fff88</code></a>
+  fix: reject attribute selectors with no valid attribute name (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/issues/335">#335</a>)</li>
+  <li><a
+  href="https://github.com/postcss/postcss-selector-parser/commit/617c25b0bca5532531e900e538b368e6d8a55d94"><code>617c25b</code></a>
+  fix: keep <code>$</code> in an attribute name inside a preprocessor
+  interpolation (<a
+  href="https://redirect.github.com/postcss/postcss-selector-parser/issues/336">#336</a>)</li>
+  <li>Additional commits viewable in <a
+  href="https://github.com/postcss/postcss-selector-parser/compare/7.1.6...7.2.1">compare
+  view</a></li>
+  </ul>
+  </details>
+  <br />
+
+
+  [![Dependabot compatibility
+  score](https://dependabot-badges.githubapp.com/badges/compatibility_score?dependency-name=postcss-selector-parser&package-manager=npm_and_yarn&previous-version=7.1.6&new-version=7.2.1)](https://docs.github.com/en/github/managing-security-vulnerabilities/about-dependabot-security-updates#about-compatibility-scores)
+
+  Dependabot will resolve any conflicts with this PR as long as you don't
+  alter it yourself. You can also trigger a rebase manually by commenting
+  `@dependabot rebase`.
 
 
 ## [1.10.15] - 2026-12-02
