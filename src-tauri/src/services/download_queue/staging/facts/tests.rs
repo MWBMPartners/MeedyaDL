@@ -8,7 +8,7 @@ use crate::services::download_queue::staging::plan::{plan_publish, PlanInput, St
 use crate::services::metadata_tag_service::test_support::{
     minimal_alac, minimal_m4a_with_codec, minimal_video,
 };
-use mp4ameta::Data;
+use mp4ameta::{Data, Tag};
 
 fn p(s: &str) -> PathBuf {
     PathBuf::from(s)
@@ -282,17 +282,17 @@ fn disc_folders_follow_their_album() {
     song_of(run.path(), "A/B/Disc 2/01 S.m4a", "1", "900");
     put(run.path(), "A/B/Cover.png", &png(10));
     let library = tempfile::tempdir().unwrap();
-    song_of(library.path(), "A/B old/disc 2/01 S.m4a", "1", "900");
+    song_of(library.path(), "A/B (old)/disc 2/01 S.m4a", "1", "900");
     let found = facts(library.path(), run.path(), &staged(run.path())).unwrap();
-    assert_eq!(found.existing_folders[&p("A/B")], p("A/B old"));
+    assert_eq!(found.existing_folders[&p("A/B")], p("A/B (old)"));
     assert_eq!(
         found.existing_folders[&p("A/B/Disc 2")],
-        p("A/B old/disc 2")
+        p("A/B (old)/disc 2")
     );
     assert!(found
         .files
         .iter()
-        .any(|f| f.rel == p("A/B old/disc 2/01 S.m4a")));
+        .any(|f| f.rel == p("A/B (old)/disc 2/01 S.m4a")));
 }
 
 #[test]
@@ -398,11 +398,11 @@ fn music_that_cannot_be_told_apart_leaves_the_usual_folder() {
     song_of(library.path(), "A/B (2020)/01 S.m4a", "1", "900");
     assert_eq!(home(library.path(), run.path()), p("A/B (2020)"));
     // Any candidate might be the album: one that cannot be read leaves doubt.
-    put(library.path(), "A/Other/01 Y.m4a", b"not a song");
+    put(library.path(), "A/B [Live]/01 Y.m4a", b"not a song");
     assert_eq!(home(library.path(), run.path()), p("A/B"));
 
     // And the same when the files are only in the cloud.
-    std::fs::remove_dir_all(library.path().join("A/Other")).unwrap();
+    std::fs::remove_dir_all(library.path().join("A/B [Live]")).unwrap();
     let found = library_files_with(
         library.path(),
         run.path(),
@@ -442,16 +442,99 @@ fn a_gap_is_filled_in_the_album_folder_that_is_there() {
     song_of(library.path(), "A/B [Explicit]/01 S.m4a", "1", "900");
     assert_eq!(home(library.path(), run.path()), p("A/B [Explicit]"));
 
-    // An earlier album number counts too, under any folder name.
+    // An earlier album number counts too.
     let library = tempfile::tempdir().unwrap();
-    song_of(library.path(), "A/Old name/01 S.m4a", "1", "500");
+    song_of(library.path(), "A/B (old)/01 S.m4a", "1", "500");
     assert_eq!(home(library.path(), run.path()), p("A/B"));
     tag(
-        &library.path().join("A/Old name/01 S.m4a"),
+        &library.path().join("A/B (old)/01 S.m4a"),
         "AppleMusicFormerAlbumIds",
         "900",
     );
-    assert_eq!(home(library.path(), run.path()), p("A/Old name"));
+    assert_eq!(home(library.path(), run.path()), p("A/B (old)"));
+}
+
+#[test]
+fn a_folder_of_another_name_is_never_used_however_well_it_matches() {
+    let run = tempfile::tempdir().unwrap();
+    song_of(run.path(), "A/B/01 S.m4a", "1", "900");
+    song_of(run.path(), "A/B/02 T.m4a", "2", "900");
+    let library = tempfile::tempdir().unwrap();
+    song_of(library.path(), "A/Favourites/01 S.m4a", "1", "900");
+    assert_eq!(home(library.path(), run.path()), p("A/B"));
+    let (steps, _) = planned(library.path(), run.path(), true);
+    assert!(
+        steps.iter().all(|s| matches!(s, Step::Set { .. })),
+        "{steps:?}"
+    );
+    // Nor a name that only begins the same way.
+    song_of(library.path(), "A/B Sides/01 S.m4a", "1", "900");
+    assert_eq!(home(library.path(), run.path()), p("A/B"));
+}
+
+#[test]
+fn a_related_name_without_the_album_number_is_not_proof() {
+    let run = tempfile::tempdir().unwrap();
+    song_of(run.path(), "A/B/01 S.m4a", "1", "900");
+    let library = tempfile::tempdir().unwrap();
+    song(library.path(), "A/B (2020)/01 S.m4a", "1");
+    assert_eq!(home(library.path(), run.path()), p("A/B"));
+}
+
+#[test]
+fn a_folder_of_songs_from_several_albums_is_never_moved() {
+    let run = tempfile::tempdir().unwrap();
+    for (n, album) in [("1", "900"), ("2", "901"), ("3", "902")] {
+        song_of(run.path(), &format!("A/B/0{n} S.m4a"), n, album);
+    }
+    let library = tempfile::tempdir().unwrap();
+    song_of(library.path(), "A/B (2020)/07 T.m4a", "7", "900");
+    song_of(library.path(), "A/B (2020)/08 U.m4a", "8", "901");
+    assert_eq!(home(library.path(), run.path()), p("A/B"));
+}
+
+#[test]
+fn a_file_that_crashes_the_tag_reader_is_only_unreadable() {
+    let run = tempfile::tempdir().unwrap();
+    song_of(run.path(), "A/B/01 S.m4a", "1", "900");
+    let library = tempfile::tempdir().unwrap();
+    song_of(library.path(), "A/B (2020)/01 S.m4a", "1", "900");
+    // A time scale of nought: the tag library divides by it.
+    let broken = library.path().join("A/B (2020)/01 S.m4a");
+    let mut bytes = std::fs::read(&broken).unwrap();
+    let at = bytes.windows(4).position(|w| w == b"mvhd").unwrap() + 4 + 12;
+    bytes[at..at + 4].fill(0);
+    std::fs::write(&broken, bytes).unwrap();
+    assert!(
+        std::panic::catch_unwind(|| Tag::read_from_path(&broken).is_ok()).is_err(),
+        "the fixture no longer crashes the tag library"
+    );
+    assert_eq!(home(library.path(), run.path()), p("A/B"));
+    assert!(read::read_found_file(&broken).unreadable);
+    // The same file in the usual place, and among the new ones.
+    std::fs::create_dir_all(library.path().join("A/B")).unwrap();
+    std::fs::copy(&broken, library.path().join("A/B/01 S.m4a")).unwrap();
+    assert!(facts(library.path(), run.path(), &staged(run.path())).is_ok());
+    std::fs::copy(&broken, run.path().join("A/B/01 S.m4a")).unwrap();
+    assert!(facts(library.path(), run.path(), &staged(run.path())).is_ok());
+}
+
+#[test]
+fn a_cover_that_is_not_cut_short_is_never_failed() {
+    let run = tempfile::tempdir().unwrap();
+    let mut trailing = png(10);
+    trailing.push(7);
+    put(run.path(), "A/B/Cover.png", &trailing);
+    put(run.path(), "A/C/Cover.jpg", b"RIFF\0\0\0\0WEBPVP8 ");
+    let found = staged(run.path());
+    assert_eq!(found[0].verdict, SavedVerdict::Passed);
+    assert_eq!(found[1].verdict, SavedVerdict::NotFullyChecked);
+    let library = tempfile::tempdir().unwrap();
+    let (steps, _) = planned(library.path(), run.path(), true);
+    assert!(
+        steps.iter().all(|s| matches!(s, Step::Set { .. })),
+        "{steps:?}"
+    );
 }
 
 #[test]

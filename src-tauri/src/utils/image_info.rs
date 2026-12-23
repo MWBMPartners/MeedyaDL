@@ -149,13 +149,31 @@ fn read_jpeg(bytes: &[u8]) -> Option<ImageInfo> {
     None
 }
 
-/// Whether a whole PNG or JPEG is all there: a PNG's parts each match their
-/// check number and end with the closing one; a JPEG's header parts fit and
-/// it closes with its end mark (zero padding allowed). The picture itself is
-/// not decoded.
+/// What can be told about whether a picture file is all there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PictureState {
+    /// A PNG or JPEG that reaches its own end.
+    Whole,
+    /// It stops before its own end (or is empty).
+    CutShort,
+    /// Another kind of picture, or one laid out in a way not understood.
+    Unknown,
+}
+
+/// Whether a PNG reaches its closing part, its parts matching their check
+/// numbers, or a JPEG its end mark. Anything after that end is ignored. The
+/// picture itself is not decoded.
 #[must_use]
-pub fn is_complete_picture(bytes: &[u8]) -> bool {
-    complete_png(bytes) || complete_jpeg(bytes)
+pub fn picture_state(bytes: &[u8]) -> PictureState {
+    if bytes.is_empty() {
+        PictureState::CutShort
+    } else if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
+        png_state(bytes)
+    } else if bytes.starts_with(&[0xFF, 0xD8]) {
+        jpeg_state(bytes)
+    } else {
+        PictureState::Unknown
+    }
 }
 
 fn crc32(bytes: &[u8]) -> u32 {
@@ -168,66 +186,65 @@ fn crc32(bytes: &[u8]) -> u32 {
     })
 }
 
-fn complete_png(bytes: &[u8]) -> bool {
-    if read_png(bytes).is_none() {
-        return false;
-    }
+fn png_state(bytes: &[u8]) -> PictureState {
     let mut at = 8usize;
     let mut has_data = false;
+    let mut damaged = read_png(bytes).is_none();
     while let Some(head) = bytes.get(at..at + 8) {
         let length = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
         let Some(end) = length.checked_add(at + 12).filter(|&e| e <= bytes.len()) else {
-            return false;
+            return PictureState::CutShort;
         };
-        let stored = &bytes[end - 4..end];
-        if crc32(&bytes[at + 4..end - 4]).to_be_bytes() != stored {
-            return false;
-        }
+        damaged |= crc32(&bytes[at + 4..end - 4]).to_be_bytes() != bytes[end - 4..end];
         match &head[4..8] {
             b"IDAT" => has_data = true,
-            b"IEND" => return has_data && end == bytes.len(),
+            b"IEND" if has_data && !damaged => return PictureState::Whole,
+            b"IEND" => return PictureState::Unknown,
             _ => {}
         }
         at = end;
     }
-    false
+    PictureState::CutShort
 }
 
-fn complete_jpeg(bytes: &[u8]) -> bool {
-    if read_jpeg(bytes).is_none() {
-        return false;
-    }
+fn jpeg_state(bytes: &[u8]) -> PictureState {
     let mut at = 2usize;
-    // Each header part must fit, up to the start of the picture data.
+    let mut in_picture = false;
     loop {
         let Some(&[first, marker]) = bytes.get(at..at + 2) else {
-            return false;
+            return PictureState::CutShort;
         };
         if first != 0xFF {
-            return false;
-        }
-        if marker == 0xFF {
+            // Picture data is skipped; between header parts it is not expected.
+            if !in_picture {
+                return PictureState::Unknown;
+            }
             at += 1;
             continue;
         }
-        if marker == 0x01 || (0xD0..=0xD7).contains(&marker) {
-            at += 2;
-            continue;
-        }
-        let Some(&[high, low]) = bytes.get(at + 2..at + 4) else {
-            return false;
-        };
-        let length = usize::from(u16::from_be_bytes([high, low]));
-        if length < 2 || at + 2 + length > bytes.len() {
-            return false;
-        }
-        at += 2 + length;
-        if marker == 0xDA {
-            break;
+        match marker {
+            // Fill byte.
+            0xFF => at += 1,
+            0xD9 if in_picture => return PictureState::Whole,
+            // A stuffed 0xFF, and the marks that stand alone.
+            0x00 | 0x01 | 0xD0..=0xD7 => at += 2,
+            0xD8 | 0xD9 => return PictureState::Unknown,
+            _ => {
+                let Some(&[high, low]) = bytes.get(at + 2..at + 4) else {
+                    return PictureState::CutShort;
+                };
+                let length = usize::from(u16::from_be_bytes([high, low]));
+                if length < 2 {
+                    return PictureState::Unknown;
+                }
+                if at + 2 + length > bytes.len() {
+                    return PictureState::CutShort;
+                }
+                at += 2 + length;
+                in_picture |= marker == 0xDA;
+            }
         }
     }
-    let end = bytes.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1);
-    end >= at + 2 && bytes[end - 2..end] == [0xFF, 0xD9]
 }
 
 /// Reads a picture's size and kind from a file, if it can.
@@ -279,18 +296,22 @@ mod tests {
     }
 
     #[test]
-    fn only_a_whole_picture_is_complete() {
+    fn a_picture_is_cut_short_only_when_it_stops_before_its_end() {
+        use PictureState::{CutShort, Unknown, Whole};
         let mut jpeg = jpeg_with_leading_segment(10, 10);
-        jpeg.extend_from_slice(&[0xFF, 0xDA, 0x00, 0x02, 0x12, 0x34]);
-        assert!(!is_complete_picture(&jpeg), "no end mark");
+        jpeg.extend_from_slice(&[0xFF, 0xDA, 0x00, 0x02, 0x12, 0xFF, 0x00, 0x34]);
+        assert_eq!(picture_state(&jpeg), CutShort, "no end mark");
+        // A further part between two scans holding the end mark's bytes.
+        let mut progressive = jpeg.clone();
+        progressive.extend_from_slice(&[0xFF, 0xC4, 0x00, 0x04, 0xFF, 0xD9]);
+        assert_eq!(picture_state(&progressive), CutShort);
         jpeg.extend_from_slice(&[0xFF, 0xD9]);
-        assert!(is_complete_picture(&jpeg));
-        jpeg.extend_from_slice(&[0, 0]);
-        assert!(is_complete_picture(&jpeg), "zero padding");
-        jpeg.push(7);
-        assert!(!is_complete_picture(&jpeg));
-        assert!(!is_complete_picture(&png_header(10, 10)));
-        assert!(!is_complete_picture(b""));
+        assert_eq!(picture_state(&jpeg), Whole);
+        jpeg.extend_from_slice(b"more data");
+        assert_eq!(picture_state(&jpeg), Whole, "data after the end");
+        assert_eq!(picture_state(&png_header(10, 10)), CutShort);
+        assert_eq!(picture_state(b""), CutShort);
+        assert_eq!(picture_state(b"RIFF\0\0\0\0WEBPVP8 "), Unknown);
     }
 
     #[test]

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use icu_normalizer::ComposingNormalizerBorrowed;
-use mp4ameta::{FreeformIdent, Tag};
+use mp4ameta::FreeformIdent;
 
 use super::judge::{Format, FoundFile};
 use crate::services::metadata_tag_service;
@@ -356,7 +356,8 @@ pub(crate) fn read_found_file_with(path: &Path, cloud_only: impl Fn(&Path) -> bo
         found.cloud_only = true;
         return found;
     }
-    let Ok(tag) = Tag::read_from_path(path) else {
+    // A damaged file can make the tag library panic; that is "unreadable".
+    let Some(tag) = crate::utils::tag_save::read_tag_guarded(path) else {
         found.unreadable = true;
         return found;
     };
@@ -484,6 +485,7 @@ mod tests {
     use super::*;
     use crate::services::metadata_tag_service::test_support::minimal_m4a;
     use mp4ameta::Data;
+    use mp4ameta::Tag;
 
     fn tag_with(path: &Path, items: &[(&'static str, &'static str, &str)]) {
         let mut tag = Tag::read_from_path(path).unwrap();
