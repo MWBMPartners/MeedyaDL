@@ -760,6 +760,24 @@ struct StoredRetry {
     created: u64,
 }
 
+/// A file moved from one place to another, for the records that name it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Relocated {
+    pub from: PathBuf,
+    pub to: PathBuf,
+    /// Its facts before the move.
+    pub before: Option<FileFacts>,
+    /// Its facts now, only when it is shown to hold what was moved.
+    pub after: Option<FileFacts>,
+}
+
+/// The app's own notes of saves to try again. Used by publishing (#1448),
+/// which nothing calls yet.
+#[allow(dead_code)]
+pub(crate) fn notes_store() -> &'static Store {
+    &STORE
+}
+
 /// The records and the files to try again, both in one folder.
 pub struct Store {
     journal: FileJournal,
@@ -1035,6 +1053,49 @@ impl Store {
         record.pending.path = new.to_path_buf();
         record.facts = file_facts(new).ok();
         self.write_retries(&list);
+    }
+
+    /// As [`Self::moved`], for a move made by publishing: repeatable, says
+    /// when the notes cannot be read, keeps fields this build does not know,
+    /// and takes the new facts from the caller. With `after` `None` the note
+    /// follows the file but keeps its old facts, so nothing is written to a
+    /// file that could not be shown to be the one moved.
+    ///
+    /// # Errors
+    ///
+    /// The notes cannot be read or written; they are then left as they are.
+    pub(crate) fn follow(&self, moved: &Relocated) -> Result<(), String> {
+        let _held = locked(&self.retry_lock);
+        let fail = |e: String| format!("Could not update the files to save again: {e}");
+        let bytes = match std::fs::read(&self.retries) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(fail(e.to_string())),
+        };
+        let known: Vec<StoredRetry> =
+            serde_json::from_slice(&bytes).map_err(|e| fail(e.to_string()))?;
+        let mut list: Vec<serde_json::Value> =
+            serde_json::from_slice(&bytes).map_err(|e| fail(e.to_string()))?;
+        let Some(before) = moved.before.filter(|f| f.changed.is_some()) else {
+            return Ok(());
+        };
+        let mut any = false;
+        for (note, value) in known.iter().zip(&mut list) {
+            if note.pending.path != moved.from || note.facts != Some(before) {
+                continue;
+            }
+            value["pending"]["path"] =
+                serde_json::to_value(&moved.to).map_err(|e| fail(e.to_string()))?;
+            if let Some(after) = moved.after {
+                value["facts"] = serde_json::to_value(after).map_err(|e| fail(e.to_string()))?;
+            }
+            any = true;
+        }
+        if any {
+            write_json(&self.retries, &list, "the files to save again")
+                .map_err(|e| fail(e.to_string()))?;
+        }
+        Ok(())
     }
 
     /// Notes that the folder `old` is now `new`: every note for a file under

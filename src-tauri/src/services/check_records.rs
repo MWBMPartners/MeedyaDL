@@ -55,3 +55,56 @@ pub(crate) fn save(data_dir: &Path, records: &[AppCheckRecord]) -> Result<(), St
         "check results",
     )
 }
+
+/// Points the records of moved files at their new places. A record already at
+/// the new place is combined with the one that moved (`put_check`: a failure
+/// of the same file stays). Fields this build does not know are kept. Safe to
+/// repeat. The caller holds `lock_manifest_writes`.
+///
+/// # Errors
+///
+/// The file cannot be read or written; it is then left as it is.
+pub(crate) fn relocate(data_dir: &Path, moves: &[(PathBuf, PathBuf)]) -> Result<(), String> {
+    let fail = |e: String| format!("Could not update the saved check results: {e}");
+    let path = data_dir.join(FILE_NAME);
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(fail(e.to_string())),
+    };
+    let mut known: Vec<AppCheckRecord> =
+        serde_json::from_slice(&bytes).map_err(|e| fail(e.to_string()))?;
+    let mut values: Vec<serde_json::Value> =
+        serde_json::from_slice(&bytes).map_err(|e| fail(e.to_string()))?;
+    let mut any = false;
+    for (from, to) in moves {
+        let Some(at) = known.iter().position(|r| &r.path == from) else {
+            continue;
+        };
+        let mut record = known.remove(at);
+        let mut value = values.remove(at);
+        record.path.clone_from(to);
+        if let Some(name) = to.file_name() {
+            record.check.file = name.to_string_lossy().into_owned();
+        }
+        value["path"] = serde_json::to_value(to).map_err(|e| fail(e.to_string()))?;
+        value["check"]["file"] = record.check.file.clone().into();
+        if let Some(old) = known.iter().position(|r| &r.path == to) {
+            let mut one = vec![known[old].check.clone()];
+            crate::models::manifest::put_check(&mut one, record.check.clone());
+            if one[0] != record.check {
+                value = values[old].clone();
+                record = known[old].clone();
+            }
+            known.remove(old);
+            values.remove(old);
+        }
+        known.push(record);
+        values.push(value);
+        any = true;
+    }
+    if !any {
+        return Ok(());
+    }
+    crate::utils::atomic_write::atomic_write_json(&path, &values, "check results")
+}

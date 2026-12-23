@@ -1809,6 +1809,32 @@ impl DownloadQueue {
         }
     }
 
+    /// Points a download at where its files were published (#1448), only while
+    /// it names nothing or something inside the working folder they came
+    /// from. Not tied to an attempt: publishing may finish at a later start.
+    /// Nothing calls this until the staged route is wired in.
+    #[allow(dead_code)]
+    pub(crate) fn set_published_output(
+        &mut self,
+        download_id: &str,
+        working_folder: &std::path::Path,
+        place: &std::path::Path,
+        is_directory: bool,
+    ) {
+        if let Some(item) = self.items.iter_mut().find(|i| i.status.id == download_id) {
+            if item
+                .status
+                .output_path
+                .as_deref()
+                .is_none_or(|p| std::path::Path::new(p).starts_with(working_folder))
+            {
+                item.status.output_path = Some(place.to_string_lossy().into_owned());
+                item.status.output_is_directory = is_directory;
+                item.run_output = None;
+            }
+        }
+    }
+
     /// Remembers a file GAMDL said was already there (see
     /// `QueueItem::already_there`). Does nothing for an attempt that no
     /// longer owns the item.

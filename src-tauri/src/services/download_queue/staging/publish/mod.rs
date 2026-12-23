@@ -42,6 +42,7 @@ use super::plan::{
     is_never_published, side_suffix, Kind, PublishPlan, SavedVerdict, StagedFile, Step,
 };
 use crate::services::held_files::{HoldWhere, WriteStore};
+use crate::utils::tag_save::file_facts;
 use crate::utils::working_folders::marker_files;
 
 mod locate;
@@ -168,6 +169,11 @@ pub fn set_plan(
                 staged: s.rel.clone(),
                 len: path.metadata().map_or(0, |m| m.len()),
                 identity: identity_or_unknown(&path),
+                facts: if is_plain_file(&path) {
+                    file_facts(&path).ok()
+                } else {
+                    None
+                },
                 sha256: if is_plain_file(&path) {
                     fingerprint(&path).unwrap_or_default()
                 } else {
@@ -282,7 +288,7 @@ fn ensure_folder(root: &Path, rel_dir: &Path) -> Result<(), String> {
 
 /// Every file (of any sort, shortcuts included) left under `dir`, relative to
 /// `root`. A folder that cannot be read counts as a file left.
-fn files_left(root: &Path, dir: &Path, found: &mut Vec<PathBuf>) {
+pub(super) fn files_left(root: &Path, dir: &Path, found: &mut Vec<PathBuf>) {
     match std::fs::read_dir(dir) {
         Ok(entries) => {
             for entry in entries {
@@ -304,7 +310,7 @@ fn files_left(root: &Path, dir: &Path, found: &mut Vec<PathBuf>) {
 
 /// Removes `dir` and the empty folders inside it, never a file and never
 /// through a shortcut.
-fn remove_empty_tree(dir: &Path) -> std::io::Result<()> {
+pub(super) fn remove_empty_tree(dir: &Path) -> std::io::Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         if entry.file_type()?.is_dir() {
@@ -416,6 +422,7 @@ impl Publisher<'_> {
             }
         }
         journal.state = RunState::Publishing;
+        journal.records_updated = false;
         let place = self.hold.as_core();
         let hold_place = move |_: &Path| Some(place.clone());
         for step in &plan.steps {
@@ -453,48 +460,10 @@ impl Publisher<'_> {
         }
         let mut remaining = Vec::new();
         files_left(&journal.staging_dir, &journal.staging_dir, &mut remaining);
-        let merging = |path: &PathBuf| {
-            journal
-                .files
-                .iter()
-                .any(|f| f.result == FileResult::ToMerge && &f.staged == path)
-        };
-        let has = |want: fn(&FileResult) -> bool| journal.files.iter().any(|f| want(&f.result));
-        journal.state = if has(|r| matches!(r, FileResult::Retry { .. })) {
-            RunState::Publishing
-        } else if has(|r| matches!(r, FileResult::Left { .. } | FileResult::WithSong { .. }))
-            || remaining.iter().any(|p| !merging(p))
-        {
-            RunState::PublishedWithLeft
-        } else if has(|r| matches!(r, FileResult::ToMerge)) {
-            RunState::Updating
-        } else {
-            RunState::Published
-        };
+        journal.state = settled_state(journal, &remaining);
         self.save_record(journal, true)?;
         let mut out = outcome(journal);
-        // Whatever is really still there is said, planned or not.
-        for path in remaining {
-            if !journal.files.iter().any(|f| f.staged == path) {
-                out.left.push(format!(
-                    "{} is still in the working folder.",
-                    path.display()
-                ));
-            } else if journal.files.iter().any(|f| {
-                f.staged == path
-                    && matches!(
-                        f.result,
-                        FileResult::Moved { .. }
-                            | FileResult::Discarded { .. }
-                            | FileResult::Ignored
-                    )
-            }) {
-                out.left.push(format!(
-                    "A copy of {} is still in the working folder.",
-                    path.display()
-                ));
-            }
-        }
+        out.left.extend(still_there(journal, &remaining));
         if journal.state == RunState::Published {
             let _ = remove_empty_tree(&journal.staging_dir);
         }
@@ -1077,6 +1046,56 @@ impl Publisher<'_> {
     }
 }
 
+/// The state a run is in once its steps have been gone through, with
+/// `remaining` the files still in the run folder.
+pub(super) fn settled_state(journal: &RunJournal, remaining: &[PathBuf]) -> RunState {
+    let merging = |path: &PathBuf| {
+        journal
+            .files
+            .iter()
+            .any(|f| f.result == FileResult::ToMerge && &f.staged == path)
+    };
+    let has = |want: fn(&FileResult) -> bool| journal.files.iter().any(|f| want(&f.result));
+    if has(|r| matches!(r, FileResult::Retry { .. })) {
+        RunState::Publishing
+    } else if has(|r| matches!(r, FileResult::Left { .. } | FileResult::WithSong { .. }))
+        || remaining.iter().any(|p| !merging(p))
+    {
+        RunState::PublishedWithLeft
+    } else if has(|r| matches!(r, FileResult::ToMerge)) {
+        RunState::Updating
+    } else {
+        RunState::Published
+    }
+}
+
+/// A line for everything really still in the run folder that the record's own
+/// lines do not cover, planned or not.
+pub(super) fn still_there(journal: &RunJournal, remaining: &[PathBuf]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for path in remaining {
+        match journal.files.iter().find(|f| &f.staged == path) {
+            None => lines.push(format!(
+                "{} is still in the working folder.",
+                path.display()
+            )),
+            Some(f)
+                if matches!(
+                    f.result,
+                    FileResult::Moved { .. } | FileResult::Discarded { .. } | FileResult::Ignored
+                ) =>
+            {
+                lines.push(format!(
+                    "A copy of {} is still in the working folder.",
+                    path.display()
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+    lines
+}
+
 /// Leaves the side files still waiting where their song stayed.
 fn stay_with_song(journal: &mut RunJournal, sides: &[usize], song: &FileResult, why: &str) {
     for &i in sides {
@@ -1279,7 +1298,7 @@ fn find_after_stop(journal: &mut RunJournal, i: usize, wanted: &Path) {
 
 /// The name standing where `rel` would go, letter case and Unicode form
 /// ignored.
-fn existing_name(library: &Path, rel: &Path) -> Option<PathBuf> {
+pub(super) fn existing_name(library: &Path, rel: &Path) -> Option<PathBuf> {
     if library.join(rel).symlink_metadata().is_ok() {
         return Some(rel.to_path_buf());
     }
@@ -1299,7 +1318,7 @@ fn relative(root: &Path, path: &Path) -> PathBuf {
 }
 
 /// What the record says happened.
-fn outcome(journal: &RunJournal) -> Outcome {
+pub(super) fn outcome(journal: &RunJournal) -> Outcome {
     let mut out = Outcome::default();
     for file in &journal.files {
         match &file.result {

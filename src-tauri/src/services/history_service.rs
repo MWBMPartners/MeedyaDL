@@ -176,12 +176,69 @@ fn dedupe_history_entries(mut entries: Vec<HistoryEntry>) -> Vec<HistoryEntry> {
     entries
 }
 
+/// Held over every read-change-write of the history file, so that bringing a
+/// published download's path up to date cannot drop another writer's change.
+static HISTORY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn hold_history() -> std::sync::MutexGuard<'static, ()> {
+    // The write is atomic, so the lock is still good after a panic.
+    HISTORY_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Points the entry `id` at `new`, but only while it names no path or one
+/// inside `was_under` (the working folder the files were published from).
+/// Only that one field changes; fields this build does not know are kept. An
+/// entry that is gone is left gone. Safe to repeat.
+///
+/// # Errors
+///
+/// The history cannot be read or written. It is then left exactly as it is
+/// (never moved aside and replaced from here).
+pub(crate) fn set_file_path(
+    data_dir: &std::path::Path,
+    id: &str,
+    was_under: &std::path::Path,
+    new: &std::path::Path,
+) -> Result<(), String> {
+    let _held = hold_history();
+    let fail = |e: String| format!("Could not update the download history: {e}");
+    let path = data_dir.join("history.json");
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(fail(e.to_string())),
+    };
+    serde_json::from_str::<Vec<HistoryEntry>>(&text).map_err(|e| fail(e.to_string()))?;
+    let mut entries: Vec<serde_json::Value> =
+        serde_json::from_str(&text).map_err(|e| fail(e.to_string()))?;
+    let new = new.to_string_lossy();
+    let mut any = false;
+    for entry in &mut entries {
+        let ours = entry["id"].as_str() == Some(id)
+            && entry["file_path"]
+                .as_str()
+                .is_none_or(|p| std::path::Path::new(p).starts_with(was_under));
+        if ours && entry["file_path"].as_str() != Some(&*new) {
+            entry["file_path"] = new.clone().into_owned().into();
+            any = true;
+        }
+    }
+    if !any {
+        return Ok(());
+    }
+    let bytes = serde_json::to_vec_pretty(&entries).map_err(|e| fail(e.to_string()))?;
+    crate::utils::atomic_write::atomic_write_private(&path, &bytes, "history")
+}
+
 // ============================================================
 // Public API
 // ============================================================
 
 /// Returns all history entries, sorted newest first.
 pub fn list_history(app: &AppHandle) -> Vec<HistoryEntry> {
+    let _held = hold_history();
     let mut entries = load_history_from_disk(app);
     // Sort by completed_at descending (newest first)
     entries.sort_by(|a, b| b.completed_at.cmp(&a.completed_at));
@@ -269,6 +326,7 @@ fn mark_check_failed_in(entries: &mut [HistoryEntry], id: &str, message: &str) -
 /// success. Marking by link at start-up was rejected because it could turn a
 /// later good download of the same link to failed for ever.
 pub fn mark_check_failed(app: &AppHandle, id: &str, message: &str) {
+    let _held = hold_history();
     let mut entries = load_history_from_disk(app);
     if mark_check_failed_in(&mut entries, id, message) {
         save_history_to_disk(app, &entries);
@@ -277,6 +335,7 @@ pub fn mark_check_failed(app: &AppHandle, id: &str, message: &str) {
 
 /// Records in History that a failed download's damaged files were repaired.
 pub fn mark_repaired(app: &AppHandle, url: &str) {
+    let _held = hold_history();
     let mut entries = load_history_from_disk(app);
     if mark_repaired_in(&mut entries, url) {
         save_history_to_disk(app, &entries);
@@ -288,6 +347,7 @@ pub fn mark_repaired(app: &AppHandle, url: &str) {
 /// If the total number of entries exceeds `MAX_HISTORY_ENTRIES`, the
 /// oldest entries are trimmed to stay within the limit.
 pub fn save_history_entry(app: &AppHandle, entry: HistoryEntry) {
+    let _held = hold_history();
     let mut entries = load_history_from_disk(app);
     let incoming_url = normalize_url_for_history_dedup(&entry.url);
     entries.retain(|existing| normalize_url_for_history_dedup(&existing.url) != incoming_url);
@@ -309,6 +369,7 @@ pub fn remove_entries_for_urls(app: &AppHandle, urls: &[String]) {
     if urls.is_empty() {
         return;
     }
+    let _held = hold_history();
 
     let incoming: std::collections::HashSet<String> = urls
         .iter()
@@ -326,6 +387,7 @@ pub fn remove_entries_for_urls(app: &AppHandle, urls: &[String]) {
 /// Compacts history on startup after upgrades that may have produced
 /// duplicate rows in earlier versions.
 pub fn cleanup_duplicate_entries(app: &AppHandle) {
+    let _held = hold_history();
     let _ = load_history_from_disk(app);
 }
 
@@ -335,6 +397,7 @@ pub fn cleanup_duplicate_entries(app: &AppHandle) {
 /// with the given ID was found (the file is left untouched in the latter
 /// case to avoid an unnecessary disk write).
 pub fn delete_entry(app: &AppHandle, id: &str) -> bool {
+    let _held = hold_history();
     let mut entries = load_history_from_disk(app);
     let original_len = entries.len();
     entries.retain(|entry| entry.id != id);
@@ -349,6 +412,7 @@ pub fn delete_entry(app: &AppHandle, id: &str) -> bool {
 
 /// Deletes all history entries.
 pub fn clear_history(app: &AppHandle) {
+    let _held = hold_history();
     let path = history_path(app);
     if let Err(e) = std::fs::remove_file(&path) {
         if e.kind() != std::io::ErrorKind::NotFound {
@@ -362,6 +426,7 @@ pub fn clear_history(app: &AppHandle) {
 ///
 /// Returns matching entries sorted newest first.
 pub fn search_history(app: &AppHandle, query: &str) -> Vec<HistoryEntry> {
+    let _held = hold_history();
     let query_lower = query.to_lowercase();
     let entries = load_history_from_disk(app);
 

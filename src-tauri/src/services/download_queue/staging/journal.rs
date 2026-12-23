@@ -32,6 +32,7 @@ use sha2::{Digest, Sha256};
 
 use super::plan::{Kind, PublishPlan, SavedVerdict};
 use crate::utils::atomic_write::atomic_write_private_io;
+use crate::utils::tag_save::FileFacts;
 use crate::utils::working_folders::is_working_folder;
 
 /// The record layout this version writes. Any other is left alone.
@@ -104,6 +105,10 @@ pub struct FileProgress {
     /// Empty when the file could not be read.
     #[serde(default)]
     pub sha256: String,
+    /// The file's facts when the plan was made, to tell which records about
+    /// it still describe it once it is in the library.
+    #[serde(default)]
+    pub facts: Option<FileFacts>,
     #[serde(default)]
     pub verdict: SavedVerdict,
     #[serde(default)]
@@ -158,6 +163,10 @@ pub struct RunJournal {
     pub plan: Option<PublishPlan>,
     #[serde(default)]
     pub files: Vec<FileProgress>,
+    /// Whether the records that name the files (`after_publish`) are up to
+    /// date with what was moved.
+    #[serde(default)]
+    pub records_updated: bool,
 }
 
 fn epoch() -> SystemTime {
@@ -377,14 +386,16 @@ impl RunJournal {
         (found, unreadable)
     }
 
-    /// What start-up does with this record on `machine_id`. An album record
-    /// still to be merged is applied even when other files were left behind.
+    /// What start-up does with this record on `machine_id`. Records not yet
+    /// brought up to date (an album record still to be merged included) are
+    /// applied first, even when files were left behind; applying reports
+    /// those files again.
     pub fn recovery(&self, machine_id: &str) -> Recovery {
         if self.machine_id != machine_id || self.version != RUN_JOURNAL_VERSION {
             return Recovery::NotOurs;
         }
         let to_merge = self.files.iter().any(|f| f.result == FileResult::ToMerge);
-        if to_merge
+        if (to_merge || !self.records_updated)
             && matches!(
                 self.state,
                 RunState::Published | RunState::PublishedWithLeft
@@ -541,6 +552,7 @@ mod tests {
                 len: 3,
                 identity: (1, 9),
                 sha256: "ab".into(),
+                facts: None,
                 verdict: SavedVerdict::Passed,
                 kind: Kind::Other,
                 wanted: "A/x.m4a".into(),
@@ -551,6 +563,7 @@ mod tests {
                     to: "A/x.m4a".into(),
                 },
             }],
+            records_updated: true,
         }
     }
 
@@ -633,6 +646,15 @@ mod tests {
         for (state, want) in STATES.into_iter().zip(expected) {
             assert_eq!(journal(state, "m1").recovery("m1"), want, "{state:?}");
             assert_eq!(journal(state, "other").recovery("m1"), R::NotOurs);
+        }
+    }
+
+    #[test]
+    fn records_not_yet_updated_are_updated_first() {
+        for state in [RunState::Published, RunState::PublishedWithLeft] {
+            let mut j = journal(state, "m1");
+            j.records_updated = false;
+            assert_eq!(j.recovery("m1"), Recovery::ApplyUpdates, "{state:?}");
         }
     }
 

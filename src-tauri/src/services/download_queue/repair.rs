@@ -645,6 +645,88 @@ pub(crate) fn update(data_dir: &Path, change: impl FnOnce(&mut Pending)) {
     }
 }
 
+fn json_of(value: &impl Serialize) -> Result<serde_json::Value, String> {
+    serde_json::to_value(value).map_err(|e| e.to_string())
+}
+
+/// Points pending repairs, checks and subtitles at the new places of moved
+/// files, under `root`. Stored facts are refreshed only where they still are
+/// the facts the file had before the move; otherwise the file is looked at
+/// again. Fields this build does not know are kept. Safe to repeat.
+///
+/// # Errors
+///
+/// The record cannot be read or written; it is then left as it is.
+pub(crate) fn relocate(
+    data_dir: &Path,
+    root: &Path,
+    moves: &[crate::utils::tag_save::Relocated],
+) -> Result<(), String> {
+    let _held = STORE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let fail = |e: String| format!("Could not update the pending repairs: {e}");
+    let bytes = match std::fs::read(data_dir.join(STORE_FILE)) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(fail(e.to_string())),
+    };
+    let known: Pending = serde_json::from_slice(&bytes).map_err(|e| fail(e.to_string()))?;
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|e| fail(e.to_string()))?;
+    let mut any = false;
+    for moved in moves {
+        let to = json_of(&moved.to).map_err(fail)?;
+        let new_facts = |stored: &FileFacts| {
+            moved
+                .after
+                .filter(|_| moved.before.as_ref() == Some(stored))
+        };
+        for (i, repair) in known.repairs.iter().enumerate() {
+            if repair.path != moved.from {
+                continue;
+            }
+            let entry = &mut value["repairs"][i];
+            entry["path"] = to.clone();
+            entry["root"] = json_of(&root).map_err(fail)?;
+            if let Some(facts) = new_facts(&repair.facts) {
+                entry["facts"] = json_of(&facts).map_err(fail)?;
+            }
+            if entry["pending"].is_object() {
+                entry["pending"]["path"] = to.clone();
+            }
+            any = true;
+        }
+        for (i, check) in known.checks.iter().enumerate() {
+            if check.path != moved.from {
+                continue;
+            }
+            let entry = &mut value["checks"][i];
+            entry["path"] = to.clone();
+            entry["root"] = json_of(&root).map_err(fail)?;
+            if let Some(facts) = new_facts(&check.facts) {
+                entry["facts"] = json_of(&facts).map_err(fail)?;
+            }
+            any = true;
+        }
+        for (i, subtitle) in known.subtitles.iter().enumerate() {
+            if subtitle.video == moved.from {
+                value["subtitles"][i]["video"] = to.clone();
+                any = true;
+            }
+        }
+    }
+    if !any {
+        return Ok(());
+    }
+    let bytes = serde_json::to_vec_pretty(&value).map_err(|e| fail(e.to_string()))?;
+    crate::utils::atomic_write::atomic_write_private(
+        &data_dir.join(STORE_FILE),
+        &bytes,
+        "the pending repairs",
+    )
+}
+
 /// Puts `target` in the record, in place of any entry for the same file.
 fn note_repair(data_dir: &Path, target: &RepairTarget) {
     let mut told = None;

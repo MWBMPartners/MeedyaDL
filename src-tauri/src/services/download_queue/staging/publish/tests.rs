@@ -165,6 +165,7 @@ fn record_in(r: &Rig, staging: &str, plan: &PublishPlan, staged: &[StagedFile]) 
         state: RunState::Processing,
         plan: None,
         files: Vec::new(),
+        records_updated: false,
     };
     set_plan(&mut journal, plan.clone(), staged).unwrap();
     journal

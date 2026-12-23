@@ -14,7 +14,8 @@
 //   - `facts` — reads what the planner is given: the files of a run folder
 //     and what the library holds where they are going. Read only.
 //
-// Also here: `publish` (carries a plan out) and `failed_keep` (S4d, S4f), tested
+// Also here: `publish` (carries a plan out), `after_publish` (S4e: brings the
+// records that name the files up to date) and `failed_keep` (S4f), tested
 // on temporary folders and not yet called by the live path (decision D-155).
 //
 // Nothing here is called by the live download path, and nothing here moves or
@@ -25,6 +26,7 @@
 
 #![allow(dead_code)]
 
+pub(crate) mod after_publish;
 pub(crate) mod facts;
 pub(crate) mod failed_keep;
 pub(crate) mod journal;
