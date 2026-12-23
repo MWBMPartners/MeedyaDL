@@ -111,6 +111,18 @@ impl AlbumGain {
     }
 }
 
+/// Writes in the record that the loudness is not wanted, if `halt` says so.
+/// Whatever state the move is in: one that is finished at a later start must
+/// still know of the cancel.
+pub(super) fn note_unwanted(records: &Path, journal: &mut RunJournal, halt: &dyn Fn() -> Halt) {
+    if !journal.loudness_not_wanted && halt() == Halt::Never {
+        journal.loudness_not_wanted = true;
+        if let Err(e) = journal.save(records) {
+            log::warn!("Staged run {}: {e}", journal.run_id);
+        }
+    }
+}
+
 /// Measures the albums that `journal`'s songs were moved into, once the move
 /// is over. The download counts as complete whatever happens here. Blocks.
 pub(super) fn run(
@@ -128,6 +140,7 @@ pub(super) fn run(
         RunState::Published | RunState::PublishedWithLeft
     );
     if journal.single_song
+        || journal.loudness_not_wanted
         || !over
         || lock.run_id() != journal.run_id
         || !journal.library_root.is_dir()
@@ -190,6 +203,7 @@ pub(super) fn run(
         };
     }
     journal.loudness_covered = count;
+    journal.loudness_not_wanted |= halted.get() == Halt::Never;
     if let Err(e) = journal.save(records) {
         log::warn!("Staged run {}: {e}", journal.run_id);
     }

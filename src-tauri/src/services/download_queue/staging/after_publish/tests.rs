@@ -130,6 +130,7 @@ impl Rig {
             check_tries: 0,
             loudness_covered: 0,
             single_song: false,
+            loudness_not_wanted: false,
         };
         set_plan(&mut journal, PublishPlan { steps, ask: None }, &staged).unwrap();
         let store = WriteStore::new(self.at("data").join(RECORDS_FILE));

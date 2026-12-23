@@ -1416,3 +1416,48 @@ async fn a_cancel_during_the_move_leaves_the_older_songs_loudness_alone() {
         assert_eq!(std::fs::read(&old).unwrap() == before, cancel);
     }
 }
+
+#[tokio::test]
+async fn closing_does_not_undo_a_cancel_and_a_retry_is_not_one() {
+    for (how, want) in [
+        ("cancel and close", Halt::Never),
+        ("replaced", Halt::Later),
+        ("close", Halt::Later),
+        ("nothing", Halt::No),
+    ] {
+        let rig = Rig::new().await;
+        let begun = rig.begin().await;
+        match how {
+            "cancel and close" => {
+                rig.queue.lock().await.cancel(&begun.attempt.id);
+                rig.shutdown.trigger();
+            }
+            "replaced" => rig.queue.lock().await.items[0].attempt += 1,
+            "close" => rig.shutdown.trigger(),
+            _ => {}
+        }
+        assert_eq!(begun.run().halt_loudness(), want, "{how}");
+    }
+}
+
+/// Nothing is measured while files are still to move, and the record must
+/// say so for the start that finishes the move.
+#[tokio::test]
+async fn a_cancel_of_a_move_that_did_not_finish_is_remembered() {
+    for cancel in [false, true] {
+        let rig = Rig::new().await;
+        let begun = rig.begin().await;
+        let song = put(&begun.dir(), "A/01.m4a", "x");
+        rig.processing(&begun).await;
+        let run = begun.run();
+        run.prepare(&passed(&[&song]), &AtomicBool::new(false))
+            .unwrap();
+        assert!(run.may_start_moving().await);
+        if cancel {
+            rig.queue.lock().await.cancel(&begun.attempt.id);
+        }
+        std::fs::rename(rig.lib(), rig.dir.path().join("away")).unwrap();
+        assert_eq!(run.move_and_tell().await.end, End::Later);
+        assert_eq!(rig.record(&begun.id()).unwrap().loudness_not_wanted, cancel);
+    }
+}

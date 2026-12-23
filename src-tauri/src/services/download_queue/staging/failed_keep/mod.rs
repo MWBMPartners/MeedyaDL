@@ -898,6 +898,7 @@ fn publish_kept(
         check_tries: 0,
         loudness_covered: 0,
         single_song: song.single_song,
+        loudness_not_wanted: false,
     };
     set_plan(&mut record, plan, &staged)?;
     record.save(deps.publisher.journal_dir)?;

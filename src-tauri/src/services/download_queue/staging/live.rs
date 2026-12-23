@@ -467,6 +467,7 @@ impl NewRun {
             download_id: self.download_id,
             links: self.links,
             single_song: self.single_song,
+            loudness_not_wanted: false,
             history_id: None,
             first_started_at: SystemTime::now(),
             staging_dir: self.staging_dir.join(&run_id),
@@ -875,21 +876,25 @@ impl Run {
     /// The files are moved whatever happens to the item, but no older song is
     /// measured and rewritten for a download the person stopped.
     fn halt_loudness(&self) -> Halt {
-        if self.shutdown.is_triggered() {
-            return Halt::Later;
-        }
+        // The queue is asked first: closing does not undo a cancel.
+        let mut ended = None;
         // Not `blocking_lock`: this is also asked from inside the runtime.
         for _ in 0..200 {
             if let Ok(q) = self.queue.try_lock() {
-                return match q.ended_outside(&self.attempt) {
-                    None => Halt::No,
-                    Some(EndedOutside::StoppedAsStuck) => Halt::Later,
-                    Some(_) => Halt::Never,
-                };
+                ended = q.ended_outside(&self.attempt);
+                break;
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        Halt::No
+        match ended {
+            Some(EndedOutside::Cancelled | EndedOutside::Removed) => Halt::Never,
+            // A retry of a stuck item does not take back what was asked for.
+            // Accepted limit: after Cancel and then Retry the item reads as
+            // replaced too, so that cancel is not seen.
+            Some(EndedOutside::Replaced | EndedOutside::StoppedAsStuck) => Halt::Later,
+            None if self.shutdown.is_triggered() => Halt::Later,
+            None => Halt::No,
+        }
     }
 
     /// Points the queue item at the published files, if it is still this run's
@@ -987,6 +992,20 @@ pub(super) fn make_plan(
 /// Carries out the saved plan, then brings the records that name the files up
 /// to date. Once `cancel` is set no other file is begun. Blocks.
 pub(super) fn carry_out(
+    tools: &Tools,
+    records: &Path,
+    journal: &mut RunJournal,
+    lock: &RunLock,
+    cancel: Option<&AtomicBool>,
+    halt_loudness: &dyn Fn() -> Halt,
+) -> Result<StagedEnd, String> {
+    let end = move_and_update(tools, records, journal, lock, cancel, halt_loudness);
+    // Also when the move did not finish, and so nothing was measured.
+    album_loudness::note_unwanted(records, journal, halt_loudness);
+    end
+}
+
+fn move_and_update(
     tools: &Tools,
     records: &Path,
     journal: &mut RunJournal,

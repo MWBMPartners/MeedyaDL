@@ -186,6 +186,10 @@ pub struct RunJournal {
     /// changed for it.
     #[serde(default)]
     pub single_song: bool,
+    /// The download was cancelled or removed: its album loudness is not
+    /// measured, now or at a later start.
+    #[serde(default)]
+    pub loudness_not_wanted: bool,
 }
 
 fn epoch() -> SystemTime {
@@ -658,6 +662,7 @@ mod tests {
             check_tries: 0,
             loudness_covered: 0,
             single_song: false,
+            loudness_not_wanted: false,
         }
     }
 
