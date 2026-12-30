@@ -7,7 +7,7 @@ Written 26 December 2026, updated 30 December 2026. MeedyaMuxer (our proof-of-co
 ## What to reuse
 - **Check a finished download against what was expected**, using the packet-fingerprint idea (D-044, D-093).
 - **Safe publishing:** keep old files aside until the new ones work, Trash last, and keep finished work in a "(not published)" folder if publishing fails (D-395, D-399).
-- **Option order** (D-518) and plain names for music-video pictures (D-553).
+- **Option order** (D-518) and, for pictures beside music videos, the names in "File names and picture safety" below (D-616).
 
 ## Watch
 Its audience differs. Album folders follow music players' rules, so do not apply the film names to them without a decision. The never-reset build number rule (D-225) came from MeedyaDL.
@@ -26,6 +26,17 @@ From internal test builds; not tried on real players yet.
 - **Test the contract between the app and its worker program** by feeding the worker's real lines to the app's reader (D-570).
 - **A log people can use:** version and settings at the top, each line once, the result at the end, the failure reason also in the status line (D-560, D-561, D-575).
 - **A repository that becomes public needs its protections checked:** private vulnerability reporting, secret scanning, push protection and branch rules may not switch themselves on.
+
+## File names and picture safety (30 December 2026)
+
+Newer than our latest internal build; not tried on real players.
+
+- **Sidecar names follow each player's documents (D-616).** Films `<name>-poster.jpg`, episodes `<name>-thumb.jpg` (Kodi, Jellyfin, Emby), and the same picture as `<name>.jpg` (Plex, Infuse); `<name>-fanart`, `<name>-clearlogo`, `<name>.nfo`. This replaces the plain names we passed on before. Emby documents backgrounds only under plain names. Researched, not yet tried in the players.
+- **One poster name does not suit every player, above all for seasons:** `Season01.jpg` in the season folder (Plex), `season01-poster.jpg` in the show folder (Kodi, Jellyfin, Emby), `<season folder name>-poster.jpg` in the show folder (Infuse). `folder.jpg` only in a folder of one title or season (D-616).
+- **`.plexmatch` has no prefix;** Plex does not read `<name>.plexmatch` (D-616).
+- **A list of files made is not proof you made them.** Record a checksum, and count a file as yours only while it matches (D-619).
+- **Without a fresh lookup, never replace, rename or bin an existing picture; only add missing ones** (D-621).
+- **Never replace a picture with a smaller one** (D-620).
 
 ## Ways of working that paid off
 - One file per decision, searched before asking the owner anything (D-215).
