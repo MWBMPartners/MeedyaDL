@@ -16,13 +16,13 @@ Its audience differs. Album folders follow music players' rules, so do not apply
 
 From internal test builds; not tried on real players yet.
 
-- **An index at the front of an MP4 is not enough.** Subtitles, captions and chapters stored in one block at the end make a player jump there for nearly every line. Store every track in playing order (on a simulated 100 Mbit/s link, a 100-second clip went from 168 requests and 5.5 s to 1 request and 1.7 s) (D-594, #747).
-- **Offer a repair for existing files:** check many, say which need it, rewrite only the layout, compare every packet, then swap (D-596, D-600, #749).
-- **Apple's AAC encoder can leave speakers silent and still report success** (quad, 4.0, 6.0, hexagonal, 6.1, octagonal). Use FFmpeg's own encoder there, and choose after any mix-down (D-593, D-595, D-599, #748).
+- **An index at the front of an MP4 is not enough.** Subtitles, captions and chapters stored in one block at the end make a player jump there for nearly every line. Store every track in playing order (on a simulated 100 Mbit/s link, a 100-second clip went from 168 requests and 5.5 s to 1 request and 1.7 s) (D-594, MeedyaMuxer issue 747).
+- **Offer a repair for existing files:** check many, say which need it, rewrite only the layout, compare every packet, then swap (D-596, D-600, MeedyaMuxer issue 749).
+- **Apple's AAC encoder can leave speakers silent and still report success** (quad, 4.0, 6.0, hexagonal, 6.1, octagonal). Use FFmpeg's own encoder there, and choose after any mix-down (D-593, D-595, D-599, MeedyaMuxer issue 748).
 - **Test each speaker, not only the result code:** encode a tone in each channel, decode it and measure it.
-- **Trimmed sound may still be in an MP4 or MOV file,** only hidden. Tell the person before they share it (D-614, #756).
+- **Trimmed sound may still be in an MP4 or MOV file,** only hidden. Tell the person before they share it (D-614, MeedyaMuxer issue 756).
 - **A check that finds nothing to check must fail** (D-610).
-- **Replacing a file on a network drive:** set the original aside under a clear name, put the new one in place, read it back, and only then remove the original. After an error, look at the drive. Skip hard-linked and not-downloaded cloud files (D-606, D-609, #750, #754).
+- **Replacing a file on a network drive:** set the original aside under a clear name, put the new one in place, read it back, and only then remove the original. After an error, look at the drive. Skip hard-linked and not-downloaded cloud files (D-606, D-609, MeedyaMuxer issue 750, MeedyaMuxer issue 754).
 - **Test the contract between the app and its worker program** by feeding the worker's real lines to the app's reader (D-570).
 - **A log people can use:** version and settings at the top, each line once, the result at the end, the failure reason also in the status line (D-560, D-561, D-575).
 - **A repository that becomes public needs its protections checked:** private vulnerability reporting, secret scanning, push protection and branch rules may not switch themselves on.
